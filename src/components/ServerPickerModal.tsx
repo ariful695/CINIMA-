@@ -26,6 +26,7 @@ import { MediaPosterImage } from './MediaPosterImage';
 import {
   extractLanguageTags,
   getAvailableLanguages,
+  getCanonicalProviderName,
   getSourceFlags,
   matchesQualityFilter,
   matchesSourceTypeFilter,
@@ -85,7 +86,7 @@ function scoreServerChoice(source: StreamSource, targetTitle: string, preferredL
   return score;
 }
 
-export const ServerPickerModal: React.FC = () => {
+export const ServerPickerModal: React.FC = React.memo(() => {
   const {
     serverPickerTarget,
     closeServerPicker,
@@ -364,15 +365,15 @@ export const ServerPickerModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="server-picker-title"
       onClick={closeServerPicker}
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-2xl p-0 sm:p-4 select-none"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4 select-none"
     >
       <motion.div
-        initial={{ opacity: 0, y: 35, scale: 0.96 }}
+        initial={{ opacity: 0, y: 24, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 20, scale: 0.96 }}
-        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        exit={{ opacity: 0, y: 16, scale: 0.96 }}
+        transition={{ type: 'spring', stiffness: 350, damping: 26, mass: 0.85 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-xl max-h-[90vh] rounded-t-[2.5rem] sm:rounded-3xl bg-zinc-950/95 border border-white/20 flex flex-col overflow-hidden shadow-[0_30px_90px_rgba(0,0,0,0.9)] backdrop-blur-3xl"
+        className="w-full sm:max-w-xl max-h-[90vh] rounded-t-[2.5rem] sm:rounded-3xl bg-[#0B0E17]/98 border border-white/20 flex flex-col overflow-hidden shadow-[0_30px_90px_rgba(0,0,0,0.9)]"
       >
         {/* Mobile Drag Indicator */}
         <div className="sm:hidden pt-3 pb-1 flex justify-center">
@@ -413,7 +414,7 @@ export const ServerPickerModal: React.FC = () => {
             type="button"
             onClick={closeServerPicker}
             aria-label="Close server picker"
-            className="h-11 w-11 flex items-center justify-center rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-slate-300 hover:text-white transition-all duration-200 shrink-0 shadow-md active:scale-95"
+            className="h-11 w-11 flex items-center justify-center rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-slate-300 hover:text-white ui-tactile shrink-0 shadow-md"
           >
             <X className="h-5 w-5" />
           </button>
@@ -448,7 +449,7 @@ export const ServerPickerModal: React.FC = () => {
           {loading ? (
             <div className="space-y-3">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 rounded-2xl bg-white/[0.03] border border-white/10 animate-pulse flex items-center px-4 gap-4">
+                <div key={n} className="h-20 rounded-2xl liquid-skeleton border border-white/10 flex items-center px-4 gap-4">
                   <div className="h-11 w-11 rounded-xl bg-white/10" />
                   <div className="flex-1 space-y-2">
                     <div className="h-4 w-1/3 rounded bg-white/10" />
@@ -475,7 +476,7 @@ export const ServerPickerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRetryTick((t) => t + 1)}
-                  className="h-11 px-5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-2 transition-all active:scale-95 shadow-md"
+                  className="h-11 px-5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-2 ui-tactile shadow-md"
                 >
                   <RotateCcw className="h-4 w-4" />
                   <span>Retry</span>
@@ -483,7 +484,7 @@ export const ServerPickerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={closeServerPicker}
-                  className="h-11 px-6 rounded-xl text-xs font-bold text-white transition-all active:scale-95 shadow-lg"
+                  className="h-11 px-6 rounded-xl text-xs font-bold text-white ui-tactile shadow-lg"
                   style={{ backgroundColor: accent.hex }}
                 >
                   Close
@@ -491,7 +492,7 @@ export const ServerPickerModal: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-4 ui-enter">
               {fullMovieSources.length > 0 && (
                 <div className="space-y-4">
                   {/* Filter & Search Bar */}
@@ -507,7 +508,7 @@ export const ServerPickerModal: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setVerifiedOnly((v) => !v)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-all shadow-sm ${
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 ui-tactile shadow-sm ${
                               verifiedOnly
                                 ? 'bg-emerald-500/25 text-emerald-300 border-emerald-500/50 shadow-emerald-500/20'
                                 : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
@@ -529,7 +530,7 @@ export const ServerPickerModal: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setSelectedLanguage('All')}
-                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 border transition-all ${
+                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 border ui-tactile ${
                             selectedLanguage === 'All'
                               ? 'text-white border-transparent shadow-md'
                               : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
@@ -547,7 +548,7 @@ export const ServerPickerModal: React.FC = () => {
                             key={lang}
                             type="button"
                             onClick={() => setSelectedLanguage(lang)}
-                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 border transition-all ${
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 border ui-tactile ${
                               selectedLanguage === lang
                                 ? 'text-white border-transparent shadow-md'
                                 : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
@@ -580,7 +581,7 @@ export const ServerPickerModal: React.FC = () => {
                           <button
                             type="button"
                             onClick={resetFilters}
-                            className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-2 transition-all active:scale-95"
+                            className="ui-tactile h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-2"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             <span>Reset Filters</span>
@@ -589,7 +590,7 @@ export const ServerPickerModal: React.FC = () => {
                         <button
                           type="button"
                           onClick={closeServerPicker}
-                          className="h-10 px-5 rounded-xl text-xs font-bold text-white transition-all active:scale-95 shadow-md"
+                          className="ui-tactile h-10 px-5 rounded-xl text-xs font-bold text-white shadow-md"
                           style={{ backgroundColor: accent.hex }}
                         >
                           Close
@@ -600,17 +601,21 @@ export const ServerPickerModal: React.FC = () => {
                     <div className="space-y-3">
                       {filteredFullSources.map((source, idx) => {
                         const audioLang = source.audioLanguage ? extractLanguageTags(source.audioLanguage)[0] : 'Original Audio';
+                        const providerName = getCanonicalProviderName(source);
                         return (
-                          <motion.button
+                          <button
                             key={`${source.id}-${idx}`}
                             type="button"
-                            whileHover={{ scale: 1.01, y: -2 }}
-                            whileTap={{ scale: 0.99 }}
                             onClick={() => handleSelectSource(source)}
-                            className="w-full text-left p-4 rounded-2xl bg-gradient-to-r from-zinc-900/95 to-zinc-900/80 hover:from-zinc-800/95 hover:to-zinc-800/90 border border-white/15 hover:border-emerald-500/50 transition-all flex items-center justify-between gap-4 group shadow-xl hover:shadow-emerald-500/10"
+                            className="perf-row ui-row-hover relative overflow-hidden w-full text-left px-4 pt-8 pb-4 rounded-2xl bg-gradient-to-r from-zinc-900/95 to-zinc-900/80 hover:from-zinc-800/95 hover:to-zinc-800/90 border border-white/15 hover:border-emerald-500/50 flex items-center justify-between gap-4 group shadow-xl"
                           >
+                            <span className="absolute top-0 right-0 max-w-[190px] px-2.5 py-1 rounded-bl-xl bg-white/[0.08] border-b border-l border-white/15 text-[10px] font-bold tracking-wide text-slate-200 inline-flex items-center gap-1.5">
+                              <Server className="h-3 w-3 shrink-0 text-emerald-400" />
+                              <span className="truncate">{providerName}</span>
+                            </span>
+
                             <div className="min-w-0 flex items-center gap-4">
-                              <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-400 group-hover:bg-emerald-500/25 transition-all shadow-inner">
+                              <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-400 group-hover:bg-emerald-500/25 transition-colors shadow-inner">
                                 <Volume2 className="h-6 w-6" />
                               </div>
                               <div className="min-w-0 space-y-1.5">
@@ -641,13 +646,13 @@ export const ServerPickerModal: React.FC = () => {
                             </div>
 
                             <div
-                              className="h-12 px-6 rounded-xl text-white text-xs font-extrabold inline-flex items-center gap-2 shrink-0 shadow-lg group-hover:scale-105 group-hover:shadow-emerald-500/30 transition-all"
+                              className="h-11 px-5 rounded-xl text-white text-xs font-extrabold inline-flex items-center gap-2 shrink-0 shadow-lg group-hover:scale-105 transition-transform duration-150"
                               style={{ backgroundColor: accent.hex }}
                             >
                               <Play className="h-4 w-4 fill-current" />
                               <span>Play</span>
                             </div>
-                          </motion.button>
+                          </button>
                         );
                       })}
                     </div>
@@ -664,35 +669,41 @@ export const ServerPickerModal: React.FC = () => {
                   </div>
 
                   <div className="space-y-2.5">
-                    {trailerSources.map((source, idx) => (
-                      <motion.button
-                        key={`${source.id}-${idx}`}
-                        type="button"
-                        whileHover={{ scale: 1.01, y: -1 }}
-                        whileTap={{ scale: 0.99 }}
-                        onClick={() => handleSelectSource(source)}
-                        className="w-full text-left p-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800/90 border border-white/15 hover:border-red-500/50 transition-all flex items-center justify-between gap-4 group shadow-lg"
-                      >
-                        <div className="min-w-0 flex items-center gap-3.5">
-                          <div className="h-11 w-11 rounded-xl bg-red-600/20 text-red-400 border border-red-500/30 flex items-center justify-center shrink-0 shadow-inner">
-                            <Youtube className="h-5 w-5" />
-                          </div>
-                          <div className="min-w-0 space-y-1">
-                            <p className="font-display text-sm font-bold text-white truncate group-hover:text-red-300 transition-colors">
-                              {source.label}
-                            </p>
-                            <p className="text-xs text-slate-300 truncate">
-                              {source.note || 'Official high-definition trailer'}
-                            </p>
-                          </div>
-                        </div>
+                    {trailerSources.map((source, idx) => {
+                      const providerName = getCanonicalProviderName(source);
+                      return (
+                        <button
+                          key={`${source.id}-${idx}`}
+                          type="button"
+                          onClick={() => handleSelectSource(source)}
+                          className="perf-row ui-row-hover relative overflow-hidden w-full text-left px-4 pt-8 pb-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800/90 border border-white/15 hover:border-red-500/50 flex items-center justify-between gap-4 group shadow-lg"
+                        >
+                          <span className="absolute top-0 right-0 max-w-[190px] px-2.5 py-1 rounded-bl-xl bg-white/[0.08] border-b border-l border-white/15 text-[10px] font-bold tracking-wide text-slate-200 inline-flex items-center gap-1.5">
+                            <Server className="h-3 w-3 shrink-0 text-red-400" />
+                            <span className="truncate">{providerName}</span>
+                          </span>
 
-                        <div className="h-11 px-5 rounded-xl bg-white/15 group-hover:bg-red-600 border border-white/20 group-hover:border-red-500 text-white text-xs font-bold inline-flex items-center gap-2 shrink-0 transition-all shadow-md">
-                          <Play className="h-4 w-4 fill-current" />
-                          <span>Watch</span>
-                        </div>
-                      </motion.button>
-                    ))}
+                          <div className="min-w-0 flex items-center gap-3.5">
+                            <div className="h-11 w-11 rounded-xl bg-red-600/20 text-red-400 border border-red-500/30 flex items-center justify-center shrink-0 shadow-inner">
+                              <Youtube className="h-5 w-5" />
+                            </div>
+                            <div className="min-w-0 space-y-1">
+                              <p className="font-display text-sm font-bold text-white truncate group-hover:text-red-300 transition-colors">
+                                {source.label}
+                              </p>
+                              <p className="text-xs text-slate-300 truncate">
+                                {source.note || 'Official high-definition trailer'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="h-10 px-5 rounded-xl bg-white/15 group-hover:bg-red-600 border border-white/20 group-hover:border-red-500 text-white text-xs font-bold inline-flex items-center gap-2 shrink-0 transition-[transform,background-color,border-color] duration-150 group-hover:scale-105 shadow-md">
+                            <Play className="h-4 w-4 fill-current" />
+                            <span>Watch</span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -717,4 +728,4 @@ export const ServerPickerModal: React.FC = () => {
       </motion.div>
     </div>
   );
-};
+});

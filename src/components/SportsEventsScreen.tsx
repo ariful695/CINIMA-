@@ -4,9 +4,12 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardList,
+  Film,
+  Flame,
   Globe,
   Heart,
   KeyRound,
+  Play,
   Radio,
   RefreshCw,
   Sparkles,
@@ -14,7 +17,7 @@ import {
   Tv,
   Users,
 } from 'lucide-react';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { cricbuzzService } from '../services/cricbuzzService';
 import { useAppState } from '../state/AppContext';
 import {
@@ -31,11 +34,17 @@ const MATCH_TYPE_TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'all', label: 'All Cricket', icon: Trophy },
+  { id: 'all', label: 'All Matches', icon: Sparkles },
+  { id: 'Cricket', label: 'Cricket', icon: Trophy },
+  { id: 'Football', label: 'Football', icon: Flame },
+  { id: 'Combat', label: 'WWE & UFC', icon: Flame },
+  { id: 'Motorsport', label: 'F1 & MotoGP', icon: Radio },
+  { id: 'Basketball', label: 'Basketball', icon: Trophy },
+  { id: 'CricFy', label: 'Live Streams', icon: Radio },
   { id: 'International', label: 'International', icon: Globe },
   { id: 'League', label: 'Leagues', icon: Sparkles },
-  { id: 'Domestic', label: 'Domestic', icon: ClipboardList },
   { id: 'Women', label: 'Women', icon: Users },
+  { id: 'Domestic', label: 'Domestic', icon: ClipboardList },
 ];
 
 function formatStartDateTime(ms: number): { timeText: string; dateText: string } {
@@ -49,49 +58,116 @@ function formatStartDateTime(ms: number): { timeText: string; dateText: string }
   return { timeText, dateText: `${dd}/${mm}/${yyyy}` };
 }
 
-function formatElapsed(startMs: number, nowMs: number): string {
+function formatElapsed(startMs: number, nowMs: number): string | null {
+  if (!Number.isFinite(startMs) || startMs <= 0) return null;
   const diff = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (diff >= 86400) {
+    const days = Math.floor(diff / 86400);
+    const hrs = Math.floor((diff % 86400) / 3600);
+    const mins = Math.floor((diff % 3600) / 60);
+    return `${days}d ${hrs}h ${pad(mins)}m`;
+  }
   const h = Math.floor(diff / 3600);
   const m = Math.floor((diff % 3600) / 60);
   const s = diff % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
   return `${h}:${pad(m)}:${pad(s)}`;
 }
 
-function formatStartsIn(startMs: number, nowMs: number): string | null {
-  const diffSec = Math.floor((startMs - nowMs) / 1000);
-  if (diffSec <= 0) return 'Starting soon';
+function formatRemaining(endMs: number | undefined, nowMs: number): string | null {
+  if (!endMs || !Number.isFinite(endMs)) return null;
+  const diffSec = Math.floor((endMs - nowMs) / 1000);
+  if (diffSec <= 0) return null;
+  const pad = (n: number) => String(n).padStart(2, '0');
   const days = Math.floor(diffSec / 86400);
   const hrs = Math.floor((diffSec % 86400) / 3600);
   const mins = Math.floor((diffSec % 3600) / 60);
-  if (days > 0) return `Starts in ${days}d ${hrs}h`;
-  if (hrs > 0) return `Starts in ${hrs}h ${mins}m`;
-  return `Starts in ${Math.max(1, mins)}m`;
+  const secs = diffSec % 60;
+  if (days > 0) return `${days}d ${hrs}h left`;
+  if (hrs > 0) return `${hrs}h ${pad(mins)}m left`;
+  return `${mins}:${pad(secs)} left`;
 }
 
-const TeamCrest: React.FC<{ team: SportsTeam }> = ({ team }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+function formatStartsIn(startMs: number, nowMs: number): string {
+  if (!Number.isFinite(startMs) || startMs <= 0) return 'Scheduled';
+  const diffSec = Math.floor((startMs - nowMs) / 1000);
+  if (diffSec <= 0) return 'Starting soon';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const days = Math.floor(diffSec / 86400);
+  const hrs = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  if (days > 0) return `In ${days}d ${hrs}h`;
+  if (hrs > 0) return `In ${hrs}h ${pad(mins)}m`;
+  return `In ${mins}m ${pad(secs)}s`;
+}
 
-  if (team.flagUrl && !imgFailed) {
+function cleanEventLogoUrl(raw?: string): string | undefined {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower === 'none' ||
+    lower === 'n/a' ||
+    lower === 'false' ||
+    lower === '-'
+  ) {
+    return undefined;
+  }
+  if (trimmed.startsWith('/')) return trimmed;
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  if (
+    trimmed.startsWith('http://') &&
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:'
+  ) {
+    return `/api/proxy?url=${encodeURIComponent(trimmed)}`;
+  }
+  return trimmed;
+}
+
+const EventLogo: React.FC<{
+  name: string;
+  shortName: string;
+  url?: string;
+  accentColor?: string;
+}> = ({ name, shortName, url, accentColor }) => {
+  const [failed, setFailed] = useState(false);
+  const safeUrl = cleanEventLogoUrl(url);
+  const isFlagAsset = Boolean(safeUrl && /flagcdn\.com/i.test(safeUrl));
+
+  useEffect(() => {
+    setFailed(false);
+  }, [safeUrl]);
+
+  if (safeUrl && !failed) {
     return (
-      <img
-        src={team.flagUrl}
-        alt={team.name}
-        loading="lazy"
-        decoding="async"
-        onError={() => setImgFailed(true)}
-        className="h-11 w-11 sm:h-12 sm:w-12 rounded-full object-cover border border-white/20 bg-slate-900 shrink-0 shadow-md"
-      />
+      <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border border-white/25 bg-slate-950/90 overflow-hidden flex items-center justify-center shrink-0 shadow-lg">
+        <img
+          src={safeUrl}
+          alt={name}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className={
+            isFlagAsset
+              ? 'h-full w-full object-cover'
+              : 'h-full w-full object-contain p-1'
+          }
+        />
+      </div>
     );
   }
-
   return (
     <div
-      className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border border-white/25 flex items-center justify-center shrink-0 shadow-md"
-      style={{ backgroundColor: team.accentColor || '#1E293B' }}
+      className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border border-white/30 flex items-center justify-center shrink-0 shadow-lg"
+      style={{ backgroundColor: accentColor || '#1E293B' }}
     >
       <span className="font-display text-[11px] font-extrabold tracking-tight text-white uppercase px-1 text-center leading-none">
-        {team.shortName.slice(0, 4)}
+        {(shortName || name || 'TEAM').slice(0, 3)}
       </span>
     </div>
   );
@@ -102,15 +178,17 @@ interface SportsEventsScreenProps {
   searchQuery?: string;
   refreshTick?: number;
   onLoadingChange?: (loading: boolean) => void;
+  initialStatusFilter?: 'all' | SportsEventStatus;
 }
 
-export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
+export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(({
   favoritesOnly = false,
   searchQuery = '',
   refreshTick = 0,
   onLoadingChange,
+  initialStatusFilter,
 }) => {
-  const { liveChannels, startPlayback, favoriteChannelIds, toggleFavoriteChannel } =
+  const { liveChannels, liveLoading, startPlayback, favoriteChannelIds, toggleFavoriteChannel } =
     useAppState();
 
   const [events, setEvents] = useState<SportsEvent[]>([]);
@@ -124,9 +202,17 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
   const [hasKeyOverride, setHasKeyOverride] = useState(() => cricbuzzService.hasApiKeyOverride());
 
   const [selectedCategory, setSelectedCategory] = useState<SportCategory>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | SportsEventStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | SportsEventStatus>(
+    () => initialStatusFilter || 'all'
+  );
   const [selectedEventForModal, setSelectedEventForModal] = useState<SportsEvent | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+    }
+  }, [initialStatusFilter]);
 
   const loadEvents = useCallback(
     async (force = false, silent = false) => {
@@ -171,21 +257,26 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
     void loadEvents(refreshTick > 0, false);
   }, [loadEvents, refreshTick]);
 
-  // Silent 30s Cricbuzz polling to keep ongoing match scores fresh
+  // Silent 2-minute polling to refresh live match statuses & scores without exhausting RapidAPI quota
   useEffect(() => {
     const pollId = window.setInterval(() => {
-      void loadEvents(true, true);
-    }, 30_000);
+      void loadEvents(false, true);
+    }, 120_000);
     return () => window.clearInterval(pollId);
   }, [loadEvents]);
 
-  // Lightweight 1s ticker only when live matches exist
+  // Lightweight 1s ticker when active (live) or upcoming matches exist
   const hasLiveMatches = useMemo(() => events.some((e) => e.status === 'live'), [events]);
+  const hasTickingMatches = useMemo(
+    () => events.some((e) => e.status === 'live' || e.status === 'upcoming'),
+    [events]
+  );
   useEffect(() => {
-    if (!hasLiveMatches) return;
+    if (!hasTickingMatches) return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [hasLiveMatches]);
+  }, [hasTickingMatches]);
 
   // Ongoing Cricbuzz matches (with live scores) for the top auto-scrolling ticker bar
   const tickerEvents = useMemo(() => {
@@ -202,7 +293,50 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
   const categoryFilteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
-      if (selectedCategory !== 'all' && ev.matchType !== selectedCategory) return false;
+      if (selectedCategory !== 'all') {
+        const isFootballEvent =
+          ev.matchType === 'Football' ||
+          /\b(football|soccer|laliga|la liga|ligue 1|serie a|serie b|bundesliga|champions league|europa league|eredivisie|primeira liga|super lig)\b/i.test(
+            `${ev.leagueName} ${ev.matchDesc}`
+          );
+
+        if (selectedCategory === 'CricFy') {
+          if (
+            !ev.id.startsWith('cricfy-match-') &&
+            !ev.id.startsWith('playfy-event-') &&
+            ev.status !== 'live' &&
+            !ev.channels.some(
+              (c) =>
+                Boolean(c.stremioMeta) ||
+                /fancode|sonyliv|prime live|tapmad|crichd|sky sports|ayna|sony bd|waves ott|pluto tv|samsung tv|sliv|sliick|playfy/i.test(
+                  c.playlistName || ''
+                )
+            )
+          ) {
+            return false;
+          }
+        } else if (selectedCategory === 'Cricket') {
+          if (
+            isFootballEvent ||
+            ev.matchType === 'Combat' ||
+            ev.matchType === 'Motorsport' ||
+            ev.matchType === 'Basketball'
+          ) {
+            return false;
+          }
+        } else if (selectedCategory === 'Football') {
+          if (
+            !isFootballEvent &&
+            !/football|soccer|laliga|ligue|serie|premier/i.test(
+              `${ev.leagueName} ${ev.matchDesc}`
+            )
+          ) {
+            return false;
+          }
+        } else if (ev.matchType !== selectedCategory) {
+          return false;
+        }
+      }
       if (favoritesOnly && !favoriteChannelIds.includes(ev.id)) return false;
       if (q) {
         const haystack =
@@ -219,14 +353,17 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
     let live = 0;
     let upcoming = 0;
     let recent = 0;
+    let highlights = 0;
     for (const ev of categoryFilteredEvents) {
       if (ev.status === 'live') live += 1;
       else if (ev.status === 'upcoming') upcoming += 1;
+      else if (ev.status === 'highlights') highlights += 1;
       else recent += 1;
     }
     return {
       all: categoryFilteredEvents.length,
       live,
+      highlights,
       upcoming,
       recent,
     };
@@ -238,32 +375,48 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
   }, [categoryFilteredEvents, statusFilter]);
 
   const handleSelectChannel = useCallback(
-    (channel: SportsBroadcastChannel) => {
-      if (!selectedEventForModal) return;
-      const ev = selectedEventForModal;
+    (channel: SportsBroadcastChannel, eventOverride?: SportsEvent) => {
+      const ev = eventOverride || selectedEventForModal;
+      if (!ev) return;
       setSelectedEventForModal(null);
 
+      const findFullChannel = (c: SportsBroadcastChannel) =>
+        liveChannels.find((lc) => lc.id === c.id || lc.streamUrl === c.streamUrl);
+
+      const selectedMatched = findFullChannel(channel);
       const fallbackFeeds = ev.channels
         .filter((c) => c.id !== channel.id && Boolean(c.streamUrl))
         .sort((a, b) => Number(Boolean(b.isVerifiedPlayable)) - Number(Boolean(a.isVerifiedPlayable)))
-        .map((c) => ({
-          id: `${ev.id}-${c.id}`,
-          name: c.name,
-          group: 'Sports',
-          logo: c.logo,
-          streamUrl: c.streamUrl,
-          playlistId: 'sports-events',
-          playlistName: c.playlistName || ev.leagueName,
-          isLive: true,
-          country: c.country,
-        }));
+        .map((c) => {
+          const full = findFullChannel(c);
+          return {
+            id: `${ev.id}-${c.id}`,
+            name: c.name,
+            group: 'Sports',
+            logo: c.logo,
+            streamUrl: c.streamUrl,
+            playlistId: full?.playlistId || 'sports-events',
+            playlistName: c.playlistName || full?.playlistName || ev.leagueName,
+            isLive: true,
+            country: c.country,
+            headers: c.headers || full?.headers,
+            needsRemux: c.needsRemux ?? full?.needsRemux,
+            streamFormat: c.streamFormat || full?.streamFormat,
+            drm: c.drm || full?.drm,
+            stremioMeta: c.stremioMeta || full?.stremioMeta,
+          };
+        });
 
+      const isSingleEntity =
+        ev.team1.name.trim().toLowerCase() === ev.team2.name.trim().toLowerCase();
       startPlayback({
         mediaId:
           ev.matchId ||
           Math.abs(ev.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)),
         mediaType: 'live',
-        title: `${channel.name} · ${ev.team1.shortName} vs ${ev.team2.shortName}`,
+        title: isSingleEntity
+          ? `${channel.name} · ${ev.team1.name}`
+          : `${channel.name} · ${ev.team1.shortName} vs ${ev.team2.shortName}`,
         subtitle: `${ev.leagueName}${ev.matchDesc ? ` · ${ev.matchDesc}` : ''}`,
         liveChannel: {
           id: `${ev.id}-${channel.id}`,
@@ -271,15 +424,20 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
           group: 'Sports',
           logo: channel.logo,
           streamUrl: channel.streamUrl,
-          playlistId: 'sports-events',
-          playlistName: channel.playlistName || ev.leagueName,
+          playlistId: selectedMatched?.playlistId || 'sports-events',
+          playlistName: channel.playlistName || selectedMatched?.playlistName || ev.leagueName,
           isLive: true,
           country: channel.country,
+          headers: channel.headers || selectedMatched?.headers,
+          needsRemux: channel.needsRemux ?? selectedMatched?.needsRemux,
+          streamFormat: channel.streamFormat || selectedMatched?.streamFormat,
+          drm: channel.drm || selectedMatched?.drm,
+          stremioMeta: channel.stremioMeta || selectedMatched?.stremioMeta,
         },
         fallbackFeeds,
       });
     },
-    [selectedEventForModal, startPlayback]
+    [selectedEventForModal, liveChannels, startPlayback]
   );
 
   return (
@@ -291,9 +449,9 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
           aria-label="Live cricket score updates"
         >
           <div className="h-full px-3 bg-white/[0.04] border-r border-white/[0.08] flex items-center gap-1.5 shrink-0">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                hasLiveMatches ? 'bg-[#E50914] animate-pulse' : 'bg-[#3B82F6]'
+            <Radio
+              className={`h-3.5 w-3.5 ${
+                hasLiveMatches ? 'text-[#E50914]' : 'text-[#3B82F6]'
               }`}
             />
             <span className="font-display text-[11px] font-bold uppercase tracking-wider text-slate-200 whitespace-nowrap">
@@ -318,6 +476,8 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
                 <div key={dupIdx} className="flex items-center shrink-0">
                   {tickerEvents.map((ev) => {
                     const isLiveEv = ev.status === 'live';
+                    const isSingleEntity =
+                      ev.team1.name.trim().toLowerCase() === ev.team2.name.trim().toLowerCase();
                     return (
                       <button
                         key={`${dupIdx}-${ev.id}`}
@@ -330,19 +490,25 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
                             isLiveEv ? 'bg-[#E50914]' : 'bg-emerald-400'
                           }`}
                         />
-                        <span className="font-semibold text-white">
-                          {ev.team1.shortName}
-                          {ev.team1.score ? (
-                            <span className="font-mono text-sky-300 ml-1">{ev.team1.score}</span>
-                          ) : null}
-                        </span>
-                        <span className="text-slate-500 font-semibold">vs</span>
-                        <span className="font-semibold text-white">
-                          {ev.team2.shortName}
-                          {ev.team2.score ? (
-                            <span className="font-mono text-sky-300 ml-1">{ev.team2.score}</span>
-                          ) : null}
-                        </span>
+                        {isSingleEntity ? (
+                          <span className="font-semibold text-white">{ev.team1.name}</span>
+                        ) : (
+                          <>
+                            <span className="font-semibold text-white">
+                              {ev.team1.shortName}
+                              {ev.team1.score ? (
+                                <span className="font-mono text-sky-300 ml-1">{ev.team1.score}</span>
+                              ) : null}
+                            </span>
+                            <span className="text-slate-500 font-semibold">vs</span>
+                            <span className="font-semibold text-white">
+                              {ev.team2.shortName}
+                              {ev.team2.score ? (
+                                <span className="font-mono text-sky-300 ml-1">{ev.team2.score}</span>
+                              ) : null}
+                            </span>
+                          </>
+                        )}
                         {ev.statusSummary && (
                           <span className="text-slate-400">· {ev.statusSummary}</span>
                         )}
@@ -367,71 +533,126 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setSelectedCategory(tab.id)}
-              className={`min-h-[42px] px-4 rounded-full border flex items-center gap-2 shrink-0 text-xs sm:text-sm font-medium transition-all active:scale-95 ${
+              className={`relative min-h-[44px] px-4 rounded-xl border flex items-center gap-2 shrink-0 text-xs sm:text-sm font-medium ui-tactile transition-colors ${
                 active
-                  ? 'bg-white/[0.16] border-white/30 text-white font-semibold'
+                  ? 'border-white/30 text-white font-semibold'
                   : 'bg-white/[0.05] border-white/[0.1] text-slate-300 hover:text-white hover:bg-white/[0.09]'
               }`}
             >
-              <Icon className={`h-4 w-4 ${active ? 'text-[#3B82F6]' : 'text-slate-400'}`} />
-              <span>{tab.label}</span>
+              {active && (
+                <motion.span
+                  layoutId="sports-matchtype-liquid"
+                  transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+                  className="absolute inset-0 rounded-xl bg-white/[0.16] shadow-sm"
+                />
+              )}
+              <Icon className={`relative z-10 h-4 w-4 ${active ? 'text-[#3B82F6]' : 'text-slate-400'}`} />
+              <span className="relative z-10">{tab.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Status Filter Pills (All / Live / Upcoming / Recent) */}
+      {/* Status Filter Bar (All / Live / Upcoming / Recent) */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         <button
           type="button"
           onClick={() => setStatusFilter('all')}
-          className={`min-h-[38px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 transition-colors ${
+          className={`relative min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 ui-tactile transition-colors ${
             statusFilter === 'all'
-              ? 'bg-white/[0.14] border-white/35 text-white'
+              ? 'border-white/35 text-white'
               : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
           }`}
         >
-          <CheckCircle2 className="h-4 w-4" />
-          All ({counts.all})
+          {statusFilter === 'all' && (
+            <motion.span
+              layoutId="sports-status-liquid"
+              transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+              className="absolute inset-0 rounded-xl bg-white/[0.14]"
+            />
+          )}
+          <CheckCircle2 className="relative z-10 h-4 w-4" />
+          <span className="relative z-10">All ({counts.all})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('live')}
-          className={`min-h-[38px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 transition-colors ${
+          className={`relative min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 ui-tactile transition-colors ${
             statusFilter === 'live'
-              ? 'bg-[#E50914]/20 border-[#E50914]/60 text-rose-200'
+              ? 'border-[#E50914]/60 text-rose-200'
               : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
           }`}
         >
-          <Radio className="h-4 w-4 text-[#E50914]" />
-          Live ({counts.live})
+          {statusFilter === 'live' && (
+            <motion.span
+              layoutId="sports-status-liquid"
+              transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+              className="absolute inset-0 rounded-xl bg-[#E50914]/25 shadow-sm shadow-[#E50914]/20"
+            />
+          )}
+          <Radio className="relative z-10 h-4 w-4 text-[#E50914]" />
+          <span className="relative z-10">Live ({counts.live})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter('highlights')}
+          className={`relative min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 ui-tactile transition-colors ${
+            statusFilter === 'highlights'
+              ? 'border-fuchsia-500/60 text-fuchsia-200'
+              : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
+          }`}
+        >
+          {statusFilter === 'highlights' && (
+            <motion.span
+              layoutId="sports-status-liquid"
+              transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+              className="absolute inset-0 rounded-xl bg-gradient-to-r from-fuchsia-500/25 to-purple-500/25 shadow-sm shadow-fuchsia-500/20"
+            />
+          )}
+          <Film className="relative z-10 h-4 w-4 text-fuchsia-400" />
+          <span className="relative z-10">Highlights ({counts.highlights})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('upcoming')}
-          className={`min-h-[38px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 transition-colors ${
+          className={`relative min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 ui-tactile transition-colors ${
             statusFilter === 'upcoming'
-              ? 'bg-[#3B82F6]/20 border-[#3B82F6]/60 text-sky-200'
+              ? 'border-[#3B82F6]/60 text-sky-200'
               : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
           }`}
         >
-          <CalendarClock className="h-4 w-4 text-[#3B82F6]" />
-          Upcoming ({counts.upcoming})
+          {statusFilter === 'upcoming' && (
+            <motion.span
+              layoutId="sports-status-liquid"
+              transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+              className="absolute inset-0 rounded-xl bg-[#3B82F6]/25 shadow-sm shadow-[#3B82F6]/20"
+            />
+          )}
+          <CalendarClock className="relative z-10 h-4 w-4 text-[#3B82F6]" />
+          <span className="relative z-10">Upcoming ({counts.upcoming})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('recent')}
-          className={`min-h-[38px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 transition-colors ${
+          className={`relative min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 ui-tactile transition-colors ${
             statusFilter === 'recent'
-              ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+              ? 'border-emerald-400/50 text-emerald-200'
               : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
           }`}
         >
-          <ClipboardList className="h-4 w-4 text-emerald-400" />
-          Recent ({counts.recent})
+          {statusFilter === 'recent' && (
+            <motion.span
+              layoutId="sports-status-liquid"
+              transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+              className="absolute inset-0 rounded-xl bg-emerald-500/20 shadow-sm shadow-emerald-500/20"
+            />
+          )}
+          <ClipboardList className="relative z-10 h-4 w-4 text-emerald-400" />
+          <span className="relative z-10">Recent ({counts.recent})</span>
         </button>
       </div>
 
@@ -510,180 +731,238 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
       )}
 
       {/* Event Cards Feed */}
-      {loading ? (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+      {loading || (liveLoading && liveChannels.length === 0) ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="h-40 rounded-2xl liquid-glass p-4 space-y-3">
+            <div key={idx} className="h-24 rounded-2xl liquid-glass p-4 space-y-3">
               <div className="h-4 w-2/3 rounded bg-white/[0.06] liquid-skeleton" />
-              <div className="h-12 w-full rounded bg-white/[0.06] liquid-skeleton" />
-              <div className="h-4 w-1/2 rounded bg-white/[0.06] liquid-skeleton" />
+              <div className="h-8 w-full rounded bg-white/[0.06] liquid-skeleton" />
             </div>
           ))}
         </div>
       ) : displayedEvents.length === 0 ? (
         <div className="rounded-2xl liquid-glass py-14 px-6 text-center">
           <Tv className="h-9 w-9 text-slate-500 mx-auto mb-3" />
-          <p className="text-sm font-semibold text-white">No matching cricket events</p>
+          <p className="text-sm font-semibold text-white">
+            {statusFilter === 'highlights'
+              ? 'No match highlights found in this category'
+              : statusFilter === 'live'
+              ? 'No live matches currently streaming'
+              : 'No sports events found'}
+          </p>
           <p className="text-xs text-slate-400 mt-1">
-            Switch the status filter or refresh to reload live Cricbuzz fixtures.
+            {statusFilter === 'highlights'
+              ? 'Switch to All Highlights or check other sports for post-match replays.'
+              : 'Matches without an active streaming channel are hidden. Browse 24/7 broadcasters in the TV Channels tab or refresh.'}
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1 ui-enter">
           {displayedEvents.map((ev) => {
-            const { timeText, dateText } = formatStartDateTime(ev.startTimeMs);
-            const isFav = favoriteChannelIds.includes(ev.id);
-            const isLive = ev.status === 'live';
-            const isUpcoming = ev.status === 'upcoming';
-            const startsIn = isUpcoming ? formatStartsIn(ev.startTimeMs, nowMs) : null;
-
+            const logo1 =
+              cleanEventLogoUrl(ev.team1.flagUrl) ||
+              cleanEventLogoUrl(ev.channels[0]?.logo);
+            const logo2 =
+              cleanEventLogoUrl(ev.team2.flagUrl) ||
+              cleanEventLogoUrl(ev.channels[1]?.logo);
+            const isPausedLive =
+              ev.status === 'live' &&
+              /\b(stumps|innings break|lunch|tea|rain|delay|delayed|break)\b/i.test(
+                ev.stateText || ''
+              );
+            const upcomingTimeLabel =
+              ev.status === 'upcoming' ? formatStartDateTime(ev.startTimeMs).timeText : '';
+            const elapsedLabel =
+              ev.status === 'live' ? formatElapsed(ev.startTimeMs, nowMs) : null;
+            const remainingLabel =
+              ev.status === 'live' ? formatRemaining(ev.endTimeMs, nowMs) : null;
+            const startsInLabel =
+              ev.status === 'upcoming' ? formatStartsIn(ev.startTimeMs, nowMs) : null;
+            const isSingleEntity =
+              ev.team1.name.trim().toLowerCase() === ev.team2.name.trim().toLowerCase();
             return (
               <div
                 key={ev.id}
                 role="button"
                 tabIndex={0}
-                onClick={() => setSelectedEventForModal(ev)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
+                onClick={() => {
+                  if (ev.channels.length === 1) {
+                    handleSelectChannel(ev.channels[0], ev);
+                  } else {
                     setSelectedEventForModal(ev);
                   }
                 }}
-                className="perf-card cursor-pointer rounded-2xl liquid-glass hover:bg-white/[0.08] hover:border-white/25 p-4 transition-all flex flex-col gap-3.5"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (ev.channels.length === 1) {
+                      handleSelectChannel(ev.channels[0], ev);
+                    } else {
+                      setSelectedEventForModal(ev);
+                    }
+                  }
+                }}
+                className="perf-card live-glass-card cursor-pointer rounded-2xl p-4 sm:p-5 hover:bg-white/[0.09] hover:border-white/35 border border-white/12 transition-all flex flex-col gap-3 group liquid-glass shadow-xl shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
               >
-                {/* Top Row: League/Series + Start Time / Live Timer */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
-                      <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] font-semibold text-sky-300 uppercase shrink-0">
-                        {ev.formatLabel || ev.matchType}
-                      </span>
-                      <span className="truncate text-white font-semibold">{ev.leagueName}</span>
-                    </div>
-                    {ev.matchDesc && (
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {ev.matchDesc}
-                        {ev.venue ? ` · ${ev.venue}` : ''}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="shrink-0 text-right text-xs font-medium whitespace-nowrap">
-                    {isLive ? (
-                      <div className="flex flex-col items-end">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E50914]">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#E50914] animate-pulse" />
-                          LIVE
+                {/* Status Header */}
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {ev.status === 'live' ? (
+                      isPausedLive ? (
+                        <>
+                          <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 truncate">
+                            {ev.stateText}
+                            {(remainingLabel || elapsedLabel) && (
+                              <span className="font-mono-tabular font-semibold normal-case text-amber-200/80 ml-1">
+                                · {remainingLabel || elapsedLabel}
+                              </span>
+                            )}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="relative flex h-2 w-2 shrink-0">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E50914] opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E50914]" />
+                          </span>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400 shrink-0">
+                            Live
+                          </span>
+                          {(elapsedLabel || remainingLabel) && (
+                            <span className="font-mono-tabular text-[11px] font-semibold text-slate-200/90 truncate">
+                              {elapsedLabel ? `· ${elapsedLabel}` : ''}
+                              {remainingLabel ? (
+                                <span className="text-slate-400 font-medium">
+                                  {` · ${remainingLabel}`}
+                                </span>
+                              ) : null}
+                            </span>
+                          )}
+                        </>
+                      )
+                    ) : ev.status === 'highlights' ? (
+                      <>
+                        <span className="relative flex h-2 w-2 shrink-0">
+                          <span className="h-2 w-2 rounded-full bg-fuchsia-500 shadow-sm shadow-fuchsia-500/50" />
                         </span>
-                        <span className="font-mono-tabular text-[11px] text-sky-300">
-                          {formatElapsed(ev.startTimeMs, nowMs)}
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-fuchsia-300 truncate">
+                          Highlights · Replay
                         </span>
-                      </div>
-                    ) : isUpcoming ? (
-                      <div className="flex flex-col items-end">
-                        <span className="text-slate-100">
-                          {timeText} · <span className="text-sky-400">{dateText}</span>
-                        </span>
-                        {startsIn && (
-                          <span className="text-[11px] text-emerald-300 font-semibold">
-                            {startsIn}
+                        {ev.statusSummary && (
+                          <span className="font-mono-tabular text-[11px] font-semibold text-slate-300 truncate">
+                            · {ev.statusSummary}
                           </span>
                         )}
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-end">
-                        <span className="text-emerald-400 text-[11px] font-semibold">
-                          Completed
+                      </>
+                    ) : ev.status === 'upcoming' ? (
+                      <>
+                        <span className="h-2 w-2 rounded-full bg-[#3B82F6] shrink-0" />
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300 truncate">
+                          Upcoming ·{' '}
+                          <span className="font-mono-tabular normal-case font-semibold text-sky-200">
+                            {startsInLabel}
+                          </span>
+                          {upcomingTimeLabel ? (
+                            <span className="normal-case font-medium text-slate-400">
+                              {` (${upcomingTimeLabel})`}
+                            </span>
+                          ) : null}
                         </span>
-                        <span className="text-[11px] text-slate-400">{dateText}</span>
-                      </div>
+                      </>
+                    ) : (
+                      <>
+                        <span className="h-2 w-2 rounded-full bg-slate-400 shrink-0" />
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Ended
+                        </span>
+                      </>
                     )}
                   </div>
+                  {ev.matchType && (
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                      {ev.matchType}
+                    </span>
+                  )}
                 </div>
 
-                {/* Center Row: Team 1 vs Team 2 */}
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <TeamCrest team={ev.team1} />
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white leading-tight line-clamp-2">
+                {/* Teams Layout OR Single-Entity Event Header */}
+                {isSingleEntity ? (
+                  <div className="flex items-center justify-center gap-3 py-1.5 text-center">
+                    <EventLogo
+                      name={ev.team1.name}
+                      shortName={ev.team1.shortName}
+                      url={logo1}
+                      accentColor={ev.team1.accentColor}
+                    />
+                    <div className="min-w-0 text-left">
+                      <p className="text-sm sm:text-base font-extrabold text-white tracking-tight leading-snug break-words">
                         {ev.team1.name}
                       </p>
-                      {ev.team1.score && (
-                        <p className="font-mono-tabular text-xs text-sky-300 font-semibold mt-0.5">
-                          {ev.team1.score}
-                        </p>
-                      )}
+                      {ev.leagueName &&
+                        ev.leagueName.trim().toLowerCase() !== ev.team1.name.trim().toLowerCase() && (
+                          <p className="text-[11px] text-slate-400 truncate">{ev.leagueName}</p>
+                        )}
                     </div>
                   </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 py-1">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <EventLogo
+                        name={ev.team1.name}
+                        shortName={ev.team1.shortName}
+                        url={logo1}
+                        accentColor={ev.team1.accentColor}
+                      />
+                      <p className="text-sm sm:text-base font-extrabold text-white tracking-tight leading-snug break-words">
+                        {ev.team1.name}
+                      </p>
+                    </div>
 
-                  <div className="flex flex-col items-center justify-center px-2">
-                    <span className="font-display text-xs font-extrabold tracking-widest text-slate-400">
-                      VS
-                    </span>
-                  </div>
+                    <span className="text-slate-500 font-bold px-2 shrink-0">vs</span>
 
-                  <div className="flex items-center justify-end gap-2.5 min-w-0 text-right">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white leading-tight line-clamp-2">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1 justify-end text-right">
+                      <p className="text-sm sm:text-base font-extrabold text-white tracking-tight leading-snug break-words">
                         {ev.team2.name}
                       </p>
-                      {ev.team2.score && (
-                        <p className="font-mono-tabular text-xs text-sky-300 font-semibold mt-0.5">
-                          {ev.team2.score}
-                        </p>
-                      )}
-                    </div>
-                    <TeamCrest team={ev.team2} />
-                  </div>
-                </div>
-
-                {/* Bottom Strip: Real Verified Playable Channels + Status/Favorite */}
-                <div className="pt-2.5 border-t border-white/[0.08] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
-                    <Tv className="h-3.5 w-3.5 text-[#3B82F6] shrink-0" />
-                    <div className="flex items-center gap-1.5 overflow-hidden">
-                      {ev.channels.slice(0, 3).map((ch) => (
-                        <span
-                          key={ch.id}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.09] text-[10px] font-semibold text-slate-200 whitespace-nowrap"
-                        >
-                          {ch.isVerifiedPlayable && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-                          )}
-                          {ch.name}
-                        </span>
-                      ))}
-                      {ev.channels.length > 3 && (
-                        <span className="text-[11px] font-semibold text-sky-400 shrink-0">
-                          +{ev.channels.length - 3}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {ev.statusSummary && (
-                      <span className="hidden sm:inline text-[11px] text-slate-400 truncate max-w-[180px]">
-                        {ev.statusSummary}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleFavoriteChannel(ev.id);
-                      }}
-                      aria-label={isFav ? 'Remove from favorites' : 'Save event'}
-                      className="h-7 w-7 rounded-full hover:bg-white/10 flex items-center justify-center transition-colors"
-                    >
-                      <Heart
-                        className={`h-3.5 w-3.5 ${
-                          isFav ? 'fill-[#E50914] text-[#E50914]' : 'text-slate-400'
-                        }`}
+                      <EventLogo
+                        name={ev.team2.name}
+                        shortName={ev.team2.shortName}
+                        url={logo2}
+                        accentColor={ev.team2.accentColor}
                       />
-                    </button>
+                    </div>
                   </div>
+                )}
+
+                {/* Bottom Center Watch Button */}
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (ev.channels.length === 1) {
+                        handleSelectChannel(ev.channels[0], ev);
+                      } else {
+                        setSelectedEventForModal(ev);
+                      }
+                    }}
+                    className="ui-tactile w-full min-h-[44px] px-6 rounded-xl bg-gradient-to-r from-[#E50914] to-rose-600 hover:brightness-110 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#E50914]/30 cursor-pointer transition-transform group-hover:scale-[1.01]"
+                    aria-label={
+                      isSingleEntity
+                        ? `Watch ${ev.team1.name}`
+                        : `Watch ${ev.team1.name} vs ${ev.team2.name}`
+                    }
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>
+                      {ev.status === 'highlights'
+                        ? 'Watch Highlights'
+                        : isSingleEntity
+                        ? 'Watch Event'
+                        : 'Watch Match'}
+                    </span>
+                  </button>
                 </div>
               </div>
             );
@@ -703,4 +982,4 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = ({
       </AnimatePresence>
     </div>
   );
-};
+});

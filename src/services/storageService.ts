@@ -26,7 +26,15 @@ export const DEFAULT_PROVIDER_TOGGLES: ProviderToggles = {
   nuvio: true,
   meteor: true,
   torrentsdb: true,
+  stremthru: true,
+  filtorrent: true,
+  pipe: true,
+  torrentclaw: true,
+  ytztvio: true,
+  bollywood: true,
+  icv: true,
   hdhub: true,
+  cncverse: true,
   notorrent: true,
   peerflix: true,
   cloudstream: true,
@@ -72,14 +80,41 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     version: '1.0.0',
   },
   {
-    id: 'stremio-hdhub',
-    name: 'HdHub (Hindi & Multi)',
+    id: 'stremio-stremthru-torz',
+    name: 'StremThru Torz (P2P)',
     manifestUrl:
-      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
+      'https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json',
     baseUrl:
-      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9',
+      'https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==',
     enabled: true,
-    description: 'Direct & multi-audio Hindi/English streams for movies and series',
+    description: 'Fast crowdsourced Torz P2P swarm index for movies, series & anime',
+    version: '0.105.4',
+  },
+  {
+    id: 'stremio-filtorrent',
+    name: 'Filtorrent P2P',
+    manifestUrl: 'https://ce8c71dcef3b-filtorrent.baby-beamup.club/manifest.json',
+    baseUrl: 'https://ce8c71dcef3b-filtorrent.baby-beamup.club',
+    enabled: true,
+    description: 'High-volume multi-indexer P2P torrent streams for movies and TV',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-pipe',
+    name: 'Pipe Streams',
+    manifestUrl: 'https://pipe.boringways.workers.dev/manifest.json',
+    baseUrl: 'https://pipe.boringways.workers.dev',
+    enabled: true,
+    description: 'Ultra-fast workers-backed torrent stream index for series & movies',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-ytztvio',
+    name: 'Ytztvio (Fast YTS P2P)',
+    manifestUrl: 'https://ytztvio.galacticcapsule.workers.dev/manifest.json',
+    baseUrl: 'https://ytztvio.galacticcapsule.workers.dev',
+    enabled: true,
+    description: 'Lightweight high-seeder YTS P2P MP4/MKV movie streams',
     version: '1.0.0',
   },
   {
@@ -88,7 +123,7 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     manifestUrl: 'https://torrentclaw.com/api/stremio/manifest.json',
     baseUrl: 'https://torrentclaw.com/api/stremio',
     enabled: true,
-    description: 'Fast P2P & web-dl mirror aggregator for movies and series',
+    description: 'Fast P2P & verified mirror aggregator for movies and series',
     version: '1.0.0',
   },
   {
@@ -101,57 +136,12 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     version: '1.0.0',
   },
   {
-    id: 'stremio-pipe',
-    name: 'Pipe Streams',
-    manifestUrl: 'https://pipe.boringways.workers.dev/manifest.json',
-    baseUrl: 'https://pipe.boringways.workers.dev',
-    enabled: true,
-    description: 'Fast workers-backed torrent stream index for series & movies',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-mediafusion',
-    name: 'MediaFusion (Hindi & Multi-Audio)',
-    manifestUrl: 'https://mediafusion.elfhosted.com/manifest.json',
-    baseUrl: 'https://mediafusion.elfhosted.com',
-    enabled: true,
-    description: 'Universal Hindi, Tamil, Telugu & English stream index',
-    version: '1.0.0',
-  },
-  {
     id: 'stremio-bollywood',
     name: 'Bollywood Streams (Hindi)',
     manifestUrl: 'https://bollywood-streams.onrender.com/manifest.json',
     baseUrl: 'https://bollywood-streams.onrender.com',
     enabled: true,
-    description: 'Hindi, Punjabi & South Indian dubbed movie and series streams',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-cncverse-bridge',
-    name: 'CNCVerse Bridge (Hindi & Multi)',
-    manifestUrl: 'https://bridge.cncverse.com/stremio/manifest.json',
-    baseUrl: 'https://bridge.cncverse.com/stremio',
-    enabled: true,
-    description: 'High-availability Hindi, Bollywood & Dual-Audio streams',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-flixfree',
-    name: 'Flix Free (Hindi & Multi)',
-    manifestUrl: 'https://flixfree.vercel.app/manifest.json',
-    baseUrl: 'https://flixfree.vercel.app',
-    enabled: true,
-    description: 'Hindi dubbed movies and Bollywood series streams',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-comet',
-    name: 'Comet FeelsLegal (Hindi & Multi)',
-    manifestUrl: 'https://comet.feelslegal.com/manifest.json',
-    baseUrl: 'https://comet.feelslegal.com',
-    enabled: true,
-    description: 'Fast multi-quality P2P and web streams including Hindi & Dual-Audio',
+    description: 'Hindi, Punjabi & South Indian dubbed movie and series P2P streams',
     version: '1.0.0',
   },
   {
@@ -160,7 +150,27 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     manifestUrl: 'https://icv.stremio-italia.eu/manifest.json',
     baseUrl: 'https://icv.stremio-italia.eu',
     enabled: true,
-    description: 'Multi-resolution European & English stream index',
+    description: 'Multi-resolution European & English P2P stream index',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-cncverse-bridge',
+    name: 'CNCVerse Bridge (Hindi & Multi)',
+    manifestUrl: 'https://cncverse.dpdns.org/manifest.json',
+    baseUrl: 'https://cncverse.dpdns.org',
+    enabled: true,
+    description: 'High-availability Hindi, Bollywood & Dual-Audio direct streams',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-hdhub',
+    name: 'HdHub (Hindi & Multi)',
+    manifestUrl:
+      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
+    baseUrl:
+      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9',
+    enabled: true,
+    description: 'Direct & multi-audio Hindi/English streams for movies and series',
     version: '1.0.0',
   },
   {
@@ -174,8 +184,34 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
   },
 ];
 
+export const DEFAULT_VERIFIED_LIVE_ADDONS: StremioAddonConfig[] = [
+  {
+    id: 'stremionet-cricfy-sports',
+    name: 'CricFy Sports',
+    manifestUrl: 'https://cricfy-stremio-addon.vercel.app/manifest.json',
+    baseUrl: 'https://cricfy-stremio-addon.vercel.app',
+    enabled: true,
+    description:
+      'Live TV, Cricket, Sports, FanCode, SonyLIV, JioHotstar, Sky Sports & Worldwide IPTV via CricFy',
+    logo: 'https://cricfy-stremio-addon.vercel.app/favicon.ico',
+    version: '1.0.4',
+  },
+  {
+    id: 'builtin-playfy-tv',
+    name: 'PlayFy Live TV',
+    manifestUrl: '/api/playfy/manifest.json',
+    baseUrl: '/api/playfy',
+    enabled: true,
+    description:
+      'Live TV, Sports Events, FanCode, Tapmad, ZEE5 HD, Sun NXT, Akash Go, Bangla, India, Pakistan, UK & US channels via PlayFy',
+    logo: '/api/playfy/logo.svg',
+    version: '1.7.0',
+  },
+];
+
 export const DEFAULT_STREMIO_ADDONS: StremioAddonConfig[] = [
   ...DEFAULT_VERIFIED_STREAM_ADDONS,
+  ...DEFAULT_VERIFIED_LIVE_ADDONS,
   {
     id: 'stremio-cinemeta',
     name: 'Cinemeta Official',
@@ -385,8 +421,61 @@ export const storageService = {
     const hindiPackFlagKey = 'kinostream_stremio_hindi_pack_v1';
     const hindiPackFlagKeyV2 = 'kinostream_stremio_hindi_pack_v2';
     const hindiPackFlagKeyV3 = 'kinostream_stremio_hindi_pack_v3';
+    const p2pFixedPackKeyV5 = 'kinostream_p2p_fixed_pack_v5';
+    const liveTvPackMigrationKeyV3 = 'kinostream_live_tv_pack_v3';
+    const liveTvPlayfyMigrationKey = 'kinostream_live_tv_pack_playfy_v1';
     const normUrl = (u: string) =>
       (u || '').trim().replace(/^stremio:\/\//i, 'https://').replace(/\/+$/, '').toLowerCase();
+    const isCricfyAddon = (a: Pick<StremioAddonConfig, 'id' | 'manifestUrl' | 'name'>) => {
+      const m = normUrl(a.manifestUrl);
+      return (
+        a.id === 'stremionet-cricfy-sports' ||
+        a.id === 'org.cricfy.stremio' ||
+        m.includes('cricfy-stremio-addon.vercel.app') ||
+        m.includes('cricfy')
+      );
+    };
+    const isPlayfyAddon = (a: Pick<StremioAddonConfig, 'id' | 'manifestUrl' | 'name'>) => {
+      const m = normUrl(a.manifestUrl);
+      return (
+        a.id === 'builtin-playfy-tv' ||
+        a.id === 'org.playfy.stremio' ||
+        m.startsWith('/api/playfy') ||
+        /\bplayfy\b/i.test(`${a.id || ''} ${a.name || ''}`)
+      );
+    };
+    const isOldLiveTvAddon = (a: Pick<StremioAddonConfig, 'id' | 'manifestUrl' | 'name' | 'description'>) => {
+      if (isCricfyAddon(a) || isPlayfyAddon(a)) return false;
+      const m = normUrl(a.manifestUrl);
+      const id = (a.id || '').toLowerCase();
+      if (
+        [
+          'stremionet-all-iptv',
+          'stremionet-pluto-tv',
+          'stremionet-fayatv',
+          'stremionet-stremverse',
+          'stremionet-m3uepg-tv-addon',
+        ].includes(id)
+      ) {
+        return true;
+      }
+      if (
+        m.includes('fun.lnpx.workers.dev') ||
+        m.includes('nebulawp.org/stremio/pluto-tv-addon') ||
+        m.includes('fayatv.stravo.site') ||
+        m.includes('stremverse1.alwaysdata.net') ||
+        m.includes('stiptv.ddns.me')
+      ) {
+        return true;
+      }
+      const hay = `${a.id || ''} ${a.name || ''} ${a.description || ''} ${a.manifestUrl || ''}`;
+      if (/plavio\.site|plaviohd|torrentio|torrentsdb|peerflix|cinemeta|opensubtitles|subhero|subsource|hdhub|cncverse|meteor|filtorrent|stremthru|ytztvio|pipe\.boringways|torrentclaw|bollywood|ilcorsaroviola|icv\.stremio/i.test(hay)) {
+        return false;
+      }
+      return /\b(live\s*tv|live\s*events|iptv|pluto\s*tv|fayatv|stremverse|all\s*iptv|m3u\/epg|meufutebol|tvvio|daddylive|usa\s*tv|uk\s*tv|india\s*tv|argentina\s*tv|samsung\s*tv|udptv|moveonjoy|tv\s*pass|thetvapp)\b/i.test(
+        hay
+      );
+    };
     const deadAddonHosts = [
       'notorrent2.workers.dev',
       'nuviostreams.hayd.uk',
@@ -396,25 +485,46 @@ export const storageService = {
       'v2.stravo.site',
       'nuvio.elfhosted.com',
       'comet.elfhosted.com',
+      'cometnet.elfhosted.com',
+      'comet.feelslegal.com',
+      'bridge.cncverse.com',
+      'flixfree.vercel.app',
+      'ytztvio.vercel.app',
+      'ytztvio.elfhosted.com',
+      'zilean.elfhosted.com',
+      'knaben.elfhosted.com',
+      'nuviosports.xyz',
+      'sports.highfly.dev',
+      'watchio-addon.pages.dev',
+      'ryann-devv.github.io/stremio-iptv',
+      'hoofoot.stravo.site',
+      'meufutebol.oneplayhd.com',
+      '263f84288ddb-nexotv.baby-beamup.club',
+      'stremiptv.com/addon',
+      'free.flixnest.app',
+      'tvvio.megaembed-frost.workers.dev',
     ];
+    const isUnconfiguredDeadManifest = (m: string) =>
+      m === 'https://mediafusion.elfhosted.com/manifest.json' ||
+      m === 'https://stremthru.13377001.xyz/stremio/torz/manifest.json';
 
     if (stored && Array.isArray(stored)) {
       let changed = false;
       const dirById = new Map(STREMIO_ADDONS_NET_DIRECTORY.map((d) => [d.id, d]));
 
-      // Remove non-Stremio CloudStream repo.json entries and confirmed dead endpoints from Stremio list
+      // Remove non-Stremio CloudStream repo.json entries and confirmed dead/unconfigured endpoints
       let nextList = stored
         .filter((addon): addon is StremioAddonConfig => {
           if (!addon || typeof addon !== 'object') {
             changed = true;
             return false;
           }
-          const m = typeof addon.manifestUrl === 'string' ? addon.manifestUrl.toLowerCase() : '';
+          const m = typeof addon.manifestUrl === 'string' ? addon.manifestUrl.toLowerCase().trim() : '';
           if (m.endsWith('/repo.json') || m.endsWith('/cs.json')) {
             changed = true;
             return false;
           }
-          if (deadAddonHosts.some((h) => m.includes(h))) {
+          if (deadAddonHosts.some((h) => m.includes(h)) || isUnconfiguredDeadManifest(m)) {
             changed = true;
             return false;
           }
@@ -451,12 +561,14 @@ export const storageService = {
         localStorage.getItem(workingPackFlagKey) !== '1' ||
         localStorage.getItem(hindiPackFlagKey) !== '1' ||
         localStorage.getItem(hindiPackFlagKeyV2) !== '1' ||
-        localStorage.getItem(hindiPackFlagKeyV3) !== '1'
+        localStorage.getItem(hindiPackFlagKeyV3) !== '1' ||
+        localStorage.getItem(p2pFixedPackKeyV5) !== '1'
       ) {
         localStorage.setItem(workingPackFlagKey, '1');
         localStorage.setItem(hindiPackFlagKey, '1');
         localStorage.setItem(hindiPackFlagKeyV2, '1');
         localStorage.setItem(hindiPackFlagKeyV3, '1');
+        localStorage.setItem(p2pFixedPackKeyV5, '1');
         const existingNormUrls = new Set(nextList.map((a) => normUrl(a.manifestUrl)));
         const existingIds = new Set(nextList.map((a) => a.id));
         const toPrepend: StremioAddonConfig[] = [];
@@ -492,6 +604,50 @@ export const storageService = {
         }
       }
 
+      if (localStorage.getItem(liveTvPackMigrationKeyV3) !== '1') {
+        localStorage.setItem(liveTvPackMigrationKeyV3, '1');
+        // Remove all old Live TV providers ONLY; keep VOD/Movies/Series/Subtitle addons completely untouched
+        const filtered = nextList.filter((addon) => !isOldLiveTvAddon(addon));
+        if (filtered.length !== nextList.length) {
+          nextList = filtered;
+          changed = true;
+        }
+        const cricfyDef = DEFAULT_VERIFIED_LIVE_ADDONS[0];
+        const cricfyIdx = nextList.findIndex((a) => isCricfyAddon(a));
+        if (cricfyIdx === -1) {
+          nextList = [...nextList, { ...cricfyDef, addedAt: Date.now() }];
+          changed = true;
+        } else if (!nextList[cricfyIdx].enabled || nextList[cricfyIdx].manifestUrl !== cricfyDef.manifestUrl) {
+          nextList[cricfyIdx] = {
+            ...nextList[cricfyIdx],
+            manifestUrl: cricfyDef.manifestUrl,
+            baseUrl: cricfyDef.baseUrl,
+            enabled: true,
+          };
+          changed = true;
+        }
+      }
+
+      if (localStorage.getItem(liveTvPlayfyMigrationKey) !== '1') {
+        localStorage.setItem(liveTvPlayfyMigrationKey, '1');
+        const playfyDef = DEFAULT_VERIFIED_LIVE_ADDONS.find((a) => a.id === 'builtin-playfy-tv');
+        if (playfyDef) {
+          const playfyIdx = nextList.findIndex((a) => isPlayfyAddon(a));
+          if (playfyIdx === -1) {
+            nextList = [...nextList, { ...playfyDef, addedAt: Date.now() }];
+            changed = true;
+          } else if (!nextList[playfyIdx].enabled || nextList[playfyIdx].manifestUrl !== playfyDef.manifestUrl) {
+            nextList[playfyIdx] = {
+              ...nextList[playfyIdx],
+              manifestUrl: playfyDef.manifestUrl,
+              baseUrl: playfyDef.baseUrl,
+              enabled: true,
+            };
+            changed = true;
+          }
+        }
+      }
+
       if (changed) {
         this.saveStremioAddons(nextList);
       }
@@ -502,7 +658,10 @@ export const storageService = {
     localStorage.setItem(hindiPackFlagKey, '1');
     localStorage.setItem(hindiPackFlagKeyV2, '1');
     localStorage.setItem(hindiPackFlagKeyV3, '1');
+    localStorage.setItem(p2pFixedPackKeyV5, '1');
     localStorage.setItem('kinostream_plaviohd_migrated_v4', '1');
+    localStorage.setItem(liveTvPackMigrationKeyV3, '1');
+    localStorage.setItem(liveTvPlayfyMigrationKey, '1');
     return window.__KINO_API_CONFIG__?.defaultStremioAddons || DEFAULT_STREMIO_ADDONS;
   },
 
@@ -551,9 +710,9 @@ export const storageService = {
   },
 
   getP2PPrebufferSizeMb(): number {
-    const val = parseInt(localStorage.getItem('kinostream_p2p_prebuffer_size_mb') || '5', 10);
+    const val = parseInt(localStorage.getItem('kinostream_p2p_prebuffer_size_mb') || '2', 10);
     if (Number.isFinite(val) && val >= 2 && val <= 30) return val;
-    return 5;
+    return 2;
   },
 
   setP2PPrebufferSizeMb(mb: number): void {

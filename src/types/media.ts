@@ -112,13 +112,19 @@ export interface SubtitleTrack {
   format: 'vtt' | 'srt';
 }
 
+export interface LiveDrmConfig {
+  type?: string;
+  clearKeys?: Record<string, string>;
+  licenseUrl?: string;
+}
+
 export interface StreamSource {
   id: string;
   providerName: string;
   label: string;
   quality: string;
   url: string;
-  format: 'hls' | 'mp4' | 'youtube' | 'embed';
+  format: 'hls' | 'dash' | 'mp4' | 'youtube' | 'embed';
   isDefault?: boolean;
   audioLanguage?: string;
   sizeLabel?: string;
@@ -130,6 +136,9 @@ export interface StreamSource {
   /** Marks YouTube/embed sources that are full episodes (not studio trailers) */
   isFullEpisode?: boolean;
   thumbnailUrl?: string;
+  headers?: Record<string, string>;
+  drm?: LiveDrmConfig;
+  bypassProxy?: boolean;
 }
 
 export interface StreamResolutionResult {
@@ -137,13 +146,24 @@ export interface StreamResolutionResult {
   subtitles: SubtitleTrack[];
 }
 
-export type LiveCategory = 'All' | 'Sports' | 'News' | 'Entertainment' | 'Movies' | 'Kids' | 'Favorites';
+export type LiveCategory =
+  | 'All'
+  | 'Cricket'
+  | 'Football'
+  | 'Sports'
+  | 'News'
+  | 'Entertainment'
+  | 'Movies'
+  | 'Kids'
+  | 'Favorites';
 
 export interface LiveChannel {
   id: string;
   name: string;
   group: Exclude<LiveCategory, 'All'> | string;
   logo?: string;
+  thumbnail?: string;
+  description?: string;
   streamUrl: string;
   playlistId: string;
   playlistName: string;
@@ -151,6 +171,18 @@ export interface LiveChannel {
   tvgId?: string;
   country?: string;
   language?: string;
+  headers?: Record<string, string>;
+  needsRemux?: boolean;
+  streamFormat?: 'hls' | 'dash' | 'mp4';
+  drm?: LiveDrmConfig;
+  stremioMeta?: {
+    addonId: string;
+    addonName: string;
+    addonBaseUrl: string;
+    querySuffix?: string;
+    metaType: string;
+    metaId: string;
+  };
 }
 
 export interface JsonStreamEndpoint {
@@ -178,7 +210,7 @@ export interface WatchProgressItem {
   updatedAt: number;
 }
 
-export type NavTab = 'home' | 'movies' | 'series' | 'live' | 'search' | 'library';
+export type NavTab = 'home' | 'movies' | 'anime' | 'live' | 'search' | 'library';
 
 export type ThemeColor = 'red' | 'purple' | 'blue';
 
@@ -218,9 +250,20 @@ export const THEME_ACCENTS: Record<ThemeColor, ThemeAccentConfig> = {
   },
 };
 
-export type SportCategory = 'all' | 'International' | 'League' | 'Domestic' | 'Women';
+export type SportCategory =
+  | 'all'
+  | 'Cricket'
+  | 'Football'
+  | 'CricFy'
+  | 'International'
+  | 'League'
+  | 'Domestic'
+  | 'Women'
+  | 'Combat'
+  | 'Motorsport'
+  | 'Basketball';
 
-export type SportsEventStatus = 'live' | 'upcoming' | 'recent';
+export type SportsEventStatus = 'live' | 'upcoming' | 'recent' | 'highlights';
 
 export interface SportsBroadcastChannel {
   id: string;
@@ -231,6 +274,11 @@ export interface SportsBroadcastChannel {
   country?: string;
   playlistName?: string;
   isVerifiedPlayable: boolean;
+  headers?: Record<string, string>;
+  needsRemux?: boolean;
+  streamFormat?: 'hls' | 'dash' | 'mp4';
+  drm?: LiveDrmConfig;
+  stremioMeta?: LiveChannel['stremioMeta'];
 }
 
 export interface SportsTeam {
@@ -335,15 +383,30 @@ export interface StremioStream {
   ytId?: string;
   externalUrl?: string;
   infoHash?: string;
+  magnet?: string;
   fileIdx?: number;
   sources?: string[];
   title?: string;
   name?: string;
   description?: string;
+  seed?: number;
+  sizebytes?: number;
+  size?: string;
+  quality?: string;
+  language?: string;
+  languages?: string[];
+  subtitles?: Array<{ id?: string; lang?: string; url?: string }>;
+  headers?: Record<string, string>;
   behaviorHints?: {
     notWebReady?: boolean;
     bingeGroup?: string;
     filename?: string;
+    headers?: Record<string, string>;
+    drm?: {
+      type?: string;
+      clearKeys?: Record<string, string>;
+      licenseUrl?: string;
+    };
     proxyHeaders?: {
       request?: Record<string, string>;
       response?: Record<string, string>;
@@ -363,7 +426,12 @@ export interface StremioManifest {
   resources?: Array<string | { name: string; types?: string[]; idPrefixes?: string[] }>;
   types?: string[];
   idPrefixes?: string[];
-  catalogs?: Array<{ type: string; id: string; name?: string }>;
+  catalogs?: Array<{
+    type: string;
+    id: string;
+    name?: string;
+    extra?: Array<{ name: string; isRequired?: boolean; options?: string[] }>;
+  }>;
   logo?: string;
 }
 

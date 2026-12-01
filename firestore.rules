@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserFavorite(data) {
+      return data.keys().hasAll(['id', 'userId', 'itemId', 'itemType', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'itemId', 'itemType', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userId is string && data.userId == request.auth.uid &&
+        data.itemId is string && data.itemId.size() <= 256 &&
+        data.itemType is string && data.itemType in ['channel', 'event', 'movie', 'series'] &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidWatchHistory(data) {
+      return data.keys().hasAll(['key', 'userId', 'mediaId', 'mediaType', 'title', 'updatedAt']) &&
+        data.keys().hasOnly(['key', 'userId', 'mediaId', 'mediaType', 'title', 'subtitle', 'backdropPath', 'posterPath', 'currentTime', 'duration', 'updatedAt']) &&
+        data.key is string && data.key.size() <= 128 &&
+        data.userId is string && data.userId == request.auth.uid &&
+        data.mediaId is number &&
+        data.mediaType is string &&
+        data.title is string && data.title.size() <= 256 &&
+        (!data.keys().hasAny(['currentTime']) || data.currentTime is number) &&
+        (!data.keys().hasAny(['duration']) || data.duration is number) &&
+        data.updatedAt is number;
+    }
+
+    match /users/{userId}/favorites/{favoriteId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidId(favoriteId) && isValidUserFavorite(request.resource.data) && request.resource.data.userId == userId;
+      allow delete: if isOwner(userId) && isValidId(favoriteId);
+    }
+
+    match /users/{userId}/history/{historyKey} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidId(historyKey) && isValidWatchHistory(request.resource.data) && request.resource.data.userId == userId;
+      allow delete: if isOwner(userId) && isValidId(historyKey);
+    }
+  }
+}

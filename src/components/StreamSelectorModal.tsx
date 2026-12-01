@@ -16,7 +16,30 @@ interface StreamSelectorModalProps {
   onClose: () => void;
 }
 
-export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
+const ChannelLogo: React.FC<{ name: string; url?: string }> = ({ name, url }) => {
+  const [failed, setFailed] = useState(false);
+  if (url && !failed) {
+    return (
+      <img
+        src={url}
+        alt={name}
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="max-h-full max-w-full object-contain"
+      />
+    );
+  }
+  return (
+    <div className="h-full w-full rounded-lg bg-slate-800 flex items-center justify-center">
+      <span className="font-display text-[10px] font-bold text-slate-300 uppercase">
+        {(name || 'TV').slice(0, 3)}
+      </span>
+    </div>
+  );
+};
+
+export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = React.memo(({
   event,
   onSelectChannel,
   onClose,
@@ -40,12 +63,39 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
   }, [onClose]);
 
   const baseRecommended = useMemo(() => {
-    const seenUrls = new Set(customSaved.map((c) => c.streamUrl));
-    return [
-      ...customSaved,
-      ...event.channels.filter((c) => !seenUrls.has(c.streamUrl)),
-    ];
-  }, [customSaved, event.channels]);
+    const seen = new Set<string>();
+    const list: SportsBroadcastChannel[] = [];
+    const t1 = (event.team1?.name || '').toLowerCase();
+    const t2 = (event.team2?.name || '').toLowerCase();
+    const isFootballMatch =
+      event.matchType === 'Football' ||
+      /football|soccer|laliga|la liga|serie a|bundesliga|ligue 1|premier league|celtic|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes/i.test(
+        `${event.leagueName} ${t1} ${t2}`
+      );
+
+    for (const c of [...customSaved, ...event.channels]) {
+      const key = c.id ? `${c.id}::${c.streamUrl}` : c.streamUrl;
+      if (seen.has(key)) continue;
+
+      const cName = c.name.toLowerCase();
+      const cPlaylist = (c.playlistName || '').toLowerCase();
+
+      const isChanCricket = /cricket|willow|fancode|sonyliv|ipl|psl|bbl|t20|odi|vipers|giants|shaheens|sri lanka a|pakistan a/i.test(
+        `${cName} ${cPlaylist}`
+      );
+      const isChanFootball = /football|soccer|laliga|ligue|serie|premier|uefa|champions|golazo|fifa|tnt ?sport|fox ?sports|cbs ?sports|bahrain|eurosport|t ?sports|tsports|sony ?ten|sony ?sports|celtic|barcelona|deportivo|tapmad|pishow/i.test(
+        `${cName} ${cPlaylist}`
+      );
+
+      if (isFootballMatch && isChanCricket && !isChanFootball) {
+        continue;
+      }
+
+      seen.add(key);
+      list.push(c);
+    }
+    return list;
+  }, [customSaved, event]);
 
   const userMatchingChannels = useMemo<SportsBroadcastChannel[]>(() => {
     const q = channelQuery.trim().toLowerCase();
@@ -53,7 +103,14 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
     const seenUrls = new Set(baseRecommended.map((c) => c.streamUrl));
     return liveChannels
       .filter((ch) => {
-        if (!ch.streamUrl.startsWith('https://')) return false;
+        if (
+          !ch.streamUrl.startsWith('https://') &&
+          !ch.streamUrl.startsWith('http://') &&
+          !ch.streamUrl.startsWith('/api/') &&
+          !ch.streamUrl.startsWith('stremio-lazy://')
+        ) {
+          return false;
+        }
         if (seenUrls.has(ch.streamUrl)) return false;
         return (
           ch.name.toLowerCase().includes(q) ||
@@ -70,6 +127,11 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
         country: ch.country,
         playlistName: ch.playlistName,
         isVerifiedPlayable: channelHealthMap[ch.id] === true,
+        headers: ch.headers,
+        needsRemux: ch.needsRemux,
+        streamFormat: ch.streamFormat,
+        drm: ch.drm,
+        stremioMeta: ch.stremioMeta,
       }));
   }, [channelQuery, liveChannels, baseRecommended, channelHealthMap]);
 
@@ -122,10 +184,10 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
       onClick={onClose}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+        initial={{ opacity: 0, scale: 0.94, y: 14 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ type: 'spring', stiffness: 340, damping: 25, mass: 0.85 }}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-[470px] rounded-3xl liquid-glass-strong overflow-hidden flex flex-col max-h-[86vh]"
       >
@@ -135,7 +197,7 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
             <div className="flex items-center gap-2 text-xs font-semibold text-sky-400">
               <Radio
                 className={`h-3.5 w-3.5 ${
-                  event.status === 'live' ? 'text-[#E50914] animate-pulse' : ''
+                  event.status === 'live' ? 'text-[#E50914]' : ''
                 }`}
               />
               <span className="truncate">{event.leagueName}</span>
@@ -188,7 +250,7 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
             <button
               type="button"
               onClick={() => setShowCustomForm((prev) => !prev)}
-              className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+              className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 ui-tactile ${
                 showCustomForm
                   ? 'bg-[#3B82F6]/25 border-[#3B82F6]/60 text-white'
                   : 'bg-white/[0.06] border-white/10 text-slate-200 hover:bg-white/[0.12]'
@@ -202,7 +264,7 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
           {showCustomForm && (
             <form
               onSubmit={handleAddCustomStream}
-              className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2"
+              className="ui-pop p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2"
             >
               <input
                 type="text"
@@ -225,7 +287,7 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="min-h-[36px] px-3.5 rounded-lg bg-[#E50914] hover:bg-[#f41824] text-white text-xs font-semibold shrink-0 transition-colors"
+                  className="min-h-[36px] px-3.5 rounded-lg bg-[#E50914] hover:bg-[#f41824] text-white text-xs font-semibold shrink-0 ui-tactile"
                 >
                   Save &amp; Play
                 </button>
@@ -261,7 +323,7 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
                 return (
                   <div
                     key={`${ch.id}-${ch.streamUrl}`}
-                    className="w-full min-h-[54px] px-3.5 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.09] hover:border-[#3B82F6]/50 flex items-center justify-between gap-2 transition-all group"
+                    className="perf-row ui-row-hover w-full min-h-[54px] px-3.5 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.09] hover:border-[#3B82F6]/50 flex items-center justify-between gap-2 group"
                   >
                     <button
                       type="button"
@@ -269,16 +331,7 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
                       className="flex items-center gap-3 min-w-0 flex-1 text-left active:scale-[0.99]"
                     >
                       <div className="h-10 w-10 shrink-0 rounded-xl bg-black/45 border border-white/10 overflow-hidden flex items-center justify-center p-1">
-                        {ch.logo ? (
-                          <img
-                            src={ch.logo}
-                            alt={ch.name}
-                            referrerPolicy="no-referrer"
-                            className="max-h-full max-w-full object-contain"
-                          />
-                        ) : (
-                          <Play className="h-4 w-4 text-[#3B82F6]" />
-                        )}
+                        <ChannelLogo name={ch.name} url={ch.logo} />
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -366,4 +419,4 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = ({
       </motion.div>
     </div>
   );
-};
+});

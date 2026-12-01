@@ -2,15 +2,16 @@ import React from 'react';
 import {
   Bookmark,
   Clapperboard,
-  Download,
   HardDriveDownload,
   Home,
   Layers,
   PlayCircle,
   Search,
   Settings,
+  Sparkles,
   Tv,
 } from 'lucide-react';
+import { AnimeCatalogScreen } from './components/AnimeCatalogScreen';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { CatalogGridScreen } from './components/CatalogGridScreen';
 import { ExtensionsScreen } from './components/ExtensionsScreen';
@@ -35,7 +36,7 @@ const DOCK_ITEMS: Array<{
   { id: 'home', label: 'Home', icon: Home },
   { id: 'search', label: 'Search', icon: Search },
   { id: 'movies', label: 'Movies', icon: Clapperboard },
-  { id: 'series', label: 'Series', icon: PlayCircle },
+  { id: 'anime', label: 'Anime', icon: Sparkles },
   { id: 'live', label: 'Live TV', icon: Tv },
   { id: 'library', label: 'Settings', icon: Settings },
 ];
@@ -113,18 +114,28 @@ const AppShell: React.FC = () => {
   ]);
 
   React.useEffect(() => {
+    let rafId: number | null = null;
     const handleScroll = () => {
-      const currentScrollY = window.scrollY;
-      setScrolledDown(currentScrollY > 24);
-      if (currentScrollY > lastScrollYRef.current && currentScrollY > 40) {
-        setNavVisible(false);
-      } else if (currentScrollY < lastScrollYRef.current) {
-        setNavVisible(true);
-      }
-      lastScrollYRef.current = currentScrollY;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const currentScrollY = window.scrollY;
+        const nextScrolled = currentScrollY > 24;
+        setScrolledDown((prev) => (prev === nextScrolled ? prev : nextScrolled));
+        const delta = currentScrollY - lastScrollYRef.current;
+        if (delta > 6 && currentScrollY > 40) {
+          setNavVisible((prev) => (prev ? false : prev));
+        } else if (delta < -6 || currentScrollY <= 24) {
+          setNavVisible((prev) => (prev ? prev : true));
+        }
+        lastScrollYRef.current = currentScrollY;
+      });
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   return (
@@ -155,7 +166,7 @@ const AppShell: React.FC = () => {
       </div>
 
       {/* Desktop Translucent Liquid Glass Side Rail */}
-      <aside className="relative z-10 hidden lg:flex lg:flex-col lg:w-56 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-[#0B0E16]/85 backdrop-blur-md border-r border-white/[0.09] px-4 py-6 justify-between">
+      <aside className="relative z-10 hidden lg:flex lg:flex-col lg:w-56 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-[#0B0E16]/95 border-r border-white/[0.09] px-4 py-6 justify-between">
         <div className="space-y-7">
           <button
             type="button"
@@ -221,7 +232,7 @@ const AppShell: React.FC = () => {
                 <motion.span
                   layoutId="desktop-nav-liquid"
                   transition={LIQUID_SPRING}
-                  className="absolute inset-0 rounded-xl bg-white/[0.10] backdrop-blur-xl border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.3)]"
+                  className="absolute inset-0 rounded-xl bg-white/[0.11] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.3)]"
                 />
               )}
               <Bookmark
@@ -248,7 +259,7 @@ const AppShell: React.FC = () => {
                 <motion.span
                   layoutId="desktop-nav-liquid"
                   transition={LIQUID_SPRING}
-                  className="absolute inset-0 rounded-xl bg-white/[0.10] backdrop-blur-xl border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.3)]"
+                  className="absolute inset-0 rounded-xl bg-white/[0.11] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.3)]"
                 />
               )}
               <span className="relative z-10 flex items-center gap-3">
@@ -282,7 +293,7 @@ const AppShell: React.FC = () => {
                 <motion.span
                   layoutId="desktop-nav-liquid"
                   transition={LIQUID_SPRING}
-                  className="absolute inset-0 rounded-xl bg-white/[0.10] backdrop-blur-xl border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.3)]"
+                  className="absolute inset-0 rounded-xl bg-white/[0.11] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.3)]"
                 />
               )}
               <Layers
@@ -302,68 +313,56 @@ const AppShell: React.FC = () => {
         </div>
       </aside>
 
-      {/* Mobile Compact Glass Header (transparent over Home hero at top, frosted on scroll/other tabs) */}
-      <header
-        className={`lg:hidden ${
-          activeTab === 'home' ? 'fixed top-0 inset-x-0' : 'sticky top-0'
-        } z-30 h-[56px] px-4 flex items-center justify-between transition-colors duration-200 ${
-          activeTab === 'home' && !scrolledDown
-            ? 'bg-gradient-to-b from-black/75 via-black/35 to-transparent border-b border-transparent'
-            : 'bg-[#07090E]/85 backdrop-blur-md border-b border-white/[0.09]'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab('home')}
-          className="font-display text-base sm:text-lg font-extrabold tracking-[0.22em] text-white whitespace-nowrap shrink-0 uppercase drop-shadow-sm"
+      {/* Mobile Compact Header (visible only on Home tab, hidden on movies, series, live tv, and settings) */}
+      {activeTab === 'home' && (
+        <header
+          className={`lg:hidden fixed top-0 inset-x-0 z-30 h-[56px] px-4 flex items-center justify-between transition-colors duration-200 ${
+            !scrolledDown
+              ? 'bg-gradient-to-b from-black/75 via-black/35 to-transparent border-b border-transparent'
+              : 'bg-[#07090E]/95 border-b border-white/[0.09]'
+          }`}
         >
-          EUTHOPIAR
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('home')}
+            className="font-display text-base sm:text-lg font-extrabold tracking-[0.22em] text-white whitespace-nowrap shrink-0 uppercase drop-shadow-sm"
+          >
+            EUTHOPIAR
+          </button>
 
-        <div className="flex items-center gap-2">
-          <PWAInstallButton variant="compact" />
-          <button
-            type="button"
-            onClick={() => setActiveTab('search')}
-            aria-label="Search catalog"
-            className="h-10 w-10 flex items-center justify-center rounded-full bg-black/35 backdrop-blur-md border border-white/25 text-white hover:bg-white/15 transition-colors"
-          >
-            <Search className="h-4.5 w-4.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => openLibrarySection('downloads')}
-            aria-label="Offline Downloads"
-            className="relative h-10 w-10 flex items-center justify-center rounded-full bg-black/35 backdrop-blur-md border border-white/25 text-white hover:bg-white/15 transition-colors"
-          >
-            <Download className="h-4.5 w-4.5" />
-            {offlineDownloads.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.9)]" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => openLibrarySection('settings')}
-            aria-label="User Profile"
-            className="h-10 w-10 rounded-full overflow-hidden border-2 border-white/35 bg-gradient-to-br from-indigo-300 via-sky-200 to-purple-300 flex items-center justify-center shadow-md active:scale-95 transition-transform"
-          >
-            <svg
-              viewBox="0 0 36 36"
-              fill="none"
-              aria-hidden="true"
-              className="h-full w-full"
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('search')}
+              aria-label="Search catalog"
+              className="h-10 w-10 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/20 text-white backdrop-blur-md shadow-sm active:scale-95 transition-all ui-tactile"
             >
-              <circle cx="18" cy="18" r="18" fill="#C7D2FE" />
-              <circle cx="18" cy="14" r="6" fill="#7C3AED" opacity="0.8" />
-              <path
-                d="M7 33C8.8 26.8 13 23.5 18 23.5C23 23.5 27.2 26.8 29 33"
-                fill="#4F46E5"
-                opacity="0.85"
-              />
-            </svg>
-          </button>
-        </div>
-      </header>
+              <Search className="h-4.5 w-4.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => openLibrarySection('settings')}
+              aria-label="User Profile"
+              className="h-10 w-10 rounded-full overflow-hidden border-2 border-white/40 bg-gradient-to-br from-indigo-300 via-sky-200 to-purple-300 flex items-center justify-center shadow-md shadow-indigo-500/10 active:scale-95 transition-transform"
+            >
+              <svg
+                viewBox="0 0 36 36"
+                fill="none"
+                aria-hidden="true"
+                className="h-full w-full"
+              >
+                <circle cx="18" cy="18" r="18" fill="#C7D2FE" />
+                <circle cx="18" cy="14" r="6" fill="#7C3AED" opacity="0.8" />
+                <path
+                  d="M7 33C8.8 26.8 13 23.5 18 23.5C23 23.5 27.2 26.8 29 33"
+                  fill="#4F46E5"
+                  opacity="0.85"
+                />
+              </svg>
+            </button>
+          </div>
+        </header>
+      )}
 
       {/* Main Content Area — fast GPU-only screen switch */}
       <main className="relative z-10 flex-1 min-w-0 pb-24 lg:pb-6">
@@ -371,11 +370,11 @@ const AppShell: React.FC = () => {
           key={activeTab + (activeTab === 'library' ? librarySubTab : '')}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         >
           {activeTab === 'home' && <HomeScreen />}
           {activeTab === 'movies' && <CatalogGridScreen mediaType="movie" />}
-          {activeTab === 'series' && <CatalogGridScreen mediaType="tv" />}
+          {activeTab === 'anime' && <AnimeCatalogScreen />}
           {activeTab === 'live' && <LiveTvScreen />}
           {activeTab === 'search' && <SearchScreen />}
           {activeTab === 'library' &&
@@ -386,12 +385,13 @@ const AppShell: React.FC = () => {
         </motion.div>
       </main>
 
-      {/* Floating Glass Mobile Dock */}
-      <nav
+      {/* Floating Smooth Animated Mobile Navigation Dock */}
+      <motion.nav
+        initial={{ y: 24, opacity: 0 }}
+        animate={{ y: navVisible ? 0 : 80, opacity: navVisible ? 1 : 0 }}
+        transition={{ type: 'spring', stiffness: 350, damping: 28 }}
         aria-label="Mobile navigation"
-        className={`lg:hidden fixed bottom-0.5 inset-x-2.5 z-30 h-[60px] px-3 rounded-2xl bg-[#101420]/95 backdrop-blur-md border border-white/20 shadow-[0_12px_36px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.25)] flex items-center justify-between transition-transform duration-300 ease-in-out ${
-          navVisible ? 'translate-y-0' : 'translate-y-24'
-        }`}
+        className="lg:hidden fixed bottom-2 inset-x-3 z-30 h-[62px] px-3 rounded-2xl bg-[#0D1220]/95 border border-white/20 shadow-[0_16px_40px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.25)] flex items-center justify-between backdrop-blur-xl"
       >
         {DOCK_ITEMS.filter((item) => item.id !== 'search').map((item) => {
           const Icon = item.icon;
@@ -399,7 +399,8 @@ const AppShell: React.FC = () => {
           return (
             <motion.button
               key={item.id}
-              whileTap={{ scale: 0.95 }}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.92 }}
               type="button"
               onClick={() => {
                 if (item.id === 'library') {
@@ -409,26 +410,32 @@ const AppShell: React.FC = () => {
                 }
               }}
               aria-label={item.label}
-              className={`relative min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`relative min-h-[46px] rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap px-3 ${
                 active
-                  ? 'text-slate-900 px-3 sm:px-3.5 font-bold'
-                  : 'text-slate-400 hover:text-white px-2.5'
+                  ? 'text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white'
               }`}
             >
               {active && (
                 <motion.span
                   layoutId="mobile-nav-liquid"
-                  transition={LIQUID_SPRING}
-                  className="absolute inset-0 rounded-xl bg-white shadow-[0_4px_16px_rgba(255,255,255,0.25)]"
+                  transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.8 }}
+                  className="absolute inset-0 rounded-xl bg-white shadow-[0_6px_20px_rgba(255,255,255,0.35)]"
                 />
               )}
-              <Icon className={`relative z-10 h-5 w-5 shrink-0 ${active ? 'text-slate-900' : 'text-slate-400'}`} />
+              <motion.div
+                animate={{ scale: active ? 1.1 : 1 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                className="relative z-10 flex items-center justify-center"
+              >
+                <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-slate-950' : 'text-slate-400'}`} />
+              </motion.div>
               {active && (
                 <motion.span
-                  initial={{ opacity: 0, x: -4 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.18 }}
-                  className="relative z-10 text-xs font-bold text-slate-900"
+                  initial={{ opacity: 0, x: -6, scale: 0.9 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+                  className="relative z-10 text-xs font-bold text-slate-950 tracking-tight"
                 >
                   {item.label}
                 </motion.span>
@@ -436,7 +443,7 @@ const AppShell: React.FC = () => {
             </motion.button>
           );
         })}
-      </nav>
+      </motion.nav>
 
       {/* Media Details Overlay */}
       <AnimatePresence>

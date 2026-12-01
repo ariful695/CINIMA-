@@ -47,7 +47,7 @@ type StremioCategoryTab =
   | 'Subtitles'
   | 'Catalogs';
 
-export const ExtensionsScreen: React.FC = () => {
+export const ExtensionsScreen: React.FC = React.memo(() => {
   const {
     stremioAddons,
     addStremioAddon,
@@ -810,14 +810,21 @@ export const ExtensionsScreen: React.FC = () => {
               setDirectoryTab('cloudstream');
               setSearchQuery('');
             }}
-            className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
+            className={`relative min-h-[40px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ui-tactile ${
               directoryTab === 'cloudstream'
-                ? 'bg-blue-600 text-white border-blue-500 shadow-md'
+                ? 'border-blue-500 text-white shadow-md'
                 : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
             }`}
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>CloudStream ({repositories.length})</span>
+            {directoryTab === 'cloudstream' && (
+              <motion.span
+                layoutId="ext-directory-liquid"
+                transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+                className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30"
+              />
+            )}
+            <Download className="relative z-10 h-3.5 w-3.5" />
+            <span className="relative z-10">CloudStream ({repositories.length})</span>
           </button>
           <button
             type="button"
@@ -825,14 +832,21 @@ export const ExtensionsScreen: React.FC = () => {
               setDirectoryTab('nuvio');
               setSearchQuery('');
             }}
-            className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
+            className={`relative min-h-[40px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ui-tactile ${
               directoryTab === 'nuvio'
-                ? 'bg-emerald-600 text-white border-emerald-500 shadow-md'
+                ? 'border-emerald-500 text-white shadow-md'
                 : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
             }`}
           >
-            <Globe className="h-3.5 w-3.5" />
-            <span>Nuvio Plugins ({combinedNuvioRepos.length} Repos · {totalNuvioPluginCount})</span>
+            {directoryTab === 'nuvio' && (
+              <motion.span
+                layoutId="ext-directory-liquid"
+                transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+                className="absolute inset-0 rounded-xl bg-emerald-600 shadow-md shadow-emerald-600/30"
+              />
+            )}
+            <Globe className="relative z-10 h-3.5 w-3.5" />
+            <span className="relative z-10">Nuvio Plugins ({combinedNuvioRepos.length} Repos · {totalNuvioPluginCount})</span>
           </button>
           <button
             type="button"
@@ -840,14 +854,21 @@ export const ExtensionsScreen: React.FC = () => {
               setDirectoryTab('stremio');
               setSearchQuery('');
             }}
-            className={`min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
+            className={`relative min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ui-tactile ${
               directoryTab === 'stremio'
-                ? 'bg-purple-600 text-white border-purple-500 shadow-md'
+                ? 'border-purple-500 text-white shadow-md'
                 : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
             }`}
           >
-            <Boxes className="h-3.5 w-3.5" />
-            <span>Stremio Add-ons ({pureStremioAddons.length} Installed · {STREMIO_ADDONS_NET_DIRECTORY.length})</span>
+            {directoryTab === 'stremio' && (
+              <motion.span
+                layoutId="ext-directory-liquid"
+                transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+                className="absolute inset-0 rounded-xl bg-purple-600 shadow-md shadow-purple-600/30"
+              />
+            )}
+            <Boxes className="relative z-10 h-3.5 w-3.5" />
+            <span className="relative z-10">Stremio Add-ons ({pureStremioAddons.length} Installed · {STREMIO_ADDONS_NET_DIRECTORY.length})</span>
           </button>
           <button
             type="button"
@@ -855,14 +876,21 @@ export const ExtensionsScreen: React.FC = () => {
               setDirectoryTab('live');
               setSearchQuery('');
             }}
-            className={`min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
+            className={`relative min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ui-tactile ${
               directoryTab === 'live'
-                ? 'bg-sky-600 text-white border-sky-500 shadow-md'
+                ? 'border-sky-500 text-white shadow-md'
                 : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
             }`}
           >
-            <Tv className="h-3.5 w-3.5" />
-            <span>Live TV ({unifiedLiveSources.length})</span>
+            {directoryTab === 'live' && (
+              <motion.span
+                layoutId="ext-directory-liquid"
+                transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+                className="absolute inset-0 rounded-xl bg-sky-600 shadow-md shadow-sky-600/30"
+              />
+            )}
+            <Tv className="relative z-10 h-3.5 w-3.5" />
+            <span className="relative z-10">Live TV ({unifiedLiveSources.length})</span>
           </button>
         </div>
       )}
@@ -880,7 +908,7 @@ export const ExtensionsScreen: React.FC = () => {
               : directoryTab === 'stremio'
               ? 'Search installed or 180+ Stremio add-ons (e.g. Torrentio, Peerflix, StremThru, USA TV)...'
               : directoryTab === 'live'
-              ? 'Search M3U playlists or Live TV & Sports add-ons (e.g. Open Broadcast, USA TV, DaddyLive)...'
+              ? 'Search CricFy Sports or Live TV & Sports add-ons...'
               : selectedRepo
               ? `Search within ${selectedRepo.name} (${selectedRepo.providers.length} plugins)...`
               : 'Search CloudStream repositories or plugins (e.g. Phisher, MultiMovies, HDhub4u)...'
@@ -933,12 +961,12 @@ export const ExtensionsScreen: React.FC = () => {
           )}
 
           {!selectedRepo ? (
-            <div className="space-y-3">
+            <div className="space-y-3 ui-enter">
               {filteredRepos.map((repo) => (
                 <div
                   key={repo.id}
                   onClick={() => setSelectedRepoId(repo.id)}
-                  className="p-4 rounded-2xl liquid-glass hover:bg-white/[0.08] border border-white/[0.10] flex items-center justify-between gap-4 cursor-pointer transition-all group"
+                  className="perf-row ui-row-hover p-4 rounded-2xl liquid-glass hover:bg-white/[0.08] border border-white/[0.10] flex items-center justify-between gap-4 cursor-pointer group"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <div className="h-11 w-11 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center shrink-0 group-hover:border-blue-500/50 transition-colors text-xl">
@@ -985,11 +1013,11 @@ export const ExtensionsScreen: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3 ui-enter">
               {filteredProviders.map((prov) => (
                 <div
                   key={prov.id}
-                  className="p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-4"
+                  className="perf-row ui-row-hover p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-4"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <div className="h-11 w-11 rounded-xl bg-black/40 border border-white/[0.12] flex items-center justify-center shrink-0 text-blue-400">
@@ -1054,7 +1082,7 @@ export const ExtensionsScreen: React.FC = () => {
             </div>
             <div className="h-2 w-full rounded-full bg-black/50 overflow-hidden flex">
               <div
-                className="bg-emerald-500 h-full transition-all"
+                className="bg-emerald-500 h-full transition-[width] duration-300 ease-out"
                 style={{ width: `${totalProviders ? (totalDownloaded / totalProviders) * 100 : 0}%` }}
               />
             </div>
@@ -1066,7 +1094,7 @@ export const ExtensionsScreen: React.FC = () => {
       {directoryTab === 'nuvio' && (
         <>
           {!selectedNuvioRepo ? (
-            <div className="space-y-3">
+            <div className="space-y-3 ui-enter">
               {combinedNuvioRepos.map(({ dir, installed }) => {
                 const isInstalled = Boolean(installed);
                 const isActive = Boolean(installed?.enabled);
@@ -1074,7 +1102,7 @@ export const ExtensionsScreen: React.FC = () => {
                   <div
                     key={dir.id}
                     onClick={() => setSelectedNuvioRepoId(dir.id)}
-                    className="p-4 rounded-2xl liquid-glass hover:bg-white/[0.08] border border-white/[0.10] flex items-center justify-between gap-4 cursor-pointer transition-all group"
+                    className="perf-row ui-row-hover p-4 rounded-2xl liquid-glass hover:bg-white/[0.08] border border-white/[0.10] flex items-center justify-between gap-4 cursor-pointer group"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="h-11 w-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-300 font-bold text-sm">
@@ -1138,7 +1166,7 @@ export const ExtensionsScreen: React.FC = () => {
               })}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3 ui-enter">
               {selectedNuvioRepo.plugins
                 .filter(
                   (p) =>
@@ -1149,7 +1177,7 @@ export const ExtensionsScreen: React.FC = () => {
                 .map((plug) => (
                   <div
                     key={plug.id}
-                    className="p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-4"
+                    className="perf-row ui-row-hover p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="h-10 w-10 rounded-xl bg-black/40 border border-white/[0.12] flex items-center justify-center shrink-0 overflow-hidden">
@@ -1214,7 +1242,7 @@ export const ExtensionsScreen: React.FC = () => {
 
       {/* TAB 3: STREMIO-ADDONS.NET DIRECTORY & INSTALLED CUSTOM ADD-ONS */}
       {directoryTab === 'stremio' && (
-        <div className="space-y-5">
+        <div className="space-y-5 ui-enter">
           {/* Installed Add-ons Section (Includes custom URLs & directory add-ons) */}
           {filteredInstalledStremio.length > 0 && (
             <div className="space-y-2.5">
@@ -1227,7 +1255,7 @@ export const ExtensionsScreen: React.FC = () => {
                 {filteredInstalledStremio.map((addon, idx) => (
                   <div
                     key={`inst-${addon.id}-${idx}`}
-                    className="p-4 rounded-2xl liquid-glass border border-purple-500/25 flex items-center justify-between gap-3"
+                    className="perf-row live-glass-card p-4 rounded-2xl liquid-glass border border-purple-500/25 flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="h-11 w-11 rounded-xl bg-black/40 border border-purple-500/30 flex items-center justify-center shrink-0 overflow-hidden">
@@ -1324,7 +1352,7 @@ export const ExtensionsScreen: React.FC = () => {
                 return (
                   <div
                     key={item.id}
-                    className="p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-3"
+                    className="perf-row live-glass-card p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="h-11 w-11 rounded-xl bg-black/40 border border-white/[0.12] flex items-center justify-center shrink-0 overflow-hidden">
@@ -1526,7 +1554,7 @@ export const ExtensionsScreen: React.FC = () => {
                   return (
                     <div
                       key={src.key}
-                      className="p-4 rounded-2xl liquid-glass border border-white/[0.10] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="perf-row ui-row-hover p-4 rounded-2xl liquid-glass border border-white/[0.10] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div className="h-11 w-11 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0 overflow-hidden text-sky-300">
@@ -1615,7 +1643,7 @@ export const ExtensionsScreen: React.FC = () => {
                 return (
                   <div
                     key={`live-dir-${item.id}`}
-                    className="p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-3"
+                    className="perf-row live-glass-card p-4 rounded-2xl liquid-glass border border-white/[0.10] flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="h-11 w-11 rounded-xl bg-black/40 border border-white/[0.12] flex items-center justify-center shrink-0 overflow-hidden">
@@ -1675,12 +1703,13 @@ export const ExtensionsScreen: React.FC = () => {
       {/* Add Repository / Addon Modal */}
       <AnimatePresence>
         {isAddModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="w-full max-w-lg rounded-2xl liquid-glass p-6 space-y-5 border border-white/20 shadow-2xl"
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full max-w-lg rounded-2xl bg-[#101522]/95 p-6 space-y-5 border border-white/20 shadow-2xl"
             >
               <div className="flex items-start justify-between">
                 <div>
@@ -1777,4 +1806,4 @@ export const ExtensionsScreen: React.FC = () => {
       </AnimatePresence>
     </div>
   );
-};
+});

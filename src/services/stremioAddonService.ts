@@ -30,10 +30,25 @@ export const POPULAR_STREMIO_PRESETS: Array<{
     description: 'Multi-quality torrent & direct mirror streams for movies and TV shows',
   },
   {
-    name: 'HdHub (Hindi & Multi-Audio)',
+    name: 'StremThru Torz (P2P)',
     manifestUrl:
-      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
-    description: 'Hindi, Dual-Audio & English movie and TV series streams',
+      'https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json',
+    description: 'Crowdsourced P2P torrent streams across movies, series & anime',
+  },
+  {
+    name: 'Filtorrent P2P',
+    manifestUrl: 'https://ce8c71dcef3b-filtorrent.baby-beamup.club/manifest.json',
+    description: 'High-volume multi-indexer P2P torrent stream aggregator',
+  },
+  {
+    name: 'Pipe Streams',
+    manifestUrl: 'https://pipe.boringways.workers.dev/manifest.json',
+    description: 'Ultra-fast workers-backed torrent stream index for movies & series',
+  },
+  {
+    name: 'Ytztvio (Fast YTS P2P)',
+    manifestUrl: 'https://ytztvio.galacticcapsule.workers.dev/manifest.json',
+    description: 'Lightweight high-seeder YTS P2P MP4/MKV movie streams',
   },
   {
     name: 'TorrentClaw',
@@ -46,34 +61,25 @@ export const POPULAR_STREMIO_PRESETS: Array<{
     description: 'Fast P2P and multi-language community movie & series streams',
   },
   {
-    name: 'Pipe Streams',
-    manifestUrl: 'https://pipe.boringways.workers.dev/manifest.json',
-    description: 'Fast workers-backed torrent stream index for movies & series',
+    name: 'Bollywood Streams (Hindi P2P)',
+    manifestUrl: 'https://bollywood-streams.onrender.com/manifest.json',
+    description: 'Hindi, Punjabi & South Indian dubbed movie and series P2P streams',
   },
   {
     name: 'IlCorsaroViola',
     manifestUrl: 'https://icv.stremio-italia.eu/manifest.json',
-    description: 'Multi-resolution European & English stream index',
-  },
-  {
-    name: 'MediaFusion (Multi-Audio & Streams)',
-    manifestUrl: 'https://mediafusion.elfhosted.com/manifest.json',
-    description: 'Universal regional, Hindi, Tamil, Telugu & English stream index',
+    description: 'Multi-resolution European & English P2P stream index',
   },
   {
     name: 'CNCVerse Bridge (Hindi & Multi)',
-    manifestUrl: 'https://bridge.cncverse.com/stremio/manifest.json',
-    description: 'High-availability Hindi, Bollywood & Dual-Audio streams',
+    manifestUrl: 'https://cncverse.dpdns.org/manifest.json',
+    description: 'High-availability Hindi, Bollywood & Dual-Audio direct streams',
   },
   {
-    name: 'Flix Free (Hindi & Multi)',
-    manifestUrl: 'https://flixfree.vercel.app/manifest.json',
-    description: 'Hindi dubbed movies and Bollywood series streams',
-  },
-  {
-    name: 'Comet FeelsLegal (Hindi & Multi)',
-    manifestUrl: 'https://comet.feelslegal.com/manifest.json',
-    description: 'Fast multi-quality P2P and web streams including Hindi & Dual-Audio',
+    name: 'HdHub (Hindi & Multi-Audio)',
+    manifestUrl:
+      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
+    description: 'Hindi, Dual-Audio & English movie and TV series streams',
   },
   {
     name: 'PlavioHD (Direct HD Movies & Series)',
@@ -125,17 +131,61 @@ function extractQuality(text: string): string {
   return 'HD';
 }
 
-function extractSeeders(text: string): number | undefined {
-  const m = text.match(/👤\s*(\d+)/) || text.match(/seeders?:?\s*(\d+)/i);
+function base32ToHex(base32: string): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const cleaned = base32.toUpperCase().replace(/=+$/, '');
+  if (!/^[A-Z2-7]{32}$/.test(cleaned)) return '';
+  let bits = '';
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const val = alphabet.indexOf(cleaned[i]);
+    if (val < 0) return '';
+    bits += val.toString(2).padStart(5, '0');
+  }
+  let hex = '';
+  for (let i = 0; i + 4 <= bits.length; i += 4) {
+    hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  }
+  return hex.length === 40 ? hex.toLowerCase() : '';
+}
+
+function normalizeBtihToHex(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  if (/^[a-fA-F0-9]{40}$/.test(clean)) return clean.toLowerCase();
+  if (/^[A-Za-z2-7]{32}$/.test(clean)) return base32ToHex(clean);
+  return '';
+}
+
+function extractSeeders(text: string, numericSeed?: number): number | undefined {
+  if (typeof numericSeed === 'number' && Number.isFinite(numericSeed) && numericSeed >= 0) {
+    return numericSeed;
+  }
+  const m =
+    text.match(/(?:👤|👥|🌱)\s*(\d+)/) ||
+    text.match(/\b(\d+)\s*(?:seeds?|seeders?)\b/i) ||
+    text.match(/seeders?:?\s*(\d+)/i);
   if (!m) return undefined;
   const val = parseInt(m[1], 10);
   return Number.isFinite(val) ? val : undefined;
 }
 
-function extractSizeInfo(text: string): { sizeLabel?: string; sizeGb?: number } {
-  const m = text.match(/💾\s*([\d.]+\s*[GMK]B)/i) || text.match(/\b([\d.]+\s*(?:GB|MB))\b/i);
+function extractSizeInfo(
+  text: string,
+  sizeBytes?: number
+): { sizeLabel?: string; sizeGb?: number } {
+  if (typeof sizeBytes === 'number' && Number.isFinite(sizeBytes) && sizeBytes > 0) {
+    const sizeGb = sizeBytes / (1024 * 1024 * 1024);
+    const sizeLabel =
+      sizeGb >= 1
+        ? `${sizeGb.toFixed(2)}GB`
+        : `${Math.max(1, Math.round(sizeBytes / (1024 * 1024)))}MB`;
+    return { sizeLabel, sizeGb };
+  }
+  const m =
+    text.match(/(?:💾|📦)\s*([\d.]+\s*[GMK]i?B)/i) ||
+    text.match(/\b([\d.]+\s*(?:Gi?B|Mi?B))\b/i);
   if (!m) return {};
-  const sizeLabel = m[1].replace(/\s+/g, '').toUpperCase();
+  const sizeLabel = m[1].replace(/\s+/g, '').replace(/iB$/i, 'B').toUpperCase();
   const num = parseFloat(sizeLabel);
   if (!Number.isFinite(num)) return { sizeLabel };
   if (sizeLabel.endsWith('GB')) return { sizeLabel, sizeGb: num };
@@ -227,7 +277,7 @@ function isStremioStreamRelevant(
     return false;
   }
   if (
-    /please configure|configure the addon|kindly configure|not configured|nothing here\?|hunt it down|pro can launch|upgrade to|go premium|need more sources|\$\s*\/\s*month|❌/i.test(
+    /please configure|configure the addon|kindly configure|not configured|nothing here\?|hunt it down|pro can launch|upgrade to|go premium|need more sources|donate to|donation needed|join the discord|support the project|november goal|black friday|is retired|\$\s*\/\s*month|❌/i.test(
       rawText
     )
   ) {
@@ -351,7 +401,8 @@ export const stremioAddonService = {
       }
     }
 
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    const isLocalRelative = url.startsWith('/');
+    if (!isLocalRelative && !url.startsWith('http://') && !url.startsWith('https://')) {
       url = 'https://' + url;
     }
 
@@ -396,9 +447,10 @@ export const stremioAddonService = {
       }
     };
 
-    const manifest =
-      (await tryFetchManifestJson(`/api/proxy?url=${encodeURIComponent(manifestUrl)}`)) ||
-      (await tryFetchManifestJson(manifestUrl));
+    const manifest = manifestUrl.startsWith('/')
+      ? await tryFetchManifestJson(manifestUrl)
+      : (await tryFetchManifestJson(`/api/proxy?url=${encodeURIComponent(manifestUrl)}`)) ||
+        (await tryFetchManifestJson(manifestUrl));
 
     if (!manifest || !manifest.id || !manifest.name) {
       throw new Error(
@@ -432,10 +484,10 @@ export const stremioAddonService = {
         try {
           const controller = new AbortController();
           const timeout = window.setTimeout(() => controller.abort(), 6500);
-          const res = await fetch(
-            `/api/proxy?url=${encodeURIComponent(addon.manifestUrl)}`,
-            { signal: controller.signal }
-          );
+          const fetchTarget = addon.manifestUrl.startsWith('/')
+            ? addon.manifestUrl
+            : `/api/proxy?url=${encodeURIComponent(addon.manifestUrl)}`;
+          const res = await fetch(fetchTarget, { signal: controller.signal });
           window.clearTimeout(timeout);
           if (!res.ok) return addon;
           const text = await res.text();
@@ -480,7 +532,10 @@ export const stremioAddonService = {
         if (m.includes('torrentio.strem.fun') && toggles.torrentio === false) return false;
         if (m.includes('meteorfortheweebs') && toggles.meteor === false) return false;
         if (m.includes('torrentsdb.com') && toggles.torrentsdb === false) return false;
+        if (m.includes('stremthru') && toggles.stremthru === false) return false;
+        if (m.includes('filtorrent') && toggles.filtorrent === false) return false;
         if (m.includes('hdhub.thevolecitor') && toggles.hdhub === false) return false;
+        if (m.includes('cncverse') && toggles.cncverse === false) return false;
         if (
           (m.includes('notorrent2.workers.dev') || m.includes('nuviostreams.hayd.uk')) &&
           toggles.notorrent === false
@@ -490,6 +545,8 @@ export const stremioAddonService = {
         if (m.includes('torrentclaw') && toggles.torrentclaw === false) return false;
         if (m.includes('peerflix.mov') && toggles.peerflix === false) return false;
         if (m.includes('pipe.boringways') && toggles.pipe === false) return false;
+        if (m.includes('ytztvio') && toggles.ytztvio === false) return false;
+        if (m.includes('bollywood-streams') && toggles.bollywood === false) return false;
         if ((m.includes('icv.stremio-italia') || m.includes('ilcorsaroviola')) && toggles.icv === false) return false;
         if (m.includes('plavio.site') && toggles.plaviohd === false) return false;
         return a.baseUrl.startsWith('http://') || a.baseUrl.startsWith('https://');
@@ -592,13 +649,22 @@ export const stremioAddonService = {
           const addonCollected: StreamSource[] = [];
 
           streams.forEach((s, idx) => {
-            const rawText = [s.name, s.title, s.description, s.behaviorHints?.filename]
+            const rawText = [
+              s.name,
+              s.title,
+              s.description,
+              s.quality,
+              s.language,
+              ...(s.languages || []),
+              s.size,
+              s.behaviorHints?.filename,
+            ]
               .filter(Boolean)
               .join(' ');
             const quality = extractQuality(rawText);
             const languages = extractAudioLanguages(rawText);
-            const seeders = extractSeeders(rawText);
-            const { sizeLabel, sizeGb } = extractSizeInfo(rawText);
+            const seeders = extractSeeders(rawText, s.seed);
+            const { sizeLabel, sizeGb } = extractSizeInfo(rawText, s.sizebytes);
             const hasExplicitFilenameOrYear = Boolean(
               s.behaviorHints?.filename || /\b(19\d{2}|20\d{2})\b/.test(rawText)
             );
@@ -635,11 +701,15 @@ export const stremioAddonService = {
             const directMediaExtUrl =
               s.externalUrl && /\.(mp4|m3u8|webm)(\?|$)/i.test(s.externalUrl) ? s.externalUrl : undefined;
             const streamUrl = s.url || directMediaExtUrl;
-            // Reject HTML redirect/captcha/file-host landing pages masquerading as direct stream URLs
+            // Reject HTML redirect/captcha/file-host landing pages masquerading as direct stream URLs (allow direct CDN endpoints like pixel.hubcloud.mov/?id= or gpdl.hubcloud.mov/?id=)
+            const isDirectHubCloudCdn = /^https?:\/\/(?:pixel|gpdl|fsl|cdn)\.[^/]*\/\?id=/i.test(streamUrl || '');
             if (
               streamUrl &&
+              !isDirectHubCloudCdn &&
               (/\/redirect\?p=/i.test(streamUrl) ||
-                (/\b(hubcloud\.mov|hubdrive\.|gdflix\.|vcloud\.|filepress\.|photolinx\.)/i.test(streamUrl) &&
+                (/\b(hubdrive\.|gdflix\.|vcloud\.|filepress\.|photolinx\.|hubcloud\.mov\/(?:drive|file)\b)/i.test(
+                  streamUrl
+                ) &&
                   !/\.(mp4|mkv|webm|m3u8)(\?|$)/i.test(streamUrl)))
             ) {
               return;
@@ -725,19 +795,19 @@ export const stremioAddonService = {
               return;
             }
 
-            let resolvedInfoHash =
-              s.infoHash && /^[a-fA-F0-9]{40}$/.test(s.infoHash.trim())
-                ? s.infoHash.trim().toLowerCase()
-                : '';
+            let resolvedInfoHash = normalizeBtihToHex(s.infoHash);
             let magnetTrackers: string[] = [];
 
             const rawMagnetCandidate =
+              (s.magnet && s.magnet.startsWith('magnet:') ? s.magnet : '') ||
               (s.url && s.url.startsWith('magnet:') ? s.url : '') ||
               (s.externalUrl && s.externalUrl.startsWith('magnet:') ? s.externalUrl : '');
-            if (!resolvedInfoHash && rawMagnetCandidate) {
-              const hashMatch = rawMagnetCandidate.match(/xt=urn:btih:([a-fA-F0-9]{40})/i);
-              if (hashMatch?.[1]) {
-                resolvedInfoHash = hashMatch[1].toLowerCase();
+            if (rawMagnetCandidate) {
+              if (!resolvedInfoHash) {
+                const hashMatch = rawMagnetCandidate.match(/xt=urn:btih:([a-fA-F0-9]{40}|[A-Za-z2-7]{32})/i);
+                if (hashMatch?.[1]) {
+                  resolvedInfoHash = normalizeBtihToHex(hashMatch[1]);
+                }
               }
               try {
                 const magUrl = new URL(rawMagnetCandidate);
@@ -755,8 +825,8 @@ export const stremioAddonService = {
               const baseNeedsRemux =
                 !isMp4 || /\b(\.mkv|\.avi|\.m4v|\.mov|x265|hevc|10bit|dts|truehd|ddp|eac3|ac3)\b/i.test(rawText);
               const sourceTrackers = (s.sources || [])
-                .filter((src) => src.startsWith('tracker:'))
-                .map((src) => src.slice('tracker:'.length));
+                .map((src) => (src.startsWith('tracker:') ? src.slice('tracker:'.length) : src))
+                .filter((src) => src.startsWith('udp://') || src.startsWith('http'));
               const trackers = Array.from(new Set([...sourceTrackers, ...magnetTrackers]))
                 .slice(0, 12)
                 .join(',');
@@ -769,15 +839,21 @@ export const stremioAddonService = {
                   ? `&season=${params.seasonNumber}&episode=${params.episodeNumber}`
                   : '';
 
+              const isMultiLang = languages.length > 1;
               languages.forEach((singleLang, langIdx) => {
-                const needsRemux = baseNeedsRemux || languages.length > 1;
+                const needsRemux = baseNeedsRemux || isMultiLang;
                 const p2pEnabled = storageService.getP2PTorrentEnabled();
                 const prebufferMb = storageService.getP2PPrebufferSizeMb();
+                // Only pass &lang= when the torrent actually carries multiple audio tracks, avoiding redundant ffprobe startup probes on single-audio files
+                const langQuery =
+                  isMultiLang && singleLang && !/^(original|multi|dual)$/i.test(singleLang)
+                    ? `&lang=${encodeURIComponent(singleLang)}`
+                    : '';
                 const torrentUrl = `/api/torrent/stream?infoHash=${encodeURIComponent(resolvedInfoHash)}${
                   typeof s.fileIdx === 'number' ? `&fileIdx=${s.fileIdx}` : ''
                 }${seasonEpQuery}${trackers ? `&tr=${encodeURIComponent(trackers)}` : ''}${needsRemux ? '&remux=1' : ''}${
                   isHevc ? '&hevc=1' : ''
-                }${singleLang ? `&lang=${encodeURIComponent(singleLang)}` : ''}&p2p=${p2pEnabled ? '1' : '0'}&prebufferMb=${prebufferMb}`;
+                }${langQuery}&p2p=${p2pEnabled ? '1' : '0'}&prebufferMb=${prebufferMb}`;
 
                 addonCollected.push({
                   id: `stremio-${addon.id}-p2p-${idx}-l${langIdx}`,

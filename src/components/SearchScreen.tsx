@@ -33,7 +33,7 @@ const TYPE_OPTIONS: Array<{ value: SearchTypeFilter; label: string }> = [
   { value: 'tv', label: 'Series' },
 ];
 
-export const SearchScreen: React.FC = () => {
+export const SearchScreen: React.FC = React.memo(() => {
   const { openMediaDetails, catalogRefreshTick } = useAppState();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -300,18 +300,22 @@ export const SearchScreen: React.FC = () => {
               onClick={() =>
                 setOpenDropdown(openDropdown === 'type' ? 'none' : 'type')
               }
-              className={`w-full min-h-[42px] px-3 sm:px-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-1.5 transition-colors ${
+              className={`w-full min-h-[42px] px-3 sm:px-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-1.5 ui-tactile ${
                 typeFilter !== 'all'
                   ? 'bg-white text-slate-950 border-white font-semibold'
                   : 'bg-[#141418] hover:bg-[#1B1B21] border-white/[0.12] text-slate-300'
               }`}
             >
               <span className="truncate">{selectedTypeLabel}</span>
-              <ChevronDown className="h-4 w-4 shrink-0 opacity-70" />
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 opacity-70 transition-transform duration-150 ${
+                  openDropdown === 'type' ? 'rotate-180' : ''
+                }`}
+              />
             </button>
 
             {openDropdown === 'type' && (
-              <div className="absolute left-0 top-12 w-44 rounded-2xl bg-[#16161C] border border-white/15 p-1.5 shadow-2xl z-30 space-y-0.5">
+              <div className="ui-pop absolute left-0 top-12 w-44 rounded-2xl bg-[#16161C]/95 border border-white/15 p-1.5 shadow-2xl z-30 space-y-0.5">
                 {TYPE_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
@@ -320,7 +324,7 @@ export const SearchScreen: React.FC = () => {
                       setTypeFilter(opt.value);
                       setOpenDropdown('none');
                     }}
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between transition-colors ${
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between ui-tactile ${
                       typeFilter === opt.value
                         ? 'bg-white/15 text-white font-semibold'
                         : 'text-slate-300 hover:bg-white/[0.07]'
@@ -341,25 +345,29 @@ export const SearchScreen: React.FC = () => {
               onClick={() =>
                 setOpenDropdown(openDropdown === 'genre' ? 'none' : 'genre')
               }
-              className={`w-full min-h-[42px] px-3 sm:px-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-1.5 transition-colors ${
+              className={`w-full min-h-[42px] px-3 sm:px-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-1.5 ui-tactile ${
                 selectedGenreId !== null
                   ? 'bg-white text-slate-950 border-white font-semibold'
                   : 'bg-[#141418] hover:bg-[#1B1B21] border-white/[0.12] text-slate-300'
               }`}
             >
               <span className="truncate">{selectedGenreLabel}</span>
-              <ChevronDown className="h-4 w-4 shrink-0 opacity-70" />
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 opacity-70 transition-transform duration-150 ${
+                  openDropdown === 'genre' ? 'rotate-180' : ''
+                }`}
+              />
             </button>
 
             {openDropdown === 'genre' && (
-              <div className="absolute left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 top-12 w-52 max-h-72 overflow-y-auto rounded-2xl bg-[#16161C] border border-white/15 p-1.5 shadow-2xl z-30 space-y-0.5">
+              <div className="ui-pop absolute left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 top-12 w-52 max-h-72 overflow-y-auto rounded-2xl bg-[#16161C]/95 border border-white/15 p-1.5 shadow-2xl z-30 space-y-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedGenreId(null);
                     setOpenDropdown('none');
                   }}
-                  className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between transition-colors ${
+                  className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between ui-tactile ${
                     selectedGenreId === null
                       ? 'bg-white/15 text-white font-semibold'
                       : 'text-slate-300 hover:bg-white/[0.07]'
@@ -376,7 +384,7 @@ export const SearchScreen: React.FC = () => {
                       setSelectedGenreId(g.id);
                       setOpenDropdown('none');
                     }}
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between transition-colors ${
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between ui-tactile ${
                       selectedGenreId === g.id
                         ? 'bg-white/15 text-white font-semibold'
                         : 'text-slate-300 hover:bg-white/[0.07]'
@@ -397,18 +405,22 @@ export const SearchScreen: React.FC = () => {
               onClick={() =>
                 setOpenDropdown(openDropdown === 'year' ? 'none' : 'year')
               }
-              className={`w-full min-h-[42px] px-3 sm:px-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-1.5 transition-colors ${
+              className={`w-full min-h-[42px] px-3 sm:px-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-1.5 ui-tactile ${
                 selectedYear !== null
                   ? 'bg-white text-slate-950 border-white font-semibold'
                   : 'bg-[#141418] hover:bg-[#1B1B21] border-white/[0.12] text-slate-300'
               }`}
             >
               <span className="truncate">{selectedYearLabel}</span>
-              <ChevronDown className="h-4 w-4 shrink-0 opacity-70" />
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 opacity-70 transition-transform duration-150 ${
+                  openDropdown === 'year' ? 'rotate-180' : ''
+                }`}
+              />
             </button>
 
             {openDropdown === 'year' && (
-              <div className="absolute right-0 top-12 w-48 max-h-72 overflow-y-auto rounded-2xl bg-[#16161C] border border-white/15 p-1.5 shadow-2xl z-30 space-y-0.5">
+              <div className="ui-pop absolute right-0 top-12 w-48 max-h-72 overflow-y-auto rounded-2xl bg-[#16161C]/95 border border-white/15 p-1.5 shadow-2xl z-30 space-y-0.5">
                 {YEAR_OPTIONS.map((yr) => (
                   <button
                     key={yr.label}
@@ -417,7 +429,7 @@ export const SearchScreen: React.FC = () => {
                       setSelectedYear(yr.value);
                       setOpenDropdown('none');
                     }}
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between transition-colors ${
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-between ui-tactile ${
                       selectedYear === yr.value
                         ? 'bg-white/15 text-white font-semibold'
                         : 'text-slate-300 hover:bg-white/[0.07]'
@@ -435,7 +447,7 @@ export const SearchScreen: React.FC = () => {
 
       {/* People Strip (when searching without filters) */}
       {debouncedQuery && people.length > 0 && typeFilter === 'all' && !selectedGenreId && !selectedYear && (
-        <section className="space-y-2.5">
+        <section className="space-y-2.5 ui-enter">
           <p className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">
             PEOPLE
           </p>
@@ -445,7 +457,7 @@ export const SearchScreen: React.FC = () => {
               return (
                 <div
                   key={person.id}
-                  className="shrink-0 w-44 p-2.5 rounded-2xl bg-[#141418] border border-white/[0.10] flex items-center gap-2.5"
+                  className="shrink-0 w-44 p-2.5 rounded-2xl bg-[#141418] border border-white/[0.10] hover:border-white/25 hover:bg-white/[0.05] flex items-center gap-2.5 ui-tactile"
                 >
                   <div className="h-10 w-10 rounded-xl overflow-hidden bg-black/40 border border-white/10 shrink-0 flex items-center justify-center">
                     {imgUrl ? (
@@ -453,6 +465,8 @@ export const SearchScreen: React.FC = () => {
                         src={imgUrl}
                         alt={person.name}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover"
                       />
                     ) : (
@@ -475,7 +489,7 @@ export const SearchScreen: React.FC = () => {
       )}
 
       {/* Ranked / Filtered Media List */}
-      <section className="pt-1">
+      <section className="pt-1 ui-enter">
         <div className="flex items-center justify-between border-b border-white/[0.10] pb-3">
           <h2 className="text-xs font-semibold tracking-[0.14em] text-slate-400 uppercase truncate">
             {sectionTitle}
@@ -488,7 +502,7 @@ export const SearchScreen: React.FC = () => {
                 setSelectedGenreId(null);
                 setSelectedYear(null);
               }}
-              className="text-xs font-medium text-slate-300 hover:text-white transition-colors shrink-0"
+              className="text-xs font-medium text-slate-300 hover:text-white ui-tactile shrink-0"
             >
               Reset
             </button>
@@ -505,17 +519,17 @@ export const SearchScreen: React.FC = () => {
           <div className="divide-y divide-white/[0.06]">
             {Array.from({ length: 7 }).map((_, idx) => (
               <div key={idx} className="py-3.5 flex items-center gap-4">
-                <div className="w-9 h-7 rounded bg-white/[0.06] animate-pulse shrink-0" />
-                <div className="w-14 sm:w-16 aspect-[2/3] rounded-xl bg-white/[0.08] animate-pulse shrink-0" />
+                <div className="w-9 h-7 rounded liquid-skeleton shrink-0" />
+                <div className="w-14 sm:w-16 aspect-[2/3] rounded-xl liquid-skeleton shrink-0" />
                 <div className="flex-1 space-y-2">
-                  <div className="h-4 w-2/3 rounded bg-white/[0.08] animate-pulse" />
-                  <div className="h-3 w-1/3 rounded bg-white/[0.05] animate-pulse" />
+                  <div className="h-4 w-2/3 rounded liquid-skeleton" />
+                  <div className="h-3 w-1/3 rounded liquid-skeleton" />
                 </div>
               </div>
             ))}
           </div>
         ) : displayedItems.length > 0 ? (
-          <div className="divide-y divide-white/[0.07]">
+          <div className="divide-y divide-white/[0.07] ui-enter">
             {displayedItems.map((item, idx) => {
               const rankText = String(idx + 1).padStart(2, '0');
               const yearText = item.releaseDate ? String(item.releaseDate).slice(0, 4) : '';
@@ -536,23 +550,23 @@ export const SearchScreen: React.FC = () => {
                   key={`${item.mediaType}-${sourceLabel}-${item.id}-${idx}`}
                   type="button"
                   onClick={() => openMediaDetails(item.id, item.mediaType, item)}
-                  className="w-full py-3.5 flex items-center gap-3.5 sm:gap-4 text-left hover:bg-white/[0.03] active:bg-white/[0.06] transition-colors rounded-xl px-1 -mx-1"
+                  className="group perf-row ui-row-hover w-full py-3.5 flex items-center gap-3.5 sm:gap-4 text-left hover:bg-white/[0.045] active:bg-white/[0.07] rounded-xl px-1.5 -mx-1.5"
                 >
                   <span
-                    className={`w-8 sm:w-10 shrink-0 font-display text-xl sm:text-2xl font-bold tabular-nums tracking-tight ${
-                      idx < 2 ? 'text-white' : 'text-slate-600'
+                    className={`w-8 sm:w-10 shrink-0 font-display text-xl sm:text-2xl font-bold tabular-nums tracking-tight transition-colors duration-150 ${
+                      idx < 2 ? 'text-white' : 'text-slate-600 group-hover:text-slate-300'
                     }`}
                   >
                     {rankText}
                   </span>
 
-                  <div className="w-12 sm:w-14 aspect-[2/3] rounded-xl overflow-hidden bg-[#141418] border border-white/[0.10] shrink-0">
+                  <div className="w-12 sm:w-14 aspect-[2/3] rounded-xl overflow-hidden bg-[#141418] border border-white/[0.10] group-hover:border-white/25 shrink-0 transition-colors duration-150">
                     <MediaPosterImage
                       path={item.posterPath}
                       fallbackSrc={item.fallbackPoster || item.fallbackBackdrop}
                       size="w185"
                       alt={item.title}
-                      className="h-full w-full object-cover"
+                      className="h-full w-full object-cover transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
                     />
                   </div>
 
@@ -593,4 +607,4 @@ export const SearchScreen: React.FC = () => {
       </section>
     </div>
   );
-};
+});

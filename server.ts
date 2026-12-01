@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import dns from 'node:dns/promises';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -972,7 +973,9 @@ function encodeHeadersParam(headers?: Record<string, string>): string {
 function decodeHeadersParam(hParam?: string): Record<string, string> {
   if (!hParam) return {};
   try {
-    const json = Buffer.from(hParam, 'base64url').toString('utf8');
+    const normalized = hParam.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const json = Buffer.from(padded, 'base64').toString('utf8');
     const parsed = JSON.parse(json) as Record<string, string>;
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
@@ -1214,6 +1217,7 @@ function extractQuality(text: string): string {
 function rewriteM3u8Playlist(playlistText: string, baseUrl: string, hParam: string): string {
   const lines = playlistText.split(/\r?\n/);
   const hQuery = hParam ? `&h=${encodeURIComponent(hParam)}` : '';
+  let nextLineIsVariantPlaylist = false;
 
   return lines
     .map((line) => {
@@ -1222,6 +1226,9 @@ function rewriteM3u8Playlist(playlistText: string, baseUrl: string, hParam: stri
 
       // Rewrite URI="..." inside HLS tags (#EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA, etc.)
       if (trimmed.startsWith('#')) {
+        if (/^#EXT-X-(?:STREAM-INF|I-FRAME-STREAM-INF)\b/i.test(trimmed)) {
+          nextLineIsVariantPlaylist = true;
+        }
         return line.replace(/URI="([^"]+)"/gi, (_match, rawUri: string) => {
           try {
             const abs = new URL(rawUri, baseUrl).toString();
@@ -1232,12 +1239,17 @@ function rewriteM3u8Playlist(playlistText: string, baseUrl: string, hParam: stri
         });
       }
 
-      // Rewrite segment or sub-playlist URL line (tag non-m3u8 media segments with &seg=1 for proper video/mp2t MIME, skip subtitles/keys)
+      // Rewrite segment or sub-playlist URL line (tag non-playlist media segments with &seg=1 for proper video/mp2t MIME)
+      const isExpectedVariant = nextLineIsVariantPlaylist;
+      nextLineIsVariantPlaylist = false;
       try {
         const abs = new URL(trimmed, baseUrl).toString();
         const cleanPath = abs.split('?')[0].toLowerCase();
         const isNonMediaSeg =
+          isExpectedVariant ||
           cleanPath.endsWith('.m3u8') ||
+          cleanPath.endsWith('/manifest') ||
+          /\.m3u8(\b|%2f|%3f|&|$)/i.test(abs) ||
           cleanPath.endsWith('.vtt') ||
           cleanPath.endsWith('.srt') ||
           cleanPath.endsWith('.webvtt') ||
@@ -1252,25 +1264,41 @@ function rewriteM3u8Playlist(playlistText: string, baseUrl: string, hParam: stri
 }
 
 const DEFAULT_TORRENT_TRACKERS = [
-  'udp://tracker.opentrackr.org:1337/announce',
-  'http://tracker.opentrackr.org:1337/announce',
-  'https://tracker.tamersunion.org:443/announce',
-  'https://tracker.gbitt.info:443/announce',
-  'https://tracker.bt4g.com:443/announce',
-  'http://tracker.bt4g.com:2095/announce',
-  'https://tr.nyacat.pw:443/announce',
-  'http://open.acgnxtracker.com:80/announce',
-  'http://t.nyaatracker.com:80/announce',
   'udp://open.stealth.si:80/announce',
-  'udp://tracker.torrent.eu.org:451/announce',
+  'https://tr.nyacat.pw:443/announce',
   'udp://open.demonii.com:1337/announce',
-  'udp://open.tracker.cl:1337/announce',
-  'udp://exodus.desync.com:6969/announce',
-  'udp://tracker.therarbg.to:6969/announce',
-  'http://tracker.qu.ax:6969/announce',
+  'udp://tracker.opentrackr.org:1337/announce',
   'http://tracker.dler.org:6969/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'udp://exodus.desync.com:6969/announce',
+  'http://tracker.opentrackr.org:1337/announce',
+  'udp://tracker.therarbg.to:6969/announce',
+  'udp://explodie.org:6969/announce',
   'http://tracker.renfei.net:8080/announce',
+  'udp://tracker-udp.gbitt.info:80/announce',
+  'udp://tracker.internetwarriors.net:1337/announce',
+  'http://tracker.mywaifu.best:6969/announce',
+  'http://tracker.qu.ax:6969/announce',
 ];
+
+function normalizeTorrentInfoHash(raw: string): string {
+  const clean = (raw || '').trim();
+  if (/^[a-fA-F0-9]{40}$/.test(clean)) return clean.toLowerCase();
+  const b32 = clean.toUpperCase().replace(/=+$/, '');
+  if (!/^[A-Z2-7]{32}$/.test(b32)) return '';
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (let i = 0; i < b32.length; i += 1) {
+    const val = alphabet.indexOf(b32[i]);
+    if (val < 0) return '';
+    bits += val.toString(2).padStart(5, '0');
+  }
+  let hex = '';
+  for (let i = 0; i + 4 <= bits.length; i += 4) {
+    hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  }
+  return hex.length === 40 ? hex.toLowerCase() : '';
+}
 
 const TORRENT_TMP_ROOT = '/tmp/kinostream-torrents';
 
@@ -1287,6 +1315,7 @@ interface PreparedTorrentFileState {
   preEndPiece: number;
   prebufferMb: number;
   targetBytes: number;
+  expandedAfterHead: boolean;
   activeSeekWindow?: { from: number; to: number };
 }
 
@@ -1362,17 +1391,20 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
   const dirPath = path.join(TORRENT_TMP_ROOT, hash);
   fs.mkdirSync(dirPath, { recursive: true });
 
-  const trackers = Array.from(new Set([...extraTrackers, ...DEFAULT_TORRENT_TRACKERS])).slice(0, 32);
+  const trackers = Array.from(new Set([...extraTrackers, ...DEFAULT_TORRENT_TRACKERS])).slice(0, 28);
   const magnet =
     `magnet:?xt=urn:btih:${hash}&` +
     trackers.map((t) => `tr=${encodeURIComponent(t)}`).join('&');
 
+  const torrentCacheFile = path.join(TORRENT_TMP_ROOT, `${hash}.torrent`);
   const engine = torrentStreamFactory(magnet, {
     tmp: TORRENT_TMP_ROOT,
     path: dirPath,
     trackers,
-    connections: 110,
-  });
+    connections: 180,
+    uploads: 2,
+    verify: fs.existsSync(torrentCacheFile),
+  } as Record<string, unknown>);
 
   engine.on('error', () => {
     // Prevent unhandled peer/tracker socket errors from crashing Express
@@ -1394,11 +1426,12 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
         destroyTorrentEntry(hash);
         reject(new Error('Torrent metadata timeout — no reachable peers/seeds yet'));
       }
-    }, 35000);
+    }, 25000);
     entry.engine.on('ready', () => {
       clearTimeout(timer);
       entry.ready = true;
       entry.lastUsedAt = Date.now();
+      (entry.engine as unknown as { flood?: () => void }).flood?.();
       resolve(entry.engine);
     });
   });
@@ -1466,6 +1499,25 @@ function findTargetTorrentFile(
   return fallback ? { file: fallback.file, fileIdx: fallback.idx } : null;
 }
 
+function expandTorrentPrebufferWindow(
+  entry: ActiveTorrentEntry,
+  state: PreparedTorrentFileState
+) {
+  if (state.expandedAfterHead) return;
+  state.expandedAfterHead = true;
+  const engine = entry.engine;
+  if (typeof engine.select !== 'function') return;
+
+  if (state.preEndPiece > state.fileStartPiece) {
+    engine.select(state.fileStartPiece + 1, state.preEndPiece, 12);
+  }
+  // Only pre-select EOF tail for MP4/M4V/MOV containers (moov atom) AFTER piece #0 is already verified
+  const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(state.fileName);
+  if (needsTailMoov && state.tailStartPiece > state.preEndPiece) {
+    engine.select(state.tailStartPiece, state.fileEndPiece, 4);
+  }
+}
+
 function prepareTorrentFile(
   entry: ActiveTorrentEntry,
   fileIdx: number,
@@ -1473,9 +1525,12 @@ function prepareTorrentFile(
   isP2P: boolean,
   requestedPrebufferMb: number
 ): PreparedTorrentFileState {
-  const prebufferMb = Math.max(2, Math.min(30, Math.round(requestedPrebufferMb || 5)));
+  const prebufferMb = Math.max(2, Math.min(30, Math.round(requestedPrebufferMb || 2)));
   const existingState = entry.preparedFiles.get(fileIdx);
   if (existingState && existingState.prebufferMb >= prebufferMb) {
+    if (isP2P && !existingState.expandedAfterHead && entry.engine.bitfield?.get(existingState.fileStartPiece)) {
+      expandTorrentPrebufferWindow(entry, existingState);
+    }
     return existingState;
   }
 
@@ -1489,7 +1544,7 @@ function prepareTorrentFile(
     Math.floor((fileOffset + Math.max(1, fileLength) - 1) / pieceLength)
   );
 
-  // Header (~2 MB) + Tail (~1.5 MB for MP4 moov / MKV Cues) + Sequential Pre-buffer (5-30 MB)
+  // Header (~2 MB) + Tail (~1.5 MB for MP4 moov) + Sequential Pre-buffer (2-30 MB)
   const headPieces = Math.max(1, Math.ceil((2 * 1024 * 1024) / pieceLength));
   const headEndPiece = Math.min(fileEndPiece, fileStartPiece + headPieces - 1);
 
@@ -1501,30 +1556,7 @@ function prepareTorrentFile(
   const prePieces = Math.max(1, Math.ceil(targetBytes / pieceLength));
   const preEndPiece = Math.min(fileEndPiece, fileStartPiece + prePieces - 1);
 
-  if (typeof engine.select === 'function') {
-    if (isP2P) {
-      // Deselect any leftover low-priority whole-file selections on first setup so torrent-stream doesn't grab end-of-file random pieces first
-      if (!existingState && typeof file.deselect === 'function') {
-        try {
-          file.deselect();
-        } catch {}
-      }
-      // 1. Focus maximum peer bandwidth on initial header & pre-buffer pieces first for rapid playback startup
-      engine.critical?.(fileStartPiece, Math.min(3, headPieces));
-      engine.select(fileStartPiece, headEndPiece, 15);
-      // 2. Sequential pre-buffer window immediately after header
-      engine.select(fileStartPiece, preEndPiece, 11);
-      // 3. Tail pieces at lower non-critical priority so they don't starve initial piece #0 startup
-      if (tailStartPiece > preEndPiece) {
-        engine.select(tailStartPiece, fileEndPiece, 4);
-      }
-      // Background remainder is deferred until stream connection starts to maximize prebuffer speed
-    } else {
-      file.select();
-    }
-  } else {
-    file.select();
-  }
+  const headAlreadyReady = Boolean(engine.bitfield?.get(fileStartPiece));
 
   const state: PreparedTorrentFileState = {
     fileIdx,
@@ -1539,9 +1571,43 @@ function prepareTorrentFile(
     preEndPiece,
     prebufferMb,
     targetBytes,
+    expandedAfterHead: existingState?.expandedAfterHead ?? false,
     activeSeekWindow: existingState?.activeSeekWindow,
   };
   entry.preparedFiles.set(fileIdx, state);
+
+  if (typeof engine.select === 'function') {
+    if (isP2P) {
+      // Deselect any leftover low-priority whole-file selections on first setup so torrent-stream's backwards onvalidatewire never fetches EOF first
+      if (!existingState && typeof file.deselect === 'function') {
+        try {
+          file.deselect();
+        } catch {}
+      }
+      // Phase 1: Pin 100% of peer bandwidth strictly onto piece #0 (+1 if tiny pieces) so onvalidatewire cannot waste initial peer slots on tail/later pieces
+      const initialFocusEnd =
+        pieceLength < 512 * 1024 ? Math.min(fileEndPiece, fileStartPiece + 1) : fileStartPiece;
+      engine.critical?.(fileStartPiece, 1);
+      engine.select(fileStartPiece, initialFocusEnd, 20);
+
+      if (headAlreadyReady) {
+        expandTorrentPrebufferWindow(entry, state);
+      } else {
+        const onHeadVerify = (verifiedPieceIdx: unknown) => {
+          if (verifiedPieceIdx === fileStartPiece) {
+            entry.engine.off?.('verify', onHeadVerify);
+            expandTorrentPrebufferWindow(entry, state);
+          }
+        };
+        entry.engine.on('verify', onHeadVerify);
+      }
+    } else {
+      file.select();
+    }
+  } else {
+    file.select();
+  }
+
   return state;
 }
 
@@ -1557,6 +1623,9 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   }
 
   const headReady = Boolean(bitfield?.get(state.fileStartPiece));
+  if (headReady && !state.expandedAfterHead) {
+    expandTorrentPrebufferWindow(entry, state);
+  }
   const tailReady =
     state.fileLength <= 3 * 1024 * 1024
       ? headReady
@@ -1582,17 +1651,16 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   }
   const speedKbps = Math.round((speedBps / 1024) * 10) / 10;
 
-  // Fast startup: allow playback as soon as 512 KB + header piece are buffered
-  const minRequiredBytes = Math.min(state.targetBytes, 512 * 1024);
+  // Instant startup: launch as soon as piece #0 (headReady) + >=256 KB are ready
+  const minRequiredBytes = Math.min(state.targetBytes, 256 * 1024);
   const rawSwarmDownloaded = Number(
     (entry.engine.swarm as { downloaded?: number } | undefined)?.downloaded || 0
   );
-  // While the first 2-4 MB piece is still downloading blocks prior to SHA1 verification,
-  // surface live sub-piece download progress (capped below ready threshold until headReady flips true)
+  // While the first piece is downloading blocks prior to SHA1 verification, surface live sub-piece progress
   const prebufferedBytes =
     verifiedPrebufferedBytes > 0
       ? verifiedPrebufferedBytes
-      : Math.min(Math.floor(minRequiredBytes * 0.9), Math.max(0, rawSwarmDownloaded));
+      : Math.min(Math.floor(minRequiredBytes * 0.92), Math.max(0, rawSwarmDownloaded));
 
   const progressPct =
     state.targetBytes > 0
@@ -1928,63 +1996,55 @@ async function pipeStreamThroughFfmpegRemux(
     preferredLang &&
       !/^(original|multi|dual)$/i.test(preferredLang.trim()) &&
       typeof inputSource === 'string' &&
-      !isHlsInputUrl
+      !isHlsInputUrl &&
+      !isLocalInputSource
   );
   if (typeof inputSource === 'string' && !probed && wantsSpecificMultiLang) {
-    if (isLocalInputSource) {
-      // Local P2P/remux inputs support fast HTTP Range seeking (including EOF moov atoms) without blocking on 1MB linear fetch
-      try {
-        probed = await probeContainerInfoAsync(inputSource, undefined, 2500);
-      } catch {
-        // Proceed straight to ffmpeg if probe times out
-      }
-    } else {
-      try {
-        const r = await fetch(inputSource, {
-          headers: { ...mergedHeaders, Range: 'bytes=0-655359' },
-          redirect: 'follow',
-          signal: AbortSignal.timeout(1500),
-        });
-        const ct = (r.headers.get('content-type') || '').toLowerCase();
+    try {
+      const r = await fetch(inputSource, {
+        headers: { ...mergedHeaders, Range: 'bytes=0-655359' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(1500),
+      });
+      const ct = (r.headers.get('content-type') || '').toLowerCase();
+      if (
+        (r.status >= 400 && r.status !== 416 && r.status !== 405 && r.status !== 501) ||
+        ct.includes('text/html') ||
+        ct.includes('application/json') ||
+        ct.includes('mpegurl')
+      ) {
+        void r.body?.cancel();
         if (
-          (r.status >= 400 && r.status !== 416 && r.status !== 405 && r.status !== 501) ||
-          ct.includes('text/html') ||
-          ct.includes('application/json') ||
-          ct.includes('mpegurl')
+          !ct.includes('mpegurl') &&
+          (r.status >= 400 || ct.includes('text/html') || ct.includes('application/json'))
         ) {
-          void r.body?.cancel();
-          if (
-            !ct.includes('mpegurl') &&
-            (r.status >= 400 || ct.includes('text/html') || ct.includes('application/json'))
-          ) {
-            if (!res.headersSent && !res.writableEnded) {
-              res.status(502).json({ error: `Upstream remux source invalid (HTTP ${r.status})` });
-            }
-            return;
+          if (!res.headersSent && !res.writableEnded) {
+            res.status(502).json({ error: `Upstream remux source invalid (HTTP ${r.status})` });
           }
-        } else if (r.ok && r.body) {
-          const buf = Buffer.from(await r.arrayBuffer());
-          if (buf.length >= 4096) {
-            probed = await runFfprobeAsync(
-              [
-                '-v', 'error',
-                '-show_entries', 'stream=index,codec_type,codec_name:stream_tags=language,title:format=duration',
-                '-of', 'json',
-                '-probesize', '600000',
-                '-analyzeduration', '600000',
-                '-',
-              ],
-              buf,
-              1200
-            );
-            if (probed) containerProbeCache.set(inputSource, probed);
-          }
-        } else {
-          void r.body?.cancel();
+          return;
         }
-      } catch {
-        // Proceed immediately to ffmpeg without blocking startup
+      } else if (r.ok && r.body) {
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length >= 4096) {
+          probed = await runFfprobeAsync(
+            [
+              '-v', 'error',
+              '-show_entries', 'stream=index,codec_type,codec_name:stream_tags=language,title:format=duration',
+              '-of', 'json',
+              '-probesize', '600000',
+              '-analyzeduration', '600000',
+              '-',
+            ],
+            buf,
+            1200
+          );
+          if (probed) containerProbeCache.set(inputSource, probed);
+        }
+      } else {
+        void r.body?.cancel();
       }
+    } catch {
+      // Proceed immediately to ffmpeg without blocking startup
     }
   }
 
@@ -2003,8 +2063,8 @@ async function pipeStreamThroughFfmpegRemux(
         '-loglevel', 'info',
         '-fflags', '+genpts+discardcorrupt',
         '-avoid_negative_ts', 'make_zero',
-        '-probesize', '500000',
-        '-analyzeduration', '500000',
+        '-probesize', isLocalInputSource ? '262144' : '500000',
+        '-analyzeduration', isLocalInputSource ? '250000' : '500000',
       ];
       if (!useStdinPipe && seekSeconds && seekSeconds > 0) {
         args.push('-ss', String(seekSeconds));
@@ -2017,7 +2077,8 @@ async function pipeStreamThroughFfmpegRemux(
             '-protocol_whitelist', 'file,http,https,tcp,tls,crypto',
             '-reconnect', '1',
             '-reconnect_streamed', '1',
-            '-reconnect_delay_max', '2'
+            '-reconnect_at_eof', '1',
+            '-reconnect_delay_max', '5'
           );
           const headerStr =
             Object.entries(mergedHeaders)
@@ -2254,6 +2315,1416 @@ async function pipeStreamThroughFfmpegRemux(
   }
 }
 
+function isPrivateOrReservedIpv4(ipv4: string): boolean {
+  const parts = ipv4.split('.').map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!ip) return true;
+  const ipVersion = net.isIP(ip);
+  if (ipVersion === 4) {
+    return isPrivateOrReservedIpv4(ip);
+  }
+  if (ipVersion === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('::ffff:')) {
+      const mapped = ip.slice('::ffff:'.length);
+      if (net.isIP(mapped) === 4) {
+        return isPrivateOrReservedIpv4(mapped);
+      }
+      const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hexMatch) {
+        const hi = parseInt(hexMatch[1], 16);
+        const lo = parseInt(hexMatch[2], 16);
+        const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+        return isPrivateOrReservedIpv4(v4);
+      }
+      return true;
+    }
+    if (/^f[cd][0-9a-f]{2}:/i.test(ip) || /^fc/i.test(ip) || /^fd/i.test(ip)) return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(ip) || /^fe80:/i.test(ip)) return true;
+    if (/^ff/i.test(ip)) return true;
+    return false;
+  }
+  return true;
+}
+
+function isSafeRemoteProxyUrl(raw: string): boolean {
+  if (!raw || raw.length > 4096) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host) return false;
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host === 'metadata.google.internal' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return false;
+    }
+    if (net.isIP(host) !== 0) {
+      return !isPrivateOrReservedIp(host);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const dnsSafetyCache = new Map<string, { safe: boolean; expiresAt: number }>();
+
+async function assertPublicHostnameResolvesSafely(raw: string): Promise<boolean> {
+  if (!isSafeRemoteProxyUrl(raw)) return false;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (net.isIP(host) !== 0) {
+      return !isPrivateOrReservedIp(host);
+    }
+    const now = Date.now();
+    const cached = dnsSafetyCache.get(host);
+    if (cached && cached.expiresAt > now) {
+      return cached.safe;
+    }
+
+    const resolveOnce = async (): Promise<{ addresses: string[]; definitiveNotFound: boolean }> => {
+      try {
+        const records = await Promise.race([
+          dns.lookup(host, { all: true }),
+          new Promise<never>((_resolve, reject) =>
+            setTimeout(() => reject(new Error('DNS lookup timeout')), 3000)
+          ),
+        ]);
+        const addresses = Array.isArray(records) ? records.map((r) => r.address).filter(Boolean) : [];
+        return { addresses, definitiveNotFound: addresses.length === 0 };
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code || '';
+        if (code === 'ENOTFOUND' || code === 'ENODATA') {
+          return { addresses: [], definitiveNotFound: true };
+        }
+        try {
+          const v4 = await Promise.race([
+            dns.resolve4(host),
+            new Promise<never>((_resolve, reject) =>
+              setTimeout(() => reject(new Error('DNS resolve4 timeout')), 2500)
+            ),
+          ]);
+          return { addresses: Array.isArray(v4) ? v4 : [], definitiveNotFound: false };
+        } catch (r4Err) {
+          const r4Code = (r4Err as NodeJS.ErrnoException)?.code || '';
+          return {
+            addresses: [],
+            definitiveNotFound: r4Code === 'ENOTFOUND' || r4Code === 'ENODATA',
+          };
+        }
+      }
+    };
+
+    let result = await resolveOnce();
+    if (result.addresses.length === 0 && !result.definitiveNotFound) {
+      result = await resolveOnce();
+    }
+
+    if (result.addresses.length === 0) {
+      if (result.definitiveNotFound) {
+        dnsSafetyCache.set(host, { safe: false, expiresAt: now + 15_000 });
+      }
+      return false;
+    }
+
+    const safe = result.addresses.every((addr) => !isPrivateOrReservedIp(addr));
+    if (dnsSafetyCache.size >= 2000) {
+      const firstKey = dnsSafetyCache.keys().next().value;
+      if (firstKey) dnsSafetyCache.delete(firstKey);
+    }
+    dnsSafetyCache.set(host, {
+      safe,
+      expiresAt: now + 5 * 60_000,
+    });
+    return safe;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// PlayFy Provider (Firebase Remote Config + AES-128-CBC + Encrypted M3U + Live Events)
+// ---------------------------------------------------------------------------
+const PLAYFY_RC_URL =
+  'https://firebaseremoteconfig.googleapis.com/v1/projects/239487160038/namespaces/firebase:fetch';
+const PLAYFY_RC_API_KEY = 'AIzaSyDdHIwVAD3XgP5bEwZOcR1QIz7gO5q5EoM';
+const PLAYFY_RC_PACKAGE = 'com.playfy.tv';
+const PLAYFY_RC_CERT = '31CD6939D1BEAE32D1B0EF2D9460B170116A1885';
+const PLAYFY_RC_APP_ID = '1:239487160038:android:308875071ce6f0fd48f527';
+const PLAYFY_CRYPTO_SALT = 'Mc1pOdG+rjLRsO8tlGCxcBFqGIU';
+const PLAYFY_FALLBACK_BASE_URL = 'https://reliablewebcenter.online';
+const PLAYFY_DEFAULT_BASE_URL = 'https://easypdfmaker.online';
+const PLAYFY_FALLBACK_KEY = Buffer.from('ouAzyvGQqd5yAi5G', 'utf8');
+const PLAYFY_FALLBACK_IV = Buffer.from('QC4a1NX)XXEHq1bf', 'utf8');
+const PLAYFY_API_UA = 'PLAYFy/1.7 (Android)';
+
+interface PlayFyRuntimeConfig {
+  baseUrl: string;
+  lora: string;
+  fetchedAt: number;
+}
+
+interface PlayFyCategoryEntry {
+  id: string;
+  title: string;
+  image?: string;
+  catLink: string;
+  position?: string | number;
+  publish?: string;
+  geo?: string;
+}
+
+interface PlayFyParsedStream {
+  id: string;
+  name: string;
+  group: string;
+  logo?: string;
+  language?: string;
+  url: string;
+  headers?: Record<string, string>;
+  drm?: {
+    type?: string;
+    clearKeys?: Record<string, string>;
+    licenseUrl?: string;
+  };
+  needsRemux?: boolean;
+}
+
+interface PlayFyLiveEventItem {
+  id: string;
+  title: string;
+  image?: string;
+  cat?: string;
+  category?: string;
+  eventInfo?: {
+    eventName?: string;
+    teamA?: string;
+    teamB?: string;
+    teamAFlag?: string;
+    teamBFlag?: string;
+    eventBanner?: string;
+    startTime?: string;
+    endTime?: string;
+    isPinned?: number;
+    isTop?: number;
+  };
+  publish?: string;
+  geo?: string;
+  formats?: string[];
+}
+
+interface PlayFyServerLinkItem {
+  id?: string | number;
+  title?: string;
+  link?: string;
+  api?: string;
+  type?: string;
+  webLink?: string;
+  defaultLanguage?: string;
+  geo?: string;
+  quality?: string;
+}
+
+interface PlayFyNormalizedEventStream {
+  name: string;
+  title: string;
+  url: string;
+  quality?: string;
+  defaultLanguage?: string;
+  headers?: Record<string, string>;
+  drm?: {
+    type?: string;
+    clearKeys?: Record<string, string>;
+    licenseUrl?: string;
+  };
+}
+
+interface PlayFyEnrichedLiveEventItem extends PlayFyLiveEventItem {
+  hasActiveStreams: boolean;
+  isPlaceholderOnly?: boolean;
+  streamCount: number;
+  serverTitles: string[];
+  servers: PlayFyNormalizedEventStream[];
+}
+
+interface PlayFyHighlightCategory {
+  id: string;
+  title: string;
+  image?: string;
+  position?: string;
+  publish?: string;
+}
+
+interface PlayFyHighlightItem {
+  id: string;
+  title: string;
+  image?: string;
+  cat?: string;
+  category?: string;
+  eventInfo?: {
+    eventName?: string;
+    teamA?: string;
+    teamB?: string;
+    teamAFlag?: string;
+    teamBFlag?: string;
+    eventCat?: string;
+    eventLogo?: string;
+    eventBanner?: string;
+    startTime?: string;
+    endTime?: string;
+    isPinned?: number;
+    isTop?: number;
+  };
+  publish?: string;
+  geo?: string;
+  formats?: string[];
+  formatGeos?: string[];
+  formatQualities?: string[];
+}
+
+interface PlayFyEnrichedHighlightItem extends PlayFyHighlightItem {
+  hasActiveStreams: boolean;
+  streamCount: number;
+  serverTitles: string[];
+  servers: PlayFyNormalizedEventStream[];
+}
+
+function cleanPlayFyImageUrl(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'null' || lower === 'undefined' || lower === 'none' || lower === 'n/a') {
+    return undefined;
+  }
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
+let playFyConfigCache: PlayFyRuntimeConfig | null = null;
+let playFyConfigInflight: Promise<PlayFyRuntimeConfig> | null = null;
+let playFyCategoriesCache: { items: PlayFyCategoryEntry[]; expiresAt: number } | null = null;
+let playFyEventsCache: { items: PlayFyEnrichedLiveEventItem[]; expiresAt: number } | null = null;
+let playFyHighlightsCache: {
+  categories: PlayFyHighlightCategory[];
+  items: PlayFyEnrichedHighlightItem[];
+  expiresAt: number;
+} | null = null;
+const playFyPlaylistCache = new Map<string, { items: PlayFyParsedStream[]; expiresAt: number }>();
+const playFyChannelStreamsCache = new Map<string, { streams: PlayFyServerLinkItem[]; expiresAt: number }>();
+const playFyValidatedStreamsCache = new Map<
+  string,
+  { streams: PlayFyNormalizedEventStream[]; isPlaceholderOnly: boolean; probed: boolean; expiresAt: number }
+>();
+const playFyUrlReachabilityCache = new Map<
+  string,
+  { status: 'ok' | 'dead' | 'timeout'; expiresAt: number }
+>();
+const playFyInlineChannelLookup = new Map<string, PlayFyParsedStream>();
+
+function fnv1a32PlayFy(input: string, seed: number): number {
+  let h = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h = Math.imul((h ^ (input.charCodeAt(i) & 0xff)) >>> 0, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+function derivePlayFyAesKeyIv(lora: string): { key: Buffer; iv: Buffer } | null {
+  if (!lora) return null;
+  const key = Buffer.alloc(16);
+  let hk = fnv1a32PlayFy(PLAYFY_CRYPTO_SALT, 0x811c9dc5);
+  let stateK = 0;
+  for (let i = 0; i < 16; i += 1) {
+    hk = ((Math.imul(hk | 0, 31) | 0) ^ ((PLAYFY_CRYPTO_SALT.charCodeAt(i % PLAYFY_CRYPTO_SALT.length) + stateK) | 0)) >>> 0;
+    key[i] = lora.charCodeAt(hk % lora.length) & 0xff;
+    stateK = (stateK + 13) >>> 0;
+  }
+
+  const iv = Buffer.alloc(16);
+  let hi = fnv1a32PlayFy(PLAYFY_CRYPTO_SALT, 0x811c832a);
+  let stateI = 0;
+  let step = 0;
+  for (let i = 0; i < 16; i += 1) {
+    hi = ((Math.imul(hi | 0, 29) | 0) ^ ((PLAYFY_CRYPTO_SALT.charCodeAt(step % PLAYFY_CRYPTO_SALT.length) + stateI) | 0)) >>> 0;
+    iv[i] = lora.charCodeAt(hi % lora.length) & 0xff;
+    step += 3;
+    stateI = (stateI + 7) >>> 0;
+  }
+
+  return { key, iv };
+}
+
+function unpadPlayFyBuffer(buf: Buffer): Buffer {
+  if (buf.length === 0) return buf;
+  const pad = buf[buf.length - 1];
+  if (pad >= 1 && pad <= 16 && buf.length >= pad) {
+    let validPkcs7 = true;
+    for (let i = buf.length - pad; i < buf.length; i += 1) {
+      if (buf[i] !== pad) {
+        validPkcs7 = false;
+        break;
+      }
+    }
+    if (validPkcs7) {
+      return buf.subarray(0, buf.length - pad);
+    }
+  }
+  let end = buf.length;
+  while (end > 0 && buf[end - 1] === 0) {
+    end -= 1;
+  }
+  return buf.subarray(0, end);
+}
+
+function decryptPlayFyJsonPayload<T>(rawText: string, lora: string): T | null {
+  const trimmed = rawText.replace(/^\uFEFF/, '').trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  let dataB64 = '';
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (typeof parsed.data === 'string' && parsed.data.trim()) {
+        dataB64 = parsed.data.trim();
+      } else {
+        return parsed as T;
+      }
+    } catch {
+      return null;
+    }
+  } else {
+    dataB64 = trimmed;
+  }
+
+  const cipherBuf = Buffer.from(dataB64, 'base64');
+  if (cipherBuf.length === 0 || cipherBuf.length % 16 !== 0) {
+    return null;
+  }
+
+  const candidates: Array<{ key: Buffer; iv: Buffer }> = [];
+  const derived = derivePlayFyAesKeyIv(lora);
+  if (derived) candidates.push(derived);
+  candidates.push({ key: PLAYFY_FALLBACK_KEY, iv: PLAYFY_FALLBACK_IV });
+
+  for (const { key, iv } of candidates) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-128-cbc', key, iv);
+      decipher.setAutoPadding(false);
+      const rawPlain = Buffer.concat([decipher.update(cipherBuf), decipher.final()]);
+      const unpadded = unpadPlayFyBuffer(rawPlain).toString('utf8').replace(/^\uFEFF/, '').trim();
+      if (unpadded.startsWith('[') || unpadded.startsWith('{')) {
+        return JSON.parse(unpadded) as T;
+      }
+    } catch {
+      // Try next key/iv pair
+    }
+  }
+
+  return null;
+}
+
+function decryptPlayFyM3uContent(rawText: string): string {
+  const trimmed = rawText.replace(/^\uFEFF/, '').trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('#EXTM3U') ||
+    trimmed.startsWith('#EXTINF') ||
+    trimmed.startsWith('#KODIPROP')
+  ) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('<') || trimmed.startsWith('{') || /^\d{3}:/.test(trimmed)) {
+    return '';
+  }
+  if (trimmed.length >= 79) {
+    const first3 = trimmed.slice(0, 3);
+    const last3 = trimmed.slice(-3);
+    if (first3.split('').reverse().join('') === last3) {
+      const shift = parseInt(trimmed[3], 16);
+      if (!Number.isNaN(shift)) {
+        const mid = trimmed.slice(4, -3);
+        const totalBytes = Math.floor(mid.length / 2);
+        if (mid.length >= 64 && totalBytes > 32) {
+          const getByte = (bi: number): number => {
+            const c1 = mid[(bi * 2 + shift) % mid.length];
+            const c2 = mid[(bi * 2 + 1 + shift) % mid.length];
+            return parseInt(`${c1}${c2}`, 16);
+          };
+          const key = Buffer.alloc(16);
+          const iv = Buffer.alloc(16);
+          for (let i = 0; i < 16; i += 1) key[i] = getByte(i);
+          for (let i = 0; i < 16; i += 1) iv[i] = getByte(16 + i);
+          const ctLen = totalBytes - 32;
+          const ct = Buffer.alloc(ctLen);
+          for (let i = 0; i < ctLen; i += 1) ct[i] = getByte(32 + i);
+
+          for (const autoPad of [true, false]) {
+            try {
+              const decipher = crypto.createDecipheriv('aes-128-cbc', key, iv);
+              decipher.setAutoPadding(autoPad);
+              const rawBuf = Buffer.concat([decipher.update(ct), decipher.final()]);
+              const plain = (autoPad ? rawBuf : unpadPlayFyBuffer(rawBuf))
+                .toString('utf8')
+                .replace(/^\uFEFF/, '')
+                .trim();
+              if (
+                plain.includes('#EXTINF') ||
+                plain.includes('#EXTM3U') ||
+                plain.includes('#KODIPROP')
+              ) {
+                return plain;
+              }
+            } catch {
+              // Retry without auto padding if needed
+            }
+          }
+        }
+      }
+    }
+  }
+  return trimmed.includes('#EXTINF') ? trimmed : '';
+}
+
+async function getPlayFyRuntimeConfig(forceRefresh = false): Promise<PlayFyRuntimeConfig> {
+  const TTL_MS = 30 * 60 * 1000;
+  if (!forceRefresh && playFyConfigCache && Date.now() - playFyConfigCache.fetchedAt < TTL_MS) {
+    return playFyConfigCache;
+  }
+  if (!forceRefresh && playFyConfigInflight) {
+    return playFyConfigInflight;
+  }
+
+  playFyConfigInflight = (async () => {
+    try {
+      const appInstanceId = crypto.randomUUID().replace(/-/g, '');
+      const rcRes = await fetch(PLAYFY_RC_URL, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Connection: 'Keep-Alive',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 13; Pixel 5 Build/TQ3A.230901.001)',
+          'X-Android-Cert': PLAYFY_RC_CERT,
+          'X-Android-Package': PLAYFY_RC_PACKAGE,
+          'X-Firebase-RC-Fetch-Type': 'BASE/1',
+          'X-Goog-Api-Key': PLAYFY_RC_API_KEY,
+          'X-Google-GFE-Can-Retry': 'yes',
+        },
+        body: JSON.stringify({
+          appVersion: '1.7',
+          appInstanceIdToken: '',
+          languageCode: 'en-IN',
+          appBuild: '8',
+          appInstanceId,
+          countryCode: 'IN',
+          analyticsUserProperties: {},
+          appId: PLAYFY_RC_APP_ID,
+          platformVersion: '33',
+          sdkVersion: '22.1.2',
+          packageName: PLAYFY_RC_PACKAGE,
+        }),
+        signal: AbortSignal.timeout(7000),
+      });
+
+      if (rcRes.ok) {
+        const json = (await rcRes.json()) as {
+          entries?: { baseUrl?: string; lora?: string };
+        };
+        const rawBase = (json.entries?.baseUrl || '').trim().replace(/\/+$/, '');
+        const lora = (json.entries?.lora || '').trim();
+        if (rawBase && /^https?:\/\//i.test(rawBase)) {
+          const cfg: PlayFyRuntimeConfig = {
+            baseUrl: rawBase,
+            lora,
+            fetchedAt: Date.now(),
+          };
+          playFyConfigCache = cfg;
+          return cfg;
+        }
+      }
+    } catch {
+      // Fall through to resilient defaults
+    }
+
+    const fallbackCfg: PlayFyRuntimeConfig = {
+      baseUrl: playFyConfigCache?.baseUrl || PLAYFY_DEFAULT_BASE_URL || PLAYFY_FALLBACK_BASE_URL,
+      lora: playFyConfigCache?.lora || '',
+      fetchedAt: Date.now() - (TTL_MS - 120_000),
+    };
+    playFyConfigCache = fallbackCfg;
+    return fallbackCfg;
+  })();
+
+  try {
+    return await playFyConfigInflight;
+  } finally {
+    playFyConfigInflight = null;
+  }
+}
+
+async function fetchPlayFyDecryptedJson<T>(relPath: string, timeoutMs = 8000): Promise<T | null> {
+  const cleanPath = relPath.startsWith('/') ? relPath : `/${relPath}`;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const cfg = await getPlayFyRuntimeConfig(attempt > 0);
+    const bases = Array.from(
+      new Set([cfg.baseUrl, PLAYFY_DEFAULT_BASE_URL, PLAYFY_FALLBACK_BASE_URL].filter(Boolean))
+    );
+    for (const base of bases) {
+      try {
+        const target = `${base.replace(/\/+$/, '')}${cleanPath}`;
+        const res = await fetch(target, {
+          headers: {
+            'User-Agent': PLAYFY_API_UA,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) {
+          void res.body?.cancel().catch(() => {});
+          continue;
+        }
+        const rawText = await res.text();
+        const decoded = decryptPlayFyJsonPayload<T>(rawText, cfg.lora);
+        if (decoded !== null) {
+          return decoded;
+        }
+      } catch {
+        // Try next base or refresh RC config
+      }
+    }
+    playFyConfigCache = null;
+  }
+  return null;
+}
+
+function parsePipeUrlAndHeaders(rawUrl: string): {
+  cleanUrl: string;
+  headers?: Record<string, string>;
+} {
+  const trimmed = (rawUrl || '').trim();
+  const pipeIdx = trimmed.indexOf('|');
+  if (pipeIdx <= 0) {
+    return { cleanUrl: trimmed };
+  }
+  const cleanUrl = trimmed.slice(0, pipeIdx).trim().replace(/\?$/, '');
+  const rawParams = trimmed.slice(pipeIdx + 1).trim();
+  if (!rawParams) {
+    return { cleanUrl };
+  }
+  const headers: Record<string, string> = {};
+  for (const part of rawParams.split('&')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const rawKey = part.slice(0, eqIdx).trim();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!rawKey || !rawVal) continue;
+    try {
+      const k = decodeURIComponent(rawKey).trim();
+      const v = decodeURIComponent(rawVal).trim();
+      if (k && v) headers[k] = v;
+    } catch {
+      headers[rawKey] = rawVal;
+    }
+  }
+  return {
+    cleanUrl,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
+  };
+}
+
+function normalizeHeaderCasing(headers: Record<string, string>): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const keyTrimmed = k.trim();
+    const valTrimmed = v.trim();
+    if (!keyTrimmed || !valTrimmed) continue;
+    const low = keyTrimmed.toLowerCase();
+    if (low === 'user-agent' || low === 'user_agent') out['User-Agent'] = valTrimmed;
+    else if (low === 'referer' || low === 'referrer') out['Referer'] = valTrimmed;
+    else if (low === 'origin') out['Origin'] = valTrimmed;
+    else if (low === 'cookie') out['Cookie'] = valTrimmed;
+    else out[keyTrimmed] = valTrimmed;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parsePlayFyLicenseKeyValue(
+  rawVal: string,
+  clearKeys: Record<string, string>
+): string | undefined {
+  const trimmed = (rawVal || '').trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        keys?: Array<{ kid?: string; k?: string }>;
+        kid?: string;
+        k?: string;
+      };
+      if (Array.isArray(parsed.keys)) {
+        for (const entry of parsed.keys) {
+          if (entry?.kid && entry?.k) {
+            clearKeys[entry.kid.trim()] = entry.k.trim();
+          }
+        }
+      } else if (parsed.kid && parsed.k) {
+        clearKeys[parsed.kid.trim()] = parsed.k.trim();
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  for (const pair of trimmed.split(',')) {
+    const colonIdx = pair.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const kid = pair.slice(0, colonIdx).trim();
+    const key = pair.slice(colonIdx + 1).trim();
+    if (kid && key) {
+      clearKeys[kid] = key;
+    }
+  }
+  return undefined;
+}
+
+function parsePlayFyM3uPlaylist(
+  m3uText: string,
+  categoryTitle: string,
+  categorySlug: string
+): PlayFyParsedStream[] {
+  const lines = m3uText.split(/\r?\n/);
+  const items: PlayFyParsedStream[] = [];
+  const seen = new Set<string>();
+
+  let curName = '';
+  let curGroup = categoryTitle;
+  let curLogo: string | undefined;
+  let curLanguage: string | undefined;
+  let curHeaders: Record<string, string> = {};
+  let curClearKeys: Record<string, string> = {};
+  let curLicenseType = '';
+  let curLicenseUrl: string | undefined;
+  let hasExtInf = false;
+
+  const resetCurrent = () => {
+    curName = '';
+    curGroup = categoryTitle;
+    curLogo = undefined;
+    curLanguage = undefined;
+    curHeaders = {};
+    curClearKeys = {};
+    curLicenseType = '';
+    curLicenseUrl = undefined;
+    hasExtInf = false;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line === '#EXTM3U') continue;
+
+    if (line.startsWith('#EXTINF:')) {
+      if (hasExtInf) {
+        // Previous entry had no URL; carry forward nothing stale except reset
+        resetCurrent();
+      }
+      hasExtInf = true;
+
+      const attrPartCommaIdx = (() => {
+        let inQuotes = false;
+        for (let i = line.length - 1; i >= 0; i -= 1) {
+          const ch = line[i];
+          if (ch === '"') inQuotes = !inQuotes;
+          else if (ch === ',' && !inQuotes) return i;
+        }
+        return line.lastIndexOf(',');
+      })();
+
+      const attrSection = attrPartCommaIdx >= 0 ? line.slice(0, attrPartCommaIdx) : line;
+      const tailTitle = attrPartCommaIdx >= 0 ? line.slice(attrPartCommaIdx + 1).trim() : '';
+
+      const readAttr = (attrName: string): string | undefined => {
+        const re = new RegExp(`${attrName}\\s*=\\s*"([^"]*)"`, 'i');
+        const m = attrSection.match(re);
+        return m?.[1]?.trim() || undefined;
+      };
+
+      curLogo = cleanPlayFyImageUrl(readAttr('tvg-logo') || readAttr('group-logo'));
+      const grp = readAttr('group-title');
+      if (grp) curGroup = grp;
+      curLanguage = readAttr('tvg-language');
+      const tvgName = readAttr('tvg-name');
+      curName = (tailTitle || tvgName || '').trim();
+
+      const keyIdAttr = readAttr('keyid') || readAttr('drm-keyid');
+      const keyValAttr = readAttr('key') || readAttr('drm-key');
+      if (keyIdAttr && keyValAttr) {
+        curClearKeys[keyIdAttr] = keyValAttr;
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXTHTTP:')) {
+      const jsonStr = line.slice('#EXTHTTP:'.length).trim();
+      try {
+        const obj = JSON.parse(jsonStr) as Record<string, unknown>;
+        for (const [k, v] of Object.entries(obj)) {
+          if (typeof v === 'string' && v.trim()) {
+            curHeaders[k.trim()] = v.trim();
+          }
+        }
+      } catch {
+        // Ignore malformed EXTHTTP
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXTVLCOPT:')) {
+      const opt = line.slice('#EXTVLCOPT:'.length).trim();
+      const eqIdx = opt.indexOf('=');
+      if (eqIdx > 0) {
+        const k = opt.slice(0, eqIdx).trim().toLowerCase();
+        const v = opt.slice(eqIdx + 1).trim();
+        if (v) {
+          if (k === 'http-user-agent') curHeaders['User-Agent'] = v;
+          else if (k === 'http-referrer' || k === 'http-referer') curHeaders['Referer'] = v;
+          else if (k === 'http-origin') curHeaders['Origin'] = v;
+          else if (k === 'http-cookie') curHeaders['Cookie'] = v;
+        }
+      }
+      continue;
+    }
+
+    if (line.startsWith('#KODIPROP:')) {
+      const prop = line.slice('#KODIPROP:'.length).trim();
+      const eqIdx = prop.indexOf('=');
+      if (eqIdx > 0) {
+        const k = prop.slice(0, eqIdx).trim().toLowerCase();
+        const v = prop.slice(eqIdx + 1).trim();
+        if (k === 'inputstream.adaptive.license_type') {
+          curLicenseType = v.toLowerCase();
+        } else if (k === 'inputstream.adaptive.license_key' && v) {
+          const licUrl = parsePlayFyLicenseKeyValue(v, curClearKeys);
+          if (licUrl) curLicenseUrl = licUrl;
+        }
+      }
+      continue;
+    }
+
+    if (line.startsWith('#')) {
+      continue;
+    }
+
+    if (/^https?:\/\//i.test(line)) {
+      const { cleanUrl, headers: pipeHeaders } = parsePipeUrlAndHeaders(line);
+      if (/^https?:\/\//i.test(cleanUrl)) {
+        const mergedHeaders = normalizeHeaderCasing({
+          ...curHeaders,
+          ...(pipeHeaders || {}),
+        });
+        const hasClearKeys = Object.keys(curClearKeys).length > 0;
+        const isClearKey =
+          curLicenseType.includes('clearkey') || hasClearKeys || Boolean(curLicenseUrl);
+        const drm = isClearKey
+          ? {
+              type: curLicenseType.includes('widevine') ? 'widevine' : 'clearKey',
+              ...(hasClearKeys ? { clearKeys: { ...curClearKeys } } : {}),
+              ...(curLicenseUrl ? { licenseUrl: curLicenseUrl } : {}),
+            }
+          : undefined;
+
+        const displayName = curName || `${categoryTitle} Channel ${items.length + 1}`;
+        const dedupKey = `${cleanUrl}::${displayName.toLowerCase()}`;
+        if (!seen.has(dedupKey)) {
+          seen.add(dedupKey);
+          const idx = items.length;
+          const cleanLower = cleanUrl.split('?')[0].toLowerCase();
+          const needsRemux = /\.(ts|mpegts|mkv|avi|flv|wmv)$/i.test(cleanLower);
+          items.push({
+            id: `playfy:ch:${categorySlug}:${idx}`,
+            name: displayName,
+            group: curGroup || categoryTitle,
+            logo: curLogo && /^https?:\/\//i.test(curLogo) ? curLogo : undefined,
+            language: curLanguage,
+            url: cleanUrl,
+            headers: mergedHeaders,
+            drm,
+            needsRemux,
+          });
+        }
+      }
+      resetCurrent();
+    }
+  }
+
+  return items;
+}
+
+async function getPlayFyCategories(): Promise<PlayFyCategoryEntry[]> {
+  if (playFyCategoriesCache && Date.now() < playFyCategoriesCache.expiresAt) {
+    return playFyCategoriesCache.items;
+  }
+  const raw = await fetchPlayFyDecryptedJson<PlayFyCategoryEntry[]>('/cc.json', 8000);
+  if (!Array.isArray(raw)) {
+    return playFyCategoriesCache?.items || [];
+  }
+  const filtered = raw
+    .filter(
+      (c) =>
+        Boolean(c) &&
+        String(c.publish || '') === '1' &&
+        typeof c.title === 'string' &&
+        Boolean(c.title.trim()) &&
+        typeof c.catLink === 'string' &&
+        Boolean(c.catLink.replace(/\s+/g, '')) &&
+        c.catLink.trim().toLowerCase() !== 'null'
+    )
+    .sort((a, b) => (Number(a.position) || 999) - (Number(b.position) || 999));
+
+  playFyCategoriesCache = {
+    items: filtered,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  };
+  return filtered;
+}
+
+async function getPlayFyCategoryChannels(category: PlayFyCategoryEntry): Promise<PlayFyParsedStream[]> {
+  const slug = category.title
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || category.id;
+
+  const cached = playFyPlaylistCache.get(slug);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.items;
+  }
+
+  const m3uUrl = category.catLink.replace(/\s+/g, '');
+  if (!(await assertPublicHostnameResolvesSafely(m3uUrl))) {
+    return [];
+  }
+
+  try {
+    const res = await fetch(m3uUrl, {
+      headers: {
+        'User-Agent': PLAYFY_API_UA,
+        Accept: '*/*',
+      },
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      playFyPlaylistCache.set(slug, {
+        items: [],
+        expiresAt: Date.now() + 2 * 60 * 1000,
+      });
+      return [];
+    }
+    const rawText = await res.text();
+    const decrypted = decryptPlayFyM3uContent(rawText);
+    const parsed = decrypted ? parsePlayFyM3uPlaylist(decrypted, category.title.trim(), slug) : [];
+    const capped = parsed.length > 450 ? parsed.slice(0, 450) : parsed;
+    for (const ch of capped) {
+      playFyInlineChannelLookup.set(ch.id, ch);
+    }
+    playFyPlaylistCache.set(slug, {
+      items: capped,
+      expiresAt: Date.now() + (capped.length > 0 ? 5 * 60 * 1000 : 2 * 60 * 1000),
+    });
+    return capped;
+  } catch {
+    playFyPlaylistCache.set(slug, {
+      items: [],
+      expiresAt: Date.now() + 90 * 1000,
+    });
+    return [];
+  }
+}
+
+const PLAYFY_PLACEHOLDER_VOD_REGEX =
+  /video\.twimg\.com\/amplify_video\/2068980653379764224/i;
+
+function parsePlayFyEventDrm(item: PlayFyServerLinkItem): PlayFyNormalizedEventStream['drm'] {
+  const rawApi = (item.api || '').trim();
+  if (!rawApi || /^(null|undefined|none|0)$/i.test(rawApi)) return undefined;
+
+  const { cleanUrl: apiClean } = rawApi.includes('|')
+    ? parsePipeUrlAndHeaders(rawApi)
+    : { cleanUrl: rawApi };
+  const clearKeys: Record<string, string> = {};
+  const licenseUrl = parsePlayFyLicenseKeyValue(apiClean, clearKeys);
+  const hasClearKeys = Object.keys(clearKeys).length > 0;
+  if (!hasClearKeys && !licenseUrl) return undefined;
+
+  const itemType = String(item.type || '').trim().toLowerCase();
+  return {
+    type: itemType.includes('widevine') && !hasClearKeys ? 'widevine' : 'clearKey',
+    ...(hasClearKeys ? { clearKeys } : {}),
+    ...(licenseUrl ? { licenseUrl } : {}),
+  };
+}
+
+async function fetchWithSafeRedirects(
+  initialUrl: string,
+  init: RequestInit,
+  maxRedirects = 5
+): Promise<{ response: globalThis.Response; blockedBySsrf?: boolean }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const safeHost = await assertPublicHostnameResolvesSafely(currentUrl);
+    if (!safeHost) {
+      return { response: new Response(null, { status: 400 }), blockedBySsrf: true };
+    }
+    const response = await fetch(currentUrl, {
+      ...init,
+      redirect: 'manual',
+    });
+    if (
+      response.status >= 300 &&
+      response.status < 400 &&
+      response.headers.get('location')
+    ) {
+      const location = response.headers.get('location')!;
+      void response.body?.cancel().catch(() => {});
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return { response };
+  }
+  throw new Error('Too many redirects from upstream target');
+}
+
+async function probePlayFyUrlReachable(
+  targetUrl: string,
+  headers?: Record<string, string>
+): Promise<'ok' | 'dead' | 'timeout'> {
+  const cacheKey = `${targetUrl}::${headers ? JSON.stringify(headers) : ''}`;
+  const cached = playFyUrlReachabilityCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.status;
+  }
+
+  if (!(await assertPublicHostnameResolvesSafely(targetUrl))) {
+    playFyUrlReachabilityCache.set(cacheKey, { status: 'dead', expiresAt: Date.now() + 90_000 });
+    return 'dead';
+  }
+
+  const probeHeaders: Record<string, string> = {
+    'User-Agent': DEFAULT_UA,
+    Accept: '*/*',
+    Range: 'bytes=0-1023',
+    ...(headers || {}),
+  };
+
+  let status: 'ok' | 'dead' | 'timeout' = 'timeout';
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2400);
+    let response: globalThis.Response;
+    try {
+      const resObj = await fetchWithSafeRedirects(targetUrl, {
+        method: 'GET',
+        headers: probeHeaders,
+        signal: controller.signal,
+      });
+      if (resObj.blockedBySsrf) {
+        clearTimeout(timer);
+        playFyUrlReachabilityCache.set(cacheKey, { status: 'dead', expiresAt: Date.now() + 90_000 });
+        return 'dead';
+      }
+      response = resObj.response;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const ct = (response.headers.get('content-type') || '').toLowerCase();
+    let peekText = '';
+    if (response.body && response.status < 400) {
+      try {
+        const reader = response.body.getReader();
+        const first = await reader.read();
+        if (first.value && first.value.length > 0) {
+          peekText = Buffer.from(first.value.subarray(0, 512))
+            .toString('utf8')
+            .replace(/^\uFEFF/, '')
+            .trimStart();
+        }
+        await reader.cancel().catch(() => {});
+      } catch {
+        void response.body?.cancel().catch(() => {});
+      }
+    } else {
+      void response.body?.cancel().catch(() => {});
+    }
+
+    const isHtmlOrError =
+      response.status >= 400 ||
+      ct.includes('text/html') ||
+      ct.includes('application/json') ||
+      /^<!doctype|^<html|^<head|^<body|^\{"error"/i.test(peekText);
+
+    if (isHtmlOrError) {
+      status = 'dead';
+    } else if (/\.mpd(\b|\?|$)/i.test(targetUrl) && peekText && !peekText.includes('<MPD')) {
+      status = 'dead';
+    } else {
+      status = 'ok';
+    }
+  } catch {
+    status = 'timeout';
+  }
+
+  playFyUrlReachabilityCache.set(cacheKey, {
+    status,
+    expiresAt: Date.now() + (status === 'ok' ? 60_000 : 45_000),
+  });
+  return status;
+}
+
+function scoreNormalizedPlayFyStream(
+  st: PlayFyNormalizedEventStream,
+  probeStatus: 'ok' | 'dead' | 'timeout'
+): number {
+  let score = 0;
+  if (probeStatus === 'ok') score += 5000;
+  else if (probeStatus === 'timeout') score += 500;
+  else score -= 10000;
+
+  const uLower = st.url.toLowerCase();
+  const isDash = /\.mpd(\b|\?|$)/i.test(uLower);
+  const label = `${st.name} ${st.title} ${st.quality || ''}`.toLowerCase();
+
+  // Prefer native HLS slightly ahead of ClearKey DASH at same quality, while keeping FHD/HD ClearKey DASH ahead of SD/LOW QUALITY HLS
+  if (!isDash) score += 60;
+  else if (st.drm?.clearKeys && Object.keys(st.drm.clearKeys).length > 0) score += 45;
+
+  if (/\b(4k|uhd|2160|fhd|1080)\b/.test(label)) score += 180;
+  else if (/\b(hd|720)\b/.test(label) && !/\bsd\b|\blow\b/.test(label)) score += 130;
+  else if (/\b(sd|480|360)\b/.test(label)) score += 40;
+  if (/\blow\s*quality\b/.test(label)) score -= 80;
+
+  if (/\b(sky|tnt|fancode|willow|a sports|ten sports|sonyliv|premier|cbs|tsn|fox|sportscast)\b/i.test(label)) {
+    score += 35;
+  }
+  return score;
+}
+
+async function resolvePlayFyEventStreams(
+  eventId: string,
+  probeReachability = true
+): Promise<{ streams: PlayFyNormalizedEventStream[]; isPlaceholderOnly: boolean }> {
+  const cleanId = eventId.trim();
+  const cached = playFyValidatedStreamsCache.get(cleanId);
+  if (cached && Date.now() < cached.expiresAt && (!probeReachability || cached.probed)) {
+    return { streams: cached.streams, isPlaceholderOnly: cached.isPlaceholderOnly };
+  }
+
+  const serverLinks = await getPlayFyEventStreams(cleanId);
+  const rawCandidates: Array<{ stream: PlayFyNormalizedEventStream; isPlaceholder: boolean }> = [];
+  const seenUrls = new Set<string>();
+
+  for (let idx = 0; idx < serverLinks.length; idx += 1) {
+    const item = serverLinks[idx];
+    const rawCandidate = (item.link || item.webLink || '').trim();
+    if (!rawCandidate || /^<!doctype|^<html/i.test(rawCandidate)) continue;
+    const { cleanUrl, headers } = parsePipeUrlAndHeaders(rawCandidate);
+    if (!/^https?:\/\//i.test(cleanUrl)) continue;
+
+    const normalizedHeaders = normalizeHeaderCasing(headers || {});
+    const cleanLower = cleanUrl.split('?')[0].toLowerCase();
+    const isHtmlOrEmbed = /\.(html?|php|aspx?)(\?|$)/i.test(cleanLower) || /\/embed(?:\/|\?|$)/i.test(cleanLower);
+    const hasMediaHint =
+      /\.(m3u8|mpd|mp4|m4v|webm|ts)(\b|\?|$)/i.test(cleanUrl) ||
+      /\/playlist\/|\/load-playlist/i.test(cleanLower);
+    if (isHtmlOrEmbed && !hasMediaHint) continue;
+
+    const drm = parsePlayFyEventDrm(item);
+    const isCencDash =
+      /\/enc\/.*\/cenc[-_]?(?:sd|hd)?\.mpd|[/_.-]cenc[-_]?(?:sd|hd)?\.mpd(\b|\?|&|$)|\/dash(?:-sd)?\/enc\//i.test(
+        cleanUrl
+      );
+    const hasUsableClearKey = Boolean(
+      (drm?.clearKeys && Object.keys(drm.clearKeys).length > 0) || drm?.licenseUrl
+    );
+    if (isCencDash && !hasUsableClearKey) {
+      continue;
+    }
+
+    if (seenUrls.has(cleanUrl)) continue;
+    seenUrls.add(cleanUrl);
+
+    const serverName = (item.title || `Server ${idx + 1}`).replace(/\s+/g, ' ').trim();
+    const titleParts = [
+      serverName,
+      item.quality || '',
+      item.defaultLanguage || '',
+    ].filter(Boolean);
+
+    rawCandidates.push({
+      isPlaceholder: PLAYFY_PLACEHOLDER_VOD_REGEX.test(cleanUrl),
+      stream: {
+        name: serverName,
+        title: titleParts.join(' · '),
+        url: cleanUrl,
+        ...(item.quality ? { quality: item.quality.trim() } : {}),
+        ...(item.defaultLanguage ? { defaultLanguage: item.defaultLanguage.trim() } : {}),
+        ...(normalizedHeaders ? { headers: normalizedHeaders } : {}),
+        ...(drm ? { drm } : {}),
+      },
+    });
+  }
+
+  const realCandidates = rawCandidates.filter((c) => !c.isPlaceholder).map((c) => c.stream);
+  const isPlaceholderOnly = rawCandidates.length > 0 && realCandidates.length === 0;
+
+  if (realCandidates.length === 0) {
+    const emptyOutcome = { streams: [] as PlayFyNormalizedEventStream[], isPlaceholderOnly };
+    playFyValidatedStreamsCache.set(cleanId, {
+      ...emptyOutcome,
+      probed: true,
+      expiresAt: Date.now() + 60_000,
+    });
+    return emptyOutcome;
+  }
+
+  let finalStreams: PlayFyNormalizedEventStream[];
+  if (probeReachability) {
+    const probed = await Promise.all(
+      realCandidates.map(async (st) => ({
+        stream: st,
+        status: await probePlayFyUrlReachable(st.url, st.headers),
+      }))
+    );
+    const alive = probed.filter((p) => p.status !== 'dead');
+    alive.sort(
+      (a, b) =>
+        scoreNormalizedPlayFyStream(b.stream, b.status) -
+        scoreNormalizedPlayFyStream(a.stream, a.status)
+    );
+    finalStreams = alive.map((p) => p.stream);
+  } else {
+    finalStreams = realCandidates;
+  }
+
+  playFyValidatedStreamsCache.set(cleanId, {
+    streams: finalStreams,
+    isPlaceholderOnly: false,
+    probed: probeReachability,
+    expiresAt: Date.now() + 60_000,
+  });
+  return { streams: finalStreams, isPlaceholderOnly: false };
+}
+
+async function getPlayFyLiveEvents(): Promise<PlayFyEnrichedLiveEventItem[]> {
+  if (playFyEventsCache && Date.now() < playFyEventsCache.expiresAt) {
+    return playFyEventsCache.items;
+  }
+  const raw = await fetchPlayFyDecryptedJson<{ channels?: PlayFyLiveEventItem[] }>(
+    '/cats/live-events.json',
+    8000
+  );
+  const baseItems = Array.isArray(raw?.channels)
+    ? raw!.channels
+        .filter((e) => Boolean(e) && String(e.publish || '1') === '1' && Boolean(e.id))
+        .map((e) => ({
+          ...e,
+          image: cleanPlayFyImageUrl(e.image),
+          eventInfo: e.eventInfo
+            ? {
+                ...e.eventInfo,
+                teamAFlag: cleanPlayFyImageUrl(e.eventInfo.teamAFlag),
+                teamBFlag: cleanPlayFyImageUrl(e.eventInfo.teamBFlag),
+                eventBanner: cleanPlayFyImageUrl(e.eventInfo.eventBanner),
+              }
+            : undefined,
+        }))
+    : [];
+
+  // Phase 1: fast concurrent fetch of decrypted server lists to identify placeholder-only promo events vs active events
+  const enriched: PlayFyEnrichedLiveEventItem[] = new Array(baseItems.length);
+  const BATCH_SIZE = 16;
+  for (let start = 0; start < baseItems.length; start += BATCH_SIZE) {
+    const slice = baseItems.slice(start, start + BATCH_SIZE);
+    await Promise.all(
+      slice.map(async (ev, offset) => {
+        const idx = start + offset;
+        try {
+          const quick = await resolvePlayFyEventStreams(String(ev.id), false);
+          if (quick.streams.length === 0) {
+            enriched[idx] = {
+              ...ev,
+              hasActiveStreams: false,
+              isPlaceholderOnly: quick.isPlaceholderOnly,
+              streamCount: 0,
+              serverTitles: [],
+              servers: [],
+            };
+            return;
+          }
+          // Phase 2: probe candidate stream URLs only on events with real non-placeholder streams
+          const probed = await resolvePlayFyEventStreams(String(ev.id), true);
+          enriched[idx] = {
+            ...ev,
+            hasActiveStreams: probed.streams.length > 0,
+            isPlaceholderOnly: false,
+            streamCount: probed.streams.length,
+            serverTitles: probed.streams.map((s) => s.name),
+            servers: probed.streams,
+          };
+        } catch {
+          enriched[idx] = {
+            ...ev,
+            hasActiveStreams: false,
+            streamCount: 0,
+            serverTitles: [],
+            servers: [],
+          };
+        }
+      })
+    );
+  }
+
+  playFyEventsCache = {
+    items: enriched,
+    expiresAt: Date.now() + 90 * 1000,
+  };
+  return enriched;
+}
+
+async function getPlayFyEventStreams(eventId: string): Promise<PlayFyServerLinkItem[]> {
+  if (!/^[a-zA-Z0-9_-]{1,32}$/.test(eventId)) return [];
+  const cached = playFyChannelStreamsCache.get(eventId);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.streams;
+  }
+  const raw = await fetchPlayFyDecryptedJson<PlayFyServerLinkItem[]>(
+    `/channels/${encodeURIComponent(eventId)}.json`,
+    7000
+  );
+  const streams = Array.isArray(raw) ? raw : [];
+  playFyChannelStreamsCache.set(eventId, {
+    streams,
+    expiresAt: Date.now() + 60 * 1000,
+  });
+  return streams;
+}
+
+async function getPlayFyHighlights(): Promise<{
+  categories: PlayFyHighlightCategory[];
+  highlights: PlayFyEnrichedHighlightItem[];
+}> {
+  if (playFyHighlightsCache && Date.now() < playFyHighlightsCache.expiresAt) {
+    return {
+      categories: playFyHighlightsCache.categories,
+      highlights: playFyHighlightsCache.items,
+    };
+  }
+
+  const raw = await fetchPlayFyDecryptedJson<{
+    channels?: PlayFyHighlightItem[];
+    cats?: PlayFyHighlightCategory[];
+  }>('/cats/highlights.json', 8000);
+
+  const rawCategories = Array.isArray(raw?.cats) ? raw!.cats : [];
+  const baseItems = Array.isArray(raw?.channels)
+    ? raw!.channels
+        .filter((c) => Boolean(c) && String(c.publish || '1') === '1' && Boolean(c.id))
+        .map((c) => ({
+          ...c,
+          image: cleanPlayFyImageUrl(c.image),
+          eventInfo: c.eventInfo
+            ? {
+                ...c.eventInfo,
+                teamAFlag: cleanPlayFyImageUrl(c.eventInfo.teamAFlag),
+                teamBFlag: cleanPlayFyImageUrl(c.eventInfo.teamBFlag),
+                eventLogo: cleanPlayFyImageUrl(c.eventInfo.eventLogo),
+                eventBanner: cleanPlayFyImageUrl(c.eventInfo.eventBanner),
+              }
+            : undefined,
+        }))
+    : [];
+
+  const enriched: PlayFyEnrichedHighlightItem[] = new Array(baseItems.length);
+  const BATCH_SIZE = 8;
+  for (let start = 0; start < baseItems.length; start += BATCH_SIZE) {
+    const slice = baseItems.slice(start, start + BATCH_SIZE);
+    await Promise.all(
+      slice.map(async (hl, offset) => {
+        const idx = start + offset;
+        try {
+          const res = await resolvePlayFyEventStreams(String(hl.id), true);
+          let finalStreams = res.streams;
+          if (finalStreams.length === 0) {
+            const rawStreams = await resolvePlayFyEventStreams(String(hl.id), false);
+            finalStreams = rawStreams.streams;
+          }
+          enriched[idx] = {
+            ...hl,
+            hasActiveStreams: finalStreams.length > 0,
+            streamCount: finalStreams.length,
+            serverTitles: finalStreams.map((s) => s.name || s.title),
+            servers: finalStreams,
+          };
+        } catch {
+          enriched[idx] = {
+            ...hl,
+            hasActiveStreams: false,
+            streamCount: 0,
+            serverTitles: [],
+            servers: [],
+          };
+        }
+      })
+    );
+  }
+
+  const validItems = enriched.filter(Boolean);
+  playFyHighlightsCache = {
+    categories: rawCategories,
+    items: validItems,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  };
+
+  return {
+    categories: rawCategories,
+    highlights: validItems,
+  };
+}
+
 process.on('unhandledRejection', (err) => {
   console.error('[server] Unhandled rejection prevented crash:', err instanceof Error ? err.message : err);
 });
@@ -2327,130 +3798,7 @@ async function startServer() {
     }
   });
 
-  function isPrivateOrReservedIpv4(ipv4: string): boolean {
-    const parts = ipv4.split('.').map((n) => Number(n));
-    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-      return true;
-    }
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    if (a === 169 && b === 254) return true; // Link-local / cloud metadata
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 0) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 198 && (b === 18 || b === 19)) return true;
-    if (a >= 224) return true; // Multicast & reserved
-    return false;
-  }
 
-  function isPrivateOrReservedIp(rawIp: string): boolean {
-    const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
-    if (!ip) return true;
-    const ipVersion = net.isIP(ip);
-    if (ipVersion === 4) {
-      return isPrivateOrReservedIpv4(ip);
-    }
-    if (ipVersion === 6) {
-      if (ip === '::' || ip === '::1') return true;
-      if (ip.startsWith('::ffff:')) {
-        const mapped = ip.slice('::ffff:'.length);
-        if (net.isIP(mapped) === 4) {
-          return isPrivateOrReservedIpv4(mapped);
-        }
-        const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-        if (hexMatch) {
-          const hi = parseInt(hexMatch[1], 16);
-          const lo = parseInt(hexMatch[2], 16);
-          const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-          return isPrivateOrReservedIpv4(v4);
-        }
-        return true;
-      }
-      if (/^f[cd][0-9a-f]{2}:/i.test(ip) || /^fc/i.test(ip) || /^fd/i.test(ip)) return true;
-      if (/^fe[89ab][0-9a-f]:/i.test(ip) || /^fe80:/i.test(ip)) return true;
-      if (/^ff/i.test(ip)) return true;
-      return false;
-    }
-    return true;
-  }
-
-  function isSafeRemoteProxyUrl(raw: string): boolean {
-    if (!raw || raw.length > 4096) return false;
-    try {
-      const u = new URL(raw);
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-      if (u.username || u.password) return false;
-      const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-      if (!host) return false;
-      if (
-        host === 'localhost' ||
-        host.endsWith('.localhost') ||
-        host === 'metadata.google.internal' ||
-        host.endsWith('.local') ||
-        host.endsWith('.internal')
-      ) {
-        return false;
-      }
-      if (net.isIP(host) !== 0) {
-        return !isPrivateOrReservedIp(host);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async function assertPublicHostnameResolvesSafely(raw: string): Promise<boolean> {
-    if (!isSafeRemoteProxyUrl(raw)) return false;
-    try {
-      const u = new URL(raw);
-      const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-      if (net.isIP(host) !== 0) {
-        return !isPrivateOrReservedIp(host);
-      }
-      const records = await Promise.race([
-        dns.lookup(host, { all: true }),
-        new Promise<never>((_resolve, reject) =>
-          setTimeout(() => reject(new Error('DNS lookup timeout')), 3000)
-        ),
-      ]);
-      if (!Array.isArray(records) || records.length === 0) return false;
-      return records.every((rec) => !isPrivateOrReservedIp(rec.address));
-    } catch {
-      return false;
-    }
-  }
-
-  async function fetchWithSafeRedirects(
-    initialUrl: string,
-    init: RequestInit,
-    maxRedirects = 5
-  ): Promise<{ response: globalThis.Response; blockedBySsrf?: boolean }> {
-    let currentUrl = initialUrl;
-    for (let hop = 0; hop <= maxRedirects; hop += 1) {
-      const safeHost = await assertPublicHostnameResolvesSafely(currentUrl);
-      if (!safeHost) {
-        return { response: new Response(null, { status: 400 }), blockedBySsrf: true };
-      }
-      const response = await fetch(currentUrl, {
-        ...init,
-        redirect: 'manual',
-      });
-      if (
-        response.status >= 300 &&
-        response.status < 400 &&
-        response.headers.get('location')
-      ) {
-        const location = response.headers.get('location')!;
-        void response.body?.cancel().catch(() => {});
-        currentUrl = new URL(location, currentUrl).toString();
-        continue;
-      }
-      return { response };
-    }
-    throw new Error('Too many redirects from upstream target');
-  }
 
   // Generic CORS proxy for HTML/JSON/Range media endpoints
   app.get('/api/proxy', async (req, res) => {
@@ -2459,7 +3807,7 @@ async function startServer() {
       return res.status(400).json({ error: 'Invalid or disallowed target url parameter' });
     }
     const controller = new AbortController();
-    const requestTimeout = setTimeout(() => controller.abort(), 15000);
+    const requestTimeout = setTimeout(() => controller.abort(), 24000);
     req.on('close', () => {
       clearTimeout(requestTimeout);
       if (!res.writableEnded) {
@@ -2468,7 +3816,9 @@ async function startServer() {
     });
     try {
       const isStremioAddonTarget =
-        /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio/i.test(targetUrl);
+        /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|icv\.|ytztvio|bollywood|cncverse|hdhub|plavio/i.test(
+          targetUrl
+        );
       const proxyHeaders: Record<string, string> = {
         'User-Agent': DEFAULT_UA,
         Accept: 'application/json, text/html, text/plain, */*',
@@ -2502,7 +3852,9 @@ async function startServer() {
       const contentRange = response.headers.get('content-range');
       const acceptRanges =
         response.headers.get('accept-ranges') || (response.status === 206 ? 'bytes' : null);
-      const contentLength = response.headers.get('content-length');
+      const contentEncoding = response.headers.get('content-encoding');
+      // Node fetch() transparently decompresses gzip/br/deflate bodies; forwarding compressed Content-Length truncates responses
+      const contentLength = contentEncoding ? null : response.headers.get('content-length');
 
       res.setHeader('Content-Type', contentType);
       if (contentRange) res.setHeader('Content-Range', contentRange);
@@ -2558,10 +3910,22 @@ async function startServer() {
     }
 
     const customHeaders = decodeHeadersParam(hParam);
-    const forwardHeaders: Record<string, string> = {
-      'User-Agent': customHeaders['User-Agent'] || customHeaders['user-agent'] || DEFAULT_UA,
-      ...customHeaders,
+    const headerMap = new Map<string, { name: string; value: string }>();
+    const setHeaderInsensitive = (name: string, value: string) => {
+      headerMap.set(name.toLowerCase(), { name, value });
     };
+    setHeaderInsensitive('User-Agent', DEFAULT_UA);
+    setHeaderInsensitive('Accept', '*/*');
+    setHeaderInsensitive('Accept-Language', 'en-US,en;q=0.9');
+    for (const [k, v] of Object.entries(customHeaders)) {
+      if (k && typeof v === 'string' && v.trim()) {
+        setHeaderInsensitive(k.trim(), v.trim());
+      }
+    }
+    const forwardHeaders: Record<string, string> = {};
+    for (const { name, value } of headerMap.values()) {
+      forwardHeaders[name] = value;
+    }
 
     if (shouldRemux) {
       if (req.method === 'HEAD') {
@@ -2609,7 +3973,7 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const connectTimeout = setTimeout(() => controller.abort(), 15000);
+    const connectTimeout = setTimeout(() => controller.abort(), isSegment ? 11000 : 8000);
     let clientClosed = false;
     req.on('close', () => {
       clientClosed = true;
@@ -2620,20 +3984,27 @@ async function startServer() {
     });
 
     try {
-      let response = await fetch(targetUrl, {
+      let { response, blockedBySsrf } = await fetchWithSafeRedirects(targetUrl, {
         method: req.method === 'HEAD' ? 'HEAD' : 'GET',
         headers: forwardHeaders,
-        redirect: 'follow',
         signal: controller.signal,
       });
+      if (blockedBySsrf) {
+        clearTimeout(connectTimeout);
+        return res.status(400).json({ error: 'Redirect target disallowed' });
+      }
       if (req.method === 'HEAD' && (response.status === 405 || response.status === 501)) {
         void response.body?.cancel();
-        response = await fetch(targetUrl, {
+        const fallbackRes = await fetchWithSafeRedirects(targetUrl, {
           method: 'GET',
           headers: { ...forwardHeaders, Range: forwardHeaders.Range || 'bytes=0-511' },
-          redirect: 'follow',
           signal: controller.signal,
         });
+        if (fallbackRes.blockedBySsrf) {
+          clearTimeout(connectTimeout);
+          return res.status(400).json({ error: 'Redirect target disallowed' });
+        }
+        response = fallbackRes.response;
       }
       clearTimeout(connectTimeout);
       if (clientClosed) {
@@ -2642,11 +4013,16 @@ async function startServer() {
       }
 
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      const urlPath = targetUrl.split('?')[0].toLowerCase();
+      const urlPath = (response.url || targetUrl).split('?')[0].toLowerCase();
       let isM3u8 =
         contentType.includes('mpegurl') ||
         contentType.includes('m3u8') ||
-        urlPath.endsWith('.m3u8');
+        urlPath.endsWith('.m3u8') ||
+        (!isSegment && urlPath.endsWith('/manifest'));
+      const isMpd =
+        !isM3u8 &&
+        !isSegment &&
+        (contentType.includes('dash+xml') || urlPath.endsWith('.mpd'));
 
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader(
@@ -2688,6 +4064,11 @@ async function startServer() {
           res.setHeader('Cache-Control', 'no-cache');
           return res.status(200).end();
         }
+        if (isMpd) {
+          res.setHeader('Content-Type', 'application/dash+xml; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+          return res.status(200).end();
+        }
         if (contentType) res.setHeader('Content-Type', contentType);
         const headLen = response.headers.get('content-length');
         const headRange = response.headers.get('content-range');
@@ -2699,10 +4080,16 @@ async function startServer() {
       }
 
       if (isM3u8) {
-        const text = await response.text();
-        if (response.status >= 400 || !text.includes('#EXTM3U')) {
+        if (response.status >= 400) {
+          void response.body?.cancel();
           return res
-            .status(response.status >= 400 ? response.status : 502)
+            .status(response.status)
+            .json({ error: `Upstream playlist returned HTTP ${response.status}` });
+        }
+        const text = (await response.text()).replace(/^\uFEFF/, '');
+        if (!text.includes('#EXTM3U')) {
+          return res
+            .status(502)
             .json({ error: 'Upstream returned an invalid HLS playlist' });
         }
         const finalUrl = response.url || targetUrl;
@@ -2712,7 +4099,103 @@ async function startServer() {
         return res.status(response.status).send(rewritten);
       }
 
-      if (response.status >= 400 && (contentType.includes('text/html') || contentType.includes('application/json') || isSegment)) {
+      if (isMpd) {
+        if (response.status >= 400) {
+          void response.body?.cancel();
+          return res
+            .status(response.status)
+            .json({ error: `Upstream DASH manifest returned HTTP ${response.status}` });
+        }
+        const mpdText = (await response.text()).replace(/^\uFEFF/, '');
+        const mpdTrimmed = mpdText.trimStart();
+        if (
+          contentType.includes('text/html') ||
+          /^<!doctype|^<html|^<head|^<body|^\{"error"/i.test(mpdTrimmed) ||
+          !mpdTrimmed.includes('<MPD')
+        ) {
+          return res
+            .status(502)
+            .json({ error: 'Upstream returned an invalid MPEG-DASH manifest' });
+        }
+
+        const finalMpdUrl = response.url || targetUrl;
+        const mpdBaseDir = finalMpdUrl.slice(0, finalMpdUrl.lastIndexOf('/') + 1);
+        const escapeXmlAttr = (val: string) =>
+          val
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+
+        let outMpd = mpdText;
+        // Resolve any relative <BaseURL> entries against the final upstream manifest URL
+        outMpd = outMpd.replace(/<BaseURL>([^<]+)<\/BaseURL>/gi, (_match, rawBase) => {
+          const trimmedBase = String(rawBase || '').trim();
+          if (!trimmedBase || /^https?:\/\//i.test(trimmedBase)) {
+            return `<BaseURL>${trimmedBase}</BaseURL>`;
+          }
+          try {
+            const abs = new URL(trimmedBase, finalMpdUrl).toString();
+            return `<BaseURL>${escapeXmlAttr(abs)}</BaseURL>`;
+          } catch {
+            return `<BaseURL>${trimmedBase}</BaseURL>`;
+          }
+        });
+
+        // Inject top-level <BaseURL> right under <MPD ...> if no top-level BaseURL exists before <Period
+        const firstPeriodIdx = outMpd.search(/<Period\b/i);
+        const headBeforePeriod = firstPeriodIdx > 0 ? outMpd.slice(0, firstPeriodIdx) : outMpd;
+        if (!/<BaseURL>/i.test(headBeforePeriod) && /^https?:\/\//i.test(mpdBaseDir)) {
+          outMpd = outMpd.replace(
+            /(<MPD\b[^>]*>)/i,
+            `$1\n  <BaseURL>${escapeXmlAttr(mpdBaseDir)}</BaseURL>`
+          );
+        }
+
+        // When ClearKey is configured by the player (ck=1), strip hardware DRM blocks (Widevine/PlayReady/FairPlay)
+        // and ensure W3C ClearKey ContentProtection is declared alongside mp4protection:2011 so dash.js selects ClearKey
+        if (req.query.ck === '1') {
+          const CLEARKEY_CP_TAG =
+            '<ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e"/>';
+          const stripDrmTagPattern = (uuid: string) =>
+            new RegExp(
+              `<ContentProtection\\b[^>]*${uuid}[^>]*(?:\\/>|>[\\s\\S]*?<\\/ContentProtection>)`,
+              'gi'
+            );
+          outMpd = outMpd
+            .replace(stripDrmTagPattern('edef8ba9-79d6-4ace-a3c8-27dcd51d21ed'), '')
+            .replace(stripDrmTagPattern('9a04f079-9840-4286-ab92-e65be0885f95'), '')
+            .replace(stripDrmTagPattern('94ce86fb-07ff-4f43-adb8-93d2fa968ca2'), '');
+
+          if (!/e2719d58-a985-b3c9-781a-b030af78d30e/i.test(outMpd)) {
+            let injectedClearKey = false;
+            outMpd = outMpd.replace(
+              /(<ContentProtection\b[^>]*urn:mpeg:dash:mp4protection:2011[^>]*(?:\/>|>[\s\S]*?<\/ContentProtection>))/gi,
+              (m) => {
+                injectedClearKey = true;
+                return `${m}\n        ${CLEARKEY_CP_TAG}`;
+              }
+            );
+            if (!injectedClearKey) {
+              outMpd = outMpd.replace(
+                /(<AdaptationSet\b[^>]*>)/gi,
+                `$1\n      ${CLEARKEY_CP_TAG}`
+              );
+            }
+          }
+        }
+
+        res.setHeader('Content-Type', 'application/dash+xml; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.status(response.status).send(outMpd);
+      }
+
+      if (
+        response.status >= 400 &&
+        (isSegment ||
+          (!contentType.startsWith('video/') &&
+            !contentType.startsWith('audio/')))
+      ) {
         void response.body?.cancel();
         return res.status(response.status).json({ error: `Upstream media returned HTTP ${response.status}` });
       }
@@ -2727,7 +4210,8 @@ async function startServer() {
           contentType.includes('octet-stream') ||
           !contentType);
 
-      const contentLength = response.headers.get('content-length');
+      const contentEncoding = response.headers.get('content-encoding');
+      const contentLength = contentEncoding ? null : response.headers.get('content-length');
       const contentRange = response.headers.get('content-range');
       if (contentRange) res.setHeader('Content-Range', contentRange);
       const acceptRanges = response.headers.get('accept-ranges');
@@ -2743,7 +4227,11 @@ async function startServer() {
       const shouldInspectHead =
         !isCaptionPath &&
         !(response.status === 206 && !isSegment) &&
-        (disguisedSegment ||
+        ((!isSegment &&
+          !contentType.startsWith('video/mp4') &&
+          !contentType.startsWith('video/webm') &&
+          !contentType.startsWith('audio/')) ||
+          disguisedSegment ||
           !contentType ||
           contentType.startsWith('image/') ||
           contentType.startsWith('text/') ||
@@ -2800,10 +4288,10 @@ async function startServer() {
         firstChunkHandled = true;
         headChunks.length = 0;
 
-        // 3. ISO-BMFF / fMP4 segment (ftyp / styp / moof / sidx / emsg at bytes 4..7)
+        // 3. ISO-BMFF / fMP4 segment (ftyp / styp / moof / moov / sidx / emsg at bytes 4..7)
         const isIsoBmff =
           combined.length >= 8 &&
-          ['ftyp', 'styp', 'moof', 'sidx', 'emsg'].includes(combined.subarray(4, 8).toString('ascii'));
+          ['ftyp', 'styp', 'moof', 'moov', 'sidx', 'emsg'].includes(combined.subarray(4, 8).toString('ascii'));
 
         let strippedOffset = 0;
         if (disguisedSegment && !isIsoBmff && combined.length > 0 && combined[0] !== 0x47) {
@@ -2872,7 +4360,7 @@ async function startServer() {
           }
           const isIsoBmff =
             probeBuf.length >= 8 &&
-            ['ftyp', 'styp', 'moof', 'sidx', 'emsg'].includes(probeBuf.subarray(4, 8).toString('ascii'));
+            ['ftyp', 'styp', 'moof', 'moov', 'sidx', 'emsg'].includes(probeBuf.subarray(4, 8).toString('ascii'));
           if (isIsoBmff || !disguisedSegment) {
             if (probeBuf.length >= 32) {
               flushInitialChunks();
@@ -2950,18 +4438,115 @@ async function startServer() {
     }
   });
 
-  // Initialize P2P swarm, discover peers/seeds, prioritize header+tail & start sequential pre-buffering
+  // SSRF-guarded ClearKey / EME license proxy for DASH encrypted streams requiring custom headers or CORS
+  app.options('/api/license-proxy', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
+  app.post('/api/license-proxy', async (req, res) => {
+    const targetUrl = String(req.query.url || '');
+    const hParam = (req.query.h as string) || '';
+    if (!(await assertPublicHostnameResolvesSafely(targetUrl))) {
+      return res.status(400).json({ error: 'Invalid or disallowed license server url' });
+    }
+
+    const customHeaders = decodeHeadersParam(hParam);
+    const headerMap = new Map<string, { name: string; value: string }>();
+    const setHeaderInsensitive = (name: string, value: string) => {
+      headerMap.set(name.toLowerCase(), { name, value });
+    };
+    setHeaderInsensitive('User-Agent', DEFAULT_UA);
+    setHeaderInsensitive('Accept', 'application/json, */*');
+    const reqContentType = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : '';
+    if (reqContentType) {
+      setHeaderInsensitive('Content-Type', reqContentType);
+    }
+    for (const [k, v] of Object.entries(customHeaders)) {
+      if (k && typeof v === 'string' && v.trim()) {
+        setHeaderInsensitive(k.trim(), v.trim());
+      }
+    }
+    const forwardHeaders: Record<string, string> = {};
+    for (const { name, value } of headerMap.values()) {
+      forwardHeaders[name] = value;
+    }
+
+    let bodyBytes: Buffer;
+    try {
+      if (Buffer.isBuffer(req.body)) {
+        bodyBytes = req.body;
+      } else if (typeof req.body === 'string') {
+        bodyBytes = Buffer.from(req.body, 'utf8');
+      } else if (req.body && typeof req.body === 'object' && req.readableEnded) {
+        bodyBytes = Buffer.from(JSON.stringify(req.body), 'utf8');
+        if (!forwardHeaders['Content-Type'] && !forwardHeaders['content-type']) {
+          forwardHeaders['Content-Type'] = 'application/json';
+        }
+      } else {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > 256 * 1024) {
+            return res.status(413).json({ error: 'License request body too large' });
+          }
+          chunks.push(buf);
+        }
+        bodyBytes = Buffer.concat(chunks);
+      }
+    } catch {
+      return res.status(400).json({ error: 'Failed to read license request payload' });
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    req.on('close', () => {
+      clearTimeout(timeout);
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      const { response, blockedBySsrf } = await fetchWithSafeRedirects(targetUrl, {
+        method: 'POST',
+        headers: forwardHeaders,
+        body: bodyBytes.length > 0 ? new Uint8Array(bodyBytes) : undefined,
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (blockedBySsrf) {
+        return res.status(400).json({ error: 'Redirect license target disallowed' });
+      }
+      const respBytes = Buffer.from(await response.arrayBuffer());
+      const respContentType = response.headers.get('content-type') || 'application/json; charset=utf-8';
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Content-Type', respContentType);
+      return res.status(response.status).send(respBytes);
+    } catch (err) {
+      clearTimeout(timeout);
+      const msg = err instanceof Error ? err.message : 'License proxy request failed';
+      if (!res.headersSent) {
+        return res.status(502).json({ error: msg });
+      }
+    }
+  });
+
+  // Initialize P2P swarm, discover peers/seeds, prioritize piece #0 & start sequential pre-buffering
   app.all('/api/torrent/prepare', async (req, res) => {
-    const infoHash = String(req.query.infoHash || (req.body as Record<string, unknown>)?.infoHash || '').trim();
+    const rawInfoHash = String(req.query.infoHash || (req.body as Record<string, unknown>)?.infoHash || '').trim();
+    const infoHash = normalizeTorrentInfoHash(rawInfoHash);
     const fileIdxRaw = req.query.fileIdx ?? (req.body as Record<string, unknown>)?.fileIdx;
     const fileIdxParam = fileIdxRaw !== undefined && fileIdxRaw !== '' ? Number(fileIdxRaw) : -1;
     const seasonParam = req.query.season ? Number(req.query.season) : undefined;
     const episodeParam = req.query.episode ? Number(req.query.episode) : undefined;
     const trParam = String(req.query.tr || (req.body as Record<string, unknown>)?.tr || '');
     const isP2P = req.query.p2p !== '0';
-    const prebufferMb = Number(req.query.prebufferMb || 10);
+    const prebufferMb = Number(req.query.prebufferMb || 2);
 
-    if (!/^[a-fA-F0-9]{40}$/.test(infoHash)) {
+    if (!infoHash) {
       return res.status(400).json({ error: 'Invalid infoHash' });
     }
 
@@ -2984,13 +4569,13 @@ async function startServer() {
 
   // Return real-time P2P swarm peers, seeders, pre-buffer progress & speed
   app.get('/api/torrent/status', (req, res) => {
-    const infoHash = String(req.query.infoHash || '').trim().toLowerCase();
+    const infoHash = normalizeTorrentInfoHash(String(req.query.infoHash || ''));
     const fileIdxParam = req.query.fileIdx !== undefined && req.query.fileIdx !== '' ? Number(req.query.fileIdx) : -1;
     const seasonParam = req.query.season ? Number(req.query.season) : undefined;
     const episodeParam = req.query.episode ? Number(req.query.episode) : undefined;
-    const prebufferMb = Number(req.query.prebufferMb || 10);
+    const prebufferMb = Number(req.query.prebufferMb || 2);
 
-    const entry = activeTorrents.get(infoHash);
+    const entry = infoHash ? activeTorrents.get(infoHash) : undefined;
     if (!entry) {
       return res.status(404).json({ error: 'Torrent session not active' });
     }
@@ -3006,7 +4591,7 @@ async function startServer() {
         prebufferMb,
         prebufferedBytes: 0,
         targetBytes: Math.max(2, Math.min(30, prebufferMb)) * 1024 * 1024,
-        minReadyBytes: 512 * 1024,
+        minReadyBytes: 256 * 1024,
         headReady: false,
         tailReady: false,
         progressPct: 0,
@@ -3027,7 +4612,7 @@ async function startServer() {
 
   // Stream BitTorrent (Torrentio & P2P addons) directly over HTTP 206 with persistent pre-buffering, seek re-prioritization & MKV remux
   app.get('/api/torrent/stream', async (req, res) => {
-    const infoHash = String(req.query.infoHash || '').trim();
+    const infoHash = normalizeTorrentInfoHash(String(req.query.infoHash || ''));
     const fileIdxParam = req.query.fileIdx !== undefined && req.query.fileIdx !== '' ? Number(req.query.fileIdx) : -1;
     const seasonParam = req.query.season ? Number(req.query.season) : undefined;
     const episodeParam = req.query.episode ? Number(req.query.episode) : undefined;
@@ -3039,9 +4624,9 @@ async function startServer() {
     const langParam = String(req.query.lang || '').trim();
     const seekSec = req.query.ss ? Number(req.query.ss) : req.query.t ? Number(req.query.t) : 0;
     const isP2P = req.query.p2p !== '0';
-    const prebufferMb = Number(req.query.prebufferMb || 10);
+    const prebufferMb = Number(req.query.prebufferMb || 2);
 
-    if (!/^[a-fA-F0-9]{40}$/.test(infoHash)) {
+    if (!infoHash) {
       return res.status(400).json({ error: 'Invalid infoHash' });
     }
 
@@ -3078,29 +4663,26 @@ async function startServer() {
       if (needsRemux) {
         const localRawUrl = `http://127.0.0.1:${PORT}/api/torrent/stream?infoHash=${encodeURIComponent(infoHash)}&fileIdx=${found.fileIdx}&raw=1&p2p=${isP2P ? '1' : '0'}&prebufferMb=${state.prebufferMb}`;
         if (req.method === 'HEAD') {
-          let probed = containerProbeCache.get(localRawUrl) || null;
-          if (!probed && entry.engine.bitfield?.get(state.fileStartPiece)) {
-            probed = await probeContainerInfoAsync(localRawUrl, undefined, 2500);
-          }
+          const cachedProbe = containerProbeCache.get(localRawUrl) || null;
           res.setHeader('Content-Type', 'video/mp4');
           res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader(
             'Access-Control-Expose-Headers',
             'X-Content-Duration, Accept-Ranges, Content-Length, Content-Range, Content-Type'
           );
-          if (probed?.durationSeconds && Number.isFinite(probed.durationSeconds)) {
-            res.setHeader('X-Content-Duration', String(Math.round(probed.durationSeconds)));
+          if (cachedProbe?.durationSeconds && Number.isFinite(cachedProbe.durationSeconds)) {
+            res.setHeader('X-Content-Duration', String(Math.round(cachedProbe.durationSeconds)));
           }
           releaseActiveStream();
           return res.status(200).end();
         }
-        // Wait up to 8s for header piece before launching ffmpeg so remux starts reliably
+        // Wait briefly (up to 3.5s) for header piece if not yet verified before launching ffmpeg
         if (!entry.engine.bitfield?.get(state.fileStartPiece)) {
           await new Promise<void>((resolve) => {
             const maxWait = setTimeout(() => {
               entry.engine.off?.('verify', onVerify);
               resolve();
-            }, 8000);
+            }, 3500);
             const onVerify = (pieceIdx: unknown) => {
               if (pieceIdx === state.fileStartPiece) {
                 clearTimeout(maxWait);
@@ -3111,7 +4693,45 @@ async function startServer() {
             entry.engine.on('verify', onVerify);
           });
         }
-        return pipeStreamThroughFfmpegRemux(localRawUrl, res, isHevc, undefined, langParam, seekSec, undefined, qualityParam);
+
+        // Fast in-memory header probe (zero HTTP EOF seek) only when a specific multi-audio language track was requested
+        let preProbed: ProbedContainerInfo | null = containerProbeCache.get(localRawUrl) || null;
+        const wantsLangProbe = Boolean(langParam && !/^(original|multi|dual)$/i.test(langParam));
+        if (!preProbed && wantsLangProbe && entry.engine.bitfield?.get(state.fileStartPiece)) {
+          try {
+            const probeBytes = Math.min(targetFile.length - 1, 384 * 1024);
+            if (probeBytes > 4096) {
+              const headBuf = await new Promise<Buffer | null>((resolve) => {
+                const chunks: Buffer[] = [];
+                const rs = targetFile.createReadStream({ start: 0, end: probeBytes });
+                const t = setTimeout(() => {
+                  try { (rs as Readable).destroy(); } catch {}
+                  resolve(null);
+                }, 400);
+                rs.on('data', (c: Buffer) => chunks.push(c));
+                rs.on('end', () => { clearTimeout(t); resolve(Buffer.concat(chunks)); });
+                rs.on('error', () => { clearTimeout(t); resolve(null); });
+              });
+              if (headBuf && headBuf.length > 4096) {
+                preProbed = await runFfprobeAsync(
+                  [
+                    '-v', 'error',
+                    '-show_entries', 'stream=index,codec_type,codec_name:stream_tags=language,title:format=duration',
+                    '-of', 'json',
+                    '-probesize', '384000',
+                    '-analyzeduration', '384000',
+                    '-',
+                  ],
+                  headBuf,
+                  700
+                );
+                if (preProbed) containerProbeCache.set(localRawUrl, preProbed);
+              }
+            }
+          } catch {}
+        }
+
+        return pipeStreamThroughFfmpegRemux(localRawUrl, res, isHevc, undefined, langParam, seekSec, preProbed, qualityParam);
       }
 
       // Queue background remainder at priority 0 (< createReadStream's priority 1) so shufflePriority never stalls active playback reads
@@ -4198,6 +5818,236 @@ async function startServer() {
     );
 
     res.json({ ok: true, statusMap });
+  });
+
+  // -------------------------------------------------------------------------
+  // PlayFy Live TV & Live Sports Events Stremio-compatible endpoints
+  // -------------------------------------------------------------------------
+  app.get('/api/playfy/logo.svg', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+        <defs>
+          <linearGradient id="pf-g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#E50914"/>
+            <stop offset="55%" stop-color="#F97316"/>
+            <stop offset="100%" stop-color="#F59E0B"/>
+          </linearGradient>
+        </defs>
+        <rect width="128" height="128" rx="32" fill="#0B1020"/>
+        <circle cx="64" cy="64" r="46" fill="url(#pf-g)"/>
+        <polygon points="52,42 52,86 88,64" fill="#FFFFFF"/>
+      </svg>`
+    );
+  });
+
+  app.get('/api/playfy/categories', async (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const categories = await getPlayFyCategories();
+      res.json({
+        ok: true,
+        categories: categories.map((c) => ({
+          id: c.id,
+          title: c.title.trim(),
+          image: cleanPlayFyImageUrl(c.image),
+        })),
+      });
+    } catch (err) {
+      res.status(200).json({
+        ok: false,
+        categories: [],
+        error: err instanceof Error ? err.message : 'Failed to load PlayFy categories',
+      });
+    }
+  });
+
+  app.get('/api/playfy/manifest.json', async (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const categories = await getPlayFyCategories();
+      const genreOptions = categories.map((c) => c.title.trim()).filter(Boolean);
+      res.json({
+        id: 'org.playfy.stremio',
+        version: '1.7.0',
+        name: 'PlayFy Live TV',
+        logo: '/api/playfy/logo.svg',
+        description:
+          'Live TV, Sports, Regional & International Channels + Live Sports Events powered by PlayFy',
+        resources: ['catalog', 'stream'],
+        types: ['tv'],
+        idPrefixes: ['playfy:', 'event:'],
+        catalogs: [
+          {
+            type: 'tv',
+            id: 'playfy_channels',
+            name: 'PlayFy Channels',
+            extra: [
+              {
+                name: 'genre',
+                isRequired: false,
+                options: genreOptions,
+              },
+            ],
+          },
+        ],
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load PlayFy manifest',
+      });
+    }
+  });
+
+  const handlePlayFyCatalogRequest = async (req: express.Request, res: express.Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      let requestedGenre = typeof req.query.genre === 'string' ? req.query.genre : '';
+      const extraRaw = String(req.params.extra || '');
+      if (!requestedGenre && extraRaw) {
+        const cleanExtra = extraRaw.replace(/\.json$/i, '');
+        const eqIdx = cleanExtra.indexOf('=');
+        if (eqIdx > 0 && cleanExtra.slice(0, eqIdx).toLowerCase() === 'genre') {
+          requestedGenre = decodeURIComponent(cleanExtra.slice(eqIdx + 1));
+        }
+      }
+
+      const categories = await getPlayFyCategories();
+      if (categories.length === 0) {
+        return res.json({ metas: [] });
+      }
+
+      let targetCats: PlayFyCategoryEntry[];
+      if (requestedGenre.trim()) {
+        const qLow = requestedGenre.trim().toLowerCase();
+        const match = categories.find((c) => c.title.trim().toLowerCase() === qLow);
+        targetCats = match ? [match] : [];
+      } else {
+        targetCats = categories.slice(0, 8);
+      }
+
+      const results = await Promise.all(targetCats.map((cat) => getPlayFyCategoryChannels(cat)));
+      const metas = results.flat().map((ch) => ({
+        id: ch.id,
+        type: 'tv',
+        name: ch.name,
+        poster: ch.logo || undefined,
+        logo: ch.logo || undefined,
+        genres: [ch.group],
+        language: ch.language || undefined,
+        streams: [
+          {
+            url: ch.url,
+            name: ch.group,
+            title: ch.name,
+            behaviorHints: {
+              ...(ch.headers ? { proxyHeaders: { request: ch.headers } } : {}),
+              ...(ch.drm ? { drm: ch.drm } : {}),
+              ...(ch.needsRemux ? { notWebReady: true } : {}),
+            },
+          },
+        ],
+      }));
+
+      res.json({ metas });
+    } catch (err) {
+      res.status(200).json({
+        metas: [],
+        error: err instanceof Error ? err.message : 'PlayFy catalog error',
+      });
+    }
+  };
+
+  app.get('/api/playfy/catalog/:type/:id.json', handlePlayFyCatalogRequest);
+  app.get('/api/playfy/catalog/:type/:id/:extra', handlePlayFyCatalogRequest);
+
+  app.get('/api/playfy/events', async (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const events = await getPlayFyLiveEvents();
+      res.json({ ok: true, events });
+    } catch (err) {
+      res.status(200).json({
+        ok: false,
+        events: [],
+        error: err instanceof Error ? err.message : 'Failed to load PlayFy live events',
+      });
+    }
+  });
+
+  app.get('/api/playfy/highlights', async (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const data = await getPlayFyHighlights();
+      res.json({ ok: true, categories: data.categories, highlights: data.highlights });
+    } catch (err) {
+      res.status(200).json({
+        ok: false,
+        categories: [],
+        highlights: [],
+        error: err instanceof Error ? err.message : 'Failed to load PlayFy highlights',
+      });
+    }
+  });
+
+  app.get('/api/playfy/stream/:type/:id.json', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const rawId = decodeURIComponent(String(req.params.id || '')).trim();
+      const isEventOrHighlight =
+        rawId.startsWith('event:') ||
+        rawId.startsWith('playfy:event:') ||
+        rawId.startsWith('highlight:') ||
+        rawId.startsWith('playfy:highlight:');
+      if (isEventOrHighlight) {
+        const eventId = rawId
+          .replace(/^playfy:/, '')
+          .replace(/^(event|highlight):/, '')
+          .trim();
+        const { streams: resolvedStreams, isPlaceholderOnly } = await resolvePlayFyEventStreams(
+          eventId,
+          true
+        );
+        const streams = resolvedStreams.map((st) => ({
+          name: st.name,
+          title: st.title,
+          url: st.url,
+          behaviorHints: {
+            ...(st.headers ? { proxyHeaders: { request: st.headers } } : {}),
+            ...(st.drm ? { drm: st.drm } : {}),
+          },
+        }));
+
+        return res.json({ streams, isPlaceholderOnly });
+      }
+
+      const cachedCh = playFyInlineChannelLookup.get(rawId);
+      if (cachedCh) {
+        return res.json({
+          streams: [
+            {
+              name: cachedCh.group,
+              title: cachedCh.name,
+              url: cachedCh.url,
+              behaviorHints: {
+                ...(cachedCh.headers ? { proxyHeaders: { request: cachedCh.headers } } : {}),
+                ...(cachedCh.drm ? { drm: cachedCh.drm } : {}),
+                ...(cachedCh.needsRemux ? { notWebReady: true } : {}),
+              },
+            },
+          ],
+        });
+      }
+
+      res.json({ streams: [] });
+    } catch (err) {
+      res.status(200).json({
+        streams: [],
+        error: err instanceof Error ? err.message : 'Failed to resolve PlayFy stream',
+      });
+    }
   });
 
   // Unified fast concurrent service-level provider monitor across Stremio, Nuvio, CloudStream, and core endpoints

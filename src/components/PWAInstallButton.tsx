@@ -115,7 +115,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
             disabled={installing}
             aria-label={label}
             title={label}
-            className="h-9 px-2.5 rounded-full bg-[#E50914]/90 hover:bg-[#E50914] border border-white/25 text-[11px] font-bold text-white inline-flex items-center gap-1.5 shadow-md active:scale-95 transition-all whitespace-nowrap shrink-0"
+            className="ui-tactile h-9 px-2.5 rounded-full bg-[#E50914]/90 hover:bg-[#E50914] border border-white/25 text-[11px] font-bold text-white inline-flex items-center gap-1.5 shadow-md whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden xs:inline sm:inline">App</span>
@@ -125,12 +125,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
 
       {showGuideModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="pwa-install-title"
         >
-          <div className="w-full max-w-md rounded-2xl bg-[#101420] border border-white/15 p-6 shadow-2xl space-y-4">
+          <div className="ui-pop w-full max-w-md rounded-2xl bg-[#101420] border border-white/15 p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="h-10 w-10 rounded-xl bg-[#E50914]/20 border border-[#E50914]/40 flex items-center justify-center shrink-0">

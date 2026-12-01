@@ -48,7 +48,7 @@ interface CarouselRowProps {
   children: React.ReactNode;
 }
 
-const CarouselRow: React.FC<CarouselRowProps> = ({
+const CarouselRow: React.FC<CarouselRowProps> = React.memo(({
   title,
   subtitle,
   rightAction,
@@ -67,7 +67,7 @@ const CarouselRow: React.FC<CarouselRowProps> = ({
   };
 
   return (
-    <section className="space-y-3.5">
+    <section className="space-y-3.5 ui-enter">
       <div className="flex items-start justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <div>
           <div className="flex items-center gap-2.5">
@@ -88,7 +88,7 @@ const CarouselRow: React.FC<CarouselRowProps> = ({
               type="button"
               onClick={() => scrollByAmount('left')}
               aria-label={`Scroll ${title} left`}
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white/[0.07] border border-white/15 text-slate-200 hover:text-white hover:bg-white/[0.14] transition-colors"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white/[0.07] border border-white/15 text-slate-200 hover:text-white hover:bg-white/[0.14] ui-tactile"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -96,7 +96,7 @@ const CarouselRow: React.FC<CarouselRowProps> = ({
               type="button"
               onClick={() => scrollByAmount('right')}
               aria-label={`Scroll ${title} right`}
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white/[0.07] border border-white/15 text-slate-200 hover:text-white hover:bg-white/[0.14] transition-colors"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white/[0.07] border border-white/15 text-slate-200 hover:text-white hover:bg-white/[0.14] ui-tactile"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -106,15 +106,15 @@ const CarouselRow: React.FC<CarouselRowProps> = ({
 
       <div
         ref={scrollRef}
-        className="flex gap-3.5 sm:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2 scroll-smooth"
+        className="flex gap-3.5 sm:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2 pt-1"
       >
         {children}
       </div>
     </section>
   );
-};
+});
 
-export const HomeScreen: React.FC = () => {
+export const HomeScreen: React.FC = React.memo(() => {
   const {
     catalogRefreshTick,
     continueWatching,
@@ -155,62 +155,265 @@ export const HomeScreen: React.FC = () => {
   const [heroPaused, setHeroPaused] = useState(false);
   const [heroLogos, setHeroLogos] = useState<Record<string, { candidates: string[]; idx: number }>>({});
 
-  // iOS-style rubber-band pull-to-stretch state & refs
-  const [pullDistance, setPullDistance] = useState(0);
-  const [isPulling, setIsPulling] = useState(false);
-  const pointerDownRef = useRef(false);
-  const startYRef = useRef<number>(0);
-
-  const handleHeroTouchStart = (e: React.TouchEvent) => {
-    if (window.scrollY > 2) return;
-    const targetEl = e.target as HTMLElement | null;
-    if (targetEl?.closest('button, a, input, select')) return;
-    if (e.touches && e.touches[0]) {
-      pointerDownRef.current = true;
-      startYRef.current = e.touches[0].clientY;
-    }
-  };
-
-  const handleHeroTouchMove = (e: React.TouchEvent) => {
-    if (!pointerDownRef.current || !e.touches || !e.touches[0]) return;
-    if (window.scrollY > 2) {
-      pointerDownRef.current = false;
-      setPullDistance(0);
-      setIsPulling(false);
-      return;
-    }
-    const delta = e.touches[0].clientY - startYRef.current;
-    if (delta > 12) {
-      if (!isPulling) setIsPulling(true);
-      const rubber = Math.min(100, Math.pow(delta - 12, 0.8) * 0.45);
-      setPullDistance(rubber);
-    } else if (delta <= 0) {
-      setPullDistance(0);
-      setIsPulling(false);
-    }
-  };
-
-  const handleHeroTouchEnd = useCallback(() => {
-    pointerDownRef.current = false;
-    setIsPulling(false);
-    setPullDistance(0);
-  }, []);
+  // Smooth 60fps GPU-driven full-screen rubber-band drag refs (no React re-renders during drag)
+  const homeRootRef = useRef<HTMLDivElement>(null);
+  const heroSectionRef = useRef<HTMLElement>(null);
+  const heroBgRef = useRef<HTMLDivElement>(null);
+  const pointerStateRef = useRef<{
+    active: boolean;
+    isTouch: boolean;
+    startX: number;
+    startY: number;
+    anchorY: number | null;
+    anchorDir: 'down' | 'up' | null;
+    direction: 'none' | 'vertical' | 'horizontal';
+    currentPull: number;
+    maxDragDist: number;
+    suppressNextClick: boolean;
+    cachedHeroH: number;
+    cachedMaxScroll: number;
+  }>({
+    active: false,
+    isTouch: false,
+    startX: 0,
+    startY: 0,
+    anchorY: null,
+    anchorDir: null,
+    direction: 'none',
+    currentPull: 0,
+    maxDragDist: 0,
+    suppressNextClick: false,
+    cachedHeroH: 380,
+    cachedMaxScroll: 0,
+  });
+  const rafRef = useRef<number | null>(null);
+  const snapTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const onGlobalRelease = () => {
-      if (pointerDownRef.current || isPulling) {
-        handleHeroTouchEnd();
+    const applyTransforms = (y: number, animateSnap: boolean) => {
+      const rootEl = homeRootRef.current;
+      const bgEl = heroBgRef.current;
+      const heroH = pointerStateRef.current.cachedHeroH || 380;
+      if (rootEl) {
+        rootEl.style.transition = animateSnap
+          ? 'transform 480ms cubic-bezier(0.22, 1.25, 0.36, 1)'
+          : 'none';
+        rootEl.style.transform = y === 0 ? 'translate3d(0px, 0px, 0px)' : `translate3d(0px, ${y.toFixed(2)}px, 0px)`;
+      }
+      if (bgEl) {
+        // Anchor scaling at bottom-center so pulling down expands the hero artwork upward (zero top black gap)
+        const scale = y > 0 ? 1 + y / (heroH * 0.95) : 1;
+        bgEl.style.transformOrigin = 'bottom center';
+        bgEl.style.transition = animateSnap
+          ? 'transform 480ms cubic-bezier(0.22, 1.25, 0.36, 1)'
+          : 'none';
+        bgEl.style.transform = scale === 1 ? 'scale(1)' : `scale(${scale.toFixed(4)})`;
       }
     };
-    window.addEventListener('mouseup', onGlobalRelease);
-    window.addEventListener('touchend', onGlobalRelease);
-    window.addEventListener('touchcancel', onGlobalRelease);
-    return () => {
-      window.removeEventListener('mouseup', onGlobalRelease);
-      window.removeEventListener('touchend', onGlobalRelease);
-      window.removeEventListener('touchcancel', onGlobalRelease);
+
+    const scheduleFrame = (y: number) => {
+      pointerStateRef.current.currentPull = y;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => {
+        applyTransforms(y, false);
+      });
     };
-  }, [isPulling, handleHeroTouchEnd]);
+
+    const snapBack = () => {
+      const st = pointerStateRef.current;
+      const hadPull = Math.abs(st.currentPull) > 0.5;
+      const didDrag = st.maxDragDist > 8;
+      st.active = false;
+      st.anchorY = null;
+      st.anchorDir = null;
+      st.direction = 'none';
+      st.currentPull = 0;
+      st.maxDragDist = 0;
+
+      if (didDrag) {
+        st.suppressNextClick = true;
+        window.setTimeout(() => {
+          pointerStateRef.current.suppressNextClick = false;
+        }, 120);
+      }
+
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      if (hadPull) {
+        applyTransforms(0, true);
+        if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = window.setTimeout(() => {
+          const rootEl = homeRootRef.current;
+          const bgEl = heroBgRef.current;
+          if (!pointerStateRef.current.active) {
+            if (rootEl) rootEl.style.transform = 'translate3d(0px, 0px, 0px)';
+            if (bgEl) bgEl.style.transform = 'scale(1)';
+          }
+        }, 500);
+      }
+    };
+
+    const handleStart = (e: TouchEvent | MouseEvent) => {
+      const rootEl = homeRootRef.current;
+      if (!rootEl) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (!targetEl) return;
+      const inHome = rootEl.contains(targetEl);
+      const inTopHeaderSurface = Boolean(targetEl.closest('header') && !targetEl.closest('button, a, input'));
+      if (!inHome && !inTopHeaderSurface) return;
+      if (targetEl.closest('input, select, textarea, [data-no-rubber]')) return;
+
+      const isTouch = 'touches' in e;
+      if (!isTouch && (e as MouseEvent).button !== 0) return;
+
+      const clientX = isTouch ? e.touches[0]?.clientX ?? 0 : (e as MouseEvent).clientX;
+      const clientY = isTouch ? e.touches[0]?.clientY ?? 0 : (e as MouseEvent).clientY;
+      if (!clientY && !clientX) return;
+
+      if (snapTimerRef.current) {
+        window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      const st = pointerStateRef.current;
+      st.active = true;
+      st.isTouch = isTouch;
+      st.startX = clientX;
+      st.startY = clientY;
+      st.anchorY = null;
+      st.anchorDir = null;
+      st.direction = 'none';
+      st.currentPull = 0;
+      st.maxDragDist = 0;
+      st.suppressNextClick = false;
+
+      // Cache layout metrics ONCE at touchstart to eliminate synchronous reflows inside move frames
+      st.cachedHeroH = heroSectionRef.current?.offsetHeight || 380;
+      st.cachedMaxScroll = Math.max(
+        0,
+        (document.documentElement.scrollHeight || document.body.scrollHeight || 0) - window.innerHeight
+      );
+    };
+
+    const handleMove = (e: TouchEvent | MouseEvent) => {
+      const st = pointerStateRef.current;
+      if (!st.active) return;
+
+      const isTouch = 'touches' in e;
+      if (isTouch !== st.isTouch) return;
+
+      const clientX = isTouch ? e.touches[0]?.clientX ?? st.startX : (e as MouseEvent).clientX;
+      const clientY = isTouch ? e.touches[0]?.clientY ?? st.startY : (e as MouseEvent).clientY;
+      const dx = clientX - st.startX;
+      const dy = clientY - st.startY;
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+
+      if (st.direction === 'none') {
+        if (absDx < 1 && absDy < 1) return;
+        const insideHorizontalScroll = Boolean(
+          (e.target as HTMLElement | null)?.closest('.overflow-x-auto')
+        );
+        if (absDx > absDy * (insideHorizontalScroll ? 0.9 : 1.25)) {
+          st.direction = 'horizontal';
+          st.active = false;
+          return;
+        }
+        st.direction = 'vertical';
+      }
+
+      if (st.direction !== 'vertical') return;
+      st.maxDragDist = Math.max(st.maxDragDist, absDy);
+
+      if (!isTouch) {
+        // Desktop mouse drag works anywhere on HomeScreen (even mid-page)
+        if (st.anchorY === null) {
+          st.anchorY = st.startY;
+        }
+        const raw = clientY - st.anchorY;
+        const sign = raw >= 0 ? 1 : -1;
+        const rubber = sign * Math.min(80, Math.pow(Math.abs(raw), 0.78) * 1.15);
+        scheduleFrame(rubber);
+        return;
+      }
+
+      // Touch drag: uses cached metrics and non-blocking calculations
+      const currentScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+      const atTop = currentScrollY <= 2;
+      const atBottom = st.cachedMaxScroll > 8 && currentScrollY >= st.cachedMaxScroll - 2;
+
+      if (atTop && dy > 0) {
+        if (st.anchorDir !== 'down') {
+          st.anchorDir = 'down';
+          st.anchorY = clientY;
+        }
+        const raw = Math.max(0, clientY - (st.anchorY ?? clientY));
+        const rubber = Math.min(80, Math.pow(raw, 0.78) * 1.15);
+        scheduleFrame(rubber);
+      } else if (atBottom && dy < 0) {
+        if (st.anchorDir !== 'up') {
+          st.anchorDir = 'up';
+          st.anchorY = clientY;
+        }
+        const raw = Math.max(0, (st.anchorY ?? clientY) - clientY);
+        const rubber = -Math.min(70, Math.pow(raw, 0.78) * 1.05);
+        scheduleFrame(rubber);
+      } else if (st.currentPull !== 0) {
+        st.anchorY = null;
+        st.anchorDir = null;
+        scheduleFrame(0);
+      }
+    };
+
+    const handleDragStart = (e: DragEvent) => {
+      const rootEl = homeRootRef.current;
+      if (rootEl && e.target instanceof Node && rootEl.contains(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const handleClickCapture = (e: MouseEvent) => {
+      if (pointerStateRef.current.suppressNextClick) {
+        pointerStateRef.current.suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    // 100% passive touch listeners: ensures browser compositor thread handles scrolling at 60fps with 0 main thread lag
+    window.addEventListener('touchstart', handleStart, { passive: true });
+    window.addEventListener('touchmove', handleMove, { passive: true });
+    window.addEventListener('touchend', snapBack, { passive: true });
+    window.addEventListener('touchcancel', snapBack, { passive: true });
+    window.addEventListener('mousedown', handleStart);
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', snapBack);
+    window.addEventListener('blur', snapBack);
+    window.addEventListener('dragstart', handleDragStart);
+    window.addEventListener('click', handleClickCapture, true);
+
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
+      window.removeEventListener('touchstart', handleStart);
+      window.removeEventListener('touchmove', handleMove);
+      window.removeEventListener('touchend', snapBack);
+      window.removeEventListener('touchcancel', snapBack);
+      window.removeEventListener('mousedown', handleStart);
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', snapBack);
+      window.removeEventListener('blur', snapBack);
+      window.removeEventListener('dragstart', handleDragStart);
+      window.removeEventListener('click', handleClickCapture, true);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -327,11 +530,14 @@ export const HomeScreen: React.FC = () => {
       : null;
   const heroSaved = activeHero ? isInWatchlist(activeHero.id, activeHero.mediaType) : false;
 
+  const heroLogosRef = useRef(heroLogos);
+  heroLogosRef.current = heroLogos;
+
   // Fetch official title logo candidates for current hero slide (cached in tmdbService)
   useEffect(() => {
     if (!activeHero) return;
     const key = `${activeHero.mediaType}:${activeHero.id}`;
-    if (key in heroLogos) return;
+    if (key in heroLogosRef.current) return;
     let active = true;
     tmdbService
       .getMediaLogoCandidates(activeHero.id, activeHero.mediaType, activeHero.imdbId)
@@ -343,7 +549,7 @@ export const HomeScreen: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [activeHero, heroLogos]);
+  }, [activeHero]);
 
   const handleHeroPlay = useCallback(
     (item: MediaItem) => {
@@ -424,131 +630,129 @@ export const HomeScreen: React.FC = () => {
   }, [homeTab, topRated]);
 
   return (
-    <div className="pb-12 space-y-8 bg-[#050609]">
+    <div ref={homeRootRef} className="pb-12 space-y-8 bg-[#050609] select-none touch-pan-y">
       {/* Featured Full-Bleed Auto-Rotating Hero Banner */}
       {activeHero ? (
         <section
-          className="relative w-full min-h-[470px] sm:min-h-[540px] lg:min-h-[580px] overflow-hidden bg-[#050609] select-none touch-pan-y"
+          ref={heroSectionRef}
+          className="relative w-full bg-[#050609] select-none touch-pan-y"
+          style={{ clipPath: 'inset(-220px 0px 0px 0px)' }}
           onMouseEnter={() => setHeroPaused(true)}
-          onMouseLeave={() => {
-            setHeroPaused(false);
-            handleHeroTouchEnd();
-          }}
-          onTouchStart={handleHeroTouchStart}
-          onTouchMove={handleHeroTouchMove}
-          onTouchEnd={handleHeroTouchEnd}
-          style={{
-            transform: `translateY(${pullDistance * 0.3}px)`,
-            transition: isPulling ? 'none' : 'transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-          }}
+          onMouseLeave={() => setHeroPaused(false)}
         >
-          <AnimatePresence>
+          <AnimatePresence initial={false}>
             <motion.div
               key={`${activeHero.mediaType}-${activeHero.id}`}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
+              initial={{ opacity: 0, scale: 1.03 }}
+              animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.45, ease: 'easeOut' }}
+              transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
               className="absolute inset-0"
-              style={{
-                transform: `scale(${1 + pullDistance / 240}) translateY(${pullDistance * 0.1}px)`,
-                transition: isPulling ? 'none' : 'transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-              }}
             >
-              {/* Mobile portrait framing matches screenshot hero proportions */}
-              <div className="sm:hidden h-full w-full">
-                <MediaPosterImage
-                  path={activeHero.posterPath || activeHero.backdropPath}
-                  fallbackSrc={activeHero.fallbackPoster || activeHero.fallbackBackdrop}
-                  size="w780"
-                  alt={`${activeHero.title} artwork`}
-                  titleForFallback={activeHero.title}
-                  className="h-full w-full object-cover object-top"
-                />
-              </div>
-              {/* Tablet & Desktop cinematic widescreen backdrop */}
-              <div className="hidden sm:block h-full w-full">
-                <MediaPosterImage
-                  path={activeHero.backdropPath || activeHero.posterPath}
-                  fallbackSrc={activeHero.fallbackBackdrop || activeHero.fallbackPoster}
-                  size="w1280"
-                  alt={`${activeHero.title} backdrop`}
-                  titleForFallback={activeHero.title}
-                  className="h-full w-full object-cover object-center"
-                />
+              <div
+                ref={heroBgRef}
+                className="relative h-full w-full"
+                style={{ transformOrigin: 'bottom center' }}
+              >
+                {/* Mobile portrait framing matches screenshot hero proportions */}
+                <div className="sm:hidden h-full w-full">
+                  <MediaPosterImage
+                    path={activeHero.posterPath || activeHero.backdropPath}
+                    fallbackSrc={activeHero.fallbackPoster || activeHero.fallbackBackdrop}
+                    size="w780"
+                    alt={`${activeHero.title} artwork`}
+                    titleForFallback={activeHero.title}
+                    className="h-full w-full object-cover object-top"
+                  />
+                </div>
+                {/* Tablet & Desktop cinematic widescreen backdrop */}
+                <div className="hidden sm:block h-full w-full">
+                  <MediaPosterImage
+                    path={activeHero.backdropPath || activeHero.posterPath}
+                    fallbackSrc={activeHero.fallbackBackdrop || activeHero.fallbackPoster}
+                    size="w1280"
+                    alt={`${activeHero.title} backdrop`}
+                    titleForFallback={activeHero.title}
+                    className="h-full w-full object-cover object-center"
+                  />
+                </div>
+                {/* Top Contrast Scrim moves upward with hero artwork */}
+                <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-transparent pointer-events-none" />
               </div>
             </motion.div>
           </AnimatePresence>
 
-          {/* Top & Bottom Cinema Contrast Scrims */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-transparent pointer-events-none" />
+          {/* Bottom & Side Cinema Contrast Scrims */}
           <div className="absolute inset-0 bg-gradient-to-t from-[#050609] via-[#050609]/55 to-transparent pointer-events-none" />
           <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#050609]/85 via-[#050609]/25 to-transparent pointer-events-none" />
 
           <div
-            className="relative z-10 flex flex-col justify-end min-h-[470px] sm:min-h-[540px] lg:min-h-[580px] px-4 sm:px-6 lg:px-8 pt-20 pb-5 sm:pb-8 max-w-2xl lg:max-w-3xl"
-            style={{
-              transform: `translateY(${pullDistance * 0.65}px)`,
-              transition: isPulling ? 'none' : 'transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-            }}
+            className="relative z-10 flex flex-col justify-end min-h-[380px] sm:min-h-[440px] lg:min-h-[480px] px-4 sm:px-6 lg:px-8 pt-20 pb-5 sm:pb-8 max-w-2xl lg:max-w-3xl"
           >
-            {/* Title Logo PNG (when available) or crisp display title */}
-            <div className="mb-3.5">
-              {activeHeroLogo ? (
-                <img
-                  key={activeHeroLogo}
-                  src={activeHeroLogo}
-                  alt={activeHero.title}
-                  referrerPolicy="no-referrer"
-                  onError={() => {
-                    if (!activeHeroKey) return;
-                    setHeroLogos((prev) => {
-                      const curr = prev[activeHeroKey];
-                      if (!curr) return prev;
-                      return { ...prev, [activeHeroKey]: { ...curr, idx: curr.idx + 1 } };
-                    });
-                  }}
-                  className="max-h-[76px] sm:max-h-[96px] max-w-[240px] sm:max-w-[340px] w-auto object-contain object-left drop-shadow-[0_6px_20px_rgba(0,0,0,0.85)]"
-                />
-              ) : (
-                <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.06] text-balance drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)]">
-                  {activeHero.title}
-                </h1>
-              )}
-            </div>
-
-            {/* Metadata Chips Row (Year · Type · IMDb Rating) */}
-            <div className="flex flex-wrap items-center gap-2">
-              {activeHero.releaseDate && (
-                <div className="px-2.5 py-1.5 rounded-xl bg-black/55 backdrop-blur-md border border-white/15 text-xs font-medium text-slate-100 inline-flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-slate-300" />
-                  <span className="font-mono-tabular">{String(activeHero.releaseDate).slice(0, 4)}</span>
-                </div>
-              )}
-              <div className="px-2.5 py-1.5 rounded-xl bg-black/55 backdrop-blur-md border border-white/15 text-xs font-medium text-slate-100 inline-flex items-center gap-1.5">
-                {activeHero.mediaType === 'tv' ? (
-                  <Tv className="h-3.5 w-3.5 text-slate-300" />
+            <motion.div
+              key={`hero-info-${activeHero.mediaType}-${activeHero.id}`}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {/* Title Logo PNG (when available) or crisp display title */}
+              <div className="mb-3.5">
+                {activeHeroLogo ? (
+                  <img
+                    key={activeHeroLogo}
+                    src={activeHeroLogo}
+                    alt={activeHero.title}
+                    referrerPolicy="no-referrer"
+                    onError={() => {
+                      if (!activeHeroKey) return;
+                      setHeroLogos((prev) => {
+                        const curr = prev[activeHeroKey];
+                        if (!curr) return prev;
+                        return { ...prev, [activeHeroKey]: { ...curr, idx: curr.idx + 1 } };
+                      });
+                    }}
+                    className="max-h-[76px] sm:max-h-[96px] max-w-[240px] sm:max-w-[340px] w-auto object-contain object-left drop-shadow-[0_6px_20px_rgba(0,0,0,0.85)]"
+                  />
                 ) : (
-                  <Film className="h-3.5 w-3.5 text-slate-300" />
+                  <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.06] text-balance drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)]">
+                    {activeHero.title}
+                  </h1>
                 )}
-                <span>{activeHero.mediaType === 'tv' ? 'Series' : 'Movie'}</span>
               </div>
-              {activeHero.voteAverage > 0 && (
-                <div className="px-2.5 py-1.5 rounded-xl bg-black/55 backdrop-blur-md border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 font-mono-tabular">
-                  <span className="px-1.5 py-0.5 rounded bg-[#F5C518] text-slate-950 font-black text-[10px] leading-none tracking-tight">
-                    IMDb
-                  </span>
-                  <span>{activeHero.voteAverage.toFixed(1)}/10</span>
+
+              {/* Metadata Chips Row (Year · Type · IMDb Rating) */}
+              <div className="flex flex-wrap items-center gap-2">
+                {activeHero.releaseDate && (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-black/65 border border-white/15 text-xs font-medium text-slate-100 inline-flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5 text-slate-300" />
+                    <span className="font-mono-tabular">{String(activeHero.releaseDate).slice(0, 4)}</span>
+                  </div>
+                )}
+                <div className="px-2.5 py-1.5 rounded-xl bg-black/65 border border-white/15 text-xs font-medium text-slate-100 inline-flex items-center gap-1.5">
+                  {activeHero.mediaType === 'tv' ? (
+                    <Tv className="h-3.5 w-3.5 text-slate-300" />
+                  ) : (
+                    <Film className="h-3.5 w-3.5 text-slate-300" />
+                  )}
+                  <span>{activeHero.mediaType === 'tv' ? 'Series' : 'Movie'}</span>
                 </div>
-              )}
-            </div>
+                {activeHero.voteAverage > 0 && (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-black/65 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 font-mono-tabular">
+                    <span className="px-1.5 py-0.5 rounded bg-[#F5C518] text-slate-950 font-black text-[10px] leading-none tracking-tight">
+                      IMDb
+                    </span>
+                    <span>{activeHero.voteAverage.toFixed(1)}/10</span>
+                  </div>
+                )}
+              </div>
+            </motion.div>
 
             {/* Primary Hero CTA Row (Play + Details + Watchlist +) */}
             <div className="mt-4 flex items-center gap-2.5 sm:gap-3">
               <button
                 type="button"
                 onClick={() => handleHeroPlay(activeHero)}
-                className="min-h-[46px] flex-1 sm:flex-none sm:min-w-[168px] px-7 rounded-full bg-white hover:bg-slate-100 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(255,255,255,0.2)] active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+                className="min-h-[46px] flex-1 sm:flex-none sm:min-w-[168px] px-7 rounded-full bg-white hover:bg-slate-100 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(255,255,255,0.2)] ui-tactile whitespace-nowrap shrink-0"
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>Play</span>
@@ -557,7 +761,7 @@ export const HomeScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openMediaDetails(activeHero.id, activeHero.mediaType, activeHero)}
-                className="min-h-[46px] px-6 rounded-full bg-white/[0.12] hover:bg-white/[0.2] backdrop-blur-md border border-white/25 text-white font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+                className="min-h-[46px] px-6 rounded-full bg-white/[0.14] hover:bg-white/[0.22] border border-white/25 text-white font-semibold text-sm flex items-center justify-center gap-2 ui-tactile whitespace-nowrap shrink-0"
               >
                 <Info className="h-4 w-4" />
                 <span>Details</span>
@@ -567,7 +771,7 @@ export const HomeScreen: React.FC = () => {
                 type="button"
                 onClick={() => toggleWatchlist(activeHero)}
                 aria-label={heroSaved ? `Remove ${activeHero.title} from Watchlist` : `Add ${activeHero.title} to Watchlist`}
-                className="h-[46px] w-[46px] shrink-0 rounded-full bg-white/[0.12] hover:bg-white/[0.2] backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-[0.98] transition-all"
+                className="h-[46px] w-[46px] shrink-0 rounded-full bg-white/[0.14] hover:bg-white/[0.22] border border-white/25 text-white flex items-center justify-center ui-tactile"
               >
                 {heroSaved ? <Check className="h-4 w-4 text-emerald-400" /> : <Plus className="h-5 w-5" />}
               </button>
@@ -583,9 +787,9 @@ export const HomeScreen: React.FC = () => {
                   type="button"
                   onClick={() => setHeroIndex(idx)}
                   aria-label={`Slide ${idx + 1}`}
-                  className={`h-[3px] rounded-full transition-all ${
+                  className={`h-[3px] rounded-full transition-[transform,background-color,opacity] duration-200 ${
                     idx === heroIndex % heroSlides.length
-                      ? 'w-7 bg-white'
+                      ? 'w-7 bg-white scale-y-125'
                       : 'w-5 bg-white/30 hover:bg-white/55'
                   }`}
                 />
@@ -594,37 +798,10 @@ export const HomeScreen: React.FC = () => {
           )}
         </section>
       ) : (
-        <div className="h-[470px] w-full bg-[#121620] animate-pulse" />
+        <div className="h-[470px] w-full bg-[#121620] liquid-skeleton" />
       )}
 
-      {/* Centered Editorial Serif Category Switcher (All / Movies / Series) */}
-      <div className="flex flex-col items-center justify-center pt-1">
-        <div className="flex items-center gap-10 sm:gap-14">
-          {(['all', 'movies', 'series'] as const).map((tab) => {
-            const active = homeTab === tab;
-            const label = tab === 'all' ? 'All' : tab === 'movies' ? 'Movies' : 'Series';
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => {
-                  setHomeTab(tab);
-                  setHeroIndex(0);
-                }}
-                style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
-                className={`relative pb-3.5 text-base sm:text-lg transition-colors whitespace-nowrap shrink-0 ${
-                  active ? 'text-white font-bold' : 'text-slate-400 hover:text-slate-200 font-medium'
-                }`}
-              >
-                <span>{label}</span>
-                {active && (
-                  <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+
 
       {/* Continue Watching Carousel */}
       {filteredContinueWatching.length > 0 && (
@@ -647,7 +824,7 @@ export const HomeScreen: React.FC = () => {
             return (
               <div
                 key={progress.key}
-                className="relative group shrink-0 w-[244px] sm:w-[288px]"
+                className="relative group shrink-0 w-[244px] sm:w-[288px] live-glass-card"
               >
                 <div
                   onClick={() => handleResumeItem(progress)}
@@ -659,7 +836,7 @@ export const HomeScreen: React.FC = () => {
                       handleResumeItem(progress);
                     }
                   }}
-                  className="relative aspect-video overflow-hidden rounded-2xl bg-[#111520] border border-white/[0.12] shadow-[0_12px_28px_rgba(0,0,0,0.45)] cursor-pointer"
+                  className="relative aspect-video overflow-hidden rounded-2xl bg-[#111520] border border-white/[0.14] group-hover:border-white/30 shadow-[0_12px_28px_rgba(0,0,0,0.45)] cursor-pointer transition-colors duration-150"
                 >
                   <MediaPosterImage
                     path={progress.backdropPath || progress.posterPath}
@@ -667,11 +844,11 @@ export const HomeScreen: React.FC = () => {
                     size="w780"
                     alt={progress.title}
                     titleForFallback={progress.title}
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    className="h-full w-full object-cover transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
                   />
 
-                  {/* Top-left Type / Episode Badge matching screenshot */}
-                  <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 pointer-events-none">
+                  {/* Top-left Type / Episode Badge */}
+                  <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 pointer-events-none">
                     {isSeries ? (
                       <Tv className="h-3 w-3 text-slate-200" />
                     ) : (
@@ -684,8 +861,8 @@ export const HomeScreen: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                    <div className="h-11 w-11 rounded-full bg-black/60 backdrop-blur-xl border border-white/30 flex items-center justify-center text-white group-hover:bg-[#E50914] group-hover:border-[#E50914] transition-colors">
+                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                    <div className="h-11 w-11 rounded-full bg-black/70 border border-white/30 flex items-center justify-center text-white group-hover:bg-[#E50914] group-hover:border-[#E50914] group-hover:scale-105 transition-[transform,background-color,border-color] duration-150">
                       <Play className="h-5 w-5 fill-current ml-0.5" />
                     </div>
                   </div>
@@ -697,7 +874,7 @@ export const HomeScreen: React.FC = () => {
                       removeWatchProgress(progress.key);
                     }}
                     aria-label={`Remove ${progress.title} from Continue Watching`}
-                    className="absolute top-2 right-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-full bg-black/65 backdrop-blur-md text-slate-200 hover:text-white opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                    className="absolute top-2 right-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-full bg-black/75 text-slate-200 hover:text-white opacity-0 group-hover:opacity-100 focus:opacity-100 ui-tactile"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -724,63 +901,12 @@ export const HomeScreen: React.FC = () => {
         </CarouselRow>
       )}
 
-      {/* Top 10 today Section */}
-      <section className="space-y-3.5">
-        <div className="px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2.5">
-            <span className="w-1 h-5 rounded-full bg-[#E50914] shrink-0" aria-hidden="true" />
-            <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white">
-              Top 10 today
-            </h2>
-          </div>
-          <p className="text-xs text-slate-400 pl-3.5 mt-0.5">Updated daily</p>
-        </div>
-
-        <div className="flex gap-4 sm:gap-6 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2 pt-1 scroll-smooth">
-          {top10Items.map((item, idx) => {
-            const theatrical = item.mediaType === 'movie' && isInCinemas(item.releaseDate);
-            return (
-              <div
-                key={`top10-${item.mediaType}-${item.id}`}
-                className="relative shrink-0 flex items-end group py-1"
-              >
-                <span
-                  aria-hidden="true"
-                  className={`font-display font-black select-none leading-[0.82] z-0 ${
-                    idx === 0
-                      ? 'text-[116px] sm:text-[148px] text-[#7A1E1E]/60 -mr-7 sm:-mr-9 translate-y-2'
-                      : 'text-[124px] sm:text-[156px] text-[#7A1E1E]/65 -mr-8 sm:-mr-10 translate-y-2'
-                  }`}
-                >
-                  {idx + 1}
-                </span>
-                <div className="relative z-10 w-[162px] sm:w-[194px] transition-transform duration-200 ease-out group-hover:scale-[1.03]">
-                  <MediaCard
-                    item={item}
-                    posterOnly
-                    onQuickPlay={handleHeroPlay}
-                    topRightBadge={
-                      theatrical ? (
-                        <span className="px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-[10px] font-bold tracking-wider text-white inline-flex items-center gap-1.5 uppercase shadow-md">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#E50914]" />
-                          <span>IN CINEMAS</span>
-                        </span>
-                      ) : undefined
-                    }
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
       {/* Trending Today Section */}
       {trendingTodayItems.length > 0 && (
         <CarouselRow title="Trending Today" subtitle="Top trending titles today">
           {trendingTodayItems.map((item) => (
             <div key={`today-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
-              <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
             </div>
           ))}
         </CarouselRow>
@@ -795,6 +921,7 @@ export const HomeScreen: React.FC = () => {
                 item={item}
                 aspect="landscape"
                 subtitleLine={item.latestEpisodeLabel || 'Zee Bangla Daily'}
+                glassHover
                 onQuickPlay={handleHeroPlay}
               />
             </div>
@@ -811,47 +938,9 @@ export const HomeScreen: React.FC = () => {
                 item={item}
                 aspect="landscape"
                 subtitleLine={item.latestEpisodeLabel || 'Bengali Cartoon'}
+                glassHover
                 onQuickPlay={handleHeroPlay}
               />
-            </div>
-          ))}
-        </CarouselRow>
-      )}
-
-      {/* Popular TV Series Carousel */}
-      {homeTab !== 'movies' && (
-        <CarouselRow title="Popular TV Series">
-          {isLoading
-            ? Array.from({ length: 6 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="shrink-0 w-[142px] sm:w-[164px] aspect-[2/3] rounded-2xl liquid-glass liquid-skeleton"
-                />
-              ))
-            : popularSeries.map((item) => (
-                <div key={`series-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
-                  <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
-                </div>
-              ))}
-        </CarouselRow>
-      )}
-
-      {/* Regional & Classic Highlights when Movies tab or All tab is active */}
-      {homeTab !== 'series' && hindiMovies.length > 0 && (
-        <CarouselRow title="Hindi Cinema">
-          {hindiMovies.slice(0, 14).map((item) => (
-            <div key={`hi-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
-              <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
-            </div>
-          ))}
-        </CarouselRow>
-      )}
-
-      {homeTab !== 'series' && bengaliMovies.length > 0 && (
-        <CarouselRow title="Bengali Cinema">
-          {bengaliMovies.slice(0, 14).map((item) => (
-            <div key={`bn-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
-              <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
             </div>
           ))}
         </CarouselRow>
@@ -862,7 +951,7 @@ export const HomeScreen: React.FC = () => {
         <CarouselRow title="Top Rated">
           {topRatedFiltered.map((item) => (
             <div key={`top-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
-              <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
             </div>
           ))}
         </CarouselRow>
@@ -873,7 +962,7 @@ export const HomeScreen: React.FC = () => {
         <CarouselRow title="Open Archive Classics">
           {publicDomainMovies.slice(0, 12).map((item) => (
             <div key={`pd-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
-              <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
             </div>
           ))}
         </CarouselRow>
@@ -883,14 +972,14 @@ export const HomeScreen: React.FC = () => {
         <CarouselRow title="Classic Broadcast Series">
           {publicDomainSeries.slice(0, 12).map((item) => (
             <div key={`pds-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
-              <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
             </div>
           ))}
         </CarouselRow>
       )}
 
       {/* Browse by Genre */}
-      <section className="space-y-4">
+      <section className="space-y-4 ui-enter">
         <div className="px-4 sm:px-6 lg:px-8 space-y-3">
           <div className="flex items-center gap-2.5">
             <span className="w-1 h-5 rounded-full bg-[#E50914] shrink-0" aria-hidden="true" />
@@ -907,7 +996,7 @@ export const HomeScreen: React.FC = () => {
                   key={genre.id}
                   type="button"
                   onClick={() => setSelectedGenreId(genre.id)}
-                  className={`relative min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`relative min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-medium ui-tactile whitespace-nowrap shrink-0 ${
                     active
                       ? 'text-white'
                       : 'bg-white/[0.05] text-slate-300 border border-white/[0.10] hover:text-white hover:bg-white/[0.10]'
@@ -927,14 +1016,14 @@ export const HomeScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex gap-3.5 sm:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2">
+        <div className="flex gap-3.5 sm:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2 pt-1">
           {genreItems.length > 0 ? (
             genreItems.map((item) => (
               <div
                 key={`genre-${selectedGenreId}-${item.mediaType}-${item.id}`}
                 className="shrink-0 w-[142px] sm:w-[164px]"
               >
-                <MediaCard item={item} posterOnly onQuickPlay={handleHeroPlay} />
+                <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
               </div>
             ))
           ) : (
@@ -946,4 +1035,4 @@ export const HomeScreen: React.FC = () => {
       </section>
     </div>
   );
-};
+});

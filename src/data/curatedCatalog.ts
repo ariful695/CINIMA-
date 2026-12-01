@@ -225,7 +225,64 @@ export const CURATED_SERIES: MediaItem[] = [
   },
 ];
 
-export const ALL_CURATED_MEDIA: MediaItem[] = [...CURATED_MOVIES, ...CURATED_SERIES];
+export const CURATED_ANIME: MediaItem[] = [
+  {
+    id: 99101,
+    mediaType: 'tv',
+    title: 'Neon Chronicles: Cyberpunk Zero',
+    overview: 'In a sprawling neon-lit arcology, an elite cyber-runner awakens with fragmented memories and a bounty on his neural link.',
+    posterPath: null,
+    backdropPath: null,
+    fallbackPoster: posterCrimsonVelvet,
+    fallbackBackdrop: heroNeonHorizon,
+    releaseDate: '2026-01-10',
+    voteAverage: 9.1,
+    genreIds: [16, 878, 28],
+    originalLanguage: 'ja',
+    audioLanguages: ['ja', 'en'],
+    subtitleLanguages: ['en', 'es', 'ja'],
+    imdbId: 'tt9910101',
+    popularity: 995,
+  },
+  {
+    id: 99102,
+    mediaType: 'tv',
+    title: 'Spirit Blade Odyssey',
+    overview: 'Wielding a blade forged from stellar remnant, a wandering ronin journeys across war-torn feudal realms infested with otherworldly spirits.',
+    posterPath: null,
+    backdropPath: null,
+    fallbackPoster: posterAlpineApex,
+    fallbackBackdrop: heroSilentFjord,
+    releaseDate: '2025-09-15',
+    voteAverage: 8.9,
+    genreIds: [16, 12, 14],
+    originalLanguage: 'ja',
+    audioLanguages: ['ja', 'en'],
+    subtitleLanguages: ['en', 'ja'],
+    imdbId: 'tt9910102',
+    popularity: 970,
+  },
+  {
+    id: 99103,
+    mediaType: 'tv',
+    title: 'Starlight Academia',
+    overview: 'Students at an orbital boarding school discover an ancient astronomical anomaly that unlocks latent psychic abilities.',
+    posterPath: null,
+    backdropPath: null,
+    fallbackPoster: heroOrbitalDrift,
+    fallbackBackdrop: heroOrbitalDrift,
+    releaseDate: '2025-06-20',
+    voteAverage: 8.7,
+    genreIds: [16, 878, 18],
+    originalLanguage: 'ja',
+    audioLanguages: ['ja', 'en'],
+    subtitleLanguages: ['en', 'ja'],
+    imdbId: 'tt9910103',
+    popularity: 910,
+  },
+];
+
+export const ALL_CURATED_MEDIA: MediaItem[] = [...CURATED_MOVIES, ...CURATED_SERIES, ...CURATED_ANIME];
 
 export function getCuratedDetails(id: number, mediaType: 'movie' | 'tv'): MediaDetails | null {
   const base = ALL_CURATED_MEDIA.find((item) => item.id === id && item.mediaType === mediaType);

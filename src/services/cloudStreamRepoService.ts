@@ -30,7 +30,16 @@ function inferPluginType(
     name.includes('twitch') ||
     name.includes('dailymotion') ||
     name.includes('sports') ||
-    name.includes('tennistream')
+    name.includes('tennistream') ||
+    name.includes('playfy') ||
+    name.includes('playztv') ||
+    name.includes('cricify') ||
+    name.includes('sportzx') ||
+    name.includes('daddylive') ||
+    name.includes('jiotv') ||
+    name.includes('livxow') ||
+    name.includes('radioindia') ||
+    name.includes('ppv')
   ) {
     return 'Livestream';
   }

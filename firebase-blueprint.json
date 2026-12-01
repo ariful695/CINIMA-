@@ -1,0 +1,82 @@
+{
+  "entities": {
+    "UserFavorite": {
+      "title": "User Favorite",
+      "description": "Channels or matches favorited by the user",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["channel", "event", "movie", "series"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "itemId", "itemType", "createdAt"]
+    },
+    "WatchHistory": {
+      "title": "Watch History",
+      "description": "Playback progress for movies, series, and live streams",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mediaId": {
+          "type": "integer"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "currentTime": {
+          "type": "number"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "integer"
+        }
+      },
+      "required": ["key", "userId", "mediaId", "mediaType", "title", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/favorites/{favoriteId}": {
+      "schema": {
+        "$ref": "#/entities/UserFavorite"
+      },
+      "description": "User's favorite channels and items"
+    },
+    "/users/{userId}/history/{historyKey}": {
+      "schema": {
+        "$ref": "#/entities/WatchHistory"
+      },
+      "description": "User's watch history and progress"
+    }
+  }
+}

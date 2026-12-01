@@ -32,7 +32,7 @@ import { MediaCard } from './MediaCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TokenCreditStatusBadge } from './TokenCreditStatusBadge';
 
-export const SettingsScreen: React.FC = () => {
+export const SettingsScreen: React.FC = React.memo(() => {
   const {
     watchlist,
     openServerPicker,
@@ -313,14 +313,15 @@ export const SettingsScreen: React.FC = () => {
 
       {/* Sub-tab 1: My List */}
       {subTab === 'mylist' && (
-        <div className="space-y-8">
+        <div className="space-y-8 ui-enter">
           {watchlist.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 pt-1">
               {watchlist.map((item) => (
                 <MediaCard
                   key={`watchlist-${item.mediaType}-${item.id}`}
                   item={item}
                   onQuickPlay={handleQuickPlay}
+                  glassHover
                 />
               ))}
             </div>
@@ -344,7 +345,7 @@ export const SettingsScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={clearWatchHistory}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-medium text-slate-100 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-medium text-slate-100 ui-tactile whitespace-nowrap shrink-0"
               >
                 Clear Watch History
               </button>
@@ -355,7 +356,7 @@ export const SettingsScreen: React.FC = () => {
 
       {/* Sub-tab 2: App Settings */}
       {subTab === 'settings' && (
-        <div className="space-y-8">
+        <div className="space-y-8 ui-enter">
           {/* Install as Android / Mobile App */}
           <PWAInstallButton variant="card" />
 
@@ -669,12 +670,17 @@ export const SettingsScreen: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleQuickInstallPreset('https://stremthru.13377001.xyz/stremio/torz/manifest.json', 'StremThru Torz')}
+                  onClick={() =>
+                    void handleQuickInstallPreset(
+                      'https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json',
+                      'StremThru Torz (P2P)'
+                    )
+                  }
                   className="p-3 rounded-xl bg-black/30 hover:bg-white/[0.08] border border-white/[0.08] text-left transition-colors flex items-center justify-between group"
                 >
                   <div>
-                    <p className="text-xs font-semibold text-white group-hover:text-[#3B82F6]">StremThru Torz</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Live indexed movie &amp; series links</p>
+                    <p className="text-xs font-semibold text-white group-hover:text-[#3B82F6]">StremThru Torz (P2P)</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">Live crowdsourced P2P torrent links</p>
                   </div>
                   <Zap className="h-4 w-4 text-slate-400 group-hover:text-[#3B82F6] shrink-0" />
                 </button>
@@ -746,13 +752,20 @@ export const SettingsScreen: React.FC = () => {
               {[
                 { key: 'plaviohd', name: 'PlavioHD (Direct HD Movies & Series)', desc: 'Direct HTTPS 1080p/4K movies, series & multi-audio streams' },
                 { key: 'hdhub', name: 'HdHub Hindi & Multi-Audio', desc: 'Hindi, dual-audio & English streams' },
+                { key: 'cncverse', name: 'CNCVerse Bridge (Hindi & Multi)', desc: 'High-availability Hindi & dual-audio direct streams' },
                 { key: 'nuvio', name: 'Nuvio & Hindi-Nuvio Scrapers', desc: 'HLS/MP4 scrapers including DesiFlix, NetMirror & Castle' },
                 { key: 'cloudstream', name: 'CloudStream Hindi & Multi Plugins', desc: 'HDHub4u, MultiMovies, HindMoviez, 4KHDHub & more' },
                 { key: 'torrentio', name: 'Torrentio P2P Scraper', desc: 'High speed torrent & seeders index' },
                 { key: 'meteor', name: 'Meteor P2P Add-on', desc: 'Movies, series & anime P2P index' },
                 { key: 'torrentsdb', name: 'TorrentsDB Indexer', desc: 'Multi-quality torrent mirrors' },
-                { key: 'pipe', name: 'Pipe Direct Streams', desc: 'Fast workers-backed movie & series stream index' },
-                { key: 'peerflix', name: 'Peerflix Add-on', desc: 'Community multi-resolution streams' },
+                { key: 'stremthru', name: 'StremThru Torz P2P', desc: 'Crowdsourced Torz P2P swarm links' },
+                { key: 'filtorrent', name: 'Filtorrent P2P', desc: 'Multi-indexer P2P torrent aggregator' },
+                { key: 'pipe', name: 'Pipe P2P Streams', desc: 'Fast workers-backed torrent stream index' },
+                { key: 'ytztvio', name: 'Ytztvio Fast YTS P2P', desc: 'Lightweight high-seeder YTS P2P streams' },
+                { key: 'torrentclaw', name: 'TorrentClaw P2P', desc: 'Verified P2P torrent index for movies & TV' },
+                { key: 'bollywood', name: 'Bollywood Streams (Hindi P2P)', desc: 'Hindi, Punjabi & South dubbed P2P torrents' },
+                { key: 'peerflix', name: 'Peerflix P2P Add-on', desc: 'Community multi-resolution P2P streams' },
+                { key: 'icv', name: 'IlCorsaroViola P2P', desc: 'European & English P2P torrent index' },
                 { key: 'cinemeta', name: 'Cinemeta Catalog', desc: 'Official metadata database' },
                 { key: 'opensubtitles', name: 'OpenSubtitles v3', desc: 'Multi-language subtitle engine' },
                 { key: 'bengali_serials', name: 'Zee Bangla & Bengali Serials', desc: 'Daily Zee Bangla serials (Kusum, Parineeta) & Sony AATH (Gopal Bhar)' },
@@ -762,7 +775,7 @@ export const SettingsScreen: React.FC = () => {
                 return (
                   <div
                     key={prov.key}
-                    className="p-3.5 rounded-xl bg-black/35 border border-white/[0.10] flex items-center justify-between gap-3"
+                    className="perf-row live-glass-card p-3.5 rounded-xl bg-black/35 border border-white/[0.10] flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -776,7 +789,7 @@ export const SettingsScreen: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => toggleProvider(prov.key)}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors ${
+                        className={`ui-tactile min-h-[36px] px-3 rounded-lg text-xs font-medium ${
                           active
                             ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                             : 'bg-white/5 text-slate-400 border border-white/10'
@@ -819,7 +832,7 @@ export const SettingsScreen: React.FC = () => {
                     key={col}
                     type="button"
                     onClick={() => setThemeColor(col)}
-                    className={`relative min-h-[52px] px-4 py-3 rounded-xl border flex items-center justify-center gap-2.5 transition-all ${
+                    className={`ui-tactile relative min-h-[52px] px-4 py-3 rounded-xl border flex items-center justify-center gap-2.5 ${
                       active
                         ? 'bg-white/[0.12] border-white/40 shadow-[0_4px_20px_rgba(0,0,0,0.4)]'
                         : 'bg-black/30 border-white/[0.08] hover:bg-white/[0.06] text-slate-300'
@@ -833,8 +846,10 @@ export const SettingsScreen: React.FC = () => {
                       {col.toUpperCase()}
                     </span>
                     {active && (
-                      <span
-                        className="absolute inset-0 rounded-xl border-2 pointer-events-none"
+                      <motion.span
+                        layoutId="theme-active-liquid"
+                        transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+                        className="absolute inset-0 rounded-xl border-2 pointer-events-none shadow-md"
                         style={{ borderColor: conf.hex }}
                       />
                     )}
@@ -890,7 +905,7 @@ export const SettingsScreen: React.FC = () => {
                         setPlayerBufferMb(mb);
                         storageService.setPlayerBufferMb(mb);
                       }}
-                      className={`min-h-[36px] px-3 rounded-lg text-xs font-mono-tabular font-semibold transition-colors ${
+                      className={`ui-tactile min-h-[36px] px-3 rounded-lg text-xs font-mono-tabular font-semibold ${
                         active
                           ? 'bg-[#3B82F6] text-white shadow-sm'
                           : 'text-slate-300 hover:text-white hover:bg-white/[0.06]'
@@ -927,7 +942,7 @@ export const SettingsScreen: React.FC = () => {
                   }}
                   className="sr-only peer"
                 />
-                <div className="w-11 h-6 bg-black/50 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#3B82F6]" />
+                <div className="w-11 h-6 bg-black/50 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-transform after:duration-150 transition-colors duration-150 peer-checked:bg-[#3B82F6]" />
               </label>
             </div>
 
@@ -946,8 +961,8 @@ export const SettingsScreen: React.FC = () => {
                   }}
                   className="min-h-[42px] px-4 rounded-xl bg-black/35 border border-white/[0.12] text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
                 >
-                  <option value={2}>2 MB (Ultra fast)</option>
-                  <option value={5}>5 MB (Recommended · Fast start)</option>
+                  <option value={2}>2 MB (Recommended · Ultra fast)</option>
+                  <option value={5}>5 MB (Balanced)</option>
                   <option value={10}>10 MB</option>
                   <option value={15}>15 MB</option>
                   <option value={20}>20 MB</option>
@@ -961,4 +976,4 @@ export const SettingsScreen: React.FC = () => {
       )}
     </div>
   );
-};
+});

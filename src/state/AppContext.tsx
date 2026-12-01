@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   NUVIO_PLUGIN_REPOS,
   NuvioDirectoryRepo,
@@ -168,18 +168,24 @@ const ESSENTIAL_STREMIO_SLUGS = [
   'torrentio',
   'meteor-midnightignite',
   'torrentsdb',
-  'hdhub',
+  'stremthru-torz',
+  'filtorrent-p2p',
+  'pipe',
+  'ytztvio',
   'torrentclaw-addon',
   'peerflix',
-  'pipe',
+  'bollywood-streams',
   'ilcorsaroviola',
+  'cncverse-bridge',
+  'hdhub',
+  'plaviohd',
 ];
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     if (typeof window !== 'undefined') {
       const param = new URLSearchParams(window.location.search).get('tab');
-      if (param === 'home' || param === 'search' || param === 'movies' || param === 'series' || param === 'live' || param === 'library') {
+      if (param === 'home' || param === 'search' || param === 'movies' || param === 'anime' || param === 'live' || param === 'library') {
         return param;
       }
     }
@@ -804,41 +810,86 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setChannelHealthMap((prev) => ({ ...prev, ...batch }));
   }, []);
 
+  const lastLoadedLiveAddonsSigRef = useRef<string | null>(null);
+  const liveChannelsCountRef = useRef<number>(0);
+  useEffect(() => {
+    liveChannelsCountRef.current = liveChannels.length;
+  }, [liveChannels.length]);
+
   const loadLiveChannels = useCallback(async (addonsToLoad: StremioAddonConfig[]) => {
     setLiveLoading(true);
-    const res = await liveTvAddonService.loadChannelsFromBuiltInAndStremio(addonsToLoad);
+    try {
+      const res = await liveTvAddonService.loadChannelsFromBuiltInAndStremio(addonsToLoad);
 
-    const seenCompositeKeys = new Set<string>();
-    const combined: LiveChannel[] = [];
-    for (const ch of res.channels) {
-      const compositeKey = `${(ch.name || '').toLowerCase().trim()}::${(ch.streamUrl || '').trim()}`;
-      if (!seenCompositeKeys.has(compositeKey)) {
-        seenCompositeKeys.add(compositeKey);
-        combined.push(ch);
+      const seenCompositeKeys = new Set<string>();
+      const combined: LiveChannel[] = [];
+      for (const ch of res.channels) {
+        const compositeKey = `${(ch.name || '').toLowerCase().trim()}::${(ch.streamUrl || '').trim()}`;
+        if (!seenCompositeKeys.has(compositeKey)) {
+          seenCompositeKeys.add(compositeKey);
+          combined.push(ch);
+        }
       }
-    }
 
-    setLiveChannels(combined);
-    setLiveErrors(res.errors);
-    setLiveLoadedOnce(true);
-    setLiveLoading(false);
+      setLiveChannels(combined);
+      setLiveErrors(res.errors);
+      setLiveLoadedOnce(true);
+    } finally {
+      setLiveLoading(false);
+    }
   }, []);
 
+  const enabledLiveAddonsSig = useMemo(
+    () =>
+      stremioAddons
+        .filter((a) => a.enabled && liveTvAddonService.buildUnifiedLiveSources([a]).length > 0 && a.manifestUrl)
+        .map((a) => `${a.id}|${a.manifestUrl}`)
+        .sort()
+        .join(';;'),
+    [stremioAddons]
+  );
+
   useEffect(() => {
-    // Load immediately when user visits Live TV, or defer slightly during idle so Home screen renders with zero stutter
-    if (activeTab === 'live' || liveLoadedOnce) {
-      void loadLiveChannels(stremioAddons);
+    const alreadyLoadedThisSig =
+      lastLoadedLiveAddonsSigRef.current === enabledLiveAddonsSig && liveChannelsCountRef.current > 0;
+    if (alreadyLoadedThisSig) {
       return;
     }
-    const timer = window.setTimeout(() => {
+
+    const runLoad = () => {
+      lastLoadedLiveAddonsSigRef.current = enabledLiveAddonsSig;
       void loadLiveChannels(stremioAddons);
-    }, 1800);
+    };
+
+    if (activeTab === 'live' || lastLoadedLiveAddonsSigRef.current !== null) {
+      runLoad();
+      return;
+    }
+
+    // Lazy defer: never block initial home screen interactions with heavy M3U parsing
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (typeof idleWindow.requestIdleCallback === 'function') {
+      const handle = idleWindow.requestIdleCallback(runLoad, { timeout: 8000 });
+      return () => idleWindow.cancelIdleCallback?.(handle);
+    }
+
+    const timer = window.setTimeout(runLoad, 6000);
     return () => window.clearTimeout(timer);
-  }, [activeTab, liveLoadedOnce, stremioAddons, loadLiveChannels]);
+  }, [activeTab, enabledLiveAddonsSig, stremioAddons, loadLiveChannels]);
 
   const refreshLiveChannels = useCallback(
     async (_forceRefresh = true) => {
-      await loadLiveChannels(storageService.getStremioAddons());
+      const latestAddons = storageService.getStremioAddons();
+      lastLoadedLiveAddonsSigRef.current = latestAddons
+        .filter((a) => a.enabled && liveTvAddonService.buildUnifiedLiveSources([a]).length > 0 && a.manifestUrl)
+        .map((a) => `${a.id}|${a.manifestUrl}`)
+        .sort()
+        .join(';;');
+      await loadLiveChannels(latestAddons);
     },
     [loadLiveChannels]
   );

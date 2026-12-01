@@ -2562,37 +2562,37 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "id": "stremionet-cncverse-bridge",
     "slug": "cncverse-bridge",
     "name": "CNCVerse Bridge (Hindi & Multi)",
-    "manifestUrl": "https://bridge.cncverse.com/stremio/manifest.json",
+    "manifestUrl": "https://cncverse.dpdns.org/manifest.json",
     "description": "High-availability Hindi, Bollywood, Dual-Audio & Indian regional movie and series streams from CNCVerse.",
-    "logo": "https://cncverse.com/icon.png",
+    "logo": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png",
     "category": "Hindi & Regional"
   },
   {
-    "id": "stremionet-flix-free",
-    "slug": "flix-free",
-    "name": "Flix Free (Hindi Dubbed & Multi)",
-    "manifestUrl": "https://flixfree.vercel.app/manifest.json",
-    "description": "Free Hindi dubbed movies, Bollywood blockbusters, and dual-audio web series streams.",
-    "logo": "https://flixfree.vercel.app/logo.png",
+    "id": "stremionet-bollywood-p2p-featured",
+    "slug": "bollywood-streams-p2p",
+    "name": "Bollywood Streams (Hindi P2P)",
+    "manifestUrl": "https://bollywood-streams.onrender.com/manifest.json",
+    "description": "Hindi, Punjabi & South Indian dubbed movie and series P2P torrent streams.",
+    "logo": "https://raw.githubusercontent.com/inzamamraj-netizen/bollywood-streams/main/logo.png",
     "category": "Hindi & Regional"
   },
   {
-    "id": "stremionet-mediafusion-hindi",
-    "slug": "mediafusion-hindi",
-    "name": "MediaFusion (Hindi & Multi-Audio)",
-    "manifestUrl": "https://mediafusion.elfhosted.com/manifest.json",
-    "description": "Universal Hindi, Bollywood, Tamil, Telugu, Malayalam & English multi-quality stream aggregator.",
-    "logo": "https://mediafusion.elfhosted.com/static/logo.png",
-    "category": "Hindi & Regional"
+    "id": "stremionet-stremthru-torz-p2p",
+    "slug": "stremthru-torz-p2p",
+    "name": "StremThru Torz (P2P)",
+    "manifestUrl": "https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json",
+    "description": "Fast crowdsourced P2P torrent streams across movies, series, and anime.",
+    "logo": "https://emojiapi.dev/api/v1/sparkles/256.png",
+    "category": "Streams"
   },
   {
-    "id": "stremionet-comet-feelslegal",
-    "slug": "comet-feelslegal",
-    "name": "Comet FeelsLegal (Hindi & Multi)",
-    "manifestUrl": "https://comet.feelslegal.com/manifest.json",
-    "description": "High-speed multi-quality P2P and web streams including Hindi, Dual-Audio and regional releases.",
-    "logo": "https://comet.feelslegal.com/logo.png",
-    "category": "Hindi & Regional"
+    "id": "stremionet-filtorrent-featured",
+    "slug": "filtorrent-p2p",
+    "name": "Filtorrent (Multi-Index P2P)",
+    "manifestUrl": "https://ce8c71dcef3b-filtorrent.baby-beamup.club/manifest.json",
+    "description": "High-volume multi-indexer P2P torrent stream aggregator for movies and series.",
+    "logo": "https://ce8c71dcef3b-filtorrent.baby-beamup.club/logo.svg",
+    "category": "Streams"
   },
   {
     "id": "stremionet-ratings-aggregator",
@@ -2602,24 +2602,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Tired of tab-hopping? Get all your essential movie and series ratings in one place! Aggregates scores from IMDb, TMDb, Metacritic (critic & user), Common Sense Media, and CringeMDB (parent-safe tags). Streamline your wat",
     "logo": "https://emojicdn.elk.sh/%F0%9F%8E%AF?style=google",
     "category": "Catalogs"
-  },
-  {
-    "id": "stremionet-nuvio-live-sports",
-    "slug": "nuvio-live-sports",
-    "name": "🏆 Nuvio Live Sports",
-    "manifestUrl": "https://nuviosports.xyz/manifest.json",
-    "description": "The ultimate live sports aggregator. Stream live Football, NBA, NFL, NHL, F1, and more. Aggregates high-speed live streams and 24/7 sports TV networks with zero-lag playback.",
-    "logo": "https://nuviosports.xyz/logo.png",
-    "category": "Live TV & Sports"
-  },
-  {
-    "id": "stremionet-absolute-cinema",
-    "slug": "absolute-cinema",
-    "name": "Absolute Cinema",
-    "manifestUrl": "https://cinema.debrid.in/manifest.json",
-    "description": "Movies, shows, anime, live TV and sports in one addon. Streams from 17 torrent sources and 13 debrid services, with P2P fallback. Direct HTTP sources sit in the same list. Filter by quality, size, seeders, audio and keyw",
-    "logo": "https://cinema.debrid.in/static/absolute-cinema-logo.svg?v=1.118.14",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-ai-search",
@@ -2667,12 +2649,12 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-all-iptv",
-    "slug": "all-iptv",
-    "name": "All IPTV",
-    "manifestUrl": "https://fun.lnpx.workers.dev/manifest.json",
-    "description": "Watch 12,000+ daily updated premium IPTV channels in English, Spanish, Russian, French, German, Hindi, Chinese and other languages. Explore categories like Movies, Series, Sports, Cooking, Music, Anime and other genres. ",
-    "logo": "https://fun.lnpx.workers.dev/logo.webp",
+    "id": "stremionet-cricfy-sports",
+    "slug": "cricfy-sports",
+    "name": "CricFy Sports",
+    "manifestUrl": "https://cricfy-stremio-addon.vercel.app/manifest.json",
+    "description": "Live TV, Cricket, Sports, FanCode, SonyLIV, JioHotstar, Sky Sports & Worldwide IPTV channels via CricFy.",
+    "logo": "https://cricfy-stremio-addon.vercel.app/favicon.ico",
     "category": "Live TV & Sports"
   },
   {
@@ -2883,15 +2865,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-fayatv",
-    "slug": "fayatv",
-    "name": "FayaTV",
-    "manifestUrl": "https://fayatv.stravo.site/d/manifest.json",
-    "description": "IPTV channels from every country and live-sports",
-    "logo": "https://cdn.stravo.site/8/img/logo.new.t.png",
-    "category": "Live TV & Sports"
-  },
-  {
     "id": "stremionet-fenixflix",
     "slug": "fenixflix",
     "name": "FenixFlix",
@@ -2917,15 +2890,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Movies, series, anime, live TV, sports, 4K/REMUX sources, media libraries, and built-in subtitles in one Stremio addon.",
     "logo": "https://flixnest.app/flix-streams/static/icon.png",
     "category": "Subtitles"
-  },
-  {
-    "id": "stremionet-flix-streams-free",
-    "slug": "flix-streams-free",
-    "name": "Flix",
-    "manifestUrl": "https://free.flixnest.app/manifest.json",
-    "description": "Free Flix-Streams addon with HDHub, HDHub4u, Dailymotion, and DLStreams Live TV/Sports.",
-    "logo": "https://free.flixnest.app/static/favicon.svg",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-froststream",
@@ -2962,15 +2926,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Stream your anime from the AniWatch API",
     "logo": "https://hianime.to/favicon.ico",
     "category": "Anime"
-  },
-  {
-    "id": "stremionet-hoofoot",
-    "slug": "hoofoot",
-    "name": "Hoofoot",
-    "manifestUrl": "https://hoofoot.stravo.site/d/manifest.json",
-    "description": "Live soccer and highlights for EPL, Championship, Serie A, Laliga, Bundesliga, Ligue 1 among other leagues/cup",
-    "logo": "https://cdn.stravo.site/9/img/logo.png",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-horror",
@@ -3063,15 +3018,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-m3uepg-tv-addon",
-    "slug": "m3uepg-tv-addon",
-    "name": "M3U/EPG TV Addon",
-    "manifestUrl": "https://stiptv.ddns.me/eyJwcm92aWRlciI6ImRpcmVjdCIsIm0zdVVybCI6Imh0dHBzOi8vaXB0di1vcmcuZ2l0aHViLmlvL2lwdHYvaW5kZXgubTN1IiwiZW5hYmxlRXBnIjpmYWxzZSwicHJlc2NhbiI6eyJlbnRyaWVzIjoxMDg2MiwiYXBwcm94VHYiOjEwNzUxLCJhcHByb3hNb3ZpZXMiOjExMSwiZXBnUHJvZ3JhbW1lcyI6MCwiZXBnQ2hhbm5lbHMiOjB9LCJpbnN0YW5jZUlkIjoiOGFmZDM0NTQtNjYyOS00YmE3LWE3ZWMtMDc3ZWY3OWUzNTBjIn0/manifest.json",
-    "description": "IPTV addon with M3U, EPG & Xtream (JSON/M3U) + encrypted configs, LRU/Redis cache, cache toggle, EPG offset",
-    "logo": "",
-    "category": "Live TV & Sports"
-  },
-  {
     "id": "stremionet-marvel",
     "slug": "marvel",
     "name": "Marvel",
@@ -3105,15 +3051,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "manifestUrl": "https://meteorfortheweebs.midnightignite.me/stremio/manifest.json",
     "description": "Conservative, franchise-aware torrent matching.",
     "logo": "https://meteorfortheweebs.midnightignite.me/logo.png?v=2118cbc8c8589771",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-meu-futebol",
-    "slug": "meu-futebol",
-    "name": "Meu Futebol",
-    "manifestUrl": "https://meufutebol.oneplayhd.com/manifest.json",
-    "description": "Canais de esportes ao vivo",
-    "logo": "https://i.imgur.com/RvfwPSw.jpeg",
     "category": "Streams"
   },
   {
@@ -3160,15 +3097,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Access your Trakt.tv watchlists, collections, custom lists, trending content and calendars directly in Stremio. Seamlessly browse your personal movie and TV show catalogs with genre filtering and search capabilities, Ful",
     "logo": "https://mytrakt.elfhosted.com/logo.png",
     "category": "Catalogs"
-  },
-  {
-    "id": "stremionet-nexotv",
-    "slug": "nexotv",
-    "name": "NexoTV",
-    "manifestUrl": "https://263f84288ddb-nexotv.baby-beamup.club/manifest.json",
-    "description": "Stream your IPTV channels in Stremio",
-    "logo": "https://raw.githubusercontent.com/joaosavi/nexotv/refs/heads/main/packages/frontend/public/assets/logo.svg",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-nickelodeon",
@@ -3275,7 +3203,7 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "manifestUrl": "https://hd.plavio.site/manifest.json",
     "description": "Built for Plavio Media — works with Plavio and any other app that supports Stremio addons. HD movies, series and live sports over direct HTTPS, no torrents.",
     "logo": "https://hd.plavio.site/logo.svg",
-    "category": "Live TV & Sports"
+    "category": "Streams"
   },
   {
     "id": "stremionet-plexio",
@@ -3285,15 +3213,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Play movies and series from plex.tv.",
     "logo": "",
     "category": "Streams"
-  },
-  {
-    "id": "stremionet-pluto-tv",
-    "slug": "pluto-tv",
-    "name": "Pluto TV",
-    "manifestUrl": "https://dev.nebulawp.org/stremio/pluto-tv-addon/manifest.json",
-    "description": "Live Pluto TV channels with catalog and search support",
-    "logo": "",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-ratings",
@@ -3312,15 +3231,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Provides torrent streams from scraped torrent providers. Currently supports YTS(+), EZTV(+), 1337x(+), TorrentCSV(+), 1lou(+), Nyaa(+), Sk-CzTorrent(+), 1TamilBlasters(+), LimeTorrent(+), 1TamilMV(+), RARGB(+), Knaben(+)",
     "logo": "https://torrentsdb.com/icon.svg",
     "category": "Streams"
-  },
-  {
-    "id": "stremionet-romania-iptv-addon",
-    "slug": "romania-iptv-addon",
-    "name": "Romania IPTV",
-    "manifestUrl": "https://stremiptv.com/addon/manifest.json",
-    "description": "Filme, seriale și TV live în română. Configure obligatoriu pe site: https://stremiptv.com/addon",
-    "logo": "https://play-lh.googleusercontent.com/vTx7ZMpR4kwkuL6a_mXezgEi1ZvqfaFqdOJYXHfzIKdg8SuPERRkeLADNK5KdRPHzw=w240-h480-rw",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-rotten-tomatoes",
@@ -3375,15 +3285,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Películas y series con audio en español (latino, castellano o genérico). Catálogos y streams solo con fuentes que tengan audio en español.",
     "logo": "https://965d83ef8484-stremio-latino.baby-beamup.club/logo.png",
     "category": "Streams"
-  },
-  {
-    "id": "stremionet-sports-streams",
-    "slug": "sports-streams",
-    "name": "Sports Streams",
-    "manifestUrl": "https://sports.highfly.dev/manifest.json",
-    "description": "Live and upcoming sports matches — football, basketball, cricket, UFC, tennis, and more.",
-    "logo": "https://cdn.highfly.to/logo.ico",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-star-wars-universe",
@@ -3476,15 +3377,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Subtitles"
   },
   {
-    "id": "stremionet-stremio-iptv-by-dexter21767",
-    "slug": "stremio-iptv-by-dexter21767",
-    "name": "Stremio IPTV by dexter21767",
-    "manifestUrl": "https://ryann-devv.github.io/Stremio-IPTV/manifest.json",
-    "description": "Addon for International (country specific) TV channels! Huge thanks for iptv.org and u/RootByte!",
-    "logo": "https://i.imgur.com/982WZT3.png",
-    "category": "Live TV & Sports"
-  },
-  {
     "id": "stremionet-stremio-liked",
     "slug": "stremio-liked",
     "name": "Stremio Liked",
@@ -3523,19 +3415,10 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
   {
     "id": "stremionet-stremthru-torz",
     "slug": "stremthru-torz",
-    "name": "StremThru Torz",
-    "manifestUrl": "https://stremthru.13377001.xyz/stremio/torz/manifest.json",
-    "description": "Stremio Addon to access crowdsourced Torz",
+    "name": "StremThru Torz (P2P)",
+    "manifestUrl": "https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json",
+    "description": "Stremio Addon to access crowdsourced Torz P2P streams",
     "logo": "https://emojiapi.dev/api/v1/sparkles/256.png",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-stremverse",
-    "slug": "stremverse",
-    "name": "StremVerse",
-    "manifestUrl": "https://stremverse1.alwaysdata.net/manifest.json",
-    "description": "Live Events, Replays and Highlights from StremVerse.",
-    "logo": "https://storage.ko-fi.com/cdn/useruploads/8be649b0-3d7f-42fc-a516-e092fdc9ca65_8bb57f59-c58d-4129-8b99-0a5ae03c0b06.png",
     "category": "Streams"
   },
   {
@@ -3674,15 +3557,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-tvvio",
-    "slug": "tvvio",
-    "name": "Tvvio",
-    "manifestUrl": "https://tvvio.megaembed-frost.workers.dev/manifest.json",
-    "description": "Canais de TV ao vivo (Filmes e Séries, Variedades, Notícias, Esportes, Canais Abertos, Infantil e Religiosos) via Tvvio, com guia de programação (EPG). Relay HLS com headers do CDN + stream direto com proxyHeaders.",
-    "logo": "https://c69e439124f3-tvvio.baby-beamup.club/logo.png",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-voteit",
     "slug": "voteit",
     "name": "VoteIt",
@@ -3699,15 +3573,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Shows similar movies and series right below what you’re currently watching using TMDb recommendations.",
     "logo": "https://myth-115.github.io/Dummy1/logo.png",
     "category": "Catalogs"
-  },
-  {
-    "id": "stremionet-watchio-tv",
-    "slug": "watchio-tv",
-    "name": "Watchio.live TV",
-    "manifestUrl": "https://watchio-addon.pages.dev/manifest.json",
-    "description": "Free TV Channels from around the world.",
-    "logo": "https://watchio-addon.pages.dev/logo.png",
-    "category": "Live TV & Sports"
   },
   {
     "id": "stremionet-watchly",

@@ -11,26 +11,36 @@ interface MediaPosterImageProps {
   className?: string;
 }
 
-export const MediaPosterImage: React.FC<MediaPosterImageProps> = ({
+export const MediaPosterImage: React.FC<MediaPosterImageProps> = React.memo(({
   path,
   fallbackSrc,
   size = 'w500',
   alt,
-  titleForFallback,
   className = '',
 }) => {
   const primaryUrl = getTmdbImageUrl(path, size) || fallbackSrc || null;
   const [currentSrc, setCurrentSrc] = useState<string | null>(primaryUrl);
   const [failedCompletely, setFailedCompletely] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = React.useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setCurrentSrc((prev) => (prev === primaryUrl ? prev : primaryUrl));
     setFailedCompletely(false);
+    setLoaded(false);
   }, [primaryUrl]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoaded(true);
+    }
+  }, [currentSrc]);
 
   const handleError = () => {
     if (currentSrc && fallbackSrc && currentSrc !== fallbackSrc) {
       setCurrentSrc(fallbackSrc);
+      setLoaded(false);
     } else {
       setFailedCompletely(true);
     }
@@ -50,13 +60,17 @@ export const MediaPosterImage: React.FC<MediaPosterImageProps> = ({
 
   return (
     <img
+      ref={imgRef}
       src={currentSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       loading="lazy"
       decoding="async"
+      onLoad={() => setLoaded(true)}
       onError={handleError}
-      className={className}
+      className={`${className} transition-opacity duration-200 ease-out ${
+        loaded ? 'opacity-100' : 'opacity-0'
+      }`}
     />
   );
-};
+});

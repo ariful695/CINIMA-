@@ -114,7 +114,7 @@ export const GenreSelectionFilter: React.FC<GenreSelectionFilterProps> = ({
     <section
       ref={containerRef}
       aria-label="Browse filters by country, year, and category"
-      className="relative rounded-2xl liquid-glass p-3 sm:p-4 space-y-3"
+      className="relative rounded-2xl liquid-glass p-3 sm:p-4 space-y-3 ui-enter"
     >
       {/* Country & Year Row — anchored cleanly so popovers never clip on mobile edges */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
@@ -127,7 +127,7 @@ export const GenreSelectionFilter: React.FC<GenreSelectionFilterProps> = ({
               aria-haspopup="listbox"
               aria-expanded={openMenu === 'country'}
               aria-label="Filter by country"
-              className={`w-full sm:w-auto sm:min-w-[164px] min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-all duration-150 ${
+              className={`w-full sm:w-auto sm:min-w-[164px] min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold ui-tactile ${
                 selectedCountry !== 'all'
                   ? 'text-white bg-white/[0.12] border border-white/30 shadow-sm'
                   : 'text-slate-200 bg-white/[0.045] border border-white/[0.1] hover:text-white hover:bg-white/[0.08]'
@@ -158,7 +158,7 @@ export const GenreSelectionFilter: React.FC<GenreSelectionFilterProps> = ({
               <div
                 role="listbox"
                 aria-label="Select origin country"
-                className="absolute left-0 right-0 sm:right-auto sm:w-64 top-full mt-2 rounded-2xl liquid-glass-strong p-2.5 z-40 shadow-[0_24px_60px_rgba(0,0,0,0.75)] space-y-1.5"
+                className="ui-pop absolute left-0 right-0 sm:right-auto sm:w-64 top-full mt-2 rounded-2xl liquid-glass-strong p-2.5 z-40 shadow-[0_24px_60px_rgba(0,0,0,0.75)] space-y-1.5"
               >
                 <div className="flex items-center justify-between px-2 py-1 border-b border-white/[0.08]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -223,7 +223,7 @@ export const GenreSelectionFilter: React.FC<GenreSelectionFilterProps> = ({
               aria-haspopup="listbox"
               aria-expanded={openMenu === 'year'}
               aria-label="Filter by release year"
-              className={`w-full sm:w-auto sm:min-w-[144px] min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-all duration-150 ${
+              className={`w-full sm:w-auto sm:min-w-[144px] min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold ui-tactile ${
                 selectedYear !== 'all'
                   ? 'text-white bg-white/[0.12] border border-white/30 shadow-sm'
                   : 'text-slate-200 bg-white/[0.045] border border-white/[0.1] hover:text-white hover:bg-white/[0.08]'
@@ -254,7 +254,7 @@ export const GenreSelectionFilter: React.FC<GenreSelectionFilterProps> = ({
               <div
                 role="listbox"
                 aria-label="Select release year"
-                className="absolute left-0 right-0 sm:right-auto sm:w-56 top-full mt-2 rounded-2xl liquid-glass-strong p-2.5 z-40 shadow-[0_24px_60px_rgba(0,0,0,0.75)] space-y-1.5"
+                className="ui-pop absolute left-0 right-0 sm:right-auto sm:w-56 top-full mt-2 rounded-2xl liquid-glass-strong p-2.5 z-40 shadow-[0_24px_60px_rgba(0,0,0,0.75)] space-y-1.5"
               >
                 <div className="flex items-center justify-between px-2 py-1 border-b border-white/[0.08]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">

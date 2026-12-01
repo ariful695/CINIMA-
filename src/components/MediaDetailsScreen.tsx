@@ -49,7 +49,7 @@ function formatLanguageCode(code?: string): string {
   return code.trim().toUpperCase();
 }
 
-export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
+export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(({
   mediaId,
   mediaType,
   seedItem,
@@ -97,9 +97,9 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
   const [loading, setLoading] = useState(() => !seedItem);
   const [loadFailed, setLoadFailed] = useState(false);
   const [logoCandidateIdx, setLogoCandidateIdx] = useState(0);
-  const [logoLoadedUrl, setLogoLoadedUrl] = useState<string | null>(null);
   const [logoLoadError, setLogoLoadError] = useState(false);
-  const logoImgRef = useRef<HTMLImageElement | null>(null);
+  const [logoResolving, setLogoResolving] = useState(true);
+  const [splashActive, setSplashActive] = useState(true);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [seasonDetails, setSeasonDetails] = useState<SeasonDetails | null>(null);
   const [loadingSeason, setLoadingSeason] = useState(false);
@@ -230,7 +230,6 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
     setActiveTab(mediaType === 'tv' ? 'episodes' : 'details');
     setSeasonDropdownOpen(false);
     setLogoCandidateIdx(0);
-    setLogoLoadedUrl(null);
     setLogoLoadError(false);
 
     const signal = { active: true };
@@ -581,11 +580,22 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
   const [extraLogoCandidates, setExtraLogoCandidates] = useState<string[]>([]);
 
   useEffect(() => {
-    let active = true;
     setExtraLogoCandidates([]);
     setLogoCandidateIdx(0);
-    setLogoLoadedUrl(null);
     setLogoLoadError(false);
+    setLogoResolving(true);
+    setSplashActive(true);
+    const splashTimer = window.setTimeout(() => {
+      setSplashActive(false);
+    }, 1500);
+    return () => {
+      window.clearTimeout(splashTimer);
+    };
+  }, [mediaId, mediaType]);
+
+  useEffect(() => {
+    let active = true;
+    setLogoResolving(true);
 
     void tmdbService
       .getMediaLogoCandidates(
@@ -598,9 +608,13 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
       .then((urls) => {
         if (active && urls.length > 0) {
           setExtraLogoCandidates(urls);
+          setLogoLoadError(false);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLogoResolving(false);
+      });
 
     return () => {
       active = false;
@@ -644,66 +658,34 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
       ? logoCandidateUrls[logoCandidateIdx]
       : null;
 
-  const isCurrentLogoLoaded = Boolean(logoUrl && logoLoadedUrl === logoUrl);
-
   const advanceLogoCandidate = useCallback(() => {
     if (logoCandidateIdx + 1 < logoCandidateUrls.length) {
       setLogoCandidateIdx((idx) => idx + 1);
-      setLogoLoadedUrl(null);
     } else {
       setLogoLoadError(true);
     }
   }, [logoCandidateIdx, logoCandidateUrls.length]);
 
-  useEffect(() => {
-    if (!logoUrl) return;
-    // Handle cached browser image synchronously so already-cached logos show immediately
-    const imgEl = logoImgRef.current;
-    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-      setLogoLoadedUrl(logoUrl);
-      return;
-    }
-    // Guard against stalled image CDN so logo never stays stuck invisible
-    const stallTimer = window.setTimeout(() => {
-      advanceLogoCandidate();
-    }, 2600);
-    return () => {
-      window.clearTimeout(stallTimer);
-    };
-  }, [logoUrl, advanceLogoCandidate]);
-
-  const [splashActive, setSplashActive] = useState(true);
-
-  useEffect(() => {
-    setSplashActive(true);
-    const splashTimer = window.setTimeout(() => {
-      setSplashActive(false);
-    }, 2000);
-    return () => {
-      window.clearTimeout(splashTimer);
-    };
-  }, [mediaId, mediaType]);
-
   return (
     <div className="fixed inset-0 z-40 bg-[#07090E] overflow-y-auto">
-      {/* 2-Second Pure Black Logo Splash Overlay (auto-vanishes with smooth animation) */}
+      {/* Pure Black Logo-Only Splash Overlay (auto-vanishes or tap anywhere to skip) */}
       <AnimatePresence mode="wait">
         {splashActive && (
           <motion.div
             key={`details-splash-${mediaType}-${mediaId}`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0, scale: 1.06 }}
-            transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, scale: 1.05 }}
+            transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => setSplashActive(false)}
             className="fixed inset-0 z-[55] bg-black flex items-center justify-center p-6 cursor-pointer select-none"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
+              initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 1.08 }}
-              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 flex flex-col items-center justify-center max-w-lg px-4 text-center"
+              exit={{ opacity: 0, scale: 1.06 }}
+              transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 flex items-center justify-center max-w-lg px-4 text-center"
             >
               {logoUrl ? (
                 <img
@@ -712,8 +694,10 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                   alt={details?.title || seedItem?.title || ''}
                   referrerPolicy="no-referrer"
                   onError={advanceLogoCandidate}
-                  className="max-h-40 sm:max-h-56 w-auto max-w-[300px] sm:max-w-[440px] object-contain drop-shadow-[0_12px_40px_rgba(0,0,0,0.95)]"
+                  className="max-h-36 sm:max-h-52 w-auto max-w-[280px] sm:max-w-[420px] object-contain drop-shadow-[0_12px_40px_rgba(0,0,0,0.95)]"
                 />
+              ) : logoResolving ? (
+                <div className="h-20 w-56 rounded-2xl liquid-skeleton" aria-hidden="true" />
               ) : (
                 <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance]">
                   {details?.title || seedItem?.title || 'EUTHOPIAR'}
@@ -723,22 +707,24 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
-      {/* Floating Top-Left Back Button over Full-Bleed Backdrop */}
-      <button
-        type="button"
-        onClick={closeMediaDetails}
-        aria-label="Go back"
-        className="fixed top-4 left-4 z-50 h-11 w-11 rounded-full bg-black/65 border border-white/15 text-white hover:bg-black/85 active:scale-95 transition-all flex items-center justify-center shadow-lg"
-      >
-        <ArrowLeft className="h-5 w-5" />
-      </button>
 
-      {/* Action Feedback Toast */}
-      {actionFeedback && (
-        <div className="fixed top-4 right-4 z-50 px-3.5 py-2 rounded-xl bg-[#111520]/95 border border-white/20 text-xs font-semibold text-white shadow-xl">
-          {actionFeedback}
-        </div>
-      )}
+      {/* Floating Minimal Top Bar */}
+      <div className="fixed top-0 inset-x-0 z-50 px-4 sm:px-6 pt-4 flex items-center justify-between pointer-events-none">
+        <button
+          type="button"
+          onClick={closeMediaDetails}
+          aria-label="Go back"
+          className="ui-tactile pointer-events-auto h-11 w-11 rounded-full bg-black/65 border border-white/15 text-white hover:bg-black/85 flex items-center justify-center shadow-lg"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+
+        {actionFeedback && (
+          <div className="ui-pop pointer-events-auto px-3.5 py-2 rounded-full bg-[#111520]/95 border border-white/20 text-xs font-semibold text-white shadow-xl">
+            {actionFeedback}
+          </div>
+        )}
+      </div>
 
       {loading || !details ? (
         loadFailed ? (
@@ -754,92 +740,92 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
           </div>
         ) : (
           <div className="space-y-6 pb-16">
-            <div className="w-full h-[360px] sm:h-[440px] liquid-skeleton" />
+            <div className="w-full h-[380px] sm:h-[460px] liquid-skeleton" />
             <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-4">
-              <div className="h-9 w-64 rounded-lg liquid-skeleton" />
-              <div className="h-5 w-48 rounded-lg liquid-skeleton" />
-              <div className="h-12 w-full rounded-full liquid-skeleton" />
-              <div className="h-24 w-full rounded-xl liquid-skeleton" />
+              <div className="h-14 w-60 rounded-xl liquid-skeleton" />
+              <div className="h-4 w-52 rounded-lg liquid-skeleton" />
+              <div className="h-12 w-72 rounded-full liquid-skeleton" />
+              <div className="h-24 w-full max-w-2xl rounded-2xl liquid-skeleton" />
             </div>
           </div>
         )
       ) : (
-        <div className="pb-20">
-          {/* Full-Bleed Top Hero Artwork */}
-          <div className="relative w-full h-[360px] sm:h-[440px] lg:h-[500px] overflow-hidden bg-[#0B0E16]">
+        <div className="pb-24">
+          {/* Full-Bleed Atmospheric Hero Artwork */}
+          <div className="relative w-full h-[390px] sm:h-[470px] lg:h-[530px] overflow-hidden bg-[#07090E]">
             <MediaPosterImage
               path={details.backdropPath || details.posterPath}
               fallbackSrc={details.fallbackBackdrop || details.fallbackPoster}
               size="w1280"
               alt={details.title}
               titleForFallback={details.title}
-              className="h-full w-full object-cover object-top"
+              className="h-full w-full object-cover object-top sm:object-center scale-[1.01]"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#07090E] via-[#07090E]/35 to-black/25" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#07090E] via-[#07090E]/50 to-black/30 pointer-events-none" />
+            <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#07090E]/90 via-[#07090E]/35 to-transparent pointer-events-none" />
           </div>
 
-          {/* Primary Title, Metadata, Play CTA, Quick Actions & Overview */}
-          <div className="relative z-10 -mt-12 sm:-mt-16 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
-            {/* Official Title Logo or Stylized Display Title */}
-            {logoUrl ? (
-              <div className="relative pt-1 min-h-[64px] sm:min-h-[84px] flex items-center gap-4 flex-wrap">
-                <img
-                  key={logoUrl}
-                  ref={logoImgRef}
-                  src={logoUrl}
-                  alt={details.title}
-                  referrerPolicy="no-referrer"
-                  loading="eager"
-                  decoding="async"
-                  onLoad={() => setLogoLoadedUrl(logoUrl)}
-                  onError={advanceLogoCandidate}
-                  className="max-h-20 sm:max-h-28 w-auto max-w-[270px] sm:max-w-[380px] object-contain object-left drop-shadow-[0_6px_24px_rgba(0,0,0,0.9)]"
-                />
-                <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-white/90 [text-wrap:balance] drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)]">
+          {/* Primary Logo-First Header, Clean Metadata, CTAs & Overview */}
+          <div className="relative z-10 -mt-28 sm:-mt-36 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5 ui-enter">
+            {/* Official Logo ONLY (No duplicate text title when logo exists) */}
+            <div className="min-h-[72px] sm:min-h-[96px] flex items-end">
+              {logoUrl ? (
+                <>
+                  <h1 className="sr-only">{details.title}</h1>
+                  <img
+                    key={logoUrl}
+                    src={logoUrl}
+                    alt={details.title}
+                    referrerPolicy="no-referrer"
+                    loading="eager"
+                    decoding="async"
+                    onError={advanceLogoCandidate}
+                    className="max-h-24 sm:max-h-32 w-auto max-w-[260px] sm:max-w-[400px] object-contain object-left drop-shadow-[0_10px_32px_rgba(0,0,0,0.95)]"
+                  />
+                </>
+              ) : logoResolving ? (
+                <div className="h-14 w-52 rounded-xl liquid-skeleton" aria-hidden="true" />
+              ) : (
+                <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance] drop-shadow-[0_6px_24px_rgba(0,0,0,0.9)]">
                   {details.title}
                 </h1>
-              </div>
-            ) : (
-              <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white [text-wrap:balance] drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)]">
-                {details.title}
-              </h1>
-            )}
-
-            {/* Clean Typographic Metadata Line */}
-            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-slate-300 font-medium">
-              <span className="font-mono-tabular">{yearText}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>{seasonOrRuntimeText}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span className="text-slate-300">{genreText}</span>
+              )}
             </div>
 
-            {/* Compact Info Chips Row matching reference layout */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-[11px] font-semibold text-slate-200 uppercase">
-                {details.mediaType === 'tv' ? 'Series' : 'Movie'}
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-[11px] font-semibold text-slate-200">
-                HD
-              </span>
+            {/* Single Clean Typographic Metadata Strip */}
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs sm:text-sm text-slate-300 font-medium">
               {details.voteAverage > 0 && (
-                <span className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-[11px] font-semibold text-amber-300 font-mono-tabular">
-                  TMDB {details.voteAverage.toFixed(1)}
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-white">
+                    <span className="px-1.5 py-0.5 rounded bg-[#F5C518] text-slate-950 font-black text-[10px] leading-none tracking-tight">
+                      TMDB
+                    </span>
+                    <span>{details.voteAverage.toFixed(1)}</span>
+                  </span>
+                  <span aria-hidden="true" className="text-white/25">·</span>
+                </>
               )}
+              <span className="font-mono-tabular text-slate-200">{yearText}</span>
+              <span aria-hidden="true" className="text-white/25">·</span>
+              <span className="text-slate-200">{seasonOrRuntimeText}</span>
+              <span aria-hidden="true" className="text-white/25">·</span>
+              <span className="text-slate-300">{genreText}</span>
               {details.originalLanguage && (
-                <span className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-[11px] font-semibold text-sky-300 uppercase">
-                  {formatLanguageCode(details.originalLanguage)}
-                </span>
+                <>
+                  <span aria-hidden="true" className="text-white/25">·</span>
+                  <span className="uppercase tracking-wider text-slate-400 text-[11px] font-semibold">
+                    {formatLanguageCode(details.originalLanguage)}
+                  </span>
+                </>
               )}
             </div>
 
-            {/* Primary High-Contrast Pill Play Button */}
-            <div className="pt-1">
+            {/* Clean Action Bar: Primary Play + Glass Secondary Controls */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
                 onClick={handlePrimaryPlay}
-                className="w-full sm:w-auto sm:min-w-[280px] min-h-[50px] px-7 py-3 rounded-full bg-white hover:bg-slate-100 text-slate-950 font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.45)] active:scale-[0.98] transition-all"
+                className="w-full sm:w-auto sm:min-w-[220px] min-h-[50px] px-8 rounded-full bg-white hover:bg-slate-100 text-slate-950 font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2.5 shadow-[0_12px_36px_rgba(255,255,255,0.16)] ui-tactile"
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>
@@ -850,151 +836,147 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                     : 'Play'}
                 </span>
               </button>
-            </div>
 
-            {/* 5 Quick-Action Icon Buttons Row */}
-            <div className="grid grid-cols-5 gap-2 pt-1 max-w-xl">
-              <button
-                type="button"
-                onClick={() => toggleWatchlist(details)}
-                className="flex flex-col items-center gap-1.5 group focus-visible:outline-none"
-              >
-                <span
-                  className={`h-12 w-12 rounded-2xl border flex items-center justify-center transition-colors ${
+              <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-start">
+                <button
+                  type="button"
+                  onClick={() => toggleWatchlist(details)}
+                  aria-label={saved ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                  className={`h-[50px] px-4 sm:px-5 rounded-full border inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold ui-tactile ${
                     saved
-                      ? 'bg-white text-slate-950 border-white'
-                      : 'bg-white/[0.06] border-white/10 text-slate-200 group-hover:bg-white/[0.12] group-hover:text-white'
+                      ? 'bg-white/15 border-white/35 text-white'
+                      : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-slate-200 hover:text-white'
                   }`}
                 >
-                  {saved ? <Check className="h-5 w-5" /> : <Bookmark className="h-5 w-5" />}
-                </span>
-                <span className="text-[11px] text-slate-300 font-medium truncate max-w-full">
-                  {saved ? 'Saved' : 'Watchlist'}
-                </span>
-              </button>
+                  {saved ? <Check className="h-4 w-4 text-emerald-400" /> : <Bookmark className="h-4 w-4" />}
+                  <span>{saved ? 'Saved' : 'My List'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  toggleWatchlist(details);
-                  setActionFeedback(saved ? 'Removed from Playlist' : 'Saved to Playlist');
-                }}
-                className="flex flex-col items-center gap-1.5 group focus-visible:outline-none"
-              >
-                <span className="h-12 w-12 rounded-2xl bg-white/[0.06] border border-white/10 text-slate-200 group-hover:bg-white/[0.12] group-hover:text-white flex items-center justify-center transition-colors">
-                  <ListPlus className="h-5 w-5" />
-                </span>
-                <span className="text-[11px] text-slate-300 font-medium truncate max-w-full">
-                  Playlist
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleDownloadDirect()}
-                disabled={resolvingAction === 'download'}
-                className="flex flex-col items-center gap-1.5 group focus-visible:outline-none disabled:opacity-60"
-              >
-                <span className="h-12 w-12 rounded-2xl bg-white/[0.06] border border-white/10 text-slate-200 group-hover:bg-white/[0.12] group-hover:text-white flex items-center justify-center transition-colors">
-                  {resolvingAction === 'download' ? (
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                  ) : (
-                    <Download className="h-5 w-5" />
-                  )}
-                </span>
-                <span className="text-[11px] text-slate-300 font-medium truncate max-w-full">
-                  Download
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleShare()}
-                className="flex flex-col items-center gap-1.5 group focus-visible:outline-none"
-              >
-                <span className="h-12 w-12 rounded-2xl bg-white/[0.06] border border-white/10 text-slate-200 group-hover:bg-white/[0.12] group-hover:text-white flex items-center justify-center transition-colors">
-                  <Share2 className="h-5 w-5" />
-                </span>
-                <span className="text-[11px] text-slate-300 font-medium truncate max-w-full">
-                  Share
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleWatchTrailer()}
-                disabled={resolvingAction === 'trailer' || isBengaliTitle}
-                title={
-                  isBengaliTitle
-                    ? 'YouTube playback is disabled for Bengali serials'
-                    : 'Watch official trailer'
-                }
-                className="flex flex-col items-center gap-1.5 group focus-visible:outline-none disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <span className="h-12 w-12 rounded-2xl bg-white/[0.06] border border-white/10 text-slate-200 group-hover:bg-white/[0.12] group-hover:text-white flex items-center justify-center transition-colors">
+                <button
+                  type="button"
+                  onClick={() => void handleWatchTrailer()}
+                  disabled={resolvingAction === 'trailer' || isBengaliTitle}
+                  title={
+                    isBengaliTitle
+                      ? 'YouTube playback is disabled for Bengali serials'
+                      : 'Watch official trailer'
+                  }
+                  aria-label="Watch official trailer"
+                  className="h-[50px] w-[50px] rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 hover:text-white flex items-center justify-center ui-tactile disabled:opacity-40 disabled:cursor-not-allowed"
+                >
                   {resolvingAction === 'trailer' ? (
-                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <Clapperboard className="h-5 w-5" />
+                    <Clapperboard className="h-4 w-4" />
                   )}
-                </span>
-                <span className="text-[11px] text-slate-300 font-medium truncate max-w-full">
-                  Trailer
-                </span>
-              </button>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadDirect()}
+                  disabled={resolvingAction === 'download'}
+                  aria-label="Download"
+                  className="h-[50px] w-[50px] rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 hover:text-white flex items-center justify-center ui-tactile disabled:opacity-50"
+                >
+                  {resolvingAction === 'download' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleShare()}
+                  aria-label="Share"
+                  className="h-[50px] w-[50px] rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 hover:text-white flex items-center justify-center ui-tactile"
+                >
+                  <Share2 className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleWatchlist(details);
+                    setActionFeedback(saved ? 'Removed from Playlist' : 'Saved to Playlist');
+                  }}
+                  aria-label="Save to Playlist"
+                  className="h-[50px] w-[50px] rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 hover:text-white flex items-center justify-center ui-tactile"
+                >
+                  <ListPlus className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            {/* Synopsis */}
+            {/* Clean Constrained Synopsis */}
             {details.overview && (
-              <p className="text-sm sm:text-base text-slate-300 leading-relaxed pt-1">
+              <p className="max-w-2xl text-sm sm:text-[15px] text-slate-300/95 leading-relaxed">
                 {details.overview}
               </p>
             )}
 
-            {/* Horizontal Underline Tab Navigation */}
-            <div className="border-b border-white/[0.10] pt-2 flex items-center gap-6 overflow-x-auto no-scrollbar">
+            {/* Animated Underline Tab Navigation */}
+            <div className="border-b border-white/[0.09] pt-3 flex items-center gap-7 overflow-x-auto no-scrollbar">
               {details.mediaType === 'tv' && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('episodes')}
-                  className={`min-h-[44px] pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`relative min-h-[44px] pb-3 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     activeTab === 'episodes'
-                      ? 'text-white border-white'
-                      : 'text-slate-400 border-transparent hover:text-slate-200'
+                      ? 'text-white'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  Episodes
+                  <span>Episodes</span>
+                  {activeTab === 'episodes' && (
+                    <motion.span
+                      layoutId="details-tab-indicator"
+                      className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-white"
+                    />
+                  )}
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => setActiveTab('details')}
-                className={`min-h-[44px] pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative min-h-[44px] pb-3 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'details'
-                    ? 'text-white border-white'
-                    : 'text-slate-400 border-transparent hover:text-slate-200'
+                    ? 'text-white'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Details &amp; Cast
+                <span>Details &amp; Cast</span>
+                {activeTab === 'details' && (
+                  <motion.span
+                    layoutId="details-tab-indicator"
+                    className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-white"
+                  />
+                )}
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('similar')}
-                className={`min-h-[44px] pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative min-h-[44px] pb-3 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'similar'
-                    ? 'text-white border-white'
-                    : 'text-slate-400 border-transparent hover:text-slate-200'
+                    ? 'text-white'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                More like this
+                <span>More like this</span>
+                {activeTab === 'similar' && (
+                  <motion.span
+                    layoutId="details-tab-indicator"
+                    className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-white"
+                  />
+                )}
               </button>
             </div>
 
             {/* TAB 1: Episodes (TV Series) */}
             {details.mediaType === 'tv' && activeTab === 'episodes' && (
-              <section className="space-y-4 pt-1">
+              <section key="tab-episodes" className="space-y-4 pt-1 ui-enter">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     {details.seasons && details.seasons.length > 0 ? (
@@ -1004,14 +986,14 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                           onClick={() => setSeasonDropdownOpen((prev) => !prev)}
                           aria-haspopup="listbox"
                           aria-expanded={seasonDropdownOpen}
-                          className="min-h-[42px] px-4 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.13] border border-white/15 text-sm font-semibold text-white inline-flex items-center gap-2 transition-colors"
+                          className="min-h-[42px] px-4 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.13] border border-white/15 text-sm font-semibold text-white inline-flex items-center gap-2 ui-tactile"
                         >
                           <span>
                             {details.seasons.find((s) => s.seasonNumber === selectedSeason)?.name ||
                               `Season ${selectedSeason}`}
                           </span>
                           <ChevronDown
-                            className={`h-4 w-4 text-slate-300 transition-transform ${
+                            className={`h-4 w-4 text-slate-300 transition-transform duration-150 ${
                               seasonDropdownOpen ? 'rotate-180' : ''
                             }`}
                           />
@@ -1020,7 +1002,7 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                         {seasonDropdownOpen && (
                           <div
                             role="listbox"
-                            className="absolute left-0 mt-2 w-56 rounded-2xl liquid-glass-strong p-2 z-30 shadow-2xl space-y-1 max-h-64 overflow-y-auto"
+                            className="ui-pop absolute left-0 mt-2 w-56 rounded-2xl liquid-glass-strong p-2 z-30 shadow-2xl space-y-1 max-h-64 overflow-y-auto"
                           >
                             {details.seasons.map((season) => {
                               const active = season.seasonNumber === selectedSeason;
@@ -1064,7 +1046,7 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                   <button
                     type="button"
                     onClick={handlePrimaryPlay}
-                    className="min-h-[42px] px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-2 transition-colors"
+                    className="min-h-[42px] px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-2 ui-tactile"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
                     <span>Play</span>
@@ -1104,7 +1086,7 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                               handlePlayEpisode(ep);
                             }
                           }}
-                          className="w-full text-left p-2 sm:p-3 rounded-2xl hover:bg-white/[0.04] transition-colors flex items-center gap-3.5 sm:gap-4 cursor-pointer group"
+                          className="perf-row ui-row-hover w-full text-left p-2 sm:p-3 rounded-2xl hover:bg-white/[0.05] border border-transparent hover:border-white/10 flex items-center gap-3.5 sm:gap-4 cursor-pointer group"
                         >
                           {/* Episode 16:9 Thumbnail */}
                           <div className="relative shrink-0 w-32 sm:w-44 aspect-video rounded-xl overflow-hidden bg-[#111520] border border-white/[0.08]">
@@ -1118,10 +1100,10 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                               size="w500"
                               alt={`Episode ${ep.episodeNumber}: ${ep.name}`}
                               titleForFallback={`E${ep.episodeNumber}`}
-                              className="h-full w-full object-cover"
+                              className="h-full w-full object-cover transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
                             />
-                            <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                              <div className="h-9 w-9 rounded-full bg-black/75 border border-white/25 flex items-center justify-center text-white">
+                            <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                              <div className="h-9 w-9 rounded-full bg-black/75 border border-white/25 flex items-center justify-center text-white group-hover:scale-105 transition-transform duration-150">
                                 <Play className="h-4 w-4 fill-current ml-0.5" />
                               </div>
                             </div>
@@ -1160,7 +1142,7 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                               handlePlayEpisode(ep);
                             }}
                             aria-label={`Play ${ep.episodeNumber}. ${ep.name}`}
-                            className="h-10 w-10 shrink-0 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-slate-200 hover:text-white transition-colors"
+                            className="h-10 w-10 shrink-0 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-slate-200 hover:text-white ui-tactile"
                           >
                             <Play className="h-4 w-4 fill-current ml-0.5" />
                           </button>
@@ -1174,7 +1156,7 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
 
             {/* TAB 2: Details & Cast */}
             {activeTab === 'details' && (
-              <section className="space-y-8 pt-2">
+              <section key="tab-details" className="space-y-8 pt-2 ui-enter">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-2xl liquid-glass p-4 sm:p-5 text-sm">
                   <div className="space-y-1">
                     <span className="text-xs text-slate-400">Release Year</span>
@@ -1219,15 +1201,17 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
                         return (
                           <div
                             key={person.id}
-                            className="shrink-0 w-24 sm:w-28 flex flex-col items-start"
+                            className="group shrink-0 w-24 sm:w-28 flex flex-col items-start live-glass-card"
                           >
-                            <div className="w-24 sm:w-28 aspect-square rounded-2xl overflow-hidden bg-[#161B26] border border-white/[0.08] flex items-center justify-center">
+                            <div className="w-24 sm:w-28 aspect-square rounded-2xl overflow-hidden bg-[#161B26] border border-white/[0.08] group-hover:border-white/25 flex items-center justify-center transition-colors duration-150">
                               {avatarUrl ? (
                                 <img
                                   src={avatarUrl}
                                   alt={person.name}
                                   referrerPolicy="no-referrer"
-                                  className="h-full w-full object-cover"
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="h-full w-full object-cover transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
                                 />
                               ) : (
                                 <User className="h-8 w-8 text-slate-500" />
@@ -1250,13 +1234,14 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
 
             {/* TAB 3: More like this */}
             {activeTab === 'similar' && (
-              <section className="pt-2">
+              <section key="tab-similar" className="pt-2 ui-enter">
                 {details.similar.length > 0 ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 sm:gap-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 sm:gap-4 pt-1">
                     {details.similar.map((sim) => (
                       <MediaCard
                         key={`sim-${sim.mediaType}-${sim.id}`}
                         item={sim}
+                        glassHover
                       />
                     ))}
                   </div>
@@ -1272,4 +1257,4 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = ({
       )}
     </div>
   );
-};
+});
