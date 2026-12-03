@@ -185,7 +185,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     if (typeof window !== 'undefined') {
       const param = new URLSearchParams(window.location.search).get('tab');
-      if (param === 'home' || param === 'search' || param === 'movies' || param === 'anime' || param === 'live' || param === 'library') {
+      if (param === 'home' || param === 'search' || param === 'movies' || param === 'anime' || param === 'music' || param === 'live' || param === 'library') {
         return param;
       }
     }

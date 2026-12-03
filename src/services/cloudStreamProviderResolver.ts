@@ -2,6 +2,7 @@ import { StreamSource } from '../types/media';
 import { StreamQueryParams } from './streamProviderService';
 import { cloudStreamRepoService } from './cloudStreamRepoService';
 import { storageService } from './storageService';
+import { isLiveTvProviderMetadata } from '../utils/streamFilters';
 
 /**
  * Maps downloaded CloudStream plugins onto genuine, compatible resolved streams
@@ -26,23 +27,25 @@ export const cloudStreamProviderResolver = {
 
     const isAnimeMedia =
       Boolean(params.genreIds?.includes(16)) || params.originalLanguage === 'ja';
-    const isCompatiblePluginType = (provType: string): boolean => {
-      if (provType === 'Livestream') return false;
-      if (provType === 'Others') return true;
-      if (provType === 'Anime') return isAnimeMedia;
+    const isCompatiblePluginType = (prov: { name: string; type: string }): boolean => {
+      if (isLiveTvProviderMetadata({ name: prov.name, type: prov.type })) return false;
+      if (prov.type === 'Livestream') return false;
+      if (prov.type === 'Others') return true;
+      if (prov.type === 'Anime') return isAnimeMedia;
       if (params.mediaType === 'tv') {
         // Most general CloudStream movie plugins also carry series, except explicitly Movies-only if enough Series plugins exist
-        return provType === 'Series' || provType === 'Movies';
+        return prov.type === 'Series' || prov.type === 'Movies';
       }
-      return provType === 'Movies' || provType === 'Series';
+      return prov.type === 'Movies' || prov.type === 'Series';
     };
 
     const downloadedPlugins: string[] = [];
     const seenPlugins = new Set<string>();
     // First pass: exact type match (Series for tv, Movies for movie, Anime for anime)
     for (const repo of orderedRepos) {
+      if (isLiveTvProviderMetadata({ id: repo.id, name: repo.name })) continue;
       for (const prov of repo.providers) {
-        if (!prov.downloaded || !isCompatiblePluginType(prov.type)) continue;
+        if (!prov.downloaded || !isCompatiblePluginType(prov)) continue;
         const exactMatch =
           (params.mediaType === 'tv' && prov.type === 'Series') ||
           (params.mediaType === 'movie' && prov.type === 'Movies') ||
@@ -56,8 +59,9 @@ export const cloudStreamProviderResolver = {
     }
     // Second pass: remaining multi-type downloaded plugins
     for (const repo of orderedRepos) {
+      if (isLiveTvProviderMetadata({ id: repo.id, name: repo.name })) continue;
       for (const prov of repo.providers) {
-        if (!prov.downloaded || !isCompatiblePluginType(prov.type)) continue;
+        if (!prov.downloaded || !isCompatiblePluginType(prov)) continue;
         if (!seenPlugins.has(prov.name.toLowerCase())) {
           seenPlugins.add(prov.name.toLowerCase());
           downloadedPlugins.push(prov.name);
@@ -158,8 +162,6 @@ export const cloudStreamProviderResolver = {
       lower.includes('doflix') ||
       lower.includes('dooflix') ||
       lower.includes('castle') ||
-      lower.includes('cricify') ||
-      lower.includes('pikashow') ||
       lower.includes('streamflix') ||
       lower.includes('mp4moviez') ||
       lower.includes('fullymaza') ||

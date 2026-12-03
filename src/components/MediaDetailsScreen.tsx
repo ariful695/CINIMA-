@@ -547,7 +547,7 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
         document.body.appendChild(a);
         a.click();
         a.remove();
-        setActionFeedback(`Starting MP4 download (${mp4Source.providerName})`);
+        setActionFeedback('Starting MP4 download...');
       } else {
         setActionFeedback('Select a stream server below');
         handlePrimaryPlay();
@@ -666,6 +666,8 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
     }
   }, [logoCandidateIdx, logoCandidateUrls.length]);
 
+  const hasPortraitMobile = Boolean(details?.posterPath || details?.fallbackPoster);
+
   return (
     <div className="fixed inset-0 z-40 bg-[#07090E] overflow-y-auto">
       {/* Pure Black Logo-Only Splash Overlay (auto-vanishes or tap anywhere to skip) */}
@@ -752,21 +754,53 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
       ) : (
         <div className="pb-24">
           {/* Full-Bleed Atmospheric Hero Artwork */}
-          <div className="relative w-full h-[390px] sm:h-[470px] lg:h-[530px] overflow-hidden bg-[#07090E]">
-            <MediaPosterImage
-              path={details.backdropPath || details.posterPath}
-              fallbackSrc={details.fallbackBackdrop || details.fallbackPoster}
-              size="w1280"
-              alt={details.title}
-              titleForFallback={details.title}
-              className="h-full w-full object-cover object-top sm:object-center scale-[1.01]"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#07090E] via-[#07090E]/50 to-black/30 pointer-events-none" />
-            <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#07090E]/90 via-[#07090E]/35 to-transparent pointer-events-none" />
-          </div>
+          <div
+            className={`relative w-full overflow-hidden bg-[#07090E] ${
+              hasPortraitMobile
+                ? 'h-[430px] sm:h-[460px] lg:h-[min(62vh,560px)]'
+                : 'h-[270px] sm:h-[460px] lg:h-[min(62vh,560px)]'
+            }`}
+          >
+                  {/* Mobile portrait framing preserves full poster width without slicing sides */}
+                  <div className="sm:hidden h-full w-full">
+                    <MediaPosterImage
+                      path={details.posterPath || details.backdropPath}
+                      secondaryPath={details.backdropPath}
+                      fallbackSrc={details.fallbackPoster || details.fallbackBackdrop}
+                      secondaryFallbackSrc={details.fallbackBackdrop}
+                      size="w780"
+                      priority
+                      alt={details.title}
+                      titleForFallback={details.title}
+                      className={`h-full w-full object-cover ${
+                        hasPortraitMobile ? 'object-[50%_18%]' : 'object-center'
+                      }`}
+                    />
+                  </div>
+                  {/* Tablet & Desktop widescreen backdrop framing */}
+                  <div className="hidden sm:block h-full w-full">
+                    <MediaPosterImage
+                      path={details.backdropPath || details.posterPath}
+                      secondaryPath={details.posterPath}
+                      fallbackSrc={details.fallbackBackdrop || details.fallbackPoster}
+                      secondaryFallbackSrc={details.fallbackPoster}
+                      size="w1280"
+                      priority
+                      alt={details.title}
+                      titleForFallback={details.title}
+                      className="h-full w-full object-cover object-[50%_22%]"
+                    />
+                  </div>
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#07090E] via-[#07090E]/50 to-black/25 pointer-events-none" />
+                  <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#07090E]/90 via-[#07090E]/35 to-transparent pointer-events-none" />
+                </div>
 
-          {/* Primary Logo-First Header, Clean Metadata, CTAs & Overview */}
-          <div className="relative z-10 -mt-28 sm:-mt-36 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5 ui-enter">
+                {/* Primary Logo-First Header, Clean Metadata, CTAs & Overview */}
+                <div
+                  className={`relative z-10 ${
+                    hasPortraitMobile ? '-mt-24 sm:-mt-32' : '-mt-14 sm:-mt-32'
+                  } max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5 ui-enter`}
+                >
             {/* Official Logo ONLY (No duplicate text title when logo exists) */}
             <div className="min-h-[72px] sm:min-h-[96px] flex items-end">
               {logoUrl ? (

@@ -8,6 +8,16 @@ import {
 import { STREMIO_ADDONS_NET_DIRECTORY } from '../data/nuvioAndStremioCatalog';
 import { storageService } from './storageService';
 import { tmdbService } from './tmdbService';
+import { isLiveTvProviderMetadata } from '../utils/streamFilters';
+
+const LIVE_TV_CATALOG_MANIFESTS = new Set(
+  STREMIO_ADDONS_NET_DIRECTORY.filter((a) => a.category === 'Live TV & Sports').map((a) =>
+    normalizeStremioUrlKey(a.manifestUrl)
+  )
+);
+const LIVE_TV_CATALOG_IDS = new Set(
+  STREMIO_ADDONS_NET_DIRECTORY.filter((a) => a.category === 'Live TV & Sports').map((a) => a.id)
+);
 
 export const POPULAR_STREMIO_PRESETS: Array<{
   name: string;
@@ -305,6 +315,13 @@ function isStremioStreamRelevant(
         return false;
       }
     } else {
+      const seasonOnlyMatch = rawText.match(/\bS(\d{1,2})\b(?!\s*E\d)/i) || rawText.match(/\bSeason\s*(\d{1,2})\b/i);
+      if (seasonOnlyMatch) {
+        const sNum = parseInt(seasonOnlyMatch[1], 10);
+        if (sNum !== params.seasonNumber) {
+          return false;
+        }
+      }
       // BUG-04: Reject season packs when fileIdx is absent
       if (/\b(complete|season\s*\d+|s\d{1,2}\s*pack)\b/i.test(rawText) && !hasFileIdx) {
         return false;
@@ -549,6 +566,20 @@ export const stremioAddonService = {
         if (m.includes('bollywood-streams') && toggles.bollywood === false) return false;
         if ((m.includes('icv.stremio-italia') || m.includes('ilcorsaroviola')) && toggles.icv === false) return false;
         if (m.includes('plavio.site') && toggles.plaviohd === false) return false;
+        // Exclude Live TV / IPTV / Sports addons so they never appear on Movie, Series, or Anime VOD playback
+        const normManifest = normalizeStremioUrlKey(a.manifestUrl || '');
+        if (
+          LIVE_TV_CATALOG_IDS.has(a.id) ||
+          LIVE_TV_CATALOG_MANIFESTS.has(normManifest) ||
+          isLiveTvProviderMetadata({
+            id: a.id,
+            name: a.name,
+            description: a.description,
+            manifestUrl: a.manifestUrl,
+          })
+        ) {
+          return false;
+        }
         return a.baseUrl.startsWith('http://') || a.baseUrl.startsWith('https://');
       });
     if (addons.length === 0) return [];
@@ -613,27 +644,39 @@ export const stremioAddonService = {
     const sources: StreamSource[] = [];
 
     const fetchAddonJson = async (endpointUrl: string): Promise<StremioStreamResponse | null> => {
-      const tryUrl = async (target: string): Promise<StremioStreamResponse | null> => {
+      const tryUrl = async (
+        target: string,
+        timeoutMs: number
+      ): Promise<{ data: StremioStreamResponse | null; fatalStatus: boolean }> => {
         const controller = new AbortController();
         const timerFn = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
         const clearTimerFn = typeof window !== 'undefined' ? window.clearTimeout : clearTimeout;
-        const timeout = timerFn(() => controller.abort(), 7500);
+        const timeout = timerFn(() => controller.abort(), timeoutMs);
         try {
           const res = await fetch(target, { signal: controller.signal });
-          if (!res.ok) return null;
+          if (!res.ok) {
+            return {
+              data: null,
+              fatalStatus: res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410,
+            };
+          }
           const text = await res.text();
-          return text.trim().startsWith('{') ? (JSON.parse(text) as StremioStreamResponse) : null;
+          return {
+            data: text.trim().startsWith('{') ? (JSON.parse(text) as StremioStreamResponse) : null,
+            fatalStatus: false,
+          };
         } catch {
-          return null;
+          return { data: null, fatalStatus: false };
         } finally {
           clearTimerFn(timeout);
         }
       };
 
-      return (
-        (await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`)) ||
-        (await tryUrl(endpointUrl))
-      );
+      const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, 11500);
+      if (proxied.data) return proxied.data;
+      if (proxied.fatalStatus) return null;
+      const direct = await tryUrl(endpointUrl, 8500);
+      return direct.data;
     };
 
     await Promise.allSettled(
@@ -700,14 +743,27 @@ export const stremioAddonService = {
             // Only treat externalUrl as playable when it points directly to a media file, not a donation/config page
             const directMediaExtUrl =
               s.externalUrl && /\.(mp4|m3u8|webm)(\?|$)/i.test(s.externalUrl) ? s.externalUrl : undefined;
-            const streamUrl = s.url || directMediaExtUrl;
+            let streamUrl = s.url || directMediaExtUrl;
+            // Reject or unwrap /extract/ relay URLs (e.g. hd.plavio.site/.../extract/?index=0)
+            if (streamUrl && /\/extract\/?(?:\?|$)/i.test(streamUrl)) {
+              try {
+                const parsedExtract = new URL(streamUrl);
+                const innerTarget = (parsedExtract.searchParams.get('url') || '').trim();
+                if (!innerTarget || !/^https?:\/\//i.test(innerTarget)) {
+                  return;
+                }
+                streamUrl = innerTarget;
+              } catch {
+                return;
+              }
+            }
             // Reject HTML redirect/captcha/file-host landing pages masquerading as direct stream URLs (allow direct CDN endpoints like pixel.hubcloud.mov/?id= or gpdl.hubcloud.mov/?id=)
             const isDirectHubCloudCdn = /^https?:\/\/(?:pixel|gpdl|fsl|cdn)\.[^/]*\/\?id=/i.test(streamUrl || '');
             if (
               streamUrl &&
               !isDirectHubCloudCdn &&
               (/\/redirect\?p=/i.test(streamUrl) ||
-                (/\b(hubdrive\.|gdflix\.|vcloud\.|filepress\.|photolinx\.|hubcloud\.mov\/(?:drive|file)\b)/i.test(
+                (/\b(hubdrive\.|gdflix\.|vcloud\.|filepress\.|photolinx\.|hubcloud\.mov\/(?:drive|file)\b|mixdrop\.|streamtape\.|doodstream\.|dood\.|filemoon\.|voe\.sx|upstream\.to|dropload\.|vidhide\.|lulustream\.|streamwish\.)/i.test(
                   streamUrl
                 ) &&
                   !/\.(mp4|mkv|webm|m3u8)(\?|$)/i.test(streamUrl)))
@@ -716,28 +772,68 @@ export const stremioAddonService = {
             }
             if (streamUrl && (streamUrl.startsWith('http://') || streamUrl.startsWith('https://'))) {
               const title = s.title || s.name || s.description || `${addon.name} Stream ${idx + 1}`;
+              if (
+                /\b(live\s*tv|iptv|24\/7\s*live|channel\s*\d+)\b/i.test(`${title} ${s.name || ''}`) ||
+                /\.ts(\?|$)/i.test(streamUrl) ||
+                /(?:\.(?:zip|rar|7z)(?:\b|$|%22|%27|&)|:\/\/ddl2\.[^/]*\.workers\.dev\/)/i.test(streamUrl)
+              ) {
+                return;
+              }
+              // Reject season packs from wrong seasons encoded inside signed download filenames
+              if (params.mediaType === 'tv' && params.seasonNumber) {
+                let decodedUrlName = '';
+                try {
+                  decodedUrlName = decodeURIComponent(streamUrl);
+                } catch {
+                  decodedUrlName = streamUrl;
+                }
+                const urlSeasonMatch = decodedUrlName.match(/\bS(\d{1,2})\b(?!E\d)/i);
+                if (urlSeasonMatch && parseInt(urlSeasonMatch[1], 10) !== params.seasonNumber) {
+                  return;
+                }
+              }
+
               const lowerUrl = streamUrl.toLowerCase();
               const isHls =
                 lowerUrl.includes('.m3u8') ||
                 rawText.toUpperCase().includes('HLS') ||
                 rawText.toUpperCase().includes('M3U8') ||
                 /nxstreamhub\.workers\.dev\/stream\//i.test(lowerUrl);
+              const isDash =
+                !isHls &&
+                (/\.mpd(\?|$)/i.test(lowerUrl) || /\/manifest\.mpd\b/i.test(lowerUrl));
               const filenameHint = s.behaviorHints?.filename || '';
+              const urlWithoutQuery = lowerUrl.split('?')[0];
+              let innerQueryUrl = '';
+              try {
+                innerQueryUrl = (new URL(streamUrl).searchParams.get('url') || '').toLowerCase();
+              } catch {}
+              const isExplicitBrowserMp4 =
+                (/\.(mp4|webm)(\?|$)/i.test(urlWithoutQuery) && !innerQueryUrl) ||
+                /\.(mp4|webm)(\?|$)/i.test(innerQueryUrl) ||
+                /\.(mp4|webm)$/i.test(filenameHint);
+              const isKnownMkvHost =
+                !isExplicitBrowserMp4 &&
+                /(?:\.r2\.cloudflarestorage\.com\/|pixeldrain\.(?:com|dev)\/api\/file\/|video-downloads\.googleusercontent\.com\/|googleusercontent\.com\/|workers\.dev\/)/i.test(
+                  lowerUrl
+                );
               const isMkvOrUnsupported =
                 !isHls &&
-                (lowerUrl.includes('.mkv') ||
-                  filenameHint.toLowerCase().includes('.mkv') ||
+                !isDash &&
+                (/\.(mkv|avi|flv|wmv|mov|m4v|ts)(\?|$)/i.test(lowerUrl) ||
+                  /\.(mkv|avi|flv|wmv|mov|m4v|ts)$/i.test(filenameHint) ||
+                  isKnownMkvHost ||
                   s.behaviorHints?.notWebReady === true ||
-                  /\b(\.mkv|x265|hevc|10bit|dts|truehd|ddp|eac3|remux)\b/i.test(rawText));
-              const isHevc = /\b(x265|hevc|10bit)\b/i.test(rawText);
+                  /\b(\.mkv|x265|hevc|10bit|av1|dts|truehd|ddp|eac3|remux)\b/i.test(rawText));
+              const isHevc = /\b(x265|hevc|10bit|av1)\b/i.test(rawText);
 
               const maxAllowedGb = /\b(hindi|hin|hi|dual|multi)\b|🇮🇳/i.test(rawText) ? 35 : 12;
               if (isMkvOrUnsupported && sizeGb !== undefined && sizeGb > maxAllowedGb) {
                 return;
               }
 
-              // BUG-11: Keep HLS dual-audio as one single Dual item; remux non-HLS multi-audio per track consistently
-              if (isHls && languages.length > 1) {
+              // BUG-11: Keep HLS/DASH dual-audio as one single Dual item; remux non-HLS multi-audio per track consistently
+              if ((isHls || isDash) && languages.length > 1) {
                 const dualLabel = `Dual (${languages.join(' / ')})`;
                 const finalUrl = streamUrl.startsWith('/api/')
                   ? streamUrl
@@ -750,19 +846,20 @@ export const stremioAddonService = {
                   label: title.split('\n')[0].slice(0, 64),
                   quality,
                   url: finalUrl,
-                  format: 'hls',
+                  format: isDash ? 'dash' : 'hls',
+                  headers: reqHeaders,
                   audioLanguage: dualLabel,
                   sizeLabel,
                   seeders,
                   note: `Stremio · ${addon.name} · ${quality}`,
                   isDefault: false,
                   isDirectPlayable: !s.behaviorHints?.notWebReady,
-                  isVerified: !s.behaviorHints?.notWebReady,
+                  isVerified: false,
                 });
               } else {
                 const isMultiLang = languages.length > 1;
                 languages.forEach((singleLang, langIdx) => {
-                  const needsRemuxForTrack = isMkvOrUnsupported || (!isHls && isMultiLang);
+                  const needsRemuxForTrack = isMkvOrUnsupported || (!isHls && !isDash && isMultiLang);
                   const needsProxy =
                     needsRemuxForTrack || Boolean(encodedHeaders) || !streamUrl.startsWith('/api/');
                   const remuxLangQuery =
@@ -781,14 +878,15 @@ export const stremioAddonService = {
                     label: title.split('\n')[0].slice(0, 64),
                     quality,
                     url: finalUrl,
-                    format: isHls ? 'hls' : 'mp4',
+                    format: isDash ? 'dash' : isHls ? 'hls' : 'mp4',
+                    headers: isDash ? reqHeaders : undefined,
                     audioLanguage: singleLang,
                     sizeLabel,
                     seeders,
                     note: `Stremio · ${addon.name} · ${quality}`,
                     isDefault: false,
                     isDirectPlayable: !needsRemuxForTrack && !s.behaviorHints?.notWebReady,
-                    isVerified: !needsRemuxForTrack && !s.behaviorHints?.notWebReady,
+                    isVerified: false,
                   });
                 });
               }
@@ -876,29 +974,60 @@ export const stremioAddonService = {
           const isHindiOrDual = (item: StreamSource) =>
             /\b(hindi|hin|hi)\b|🇮🇳/i.test(`${item.audioLanguage || ''} ${item.label}`);
 
-          const hasLighter = addonCollected.some((item) => {
+          const getItemGb = (item: StreamSource): number | null => {
             const gbMatch = item.sizeLabel?.match(/^([\d.]+)GB$/i);
-            return !gbMatch || parseFloat(gbMatch[1]) <= 8;
+            return gbMatch ? parseFloat(gbMatch[1]) : null;
+          };
+
+          const hasLighter = addonCollected.some((item) => {
+            const gb = getItemGb(item);
+            return gb === null || gb <= 8;
+          });
+          const hasLighterHindi = addonCollected.some((item) => {
+            if (!isHindiOrDual(item)) return false;
+            const gb = getItemGb(item);
+            return gb === null || gb <= 10;
           });
           const filtered = hasLighter
             ? addonCollected.filter((item) => {
-                if (isHindiOrDual(item)) return true; // Never drop Hindi/Dual-Audio streams due to file size
-                const gbMatch = item.sizeLabel?.match(/^([\d.]+)GB$/i);
-                return !gbMatch || parseFloat(gbMatch[1]) <= 8;
+                const gb = getItemGb(item);
+                if (gb === null) return true;
+                if (isHindiOrDual(item)) {
+                  // Only keep >12GB Hindi files when no lighter <=10GB Hindi mirror is available
+                  return !hasLighterHindi || gb <= 12;
+                }
+                return gb <= 8;
               })
             : addonCollected;
 
+          const getSortTier = (item: StreamSource): number => {
+            const u = (item.url || '').toLowerCase();
+            if (u.includes('/api/torrent/stream')) return 4;
+            if (item.format === 'hls') return 0;
+            if (item.format === 'dash' || (item.isDirectPlayable !== false && !u.includes('remux=1'))) return 1;
+            if (u.includes('googleusercontent.com')) return 3;
+            return 2;
+          };
+
           filtered.sort((a, b) => {
-            const aDirect = a.isDirectPlayable !== false ? 0 : 1;
-            const bDirect = b.isDirectPlayable !== false ? 0 : 1;
-            if (aDirect !== bDirect) return aDirect - bDirect;
+            const tierDiff = getSortTier(a) - getSortTier(b);
+            if (tierDiff !== 0) return tierDiff;
+            const aGb = getItemGb(a);
+            const bGb = getItemGb(b);
+            if (aGb !== null && bGb !== null && Math.abs(aGb - bGb) > 0.5) {
+              return aGb - bGb;
+            }
             return (b.seeders || 0) - (a.seeders || 0);
           });
 
-          // Preserve diversity across individual languages (Hindi, Bengali, Tamil, English, etc.)
+          // Preserve diversity across languages, prioritizing Hindi streams first so 5 other high-seeder languages never crowd out Hindi at the 60-item cap
           const perLangCount = new Map<string, number>();
           const balanced: StreamSource[] = [];
-          for (const item of filtered) {
+          const hindiFirstPool = [
+            ...filtered.filter((item) => isHindiOrDual(item)),
+            ...filtered.filter((item) => !isHindiOrDual(item)),
+          ];
+          for (const item of hindiFirstPool) {
             const langKey = (item.audioLanguage || 'Original').toLowerCase();
             const count = perLangCount.get(langKey) || 0;
             if (count < 12 && balanced.length < 60) {

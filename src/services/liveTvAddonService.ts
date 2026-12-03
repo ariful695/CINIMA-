@@ -9,6 +9,7 @@ import {
   StremioManifest,
 } from '../types/media';
 import { normalizeStremioUrlKey, stremioAddonService } from './stremioAddonService';
+import { sanitizeSourceDisplayName } from '../utils/streamFilters';
 
 export type UnifiedLiveSourceKind = 'stremio-live';
 export type LiveProbeStatus = 'idle' | 'checking' | 'online' | 'degraded' | 'offline';
@@ -671,6 +672,10 @@ function normalizeResolvedStreams(
       channel.id.startsWith('playfy-event-') ||
       Boolean(channel.stremioMeta?.metaId?.startsWith('event:'));
     const idx = resolved.length;
+    const safePlaylistLabel = sanitizeSourceDisplayName(
+      channel.playlistName || channel.stremioMeta?.addonName,
+      'Live Broadcast'
+    );
     resolved.push({
       ...channel,
       id: idx === 0 ? channel.id : `${channel.id}-feed-${idx}`,
@@ -681,7 +686,7 @@ function normalizeResolvedStreams(
         : channel.name,
       streamUrl: feedUrl,
       playlistId: channel.playlistId || channel.stremioMeta?.addonId || '',
-      playlistName: channel.playlistName || channel.stremioMeta?.addonName || '',
+      playlistName: safePlaylistLabel,
       headers,
       needsRemux,
       streamFormat: isDash ? 'dash' : /\.mp4(\?|$)/i.test(feedUrl) ? 'mp4' : undefined,
@@ -690,31 +695,32 @@ function normalizeResolvedStreams(
     });
   }
 
+  const safeErrSource = sanitizeSourceDisplayName(channel.playlistName, 'This broadcast source');
   if (resolved.length > 0) {
     return { channels: resolved };
   }
   if (sawConfigure) {
     return {
       channels: [],
-      reason: `${channel.playlistName} requires reconfiguring/reinstalling its add-on link to return live streams.`,
+      reason: `${safeErrSource} requires reconfiguring its source link to return live streams.`,
     };
   }
   if (sawPremium && !sawExternal) {
     return {
       channels: [],
-      reason: `${channel.playlistName} only returned premium/paid streams for this channel.`,
+      reason: `${safeErrSource} only returned restricted streams for this channel.`,
     };
   }
   if (sawDrm && !sawExternal) {
     return {
       channels: [],
-      reason: `${channel.playlistName} uses hardware Widevine/PlayReady DRM on this channel which requires a licensed native app.`,
+      reason: `${safeErrSource} uses protected broadcast DRM on this channel.`,
     };
   }
   if (sawExternal) {
     return {
       channels: [],
-      reason: `${channel.playlistName} only provided a web embed/external link instead of a playable video stream.`,
+      reason: `${safeErrSource} only provided an external web link instead of a playable stream.`,
     };
   }
   return { channels: [] };
@@ -856,7 +862,7 @@ export const liveTvAddonService = {
         channels: [],
         reason:
           lastReason ||
-          `${channel.playlistName} did not return a playable stream for "${channel.name}" right now.`,
+          `${sanitizeSourceDisplayName(channel.playlistName, 'This broadcast source')} did not return a playable stream for "${channel.name}" right now.`,
       };
       resolvedLiveStreamCache.set(cacheKey, {
         outcome: failOutcome,
@@ -924,7 +930,8 @@ export const liveTvAddonService = {
     await Promise.allSettled(
       enabledLiveAddons.map(async (addon, addonIdx) => {
         try {
-          const cleanAddonLabel = addon.name.replace(/^[^\p{L}\p{N}]+/u, '').trim() || addon.name;
+          const rawCleanLabel = addon.name.replace(/^[^\p{L}\p{N}]+/u, '').trim() || addon.name;
+          const cleanAddonLabel = sanitizeSourceDisplayName(rawCleanLabel, 'Broadcast Source');
           const isCricfy = isCricfyAddonConfig(addon);
           const isPlayfy = isPlayfyAddonConfig(addon);
           const isGenreFanoutProvider = isCricfy || isPlayfy;
@@ -1009,6 +1016,7 @@ export const liveTvAddonService = {
                 ? inferCricfyGenreCategory(sourceName, sanitized.name)
                 : inferLiveCategoryGroup(sanitized.groupHint || catName || 'Live TV', sanitized.name);
 
+              const cleanSourceLabel = sanitizeSourceDisplayName(sourceName, 'Live Broadcast');
               if (inlineUrl && /^https?:\/\//i.test(inlineUrl)) {
                 if (seenUrls.has(inlineUrl)) continue;
                 seenUrls.add(inlineUrl);
@@ -1031,7 +1039,7 @@ export const liveTvAddonService = {
                   description: meta.description,
                   streamUrl: inlineUrl,
                   playlistId: sourceId,
-                  playlistName: sourceName,
+                  playlistName: cleanSourceLabel,
                   isLive: true,
                   country: meta.country,
                   headers,
@@ -1049,12 +1057,12 @@ export const liveTvAddonService = {
                   description: meta.description,
                   streamUrl: `stremio-lazy://${encodeURIComponent(addon.id)}/${encodeURIComponent(metaType)}/${encodeURIComponent(meta.id)}`,
                   playlistId: sourceId,
-                  playlistName: sourceName,
+                  playlistName: cleanSourceLabel,
                   isLive: true,
                   country: meta.country,
                   stremioMeta: {
                     addonId: addon.id,
-                    addonName: sourceName,
+                    addonName: cleanSourceLabel,
                     addonBaseUrl: cleanBase,
                     querySuffix: qSuffix,
                     metaType,
@@ -1216,7 +1224,8 @@ export const liveTvAddonService = {
 
           perAddonChannels[addonIdx] = addonChannels;
         } catch (err) {
-          const cleanAddonLabel = addon.name.replace(/^[^\p{L}\p{N}]+/u, '').trim() || addon.name;
+          const rawCleanLabel = addon.name.replace(/^[^\p{L}\p{N}]+/u, '').trim() || addon.name;
+          const cleanAddonLabel = sanitizeSourceDisplayName(rawCleanLabel, 'Broadcast Source');
           errors[cleanAddonLabel] =
             err instanceof Error ? err.message : `Failed to load ${cleanAddonLabel}`;
         }

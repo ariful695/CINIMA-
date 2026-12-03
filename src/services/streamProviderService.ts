@@ -12,6 +12,11 @@ import { storageService } from './storageService';
 import { stremioAddonService } from './stremioAddonService';
 import { tmdbService } from './tmdbService';
 import { cloudStreamProviderResolver } from './cloudStreamProviderResolver';
+import {
+  getCanonicalStreamTargetUrl,
+  isLiveTvProviderMetadata,
+  isPlavioHdSource,
+} from '../utils/streamFilters';
 
 export interface StreamQueryParams {
   tmdbId: number;
@@ -371,9 +376,18 @@ function mergeResults(lists: StreamSource[][], params: StreamQueryParams): Strea
   for (const list of lists) {
     for (const s of list) {
       if (!s.url || !matchesEpisodeFilter(s, params)) continue;
+      if (
+        isLiveTvProviderMetadata({
+          id: s.id,
+          name: `${s.providerName || ''} ${s.extensionName || ''} ${s.label || ''}`,
+          url: s.url,
+        })
+      ) {
+        continue;
+      }
       const langKey = (s.audioLanguage || '').trim().toLowerCase();
-      const extKey = s.extensionName ? s.extensionName.trim().toLowerCase() : '';
-      const key = extKey ? `${extKey}::${s.url}::${langKey}` : `${s.url}::${langKey}`;
+      const canonicalUrl = getCanonicalStreamTargetUrl(s.url) || s.url.trim().toLowerCase();
+      const key = `${canonicalUrl}::${langKey}`;
       const existing = deduplicated.get(key);
       if (!existing) {
         let uniqueId = s.id;
@@ -383,8 +397,13 @@ function mergeResults(lists: StreamSource[][], params: StreamQueryParams): Strea
         }
         seenIds.add(uniqueId);
         deduplicated.set(key, { ...s, id: uniqueId, isDefault: false });
-      } else if (s.extensionName && !existing.extensionName) {
-        existing.extensionName = s.extensionName;
+      } else {
+        if (s.extensionName && !existing.extensionName) {
+          existing.extensionName = s.extensionName;
+        }
+        if (s.isVerified && !existing.isVerified) {
+          existing.isVerified = true;
+        }
       }
     }
   }
@@ -393,6 +412,9 @@ function mergeResults(lists: StreamSource[][], params: StreamQueryParams): Strea
   const originalRegex = getOriginalLanguageRegex(params.originalLanguage);
 
   const allSources = Array.from(deduplicated.values()).sort((a, b) => {
+    const aPlavio = isPlavioHdSource(a);
+    const bPlavio = isPlavioHdSource(b);
+    if (aPlavio !== bPlavio) return aPlavio ? -1 : 1;
     const diff = rankSource(a, preferredRegex, originalRegex) - rankSource(b, preferredRegex, originalRegex);
     if (Math.abs(diff) > 0.01) return diff;
     if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
@@ -482,39 +504,6 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
       }
 
       const allSources = mergeResults([rawCandidates, cloudStreamSources], params);
-      const hasPlavioStream = allSources.some(
-        (s) =>
-          s.providerName.toLowerCase().includes('plavio') ||
-          s.url.toLowerCase().includes('plavio.site')
-      );
-      if (toggles.plaviohd !== false && !isCustomBengaliOnly && params.title && !hasPlavioStream) {
-        allSources.push({
-          id: `direct-plavio-${params.tmdbId}`,
-          providerName: 'PlavioHD Stream',
-          label: `PlavioHD · ${params.title}`,
-          quality: '1080p FHD',
-          url: `https://hd.plavio.site/search?q=${encodeURIComponent(params.title)}`,
-          format: 'embed',
-          audioLanguage: getDefaultAudioLanguage(params.originalLanguage),
-          note: 'PlavioHD direct web provider option',
-          isDefault: allSources.length === 0,
-          isDirectPlayable: true,
-        });
-      }
-      if (allSources.length === 0 && params.title) {
-        allSources.push({
-          id: `fallback-web-${params.tmdbId}`,
-          providerName: 'KinoStream Web Search',
-          label: `Web Mirror · ${params.title}`,
-          quality: '1080p HD',
-          url: `https://www.google.com/search?q=${encodeURIComponent(params.title + ' watch online streaming')}`,
-          format: 'embed',
-          audioLanguage: getDefaultAudioLanguage(params.originalLanguage),
-          note: 'Direct web watch mirror',
-          isDefault: false,
-          isDirectPlayable: true,
-        });
-      }
       return {
         sources: allSources,
         subtitles: deduplicateSubtitles([

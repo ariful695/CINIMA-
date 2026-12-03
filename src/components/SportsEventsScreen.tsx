@@ -28,6 +28,7 @@ import {
   SportsTeam,
 } from '../types/media';
 import { StreamSelectorModal } from './StreamSelectorModal';
+import { sanitizeSourceDisplayName } from '../utils/streamFilters';
 
 const MATCH_TYPE_TABS: Array<{
   id: SportCategory;
@@ -396,7 +397,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
             logo: c.logo,
             streamUrl: c.streamUrl,
             playlistId: full?.playlistId || 'sports-events',
-            playlistName: c.playlistName || full?.playlistName || ev.leagueName,
+            playlistName: sanitizeSourceDisplayName(c.playlistName || full?.playlistName, ev.leagueName),
             isLive: true,
             country: c.country,
             headers: c.headers || full?.headers,
@@ -425,7 +426,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
           logo: channel.logo,
           streamUrl: channel.streamUrl,
           playlistId: selectedMatched?.playlistId || 'sports-events',
-          playlistName: channel.playlistName || selectedMatched?.playlistName || ev.leagueName,
+          playlistName: sanitizeSourceDisplayName(channel.playlistName || selectedMatched?.playlistName, ev.leagueName),
           isLive: true,
           country: channel.country,
           headers: channel.headers || selectedMatched?.headers,
@@ -802,7 +803,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                     }
                   }
                 }}
-                className="perf-card live-glass-card cursor-pointer rounded-2xl p-4 sm:p-5 hover:bg-white/[0.09] hover:border-white/35 border border-white/12 transition-all flex flex-col gap-3 group liquid-glass shadow-xl shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
+                className="perf-card live-glass-card cursor-pointer rounded-2xl p-4 sm:p-5 hover:bg-white/[0.09] hover:border-white/35 border border-white/12 transition-[transform,background-color,border-color] duration-150 flex flex-col gap-3 group liquid-glass shadow-xl shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
               >
                 {/* Status Header */}
                 <div className="flex items-center justify-between gap-2 min-w-0">
@@ -822,10 +823,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                         </>
                       ) : (
                         <>
-                          <span className="relative flex h-2 w-2 shrink-0">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E50914] opacity-75" />
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E50914]" />
-                          </span>
+                          <span className="h-2 w-2 rounded-full bg-[#E50914] shadow-[0_0_8px_#E50914] shrink-0" />
                           <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400 shrink-0">
                             Live
                           </span>

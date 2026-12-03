@@ -547,11 +547,12 @@ export const LiveCategoryOrbBadge: React.FC<OrbVisualProps> = ({ id, label, logo
         </div>
       );
     }
-    if (hay.includes('playfy')) {
+    if (hay.includes('playfy') || hay.includes('cricfy')) {
       return (
-        <div className="h-full w-full flex items-center justify-center bg-gradient-to-br from-[#E50914] via-[#F97316] to-[#F59E0B] text-white">
-          <span className={`font-display font-black tracking-tight ${size === 'sm' ? 'text-[9px]' : 'text-xs'}`}>
-            PLAYFy
+        <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-[#E50914] via-[#F97316] to-[#F59E0B] text-white">
+          <Tv className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4 mb-0.5'} />
+          <span className={`font-display font-black tracking-wider leading-none ${size === 'sm' ? 'text-[8px]' : 'text-[9px]'}`}>
+            LIVE
           </span>
         </div>
       );

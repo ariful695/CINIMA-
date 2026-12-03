@@ -729,5 +729,22 @@ export const storageService = {
   setPlayerBufferMb(mb: 25 | 50 | 75 | 100): void {
     safeSetItem(KEYS.PLAYER_BUFFER_MB, String(mb));
   },
+
+  getDnsProfile(): 'auto' | 'cloudflare' | 'google' | 'quad9' {
+    const raw = localStorage.getItem('kinostream_dns_profile');
+    if (raw === 'cloudflare' || raw === 'google' || raw === 'quad9' || raw === 'auto') {
+      return raw;
+    }
+    return 'auto';
+  },
+
+  setDnsProfile(profile: 'auto' | 'cloudflare' | 'google' | 'quad9'): void {
+    safeSetItem('kinostream_dns_profile', profile);
+    fetch('/api/dns/set-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: profile }),
+    }).catch(() => {});
+  },
 };
 

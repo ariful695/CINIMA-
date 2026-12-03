@@ -32,6 +32,7 @@ import { useAppState } from '../state/AppContext';
 import { LiveChannel, SportsEvent } from '../types/media';
 import { getCategoryTileAccent, LiveCategoryOrbBadge } from './LiveCategoryTileVisuals';
 import { SportsEventsScreen } from './SportsEventsScreen';
+import { sanitizeSourceDisplayName } from '../utils/streamFilters';
 
 const PAGE_SIZE = 36;
 
@@ -393,18 +394,13 @@ const ChannelPreviewThumbnail: React.FC<{
         </>
       ) : primaryArtwork && !thumbFailed ? (
         <>
-          {/* Soft atmospheric blurred echo behind the centered channel logo */}
-          <img
-            src={primaryArtwork}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover scale-125 opacity-15 blur-xl"
-          />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070A12]/80 via-transparent to-[#070A12]/30"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 45%, rgba(59, 130, 246, 0.14), rgba(7, 10, 18, 0.85) 75%)',
+            }}
           />
           <div className={`relative z-[1] flex items-center justify-center w-full h-full ${compact ? 'p-2' : 'p-3.5'}`}>
             <img
@@ -520,7 +516,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
     const map = new Map<string, { id: string; name: string; count: number }>();
     for (const ch of liveChannels) {
       const id = getNormalizedSourceKey(ch);
-      const displayName = (ch.playlistName || ch.playlistId || 'Live Source').trim();
+      const displayName = sanitizeSourceDisplayName(ch.playlistName || ch.playlistId, 'Live Broadcast');
       const existing = map.get(id);
       if (existing) {
         existing.count += 1;
@@ -567,8 +563,8 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       const src = availableSources.find((s) => s.id === selectedSource);
       return {
         id: selectedSource,
-        label: src?.name || 'Provider',
-        subtitle: 'Live TV Provider',
+        label: src?.name || 'Channel Network',
+        subtitle: 'Broadcast Network',
       };
     }
     const cat = CURATED_LIVE_CATEGORIES.find((c) => c.id === selectedGroup);
@@ -759,6 +755,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
   const handlePlayCricfyMatch = (match: SportsEvent) => {
     if (match.channels.length === 0) return;
     const primary = match.channels[0];
+    const cleanPrimarySource = sanitizeSourceDisplayName(primary.playlistName, 'Live Sports');
     const fullChannel: LiveChannel = {
       id: `${match.id}-${primary.id}`,
       name: primary.name,
@@ -766,7 +763,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       logo: primary.logo,
       streamUrl: primary.streamUrl,
       playlistId: primary.playlistName || 'cricfy-live',
-      playlistName: primary.playlistName || 'CricFy',
+      playlistName: cleanPrimarySource,
       isLive: true,
       country: primary.country,
       headers: primary.headers,
@@ -783,7 +780,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       logo: c.logo,
       streamUrl: c.streamUrl,
       playlistId: c.playlistName || 'cricfy-live',
-      playlistName: c.playlistName || 'CricFy',
+      playlistName: sanitizeSourceDisplayName(c.playlistName, 'Live Sports'),
       isLive: true,
       country: c.country,
       headers: c.headers,
@@ -797,7 +794,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       mediaId: match.matchId || 0,
       mediaType: 'live',
       title: `${match.team1.name} vs ${match.team2.name}`,
-      subtitle: `${match.leagueName} · Streaming on ${primary.playlistName || 'CricFy'}`,
+      subtitle: `${match.leagueName} · Streaming on ${cleanPrimarySource}`,
       liveChannel: fullChannel,
       fallbackFeeds,
     });
@@ -815,7 +812,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       mediaId: 0,
       mediaType: 'live',
       title: entry.displayName || channel.name,
-      subtitle: `${channel.group} · ${channel.playlistName}${orderedFeeds.length > 1 ? ` · ${orderedFeeds.length} Feeds` : ''}`,
+      subtitle: `${channel.group} · ${sanitizeSourceDisplayName(channel.playlistName, 'Live Broadcast')}${orderedFeeds.length > 1 ? ` · ${orderedFeeds.length} Feeds` : ''}`,
       liveChannel: channel,
       fallbackFeeds: orderedFeeds.slice(1),
     });
@@ -919,11 +916,11 @@ export const LiveTvScreen: React.FC = React.memo(() => {
           <button
             type="button"
             onClick={() => openLibrarySection('extensions')}
-            aria-label="Manage Live TV add-ons"
+            aria-label="Manage Live TV sources"
             className="ui-tactile h-11 w-11 sm:w-auto sm:px-4 rounded-full bg-white/[0.06] border border-white/15 text-xs font-medium text-slate-200 hover:bg-white/[0.12] hover:border-white/25 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
             <Settings className="h-4 w-4 text-[#3B82F6]" />
-            <span className="hidden sm:inline">IPTV Add-ons</span>
+            <span className="hidden sm:inline">Sources</span>
           </button>
         </div>
       </div>
@@ -1208,10 +1205,10 @@ export const LiveTvScreen: React.FC = React.memo(() => {
             <div className="flex items-center justify-between px-1">
               <div>
                 <h2 className="font-display text-base sm:text-lg font-bold text-white tracking-tight">
-                  Live Networks & Providers
+                  Broadcast Networks
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Direct sports and broadcast provider streams
+                  Direct sports and live TV channel groups
                 </p>
               </div>
               <span className="text-xs font-mono-tabular px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10 text-slate-300">
@@ -1325,7 +1322,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
                       {spotlightEntry.displayName}
                     </h2>
                     <p className="text-xs text-slate-300 truncate">
-                      {spotlightEntry.primary.group} · {spotlightEntry.primary.playlistName}
+                      {spotlightEntry.primary.group} · {sanitizeSourceDisplayName(spotlightEntry.primary.playlistName, 'Live Broadcast')}
                       {spotlightEntry.feeds.length > 1
                         ? ` · ${spotlightEntry.feeds.length} Backup Feeds`
                         : ''}
@@ -1458,7 +1455,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
                             {entry.displayName}
                           </h3>
                           <p className="text-[11px] text-slate-400 truncate">
-                            {channel.group} · {channel.playlistName}
+                            {channel.group} · {sanitizeSourceDisplayName(channel.playlistName, 'Live Broadcast')}
                           </p>
                         </div>
 
@@ -1575,7 +1572,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
                   onClick={() => openLibrarySection('extensions')}
                   className="min-h-[44px] px-4 py-2 rounded-xl bg-[#3B82F6] hover:bg-blue-500 text-white text-xs font-semibold transition-colors"
                 >
-                  Open IPTV Add-ons
+                  Manage Sources
                 </button>
               </div>
             </div>

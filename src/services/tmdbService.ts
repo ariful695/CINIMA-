@@ -1,4 +1,5 @@
 import {
+  CURATED_ANIME,
   CURATED_MOVIES,
   CURATED_SERIES,
   FALLBACK_ART,
@@ -279,6 +280,165 @@ export const tmdbService = {
       // Fallback to curated catalog
     }
     return tagCuratedFallback([...CURATED_MOVIES.slice(0, 6), ...CURATED_SERIES.slice(0, 6)]);
+  },
+
+  getAnimeGenres(): Genre[] {
+    return [
+      { id: 10759, name: 'Action & Adventure' },
+      { id: 10765, name: 'Sci-Fi & Fantasy' },
+      { id: 18, name: 'Drama' },
+      { id: 35, name: 'Comedy' },
+      { id: 9648, name: 'Mystery' },
+      { id: 80, name: 'Crime' },
+      { id: 10751, name: 'Family' },
+      { id: 16, name: 'All Animation' },
+    ];
+  },
+
+  async getTrendingAnimeToday(): Promise<MediaItem[]> {
+    try {
+      const [tvData, movieData] = await Promise.all([
+        tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/tv', {
+          with_genres: '16',
+          with_original_language: 'ja',
+          sort_by: 'popularity.desc',
+          page: 1,
+        }),
+        tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/movie', {
+          with_genres: '16',
+          with_original_language: 'ja',
+          sort_by: 'popularity.desc',
+          page: 1,
+        }),
+      ]);
+      const combined = [
+        ...tvData.results.slice(0, 14).map((r) => mapRawMedia(r, 'tv')),
+        ...movieData.results.slice(0, 6).map((r) => mapRawMedia(r, 'movie')),
+      ].sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+      if (combined.length > 0) return combined;
+    } catch {
+      // Fallback
+    }
+    return tagCuratedFallback(CURATED_ANIME);
+  },
+
+  async getPopularAnimeSeries(): Promise<{ items: MediaItem[]; isLive: boolean }> {
+    try {
+      const data = await tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/tv', {
+        with_genres: '16',
+        with_original_language: 'ja',
+        sort_by: 'popularity.desc',
+        page: 1,
+      });
+      return {
+        items: data.results.map((r) => mapRawMedia(r, 'tv')),
+        isLive: true,
+      };
+    } catch {
+      return { items: tagCuratedFallback(CURATED_ANIME), isLive: false };
+    }
+  },
+
+  async getPopularAnimeMovies(): Promise<{ items: MediaItem[]; isLive: boolean }> {
+    try {
+      const data = await tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/movie', {
+        with_genres: '16',
+        with_original_language: 'ja',
+        sort_by: 'popularity.desc',
+        page: 1,
+      });
+      return {
+        items: data.results.map((r) => mapRawMedia(r, 'movie')),
+        isLive: true,
+      };
+    } catch {
+      return { items: tagCuratedFallback(CURATED_ANIME), isLive: false };
+    }
+  },
+
+  async getTopRatedAnime(): Promise<{ items: MediaItem[]; isLive: boolean }> {
+    try {
+      const [tvData, movieData] = await Promise.all([
+        tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/tv', {
+          with_genres: '16',
+          with_original_language: 'ja',
+          sort_by: 'vote_average.desc',
+          'vote_count.gte': 200,
+          page: 1,
+        }),
+        tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/movie', {
+          with_genres: '16',
+          with_original_language: 'ja',
+          sort_by: 'vote_average.desc',
+          'vote_count.gte': 200,
+          page: 1,
+        }),
+      ]);
+      const combined = [
+        ...tvData.results.slice(0, 12).map((r) => mapRawMedia(r, 'tv')),
+        ...movieData.results.slice(0, 8).map((r) => mapRawMedia(r, 'movie')),
+      ].sort((a, b) => b.voteAverage - a.voteAverage);
+      return { items: combined, isLive: true };
+    } catch {
+      return {
+        items: tagCuratedFallback([...CURATED_ANIME].sort((a, b) => b.voteAverage - a.voteAverage)),
+        isLive: false,
+      };
+    }
+  },
+
+  async getAiringAnime(): Promise<MediaItem[]> {
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const data = await tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/tv', {
+        with_genres: '16',
+        with_original_language: 'ja',
+        sort_by: 'first_air_date.desc',
+        'first_air_date.lte': todayIso,
+        'vote_count.gte': 5,
+        page: 1,
+      });
+      const items = data.results.map((r) => mapRawMedia(r, 'tv'));
+      if (items.length > 0) return items;
+    } catch {
+      // Fallback
+    }
+    return tagCuratedFallback(CURATED_ANIME);
+  },
+
+  async getAnimeByGenre(genreId: number): Promise<MediaItem[]> {
+    const withGenres = genreId === 16 ? '16' : `16,${genreId}`;
+    const MOVIE_GENRE_MAP: Record<number, number> = {
+      10759: 28,
+      10765: 878,
+    };
+    const movieGenre = genreId === 16 ? '16' : `16,${MOVIE_GENRE_MAP[genreId] ?? genreId}`;
+    try {
+      const [tvData, movieData] = await Promise.all([
+        tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/tv', {
+          with_genres: withGenres,
+          with_original_language: 'ja',
+          sort_by: 'popularity.desc',
+          page: 1,
+        }),
+        tmdbFetch<{ results: TmdbRawMedia[] }>('/discover/movie', {
+          with_genres: movieGenre,
+          with_original_language: 'ja',
+          sort_by: 'popularity.desc',
+          page: 1,
+        }),
+      ]);
+      const combined = [
+        ...tvData.results.slice(0, 14).map((r) => mapRawMedia(r, 'tv')),
+        ...movieData.results.slice(0, 6).map((r) => mapRawMedia(r, 'movie')),
+      ].sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+      if (combined.length > 0) return combined;
+    } catch {
+      // Fallback
+    }
+    return tagCuratedFallback(
+      CURATED_ANIME.filter((item) => genreId === 16 || item.genreIds.includes(genreId))
+    );
   },
 
   async discoverCatalog(options: {

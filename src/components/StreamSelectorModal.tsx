@@ -9,6 +9,7 @@ import {
 } from '../services/cricbuzzService';
 import { useAppState } from '../state/AppContext';
 import { SportsBroadcastChannel, SportsEvent } from '../types/media';
+import { sanitizeSourceDisplayName } from '../utils/streamFilters';
 
 interface StreamSelectorModalProps {
   event: SportsEvent;
@@ -177,7 +178,7 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = React.mem
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85"
       role="dialog"
       aria-modal="true"
       aria-labelledby="stream-selector-title"
@@ -346,7 +347,9 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = React.mem
                           </span>
                         </div>
                         {ch.playlistName && (
-                          <p className="text-[11px] text-slate-400 truncate">{ch.playlistName}</p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {sanitizeSourceDisplayName(ch.playlistName, 'Live Broadcast')}
+                          </p>
                         )}
                       </div>
                     </button>

@@ -53,13 +53,16 @@ import {
   THEME_ACCENTS,
 } from '../types/media';
 import {
+  cleanStreamDisplayLabel,
   extractLanguageTags,
   getAvailableLanguages,
-  getCanonicalProviderName,
+  getCanonicalStreamTargetUrl,
   getSourceFlags,
+  isPlavioHdSource,
   matchesQualityFilter,
   matchesSourceTypeFilter,
   QualityFilter,
+  sanitizeSourceDisplayName,
   SourceTypeFilter,
 } from '../utils/streamFilters';
 
@@ -74,10 +77,7 @@ export const QUALITY_PRESETS = [
 ] as const;
 
 function cleanStreamTitle(label: string): string {
-  return label
-    .replace(/\b(PlavioHD|Nuvio|Stremio|CloudStream|Torrentio|II Corsaro Viola|ThePirateBay|MediaFusion|SuperStream)\b/gi, '')
-    .replace(/^[\s·|:-]+|[\s·|:-]+$/g, '')
-    .trim() || 'High Quality Stream';
+  return cleanStreamDisplayLabel(label, 'High Quality Stream');
 }
 
 function isServerRemuxUrl(url?: string | null): boolean {
@@ -268,17 +268,38 @@ function selectMostCompatibleSource(
   sourcesList: StreamSource[],
   failedSet?: Set<string>,
   targetLanguage?: string,
-  directPlayOnly = false
+  directPlayOnly = false,
+  failedUrlsSet?: Set<string>
 ): StreamSource | null {
   if (!sourcesList || sourcesList.length === 0) return null;
-  let pool = failedSet && failedSet.size > 0
-    ? sourcesList.filter((s) => !failedSet.has(s.id))
-    : sourcesList;
+  let pool = sourcesList.filter((s) => {
+    if (failedSet?.has(s.id)) return false;
+    if (/\/extract\/?(?:\?|$)/i.test(s.url || '') && !/[?&]url=https?(?:%3A|:)/i.test(s.url || '')) {
+      return false;
+    }
+    if (/(?:\.(?:zip|rar|7z)(?:\b|$|%22|%27|&)|:\/\/ddl2\.[^/]*\.workers\.dev\/)/i.test(s.url || '')) {
+      return false;
+    }
+    if (failedUrlsSet && failedUrlsSet.size > 0) {
+      const canon = getCanonicalStreamTargetUrl(s.url);
+      if (canon && failedUrlsSet.has(canon)) return false;
+    }
+    return true;
+  });
   if (directPlayOnly) {
     pool = pool.filter((s) => s.format === 'hls' || s.format === 'dash' || s.format === 'mp4');
   }
-  const candidatePool = pool.length > 0 ? pool : (directPlayOnly ? [] : sourcesList);
+  const candidatePool = pool.length > 0 ? pool : (directPlayOnly ? [] : sourcesList.filter((s) => !failedSet?.has(s.id)));
   if (candidatePool.length === 0) return null;
+
+  const parseSizeGb = (sizeLabel?: string): number | null => {
+    if (!sizeLabel) return null;
+    const m = sizeLabel.match(/([\d.]+)\s*(gb|mb)/i);
+    if (!m) return null;
+    const val = Number(m[1]);
+    if (!Number.isFinite(val)) return null;
+    return m[2].toLowerCase() === 'gb' ? val : val / 1024;
+  };
 
   const target = (targetLanguage || '').toLowerCase().trim();
   const targetTokens = extractLangTokens(targetLanguage);
@@ -306,9 +327,12 @@ function selectMostCompatibleSource(
       }
     }
 
-    // 1.5 Verified live stream bonus
+    // 1.5 Verified & PlavioHD priority bonus
     if (s.isVerified) {
       score += 600;
+    }
+    if (isPlavioHdSource(s)) {
+      score += 350;
     }
 
     // 2. Browser playable format hierarchy (HLS > DASH > MP4 > embed > youtube)
@@ -331,16 +355,33 @@ function selectMostCompatibleSource(
       score += 180;
     }
 
-    // 4. Penalize slow FFmpeg remux compared to native direct HLS/MP4, and heavily penalize unplayable MKV
-    if (url.includes('remux=1')) {
-      score -= 120;
+    // 4. Penalize slow FFmpeg remux compared to native direct HLS/MP4, heavily penalize unplayable MKV,
+    // and strongly favor lighter mirrors over oversized 12+ GB remux files that stall on seeks
+    if (url.includes('/extract/')) {
+      score -= 60;
+    }
+    if (url.includes('remux=1') || url.includes('/api/torrent/stream')) {
+      if (url.includes('remux=1')) {
+        score -= 120;
+      }
+      const sizeGb = parseSizeGb(s.sizeLabel);
+      if (sizeGb !== null) {
+        if (sizeGb > 12) {
+          score -= 90;
+        } else if (sizeGb > 0 && sizeGb <= 6) {
+          score += 30;
+        }
+      }
     } else if (s.isDirectPlayable === false && !url.includes('/api/')) {
       score -= 500;
     }
 
-    // 5. Reliability bonus for CDN / direct archive streams
+    // 5. Reliability bonus for CDN / direct archive streams, and penalty for throttled hosts
     if (url.includes('archive.org') || url.includes('fastly') || url.includes('akamai') || url.includes('cloudflare')) {
       score += 40;
+    }
+    if (url.includes('googleusercontent.com') || url.includes('dd2stliwt0bc.')) {
+      score -= 55;
     }
 
     // 6. Quality tier hint
@@ -366,26 +407,35 @@ function selectBestPlayableSource(
   sourcesList: StreamSource[],
   failedSet?: Set<string>,
   preferredSourceId?: string,
-  allowHeavyFallback = true
+  allowHeavyFallback = true,
+  failedUrlsSet?: Set<string>
 ): StreamSource | null {
   if (!sourcesList || sourcesList.length === 0) return null;
+  const isNotFailed = (s: StreamSource) => {
+    if (failedSet?.has(s.id)) return false;
+    if (failedUrlsSet && failedUrlsSet.size > 0) {
+      const canon = getCanonicalStreamTargetUrl(s.url);
+      if (canon && failedUrlsSet.has(canon)) return false;
+    }
+    return true;
+  };
   if (preferredSourceId) {
-    const exact = sourcesList.find((s) => s.id === preferredSourceId && !failedSet?.has(s.id));
+    const exact = sourcesList.find((s) => s.id === preferredSourceId && isNotFailed(s));
     if (exact) return exact;
   }
   const nonP2pPool = sourcesList.filter(
     (s) =>
-      !failedSet?.has(s.id) &&
+      isNotFailed(s) &&
       !s.url.includes('/api/torrent/stream') &&
       s.format !== 'youtube' &&
       s.format !== 'embed'
   );
   if (nonP2pPool.length > 0) {
     return (
-      selectMostCompatibleSource(nonP2pPool, failedSet, 'Hindi', true) ||
-      selectMostCompatibleSource(nonP2pPool, failedSet, 'Hindi', false) ||
-      selectMostCompatibleSource(nonP2pPool, failedSet, undefined, true) ||
-      selectMostCompatibleSource(nonP2pPool, failedSet, undefined, false) ||
+      selectMostCompatibleSource(nonP2pPool, failedSet, 'Hindi', true, failedUrlsSet) ||
+      selectMostCompatibleSource(nonP2pPool, failedSet, 'Hindi', false, failedUrlsSet) ||
+      selectMostCompatibleSource(nonP2pPool, failedSet, undefined, true, failedUrlsSet) ||
+      selectMostCompatibleSource(nonP2pPool, failedSet, undefined, false, failedUrlsSet) ||
       nonP2pPool[0]
     );
   }
@@ -393,11 +443,11 @@ function selectBestPlayableSource(
     return null;
   }
   return (
-    selectMostCompatibleSource(sourcesList, failedSet, 'Hindi', true) ||
-    selectMostCompatibleSource(sourcesList, failedSet, 'Hindi', false) ||
-    selectMostCompatibleSource(sourcesList, failedSet, undefined, true) ||
-    selectMostCompatibleSource(sourcesList, failedSet, undefined, false) ||
-    sourcesList.find((s) => !failedSet?.has(s.id)) ||
+    selectMostCompatibleSource(sourcesList, failedSet, 'Hindi', true, failedUrlsSet) ||
+    selectMostCompatibleSource(sourcesList, failedSet, 'Hindi', false, failedUrlsSet) ||
+    selectMostCompatibleSource(sourcesList, failedSet, undefined, true, failedUrlsSet) ||
+    selectMostCompatibleSource(sourcesList, failedSet, undefined, false, failedUrlsSet) ||
+    sourcesList.find(isNotFailed) ||
     sourcesList[0] ||
     null
   );
@@ -518,25 +568,27 @@ const CinemaPrebufferHUD: React.FC<{
             src={backdropSrc}
             alt=""
             referrerPolicy="no-referrer"
-            className="h-full w-full object-cover opacity-30 scale-105 blur-xl"
+            className="h-full w-full object-cover opacity-20 scale-105"
           />
         )}
         <div
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 50% 42%, rgba(8, 11, 18, 0.55) 0%, rgba(5, 7, 12, 0.92) 78%)',
+              'radial-gradient(circle at 50% 42%, rgba(8, 11, 18, 0.58) 0%, rgba(5, 7, 12, 0.94) 76%)',
           }}
         />
         <div
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-64 w-64 rounded-full opacity-20 blur-3xl"
-          style={{ backgroundColor: accentHex }}
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-80 w-80 rounded-full opacity-25 pointer-events-none"
+          style={{
+            background: `radial-gradient(circle, ${accentHex}66 0%, transparent 70%)`,
+          }}
         />
       </div>
 
       {/* Compact Landscape-Safe Cinema Prebuffer Surface */}
       <div
-        className="ui-enter relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl sm:rounded-3xl border border-white/15 backdrop-blur-sm p-4 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.85)]"
+        className="ui-enter relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl sm:rounded-3xl border border-white/15 p-4 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.85)]"
         style={{
           background:
             'linear-gradient(180deg, rgba(16, 20, 32, 0.94) 0%, rgba(10, 13, 22, 0.97) 100%)',
@@ -763,6 +815,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const controlsTimerRef = useRef<number | null>(null);
   const playPromiseRef = useRef<Promise<void> | null>(null);
   const failedSourceIdsRef = useRef<Set<string>>(new Set());
+  const failedUrlsRef = useRef<Set<string>>(new Set());
   const autoRemuxAttemptedIdsRef = useRef<Set<string>>(new Set());
   const userLockedLanguageRef = useRef<boolean>(false);
   const userSelectedSourceRef = useRef<boolean>(false);
@@ -850,6 +903,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const [liveResolveTick, setLiveResolveTick] = useState(0);
   const [currentTime, setCurrentTime] = useState(initialResolvedResume);
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
+  const seekPreviewTimeRef = useRef<number | null>(null);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
 
@@ -1051,12 +1105,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 })
               : undefined;
             if (mirror) {
-              setLiveSwitchToast(`DRM protected source skipped — switched to ${mirror.playlistName}`);
+              const cleanMirrorSource = sanitizeSourceDisplayName(mirror.playlistName, 'backup feed');
+              setLiveSwitchToast(`DRM protected source skipped — switched to ${cleanMirrorSource}`);
               startPlayback({
                 mediaId: 0,
                 mediaType: 'live',
                 title: mirror.name,
-                subtitle: `${mirror.group} · ${mirror.playlistName}`,
+                subtitle: `${mirror.group} · ${cleanMirrorSource}`,
                 liveChannel: mirror,
               });
               return;
@@ -1201,45 +1256,48 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     session.episodeNumber,
   ]);
 
-  const applyReportedDuration = useCallback((rawDur: number) => {
-    if (!Number.isFinite(rawDur) || rawDur <= 0) return;
-    const totalCandidate = seekOffsetSecondsRef.current + rawDur;
-    const curPos =
-      seekOffsetSecondsRef.current + (videoRef.current?.currentTime || 0);
-    const knownRuntime = knownRuntimeRef.current;
-    const currentDur = durationRef.current;
-    const isRemux = isServerRemuxUrl(activeSourceUrlRef.current);
+  const applyReportedDuration = useCallback(
+    (rawDur: number, opts?: { isAbsoluteFullDuration?: boolean; isSeekableRange?: boolean }) => {
+      if (!Number.isFinite(rawDur) || rawDur <= 0) return;
+      const isRemux = isServerRemuxUrl(activeSourceUrlRef.current);
+      // On server remux (fragmented MP4) streams, browser seekable.end / non-absolute video.duration only reflect the
+      // currently buffered window since `ss`, never the total movie/episode length.
+      if (isRemux && !opts?.isAbsoluteFullDuration) {
+        return;
+      }
+      if (opts?.isSeekableRange && rawDur < 90) {
+        return;
+      }
+      const totalCandidate = rawDur;
+      const curPos =
+        seekOffsetSecondsRef.current + (videoRef.current?.currentTime || 0);
+      const knownRuntime = knownRuntimeRef.current;
+      const currentDur = durationRef.current;
 
-    // Never accept a partial duration shorter than what has already played
-    if (totalCandidate + 0.5 < curPos) return;
+      // Never accept a partial duration shorter than what has already played
+      if (totalCandidate + 0.5 < curPos) return;
 
-    // Ignore tiny chunk/init-fragment durations (e.g. 9s) when full runtime metadata is known
-    if (knownRuntime >= 300 && totalCandidate < Math.min(180, knownRuntime * 0.25)) {
-      return;
-    }
+      // Ignore tiny chunk/init-fragment durations (e.g. 9s-18s) when full runtime metadata is known or likely
+      if (knownRuntime >= 180 && totalCandidate < Math.min(180, knownRuntime * 0.35)) {
+        return;
+      }
 
-    // Never shrink a valid existing duration down to a short progressive window
-    if (currentDur >= 180 && totalCandidate < Math.min(120, currentDur * 0.25)) {
-      return;
-    }
+      // Never shrink a valid existing duration down to a short progressive window
+      if (currentDur >= 180 && totalCandidate < Math.min(120, currentDur * 0.35)) {
+        return;
+      }
 
-    if (isRemux) {
-      if (currentDur === 0 || (totalCandidate > currentDur && totalCandidate >= 60)) {
+      if (
+        currentDur === 0 ||
+        totalCandidate > currentDur ||
+        Math.abs(totalCandidate - currentDur) >= 1
+      ) {
         durationRef.current = totalCandidate;
         setDuration(totalCandidate);
       }
-      return;
-    }
-
-    if (
-      currentDur === 0 ||
-      totalCandidate > currentDur ||
-      Math.abs(totalCandidate - currentDur) >= 1
-    ) {
-      durationRef.current = totalCandidate;
-      setDuration(totalCandidate);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     let parsedSs = 0;
@@ -1266,22 +1324,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     durationRef.current = preservedDur;
     setDuration(preservedDur);
 
-    const isExplicitDirectFile = /\.(mp4|webm|m4v)(\?|$)/i.test(activeSource?.url || '');
+    const srcUrl = activeSource?.url || '';
+    const isRemux = isServerRemuxUrl(srcUrl);
+    const isExplicitDirectFile = /\.(mp4|webm|m4v)(\?|$)/i.test(srcUrl);
     if (
-      activeSource?.url &&
+      srcUrl &&
       !isLive &&
-      activeSource.format !== 'hls' &&
-      !isServerRemuxUrl(activeSource.url) &&
-      !isExplicitDirectFile
+      activeSource?.format !== 'youtube' &&
+      activeSource?.format !== 'embed' &&
+      (isRemux || (activeSource?.format !== 'hls' && !isExplicitDirectFile))
     ) {
       let probeActive = true;
-      fetch(activeSource.url, { method: 'HEAD' })
+      const headProbeUrl = isRemux ? stripSeekParam(srcUrl) : srcUrl;
+      fetch(headProbeUrl, { method: 'HEAD' })
         .then((res) => {
           if (!probeActive) return;
           const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (ct.includes('mpegurl') || ct.includes('m3u8')) {
+          if (!isRemux && (ct.includes('mpegurl') || ct.includes('m3u8'))) {
             setActiveSource((prev) =>
-              prev && prev.id === activeSource.id && prev.format !== 'hls'
+              prev && prev.id === activeSource?.id && prev.format !== 'hls'
                 ? { ...prev, format: 'hls' }
                 : prev
             );
@@ -1292,7 +1353,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             const parsed = parseFloat(hdr);
             if (Number.isFinite(parsed) && parsed > 0) {
               setProbedDurationSeconds(parsed);
-              applyReportedDuration(parsed);
+              applyReportedDuration(parsed, { isAbsoluteFullDuration: true });
             }
           }
         })
@@ -1311,7 +1372,15 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   ]);
 
   const rawReportedDuration =
-    Number.isFinite(duration) && duration > 0 ? duration : knownRuntimeSeconds;
+    Number.isFinite(duration) &&
+    duration > 0 &&
+    (knownRuntimeSeconds <= 0 || duration >= knownRuntimeSeconds * 0.4)
+      ? duration
+      : knownRuntimeSeconds > 0
+      ? knownRuntimeSeconds
+      : Number.isFinite(duration) && duration > 0
+      ? duration
+      : 0;
   const effectiveDuration =
     rawReportedDuration > 0 && rawReportedDuration + 0.5 >= currentTime
       ? rawReportedDuration
@@ -1426,7 +1495,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           mediaId: 0,
           mediaType: 'live',
           title: chosen.name,
-          subtitle: `${chosen.group} · ${chosen.playlistName}${matchingFallbacks.length > 0 ? ` · ${matchingFallbacks.length + 1} Feeds` : ''}`,
+          subtitle: `${chosen.group} · ${sanitizeSourceDisplayName(chosen.playlistName, 'Live Broadcast')}${matchingFallbacks.length > 0 ? ` · ${matchingFallbacks.length + 1} Feeds` : ''}`,
           liveChannel: chosen,
           fallbackFeeds: matchingFallbacks,
         });
@@ -1475,6 +1544,15 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       setActiveSource(null);
     }
   }, [sessionKey, session.initialTime, isLive]);
+
+  useEffect(() => {
+    hasPlayedFramesRef.current = false;
+    movieErrorRecoveryCountRef.current = 0;
+    prematureReconnectCountRef.current = 0;
+    inPlaceStallRecoveredRef.current = false;
+    lastTimeAdvancementMsRef.current = Date.now();
+    lastKnownVideoCurTimeRef.current = -1;
+  }, [activeSource?.id, sessionKey]);
 
   useEffect(() => {
     setHasFirstFrame(false);
@@ -1569,6 +1647,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   // Resolve stream sources & subtitles progressively via shared subscription
   useEffect(() => {
     failedSourceIdsRef.current.clear();
+    failedUrlsRef.current.clear();
     autoRemuxAttemptedIdsRef.current.clear();
     userLockedLanguageRef.current = false;
     userSelectedSourceRef.current = Boolean(session.preferredSourceId);
@@ -1672,7 +1751,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         allowedSources,
         failedSourceIdsRef.current,
         session.preferredSourceId,
-        isDone
+        isDone,
+        failedUrlsRef.current
       );
 
       if (!currentActive || (isBengaliSession && currentActive.format === 'youtube')) {
@@ -1704,11 +1784,15 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           !bestNow.url.includes('/api/torrent/stream') &&
           bestNow.format !== 'embed' &&
           bestNow.format !== 'youtube';
-        const curIsHindi = /\b(hindi|hin)\b|🇮🇳/i.test(currentActive.audioLanguage || '');
-        const bestIsHindi = /\b(hindi|hin)\b|🇮🇳/i.test(bestNow.audioLanguage || '');
+        const hasLoadedMetadata = (videoRef.current?.readyState || 0) >= 1;
+        if (!hasLoadedMetadata || (curIsP2POrEmbed && bestIsDirect)) {
+          const curIsHindi = /\b(hindi|hin)\b|🇮🇳/i.test(currentActive.audioLanguage || '');
+          const bestIsHindi = /\b(hindi|hin)\b|🇮🇳/i.test(bestNow.audioLanguage || '');
+          const upgradeToVerified = Boolean(bestNow.isVerified && !currentActive.isVerified && bestIsDirect);
 
-        if ((curIsP2POrEmbed && bestIsDirect) || (!curIsHindi && bestIsHindi && bestIsDirect)) {
-          setActiveSource(prepareWithResume(bestNow));
+          if ((curIsP2POrEmbed && bestIsDirect) || (!curIsHindi && bestIsHindi && bestIsDirect) || upgradeToVerified) {
+            setActiveSource(prepareWithResume(bestNow));
+          }
         }
       }
     };
@@ -2032,8 +2116,15 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           return;
         }
 
-        // If raw non-HLS/non-DASH stream hasn't tried remux yet, try remux first
-        if (isLikelyRawStream && !attempt.triedRemux && !isServerRemuxUrl(source?.url)) {
+        const isManifestParseFailure = /manifest|parsing|non-hls/i.test(errorMsg);
+        // If raw or extensionless non-HLS/non-DASH stream failed manifest parsing or needs remux, try live transcode before switching/failing
+        if (
+          !isLikelyHls &&
+          !isLikelyDash &&
+          (isLikelyRawStream || isManifestParseFailure) &&
+          !attempt.triedRemux &&
+          !isServerRemuxUrl(source?.url)
+        ) {
           liveRecoveryAttemptMapRef.current.set(currentCh.streamUrl, {
             ...attempt,
             mode: 'remux',
@@ -2162,6 +2253,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         }
 
         failedSourceIdsRef.current.add(source.id);
+        const failedCanonical = getCanonicalStreamTargetUrl(source.url);
+        if (failedCanonical) {
+          failedUrlsRef.current.add(failedCanonical);
+        }
         const pool = isBengaliSession
           ? sourcesRef.current.filter((s) => s.format !== 'youtube')
           : sourcesRef.current;
@@ -2176,21 +2271,30 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               ? 'Hindi'
               : source.audioLanguage || undefined;
           const sameLangFallback = activeLang
-            ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, true) ||
-              selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, false)
+            ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, true, failedUrlsRef.current) ||
+              selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, false, failedUrlsRef.current)
             : null;
           const anyLangFallback =
             sameLangFallback ||
             (!userLockedLanguageRef.current
-              ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, true) ||
-                selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, false) ||
-                pool.find((s) => !failedSourceIdsRef.current.has(s.id) && s.id !== source.id) ||
+              ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, true, failedUrlsRef.current) ||
+                selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, false, failedUrlsRef.current) ||
+                pool.find((s) => {
+                  if (failedSourceIdsRef.current.has(s.id) || s.id === source.id) return false;
+                  const c = getCanonicalStreamTargetUrl(s.url);
+                  return !c || !failedUrlsRef.current.has(c);
+                }) ||
                 null
               : null);
           if (anyLangFallback && anyLangFallback.id !== source.id) {
             qualityBaseSourceRef.current = null;
             pendingQualityFallbackRef.current = null;
+            hasPlayedFramesRef.current = false;
+            movieErrorRecoveryCountRef.current = 0;
+            prematureReconnectCountRef.current = 0;
+            inPlaceStallRecoveredRef.current = false;
             setSelectedQualityOption('auto');
+            setIsBuffering(true);
             showPlayerToast('Provider disconnected · Switching to alternative server...', 2800);
             setActiveSource(prepareSourceWithResume(anyLangFallback, curPos));
             return;
@@ -2526,12 +2630,17 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       }
     };
 
+    let initialMetaHandled = false;
     const handleLoadedMetadata = () => {
       if (cancelled) return;
       clearStallTimer();
       if (Number.isFinite(video.duration) && video.duration > 0) {
-        applyReportedDuration(video.duration);
+        applyReportedDuration(video.duration, {
+          isAbsoluteFullDuration: !isServerRemuxUrl(activeSource.url),
+        });
       }
+      if (initialMetaHandled) return;
+      initialMetaHandled = true;
       tryApplyResumeSeek(video);
       video.playbackRate = playbackRateRef.current;
       video.muted = isMutedRef.current;
@@ -2545,19 +2654,19 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     const hasAltLiveFeeds = isLive && liveFeedsCountRef.current > 1;
     const hasAltVodMirrors =
       !isLive &&
-      sourcesRef.current.some(
-        (s) =>
-          s.id !== activeSource.id &&
-          !failedSourceIdsRef.current.has(s.id) &&
-          !s.url.includes('/api/torrent/stream')
-      );
+      sourcesRef.current.some((s) => {
+        if (s.id === activeSource.id || failedSourceIdsRef.current.has(s.id)) return false;
+        const c = getCanonicalStreamTargetUrl(s.url);
+        if (c && failedUrlsRef.current.has(c)) return false;
+        return !s.url.includes('/api/torrent/stream');
+      });
     const isRemuxSrc = isServerRemuxUrl(activeSource.url);
     const isQualitySwitching =
       pendingQualityFallbackRef.current?.sourceId === activeSource.id;
     const stallBudgetMs = isLive
       ? hasAltLiveFeeds
-        ? 9000
-        : 14000
+        ? 9500
+        : 15000
       : isQualitySwitching
       ? 26000
       : isActiveP2PTorrent
@@ -2566,16 +2675,19 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         : 18000
       : hasAltVodMirrors
       ? isRemuxSrc
-        ? 18000
-        : 8500
+        ? 22000
+        : 12000
       : isRemuxSrc
-      ? 22000
-      : 12000;
+      ? 24000
+      : 14000;
 
     startupStallTimer = window.setTimeout(() => {
       if (cancelled) return;
       if (video.readyState < 2) {
-        if (tryAutoRemuxUpgrade(activeSource)) {
+        if (
+          (!hasAltVodMirrors || /\.(mkv|avi|mov|m4v|flv|wmv)(\?|$)/i.test(activeSource.url)) &&
+          tryAutoRemuxUpgrade(activeSource)
+        ) {
           return;
         }
         handlePlaybackFailure(
@@ -2594,7 +2706,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       if (cancelled || hlsActiveRef.current || dashActiveRef.current) return;
       if (!video.getAttribute('src')) return;
       clearStallTimer();
-      if (tryAutoRemuxUpgrade(activeSource)) {
+      const mediaErrCode = video.error?.code;
+      // Network/host errors (code 2) shouldn't waste time spawning FFmpeg remux if alternative servers exist
+      const canTryRemux =
+        mediaErrCode !== 2 ||
+        !hasAltVodMirrors ||
+        /\.(mkv|avi|mov|m4v|flv|wmv)(\?|$)/i.test(activeSource.url);
+      if (canTryRemux && tryAutoRemuxUpgrade(activeSource)) {
         return;
       }
       handlePlaybackFailure(
@@ -2653,11 +2771,17 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         maxBufferSize: isLive ? 16 * 1024 * 1024 : bufferMb * 1024 * 1024,
         maxBufferLength: isLive ? 9 : hlsMaxLen,
         maxMaxBufferLength: isLive ? 18 : hlsMaxMaxLen,
-        manifestLoadingTimeOut: isLive ? 7000 : 6500,
-        fragLoadingTimeOut: isLive ? 9500 : 8500,
-        manifestLoadingMaxRetry: 1,
-        levelLoadingMaxRetry: 1,
-        fragLoadingMaxRetry: 2,
+        maxAudioFramesDrift: 1,
+        nudgeOffset: 0.1,
+        nudgeMaxRetry: 5,
+        maxFragLookUpTolerance: 0.2,
+        manifestLoadingTimeOut: isLive ? 10000 : 12000,
+        levelLoadingTimeOut: isLive ? 10000 : 14000,
+        fragLoadingTimeOut: isLive ? 14000 : 18000,
+        manifestLoadingMaxRetry: 2,
+        levelLoadingMaxRetry: 2,
+        fragLoadingMaxRetry: isLive ? 3 : 4,
+        fragLoadingRetryDelay: 600,
       });
       hlsRef.current = hls;
       localHls = hls;
@@ -2737,7 +2861,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         if (cancelled || isLive) return;
         const totalDur = data.details?.totalduration;
         if (totalDur && Number.isFinite(totalDur) && totalDur > 0 && !data.details?.live) {
-          applyReportedDuration(totalDur);
+          applyReportedDuration(totalDur, { isAbsoluteFullDuration: true });
         }
       });
 
@@ -2758,6 +2882,16 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (cancelled) return;
         if (data.fatal) {
+          if (
+            (data.details === Hls.ErrorDetails.AUDIO_TRACK_LOAD_ERROR ||
+              data.details === Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT) &&
+            (hls.audioTracks || []).length > 1 &&
+            hls.audioTrack !== 0
+          ) {
+            hls.audioTrack = 0;
+            hls.startLoad(isLive ? -1 : undefined);
+            return;
+          }
           const httpCode = data.response?.code ?? 0;
           const isManifestParseErr =
             isLive &&
@@ -2766,16 +2900,16 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           const isHardHttpReject =
             isLive &&
             !hasPlayedFramesRef.current &&
-            [401, 403, 404, 410, 451].includes(httpCode) &&
-            liveFeedsCountRef.current > 1;
+            [401, 403, 404, 410, 451].includes(httpCode);
           const maxRetries = isLive ? 3 : hasPlayedFramesRef.current ? 4 : 2;
           if (!isManifestParseErr && !isHardHttpReject && data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCount < maxRetries) {
             retryCount += 1;
+            const retryDelayMs = Math.min(1800, 450 * retryCount);
             window.setTimeout(() => {
               if (!cancelled) {
                 hls.startLoad(isLive ? -1 : undefined);
               }
-            }, 400);
+            }, retryDelayMs);
             return;
           }
           if (!isManifestParseErr && data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCount < maxRetries) {
@@ -2788,14 +2922,15 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           }
 
           clearStallTimer();
-          const msg =
-            data.type === Hls.ErrorTypes.NETWORK_ERROR
-              ? isLive
-                ? 'This broadcast feed is currently unreachable, geo-restricted, or protected by broadcast DRM. Click Retry or switch to another channel.'
-                : 'Network or CORS block prevented loading this stream in the browser.'
-              : isLive
-              ? 'Playback decoder encountered an issue on this live broadcast stream. Click Continue/Retry or switch channels.'
-              : 'Playback decoder encountered an error on this feed.';
+          const msg = isManifestParseErr
+            ? 'Manifest parsing failed on non-HLS live feed.'
+            : data.type === Hls.ErrorTypes.NETWORK_ERROR
+            ? isLive
+              ? 'This broadcast feed is currently unreachable, geo-restricted, or protected by broadcast DRM. Click Retry or switch to another channel.'
+              : 'Network or CORS block prevented loading this stream in the browser.'
+            : isLive
+            ? 'Playback decoder encountered an issue on this live broadcast stream. Click Continue/Retry or switch channels.'
+            : 'Playback decoder encountered an error on this feed.';
           handlePlaybackFailure(activeSource, msg);
         }
       });
@@ -2840,7 +2975,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         },
       });
 
-      const hParam = encodeProxyHeadersParam(activeSource.headers);
+      let fallbackHParam = '';
+      try {
+        fallbackHParam = new URL(activeSource.url, window.location.origin).searchParams.get('h') || '';
+      } catch {}
+      const hParam = encodeProxyHeadersParam(activeSource.headers) || fallbackHParam;
       const hasStaticClearKey = Boolean(
         activeSource.drm?.clearKeys && Object.keys(activeSource.drm.clearKeys).length > 0
       );
@@ -2873,6 +3012,20 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           const b64Key = hexOrKeyToBase64Url(keyVal);
           if (b64Kid && b64Key) {
             mappedClearKeys[b64Kid] = b64Key;
+
+            const cleanHexKid = (kid || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+            if (cleanHexKid.length >= 16 && cleanHexKid.length % 2 === 0) {
+              mappedClearKeys[cleanHexKid] = b64Key;
+              mappedClearKeys[cleanHexKid.toUpperCase()] = b64Key;
+              if (cleanHexKid.length === 32) {
+                const uuidKid = `${cleanHexKid.slice(0, 8)}-${cleanHexKid.slice(8, 12)}-${cleanHexKid.slice(12, 16)}-${cleanHexKid.slice(16, 20)}-${cleanHexKid.slice(20)}`;
+                mappedClearKeys[uuidKid] = b64Key;
+                mappedClearKeys[uuidKid.toUpperCase()] = b64Key;
+              }
+            }
+            if (kid && !mappedClearKeys[kid]) {
+              mappedClearKeys[kid] = b64Key;
+            }
           }
         }
         if (Object.keys(mappedClearKeys).length > 0) {
@@ -3717,12 +3870,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const sliderMax = timelineDuration > 0 ? timelineDuration : Math.max(displayTime, bufferedEnd, 1);
   const progressPct = sliderMax > 0 ? Math.min(100, (displayTime / sliderMax) * 100) : 0;
   const bufferedPct = sliderMax > 0 ? Math.min(100, (bufferedEnd / sliderMax) * 100) : 0;
-  const displayEndClock =
-    timelineDuration > 0
-      ? formatClock(timelineDuration)
-      : bufferedEnd > displayTime + 0.5
-      ? formatClock(bufferedEnd)
-      : '--:--';
+  const displayEndClock = timelineDuration > 0 ? formatClock(timelineDuration) : '--:--';
 
   // Unified available audio languages (embedded HLS tracks, remux multi-audio tracks, and multi-language streams)
   const unifiedLanguageOptions = useMemo(() => {
@@ -3881,15 +4029,22 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     [nonTrailerSources]
   );
   const filteredDrawerSources = useMemo(() => {
-    return sources.filter((s) => {
-      if (!matchesSourceTypeFilter(s, drawerTypeFilter)) return false;
-      if (drawerLanguageFilter !== 'All') {
-        const tags = extractLanguageTags(s.audioLanguage);
-        if (!tags.includes(drawerLanguageFilter)) return false;
-      }
-      if (!matchesQualityFilter(s, drawerQualityFilter)) return false;
-      return true;
-    });
+    return sources
+      .filter((s) => {
+        if (!matchesSourceTypeFilter(s, drawerTypeFilter)) return false;
+        if (drawerLanguageFilter !== 'All') {
+          const tags = extractLanguageTags(s.audioLanguage);
+          if (!tags.includes(drawerLanguageFilter)) return false;
+        }
+        if (!matchesQualityFilter(s, drawerQualityFilter)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const aPlavio = isPlavioHdSource(a);
+        const bPlavio = isPlavioHdSource(b);
+        if (aPlavio !== bPlavio) return aPlavio ? -1 : 1;
+        return 0;
+      });
   }, [sources, drawerTypeFilter, drawerLanguageFilter, drawerQualityFilter]);
 
   const hasDrawerFilter =
@@ -4026,7 +4181,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                         (session.posterPath ? `https://image.tmdb.org/t/p/w780${session.posterPath}` : session.fallbackPoster)
                   }
                   alt=""
-                  className="absolute inset-0 h-full w-full object-cover opacity-25 blur-xl scale-105 pointer-events-none"
+                  className="absolute inset-0 h-full w-full object-cover opacity-18 scale-105 pointer-events-none"
                 />
               )}
               <div className="ui-enter relative z-10 max-w-md w-full rounded-3xl liquid-glass-strong border border-white/15 p-6 text-center space-y-4 shadow-2xl">
@@ -4296,7 +4451,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               if (now - lastUiTimeUpdateRef.current >= 250) {
                 lastUiTimeUpdateRef.current = now;
                 setIsBuffering(false);
-                if (seekPreviewTime === null) {
+                if (seekPreviewTimeRef.current === null) {
                   setCurrentTime(computedCurrent);
                 }
                 if (video.buffered.length > 0) {
@@ -4304,26 +4459,30 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     seekOffsetSecondsRef.current + video.buffered.end(video.buffered.length - 1)
                   );
                 }
-                // Pick up late-growing stream duration or seekable range when durationchange does not fire
+                // Pick up late-growing finite stream duration when durationchange does not fire
                 const finiteVideoDur =
                   Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-                const seekableEnd =
-                  video.seekable && video.seekable.length > 0
-                    ? video.seekable.end(video.seekable.length - 1)
-                    : 0;
-                const bestRawDur = Math.max(
-                  finiteVideoDur,
-                  Number.isFinite(seekableEnd) && seekableEnd > 0 ? seekableEnd : 0
-                );
-                if (bestRawDur > 0) {
-                  applyReportedDuration(bestRawDur);
+                if (finiteVideoDur > 0) {
+                  applyReportedDuration(finiteVideoDur, {
+                    isAbsoluteFullDuration: !isServerRemuxUrl(activeSourceUrlRef.current),
+                  });
+                } else {
+                  const seekableEnd =
+                    video.seekable && video.seekable.length > 0
+                      ? video.seekable.end(video.seekable.length - 1)
+                      : 0;
+                  if (Number.isFinite(seekableEnd) && seekableEnd >= 90) {
+                    applyReportedDuration(seekableEnd, { isSeekableRange: true });
+                  }
                 }
               }
             }}
             onDurationChange={() => {
               const video = videoRef.current;
               if (video && Number.isFinite(video.duration) && video.duration > 0) {
-                applyReportedDuration(video.duration);
+                applyReportedDuration(video.duration, {
+                  isAbsoluteFullDuration: !isServerRemuxUrl(activeSourceUrlRef.current),
+                });
               }
               tryApplyResumeSeek(video);
             }}
@@ -4500,7 +4659,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
       {/* Stream Error Overlay with recovery, Next Channel, Copy URL, and Exit */}
       {streamError && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 backdrop-blur-sm p-5">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 p-5">
           <div
             className="ui-enter max-w-md w-full rounded-3xl border border-white/15 p-6 text-center space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.85)]"
             style={{
@@ -4555,9 +4714,30 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                   const curPos = getAbsolutePlaybackPosition();
                   const wantedLang = activeSource?.audioLanguage;
                   const nextAlt =
-                    (wantedLang ? selectMostCompatibleSource(sources, failedSourceIdsRef.current, wantedLang, true) : null) ||
-                    (wantedLang ? sources.find((s) => s.id !== activeSource?.id && s.audioLanguage === wantedLang) : null) ||
-                    selectMostCompatibleSource(sources, failedSourceIdsRef.current, undefined, true) ||
+                    (wantedLang
+                      ? selectMostCompatibleSource(
+                          sources,
+                          failedSourceIdsRef.current,
+                          wantedLang,
+                          true,
+                          failedUrlsRef.current
+                        )
+                      : null) ||
+                    (wantedLang
+                      ? sources.find(
+                          (s) =>
+                            s.id !== activeSource?.id &&
+                            s.audioLanguage === wantedLang &&
+                            !failedUrlsRef.current.has(getCanonicalStreamTargetUrl(s.url))
+                        )
+                      : null) ||
+                    selectMostCompatibleSource(
+                      sources,
+                      failedSourceIdsRef.current,
+                      undefined,
+                      true,
+                      failedUrlsRef.current
+                    ) ||
                     sources.find((s) => s.id !== activeSource?.id);
                   if (nextAlt) {
                     setStreamError(null);
@@ -4602,6 +4782,18 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     setIsBuffering(true);
                     setLiveResolveTick((t) => t + 1);
                     setLiveFeedModeTick((t) => t + 1);
+                  } else {
+                    failedSourceIdsRef.current.clear();
+                    failedUrlsRef.current.clear();
+                    autoRemuxAttemptedIdsRef.current.clear();
+                    movieInPlaceRecoveryMapRef.current.clear();
+                    hasPlayedFramesRef.current = false;
+                    movieErrorRecoveryCountRef.current = 0;
+                    prematureReconnectCountRef.current = 0;
+                    inPlaceStallRecoveredRef.current = false;
+                    lastTimeAdvancementMsRef.current = Date.now();
+                    lastKnownVideoCurTimeRef.current = -1;
+                    setIsBuffering(true);
                   }
                   setStreamError(null);
                   setReloadTick((t) => t + 1);
@@ -4890,28 +5082,60 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     aria-label="Seek timeline"
                     onChange={(e) => {
                       const next = Number(e.target.value);
+                      seekPreviewTimeRef.current = next;
                       setSeekPreviewTime(next);
                       setCurrentTime(next);
                     }}
-                    onPointerUp={() => {
-                      if (seekPreviewTime !== null) {
-                        seekToSeconds(seekPreviewTime);
-                      }
+                    onPointerUp={(e) => {
+                      const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
+                      seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
+                      if (Number.isFinite(target)) {
+                        seekToSeconds(target);
+                      }
                       wakeControls();
                     }}
-                    onTouchEnd={() => {
-                      if (seekPreviewTime !== null) {
-                        seekToSeconds(seekPreviewTime);
-                      }
+                    onPointerCancel={() => {
+                      const target = seekPreviewTimeRef.current;
+                      seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
+                      if (target !== null && Number.isFinite(target)) {
+                        seekToSeconds(target);
+                      }
+                    }}
+                    onTouchEnd={(e) => {
+                      const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
+                      seekPreviewTimeRef.current = null;
+                      setSeekPreviewTime(null);
+                      if (Number.isFinite(target)) {
+                        seekToSeconds(target);
+                      }
                       wakeControls();
                     }}
-                    onKeyUp={() => {
-                      if (seekPreviewTime !== null) {
-                        seekToSeconds(seekPreviewTime);
-                      }
+                    onTouchCancel={() => {
+                      const target = seekPreviewTimeRef.current;
+                      seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
+                      if (target !== null && Number.isFinite(target)) {
+                        seekToSeconds(target);
+                      }
+                    }}
+                    onMouseUp={(e) => {
+                      const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
+                      seekPreviewTimeRef.current = null;
+                      setSeekPreviewTime(null);
+                      if (Number.isFinite(target)) {
+                        seekToSeconds(target);
+                      }
+                      wakeControls();
+                    }}
+                    onKeyUp={(e) => {
+                      const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
+                      seekPreviewTimeRef.current = null;
+                      setSeekPreviewTime(null);
+                      if (Number.isFinite(target)) {
+                        seekToSeconds(target);
+                      }
                       wakeControls();
                     }}
                     className="cinema-range relative z-10 w-full"
@@ -5215,7 +5439,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                             Feed {idx + 1} · {feed.name}
                           </div>
                           <div className="text-[11px] opacity-75 truncate">
-                            {feed.playlistName}
+                            {sanitizeSourceDisplayName(feed.playlistName, 'Live Broadcast')}
                           </div>
                         </div>
                         {isActive && <Check className="h-4 w-4 text-white shrink-0" />}
@@ -5434,7 +5658,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   {openMenu === 'sources' && !isLocked && (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="ui-enter player-interactive absolute inset-y-0 right-0 z-40 w-80 sm:w-96 max-w-[92vw] bg-[#0B0E18]/95 backdrop-blur-sm border-l border-white/15 flex flex-col shadow-2xl"
+      className="ui-enter player-interactive absolute inset-y-0 right-0 z-40 w-80 sm:w-96 max-w-[92vw] bg-[#0B0E18]/97 border-l border-white/15 flex flex-col shadow-2xl"
     >
       <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
@@ -5587,7 +5811,6 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           filteredDrawerSources.map((src, idx) => {
             const isActive = activeSource?.id === src.id;
             const { isP2P } = getSourceFlags(src);
-            const providerName = getCanonicalProviderName(src);
             return (
               <button
                 key={`${src.id}-${idx}`}
@@ -5599,6 +5822,12 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                   p2pBypassForSourceRef.current = null;
                   qualityBaseSourceRef.current = null;
                   pendingQualityFallbackRef.current = null;
+                  hasPlayedFramesRef.current = false;
+                  movieErrorRecoveryCountRef.current = 0;
+                  prematureReconnectCountRef.current = 0;
+                  inPlaceStallRecoveredRef.current = false;
+                  lastTimeAdvancementMsRef.current = Date.now();
+                  lastKnownVideoCurTimeRef.current = -1;
                   setSelectedQualityOption('auto');
                   setStreamError(null);
                   setIsBuffering(isP2P);
@@ -5611,9 +5840,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     : 'bg-black/40 hover:bg-white/[0.08] border-white/10'
                 }`}
               >
-                <span className="absolute top-0 right-0 max-w-[160px] px-2.5 py-0.5 rounded-bl-xl bg-white/[0.09] border-b border-l border-white/15 text-[10px] font-bold tracking-wide text-slate-200 inline-flex items-center gap-1">
+                <span
+                  className="absolute top-0 right-0 max-w-[160px] px-2.5 py-0.5 rounded-bl-xl bg-white/[0.09] border-b border-l border-white/15 text-[10px] font-bold tracking-wider text-slate-200 inline-flex items-center gap-1"
+                >
                   <Server className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
-                  <span className="truncate">{providerName}</span>
+                  <span className="truncate">Server {idx + 1}</span>
                 </span>
 
                 {idx === 0 && (

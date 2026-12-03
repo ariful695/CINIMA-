@@ -131,7 +131,7 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
     if (entry.status === 'checking') {
       return (
         <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-medium inline-flex items-center gap-1 shrink-0">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
           Checking...
         </span>
       );
@@ -1703,7 +1703,7 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
       {/* Add Repository / Addon Modal */}
       <AnimatePresence>
         {isAddModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85">
             <motion.div
               initial={{ opacity: 0, scale: 0.96, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}

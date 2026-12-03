@@ -439,8 +439,6 @@ export const nuvioService = {
       const timerFn = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
       const clearTimerFn = typeof window !== 'undefined' ? window.clearTimeout : clearTimeout;
 
-      const hasDedicatedCbRepo = manifestUrls.some((u) => /cb-providers/i.test(u));
-
       const processEndpoint = async (
         endpoint: string,
         repoIdx: number,
@@ -506,32 +504,49 @@ export const nuvioService = {
         }
       };
 
-      // Wave 1 (Fast-Lane): fire high-speed verified Hindi/direct scrapers immediately
-      const fastLaneUrls = manifestUrls
-        .filter((u) => /All-in-One-Nuvio|cb-providers|hindi-nuvio|phisher|abinanthankv/i.test(u))
-        .slice(0, 5);
-      if (fastLaneUrls.length === 0 && manifestUrls[0]) {
-        fastLaneUrls.push(manifestUrls[0]);
+      // Order repos with Hindi-priority sources first so deduplication preserves working CB/Hindi forks over generic mirrors
+      const repoPriority = (url: string): number => {
+        if (/cb-providers/i.test(url)) return 1;
+        if (/hindi-nuvio/i.test(url)) return 2;
+        if (/abinanthankv/i.test(url)) return 3;
+        if (/all-in-one-nuvio/i.test(url)) return 4;
+        if (/phisher98/i.test(url)) return 5;
+        if (/yoruix/i.test(url)) return 6;
+        return 0; // User-added custom repos run first
+      };
+      const prioritizedUrls = [...manifestUrls].sort((a, b) => repoPriority(a) - repoPriority(b));
+
+      const isHindiPriorityRepo = (u: string) =>
+        repoPriority(u) <= 3;
+
+      const hindiFastGroup = prioritizedUrls.filter(isHindiPriorityRepo);
+      const generalFastGroup = prioritizedUrls.filter((u) => !isHindiPriorityRepo(u));
+
+      const jobs: Promise<void>[] = [];
+
+      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Abinanthankv & custom repos first without waiting on slow 8s+ scrapers
+      if (hindiFastGroup.length > 0) {
+        const ep1A = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(hindiFastGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
+        jobs.push(processEndpoint(ep1A, 1, 16000));
       }
-      const fastLaneUrlSet = new Set(fastLaneUrls);
 
-      const fastJobs = fastLaneUrls.map((repoUrl, idx) => {
-        const skipCbParam =
-          hasDedicatedCbRepo && /All-in-One-Nuvio/i.test(repoUrl) ? '&skipCb=1' : '';
-        const endpoint = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrl=${encodeURIComponent(repoUrl)}${skipCbParam}${disabledIdsParam}${titleParam}${yearParam}`;
-        return processEndpoint(endpoint, 900 + idx, 15000);
-      });
+      // Wave 1B (Remaining Fast-Lane): skips scrapers already claimed by Wave 1A so no scraper executes twice
+      if (generalFastGroup.length > 0) {
+        const claimedParam =
+          hindiFastGroup.length > 0
+            ? `&claimedRepos=${encodeURIComponent(hindiFastGroup.join(','))}`
+            : '';
+        const ep1B = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(generalFastGroup.join(','))}${claimedParam}${disabledIdsParam}${titleParam}${yearParam}`;
+        jobs.push(processEndpoint(ep1B, 2, 16000));
+      }
 
-      // Wave 2 (Full Repos): run remaining non-fast scrapers concurrently without duplicating fast-lane scrapers
-      const fullJobs = manifestUrls.map((repoUrl, repoIdx) => {
-        const skipCbParam =
-          hasDedicatedCbRepo && /All-in-One-Nuvio/i.test(repoUrl) ? '&skipCb=1' : '';
-        const excludeFastParam = fastLaneUrlSet.has(repoUrl) ? '&excludeFast=1' : '';
-        const endpoint = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}${excludeFastParam}&manifestUrl=${encodeURIComponent(repoUrl)}${skipCbParam}${disabledIdsParam}${titleParam}${yearParam}`;
-        return processEndpoint(endpoint, repoIdx, 24000);
-      });
+      // Wave 2 (Deep / Multi-hop Scrapers): runs moviesdrive, moviebox, toonstream, moviesmod, uhdmovies, hianime, animekai, etc. once each with 12s budget
+      if (prioritizedUrls.length > 0) {
+        const ep2 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&excludeFast=1&manifestUrls=${encodeURIComponent(prioritizedUrls.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
+        jobs.push(processEndpoint(ep2, 3, 26000));
+      }
 
-      await Promise.allSettled([...fastJobs, ...fullJobs]);
+      await Promise.allSettled(jobs);
 
       return {
         sources: allSources,

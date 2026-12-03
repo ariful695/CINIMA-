@@ -511,7 +511,7 @@ export const SearchScreen: React.FC = React.memo(() => {
 
         {debouncedQuery && isTmdbFallback && !loading && (
           <div className="mt-3 rounded-xl bg-amber-500/10 border border-amber-400/25 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
-            Live TMDB search is unavailable right now — showing Curated Fallback matches alongside Archive.org &amp; other active providers.
+            Live search is temporarily limited — showing available catalog matches.
           </div>
         )}
 
@@ -534,15 +534,7 @@ export const SearchScreen: React.FC = React.memo(() => {
               const rankText = String(idx + 1).padStart(2, '0');
               const yearText = item.releaseDate ? String(item.releaseDate).slice(0, 4) : '';
               const typeText = item.mediaType === 'tv' ? 'Series' : 'Movie';
-              const sourceLabel =
-                item.sourceTag ||
-                (item.bengaliSerialSlug
-                  ? 'Bengali Serials'
-                  : item.archiveIdentifier
-                  ? 'Archive.org'
-                  : item.dejavuId
-                  ? 'Dejavu'
-                  : 'TMDB');
+              const sourceLabel = item.bengaliSerialSlug ? 'Bengali Serials' : '';
               const metaParts = [typeText, yearText, sourceLabel].filter(Boolean);
 
               return (

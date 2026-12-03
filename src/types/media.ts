@@ -210,7 +210,7 @@ export interface WatchProgressItem {
   updatedAt: number;
 }
 
-export type NavTab = 'home' | 'movies' | 'anime' | 'live' | 'search' | 'library';
+export type NavTab = 'home' | 'movies' | 'anime' | 'music' | 'live' | 'search' | 'library';
 
 export type ThemeColor = 'red' | 'purple' | 'blue';
 

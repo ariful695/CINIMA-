@@ -7,6 +7,7 @@ import {
 } from '../types/media';
 import { probeChannelPlayableInBrowser } from './iptvParser';
 import { liveTvAddonService } from './liveTvAddonService';
+import { sanitizeSourceDisplayName } from '../utils/streamFilters';
 
 interface CricbuzzInningsScore {
   runs?: number;
@@ -1068,7 +1069,10 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
     const effectiveFeeds = resolvedFeeds && resolvedFeeds.length > 0 ? resolvedFeeds : [m.channel];
     for (const feed of effectiveFeeds) {
       if (isPenalizedChannel(feed)) continue;
-      const pName = feed.playlistName || m.channel.playlistName || 'CricFy';
+      const pName = sanitizeSourceDisplayName(
+        feed.playlistName || m.channel.playlistName,
+        'Live Sports'
+      );
       const langLabel = m.lang ? ` [${m.lang}]` : '';
       const feedLabel = `${pName}${langLabel}`;
 
@@ -1110,7 +1114,9 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
       cricfySessionStartMap.set(eventId, now - 35 * 60 * 1000);
     }
     const stableStartMs = cricfySessionStartMap.get(eventId)!;
-    const providerList = Array.from(new Set(grp.channels.map((c) => c.playlistName || 'CricFy')));
+    const providerList = Array.from(
+      new Set(grp.channels.map((c) => sanitizeSourceDisplayName(c.playlistName, 'Live Sports')))
+    );
     const summaryText = `Broadcasting on ${providerList.join(', ')} (${grp.channels.length} ${grp.channels.length === 1 ? 'feed' : 'feeds'})`;
 
     events.push({
@@ -1119,7 +1125,7 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
       matchType: grp.sportCategory,
       leagueName: grp.league,
       matchDesc: grp.matchDesc || (grp.isExplicitEnded ? 'Completed Stream' : 'Live Match Stream'),
-      formatLabel: grp.sportCategory === 'Football' ? 'Football' : 'CricFy Live',
+      formatLabel: grp.sportCategory === 'Football' ? 'Football' : 'Live Cricket',
       status: grp.isExplicitEnded ? 'recent' : 'live',
       stateText: grp.isExplicitEnded ? 'Ended' : 'Live',
       statusSummary: summaryText,
@@ -1862,7 +1868,7 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
         categoryLabel,
         `${item.eventInfo?.eventName || ''} ${rawTitle}`
       );
-      const leagueName = (item.eventInfo?.eventName || categoryLabel || 'PlayFy Live').trim();
+      const leagueName = (item.eventInfo?.eventName || categoryLabel || 'Live Sports').trim();
       const numericId = Math.abs(
         String(item.id)
           .split('')
@@ -1885,8 +1891,8 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
                 streamUrl: sUrl,
                 logo: eventBanner || flagA,
                 playlistName: srv.defaultLanguage
-                  ? `PlayFy Live · ${srv.defaultLanguage}`
-                  : 'PlayFy Live',
+                  ? `Live Sports · ${srv.defaultLanguage}`
+                  : 'Live Sports',
                 isVerifiedPlayable: true,
                 headers: srv.headers,
                 streamFormat: isDash ? 'dash' : /\.mp4(\b|\?|$)/i.test(sUrl) ? 'mp4' : undefined,
@@ -1901,15 +1907,15 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
           : [
               {
                 id: `playfy-event-ch-${item.id}`,
-                name: `PlayFy Live · ${rawTitle}`,
+                name: rawTitle,
                 quality: 'HD',
                 streamUrl: `stremio-lazy://builtin-playfy-tv/tv/${encodeURIComponent(`event:${item.id}`)}`,
                 logo: eventBanner || flagA,
-                playlistName: 'PlayFy Live',
+                playlistName: 'Live Sports',
                 isVerifiedPlayable: true,
                 stremioMeta: {
                   addonId: 'builtin-playfy-tv',
-                  addonName: 'PlayFy Live',
+                  addonName: 'Live Sports',
                   addonBaseUrl: '/api/playfy',
                   metaType: 'tv',
                   metaId: `event:${item.id}`,
@@ -1922,14 +1928,14 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
         matchId: numericId,
         matchType: sportCategory,
         leagueName,
-        matchDesc: categoryLabel || (status === 'upcoming' ? 'Scheduled Event' : 'PlayFy Live'),
-        formatLabel: categoryLabel || 'PlayFy Live',
+        matchDesc: categoryLabel || (status === 'upcoming' ? 'Scheduled Event' : 'Live Broadcast'),
+        formatLabel: categoryLabel || 'Live Sports',
         status,
         stateText,
         statusSummary:
           eventChannels.length > 1
             ? `${eventChannels.length} Verified Channels${categoryLabel ? ` · ${categoryLabel}` : ''}`
-            : `Streaming on ${eventChannels[0]?.name || 'PlayFy Live'}${categoryLabel ? ` · ${categoryLabel}` : ''}`,
+            : `Streaming on ${eventChannels[0]?.name || 'Live Broadcast'}${categoryLabel ? ` · ${categoryLabel}` : ''}`,
         startTimeMs,
         endTimeMs,
         team1: {
@@ -2031,7 +2037,7 @@ async function fetchPlayFyHighlights(forceRefresh = false): Promise<SportsEvent[
                     (/sd|low/i.test(labelName) ? 'SD' : 'FHD'),
                   streamUrl: sUrl,
                   logo: item.image || flagA,
-                  playlistName: 'PlayFy Highlights',
+                  playlistName: 'Match Highlights',
                   isVerifiedPlayable: true,
                   headers: srv.headers,
                   streamFormat: isDash ? 'dash' : /\.mp4(\b|\?|$)/i.test(sUrl) ? 'mp4' : undefined,
@@ -2101,7 +2107,7 @@ async function fetchPlayFyHighlights(forceRefresh = false): Promise<SportsEvent[
           streamUrl:
             'https://vglivessai.akamaized.net/ptnr-lg/title-CricketGold-LGIndia/sg/v1/master/611d79b11b77e2f571934fd80ca1413453772ac7/2d588e31-21da-4f74-9fc8-a1313ce2b053/manifest.m3u8',
           logo: 'https://m.media-amazon.com/images/I/31F7ropt9OL.png',
-          playlistName: 'CricFy Cricket Highlights',
+          playlistName: 'Cricket Highlights',
           isVerifiedPlayable: true,
           streamFormat: 'hls',
         },
@@ -2111,7 +2117,7 @@ async function fetchPlayFyHighlights(forceRefresh = false): Promise<SportsEvent[
           quality: 'HD',
           streamUrl: 'https://jmp2.uk/stvp-IN1300001NN',
           logo: 'https://m.media-amazon.com/images/I/31F7ropt9OL.png',
-          playlistName: 'CricFy Cricket Highlights',
+          playlistName: 'Cricket Highlights',
           isVerifiedPlayable: true,
           streamFormat: 'hls',
         },
@@ -2149,7 +2155,7 @@ async function fetchPlayFyHighlights(forceRefresh = false): Promise<SportsEvent[
           streamUrl:
             'https://prod-linear-media.toffeelive.com/cdn/live/fifa_world_cup/playlist.m3u8?e',
           logo: 'https://img.sofascore.com/api/v1/unique-tournament/16/image',
-          playlistName: 'CricFy Highlights',
+          playlistName: 'Tournament Highlights',
           isVerifiedPlayable: true,
           streamFormat: 'hls',
         },

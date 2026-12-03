@@ -15,10 +15,13 @@ import { TMDB_GENRES } from '../data/curatedCatalog';
 import { archiveMovieService } from '../services/archiveMovieService';
 import { bengaliSerialService } from '../services/bengaliSerialService';
 import { dejavuApiService } from '../services/dejavuApiService';
-import { tmdbService } from '../services/tmdbService';
+import { getTmdbImageUrl, tmdbService } from '../services/tmdbService';
 import { useAppState } from '../state/AppContext';
 import { Genre, MediaItem, WatchProgressItem } from '../types/media';
 import { AnimatePresence, motion } from 'motion/react';
+import { useHeroSwipe } from '../hooks/useHeroSwipe';
+import { useLogoRubber } from '../hooks/useLogoRubber';
+import { usePageRubber } from '../hooks/usePageRubber';
 import { MediaCard } from './MediaCard';
 import { MediaPosterImage } from './MediaPosterImage';
 
@@ -152,268 +155,10 @@ export const HomeScreen: React.FC = React.memo(() => {
 
   const [homeTab, setHomeTab] = useState<'all' | 'movies' | 'series'>('all');
   const [heroIndex, setHeroIndex] = useState(0);
+  const [heroSwipeDir, setHeroSwipeDir] = useState<1 | -1>(1);
+  const [heroInteractionTick, setHeroInteractionTick] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [heroLogos, setHeroLogos] = useState<Record<string, { candidates: string[]; idx: number }>>({});
-
-  // Smooth 60fps GPU-driven full-screen rubber-band drag refs (no React re-renders during drag)
-  const homeRootRef = useRef<HTMLDivElement>(null);
-  const heroSectionRef = useRef<HTMLElement>(null);
-  const heroBgRef = useRef<HTMLDivElement>(null);
-  const pointerStateRef = useRef<{
-    active: boolean;
-    isTouch: boolean;
-    startX: number;
-    startY: number;
-    anchorY: number | null;
-    anchorDir: 'down' | 'up' | null;
-    direction: 'none' | 'vertical' | 'horizontal';
-    currentPull: number;
-    maxDragDist: number;
-    suppressNextClick: boolean;
-    cachedHeroH: number;
-    cachedMaxScroll: number;
-  }>({
-    active: false,
-    isTouch: false,
-    startX: 0,
-    startY: 0,
-    anchorY: null,
-    anchorDir: null,
-    direction: 'none',
-    currentPull: 0,
-    maxDragDist: 0,
-    suppressNextClick: false,
-    cachedHeroH: 380,
-    cachedMaxScroll: 0,
-  });
-  const rafRef = useRef<number | null>(null);
-  const snapTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const applyTransforms = (y: number, animateSnap: boolean) => {
-      const rootEl = homeRootRef.current;
-      const bgEl = heroBgRef.current;
-      const heroH = pointerStateRef.current.cachedHeroH || 380;
-      if (rootEl) {
-        rootEl.style.transition = animateSnap
-          ? 'transform 480ms cubic-bezier(0.22, 1.25, 0.36, 1)'
-          : 'none';
-        rootEl.style.transform = y === 0 ? 'translate3d(0px, 0px, 0px)' : `translate3d(0px, ${y.toFixed(2)}px, 0px)`;
-      }
-      if (bgEl) {
-        // Anchor scaling at bottom-center so pulling down expands the hero artwork upward (zero top black gap)
-        const scale = y > 0 ? 1 + y / (heroH * 0.95) : 1;
-        bgEl.style.transformOrigin = 'bottom center';
-        bgEl.style.transition = animateSnap
-          ? 'transform 480ms cubic-bezier(0.22, 1.25, 0.36, 1)'
-          : 'none';
-        bgEl.style.transform = scale === 1 ? 'scale(1)' : `scale(${scale.toFixed(4)})`;
-      }
-    };
-
-    const scheduleFrame = (y: number) => {
-      pointerStateRef.current.currentPull = y;
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      rafRef.current = requestAnimationFrame(() => {
-        applyTransforms(y, false);
-      });
-    };
-
-    const snapBack = () => {
-      const st = pointerStateRef.current;
-      const hadPull = Math.abs(st.currentPull) > 0.5;
-      const didDrag = st.maxDragDist > 8;
-      st.active = false;
-      st.anchorY = null;
-      st.anchorDir = null;
-      st.direction = 'none';
-      st.currentPull = 0;
-      st.maxDragDist = 0;
-
-      if (didDrag) {
-        st.suppressNextClick = true;
-        window.setTimeout(() => {
-          pointerStateRef.current.suppressNextClick = false;
-        }, 120);
-      }
-
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-
-      if (hadPull) {
-        applyTransforms(0, true);
-        if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
-        snapTimerRef.current = window.setTimeout(() => {
-          const rootEl = homeRootRef.current;
-          const bgEl = heroBgRef.current;
-          if (!pointerStateRef.current.active) {
-            if (rootEl) rootEl.style.transform = 'translate3d(0px, 0px, 0px)';
-            if (bgEl) bgEl.style.transform = 'scale(1)';
-          }
-        }, 500);
-      }
-    };
-
-    const handleStart = (e: TouchEvent | MouseEvent) => {
-      const rootEl = homeRootRef.current;
-      if (!rootEl) return;
-      const targetEl = e.target as HTMLElement | null;
-      if (!targetEl) return;
-      const inHome = rootEl.contains(targetEl);
-      const inTopHeaderSurface = Boolean(targetEl.closest('header') && !targetEl.closest('button, a, input'));
-      if (!inHome && !inTopHeaderSurface) return;
-      if (targetEl.closest('input, select, textarea, [data-no-rubber]')) return;
-
-      const isTouch = 'touches' in e;
-      if (!isTouch && (e as MouseEvent).button !== 0) return;
-
-      const clientX = isTouch ? e.touches[0]?.clientX ?? 0 : (e as MouseEvent).clientX;
-      const clientY = isTouch ? e.touches[0]?.clientY ?? 0 : (e as MouseEvent).clientY;
-      if (!clientY && !clientX) return;
-
-      if (snapTimerRef.current) {
-        window.clearTimeout(snapTimerRef.current);
-        snapTimerRef.current = null;
-      }
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-
-      const st = pointerStateRef.current;
-      st.active = true;
-      st.isTouch = isTouch;
-      st.startX = clientX;
-      st.startY = clientY;
-      st.anchorY = null;
-      st.anchorDir = null;
-      st.direction = 'none';
-      st.currentPull = 0;
-      st.maxDragDist = 0;
-      st.suppressNextClick = false;
-
-      // Cache layout metrics ONCE at touchstart to eliminate synchronous reflows inside move frames
-      st.cachedHeroH = heroSectionRef.current?.offsetHeight || 380;
-      st.cachedMaxScroll = Math.max(
-        0,
-        (document.documentElement.scrollHeight || document.body.scrollHeight || 0) - window.innerHeight
-      );
-    };
-
-    const handleMove = (e: TouchEvent | MouseEvent) => {
-      const st = pointerStateRef.current;
-      if (!st.active) return;
-
-      const isTouch = 'touches' in e;
-      if (isTouch !== st.isTouch) return;
-
-      const clientX = isTouch ? e.touches[0]?.clientX ?? st.startX : (e as MouseEvent).clientX;
-      const clientY = isTouch ? e.touches[0]?.clientY ?? st.startY : (e as MouseEvent).clientY;
-      const dx = clientX - st.startX;
-      const dy = clientY - st.startY;
-      const absDx = Math.abs(dx);
-      const absDy = Math.abs(dy);
-
-      if (st.direction === 'none') {
-        if (absDx < 1 && absDy < 1) return;
-        const insideHorizontalScroll = Boolean(
-          (e.target as HTMLElement | null)?.closest('.overflow-x-auto')
-        );
-        if (absDx > absDy * (insideHorizontalScroll ? 0.9 : 1.25)) {
-          st.direction = 'horizontal';
-          st.active = false;
-          return;
-        }
-        st.direction = 'vertical';
-      }
-
-      if (st.direction !== 'vertical') return;
-      st.maxDragDist = Math.max(st.maxDragDist, absDy);
-
-      if (!isTouch) {
-        // Desktop mouse drag works anywhere on HomeScreen (even mid-page)
-        if (st.anchorY === null) {
-          st.anchorY = st.startY;
-        }
-        const raw = clientY - st.anchorY;
-        const sign = raw >= 0 ? 1 : -1;
-        const rubber = sign * Math.min(80, Math.pow(Math.abs(raw), 0.78) * 1.15);
-        scheduleFrame(rubber);
-        return;
-      }
-
-      // Touch drag: uses cached metrics and non-blocking calculations
-      const currentScrollY = window.scrollY || document.documentElement.scrollTop || 0;
-      const atTop = currentScrollY <= 2;
-      const atBottom = st.cachedMaxScroll > 8 && currentScrollY >= st.cachedMaxScroll - 2;
-
-      if (atTop && dy > 0) {
-        if (st.anchorDir !== 'down') {
-          st.anchorDir = 'down';
-          st.anchorY = clientY;
-        }
-        const raw = Math.max(0, clientY - (st.anchorY ?? clientY));
-        const rubber = Math.min(80, Math.pow(raw, 0.78) * 1.15);
-        scheduleFrame(rubber);
-      } else if (atBottom && dy < 0) {
-        if (st.anchorDir !== 'up') {
-          st.anchorDir = 'up';
-          st.anchorY = clientY;
-        }
-        const raw = Math.max(0, (st.anchorY ?? clientY) - clientY);
-        const rubber = -Math.min(70, Math.pow(raw, 0.78) * 1.05);
-        scheduleFrame(rubber);
-      } else if (st.currentPull !== 0) {
-        st.anchorY = null;
-        st.anchorDir = null;
-        scheduleFrame(0);
-      }
-    };
-
-    const handleDragStart = (e: DragEvent) => {
-      const rootEl = homeRootRef.current;
-      if (rootEl && e.target instanceof Node && rootEl.contains(e.target)) {
-        e.preventDefault();
-      }
-    };
-
-    const handleClickCapture = (e: MouseEvent) => {
-      if (pointerStateRef.current.suppressNextClick) {
-        pointerStateRef.current.suppressNextClick = false;
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-
-    // 100% passive touch listeners: ensures browser compositor thread handles scrolling at 60fps with 0 main thread lag
-    window.addEventListener('touchstart', handleStart, { passive: true });
-    window.addEventListener('touchmove', handleMove, { passive: true });
-    window.addEventListener('touchend', snapBack, { passive: true });
-    window.addEventListener('touchcancel', snapBack, { passive: true });
-    window.addEventListener('mousedown', handleStart);
-    window.addEventListener('mousemove', handleMove);
-    window.addEventListener('mouseup', snapBack);
-    window.addEventListener('blur', snapBack);
-    window.addEventListener('dragstart', handleDragStart);
-    window.addEventListener('click', handleClickCapture, true);
-
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
-      window.removeEventListener('touchstart', handleStart);
-      window.removeEventListener('touchmove', handleMove);
-      window.removeEventListener('touchend', snapBack);
-      window.removeEventListener('touchcancel', snapBack);
-      window.removeEventListener('mousedown', handleStart);
-      window.removeEventListener('mousemove', handleMove);
-      window.removeEventListener('mouseup', snapBack);
-      window.removeEventListener('blur', snapBack);
-      window.removeEventListener('dragstart', handleDragStart);
-      window.removeEventListener('click', handleClickCapture, true);
-    };
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -516,13 +261,40 @@ export const HomeScreen: React.FC = React.memo(() => {
   useEffect(() => {
     if (heroSlides.length <= 1 || heroPaused) return;
     const timer = window.setInterval(() => {
+      setHeroSwipeDir(1);
       setHeroIndex((prev) => (prev + 1) % heroSlides.length);
     }, 7000);
     return () => window.clearInterval(timer);
-  }, [heroSlides.length, heroPaused]);
+  }, [heroSlides.length, heroPaused, heroInteractionTick]);
 
+  const handleHeroNext = useCallback(() => {
+    if (heroSlides.length <= 1) return;
+    setHeroSwipeDir(1);
+    setHeroIndex((prev) => (prev + 1) % heroSlides.length);
+    setHeroInteractionTick((t) => t + 1);
+  }, [heroSlides.length]);
+
+  const handleHeroPrev = useCallback(() => {
+    if (heroSlides.length <= 1) return;
+    setHeroSwipeDir(-1);
+    setHeroIndex((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
+    setHeroInteractionTick((t) => t + 1);
+  }, [heroSlides.length]);
+
+  const { swipeTrackRef: heroSwipeTrackRef, swipeHandlers: heroSwipeHandlers } = useHeroSwipe({
+    slideCount: heroSlides.length,
+    onNext: handleHeroNext,
+    onPrev: handleHeroPrev,
+    onPauseChange: setHeroPaused,
+  });
+
+  const pageRootRef = usePageRubber();
   const activeHero = heroSlides[heroIndex % Math.max(1, heroSlides.length)];
   const activeHeroKey = activeHero ? `${activeHero.mediaType}:${activeHero.id}` : '';
+  const { logoRef: heroLogoRef, logoRubberHandlers } = useLogoRubber({
+    activeKey: activeHeroKey,
+    onPauseChange: setHeroPaused,
+  });
   const activeHeroLogoEntry = activeHeroKey ? heroLogos[activeHeroKey] : undefined;
   const activeHeroLogo =
     activeHeroLogoEntry && activeHeroLogoEntry.idx < activeHeroLogoEntry.candidates.length
@@ -550,6 +322,30 @@ export const HomeScreen: React.FC = React.memo(() => {
       active = false;
     };
   }, [activeHero]);
+
+  // Preload adjacent hero slide artwork so manual swiping renders instantaneously
+  useEffect(() => {
+    if (heroSlides.length <= 1 || typeof window === 'undefined') return;
+    const isMobile = window.innerWidth < 640;
+    const len = heroSlides.length;
+    const nextSlide = heroSlides[(heroIndex + 1) % len];
+    const prevSlide = heroSlides[(heroIndex - 1 + len) % len];
+    for (const slide of [nextSlide, prevSlide]) {
+      if (!slide) continue;
+      const url = isMobile
+        ? getTmdbImageUrl(slide.posterPath || slide.backdropPath, 'w780') ||
+          slide.fallbackPoster ||
+          slide.fallbackBackdrop
+        : getTmdbImageUrl(slide.backdropPath || slide.posterPath, 'w1280') ||
+          slide.fallbackBackdrop ||
+          slide.fallbackPoster;
+      if (url) {
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        img.src = url;
+      }
+    }
+  }, [heroIndex, heroSlides]);
 
   const handleHeroPlay = useCallback(
     (item: MediaItem) => {
@@ -630,15 +426,15 @@ export const HomeScreen: React.FC = React.memo(() => {
   }, [homeTab, topRated]);
 
   return (
-    <div ref={homeRootRef} className="pb-12 space-y-8 bg-[#050609] select-none touch-pan-y">
+    <div ref={pageRootRef} className="pb-12 space-y-8 bg-[#050609] select-none touch-pan-y">
       {/* Featured Full-Bleed Auto-Rotating Hero Banner */}
       {activeHero ? (
         <section
-          ref={heroSectionRef}
-          className="relative w-full bg-[#050609] select-none touch-pan-y"
-          style={{ clipPath: 'inset(-220px 0px 0px 0px)' }}
+          data-hero-banner="true"
+          className="relative w-full overflow-hidden bg-[#050609] select-none touch-pan-y"
           onMouseEnter={() => setHeroPaused(true)}
           onMouseLeave={() => setHeroPaused(false)}
+          {...heroSwipeHandlers}
         >
           <AnimatePresence initial={false}>
             <motion.div
@@ -646,78 +442,94 @@ export const HomeScreen: React.FC = React.memo(() => {
               initial={{ opacity: 0, scale: 1.03 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
               className="absolute inset-0"
             >
-              <div
-                ref={heroBgRef}
-                className="relative h-full w-full"
-                style={{ transformOrigin: 'bottom center' }}
-              >
+              <div className="relative h-full w-full">
                 {/* Mobile portrait framing matches screenshot hero proportions */}
                 <div className="sm:hidden h-full w-full">
                   <MediaPosterImage
                     path={activeHero.posterPath || activeHero.backdropPath}
+                    secondaryPath={activeHero.backdropPath}
                     fallbackSrc={activeHero.fallbackPoster || activeHero.fallbackBackdrop}
+                    secondaryFallbackSrc={activeHero.fallbackBackdrop}
                     size="w780"
+                    priority
                     alt={`${activeHero.title} artwork`}
                     titleForFallback={activeHero.title}
-                    className="h-full w-full object-cover object-top"
+                    className={`h-full w-full object-cover ${
+                      activeHero.posterPath ? 'object-[50%_18%]' : 'object-center'
+                    }`}
                   />
                 </div>
                 {/* Tablet & Desktop cinematic widescreen backdrop */}
                 <div className="hidden sm:block h-full w-full">
                   <MediaPosterImage
                     path={activeHero.backdropPath || activeHero.posterPath}
+                    secondaryPath={activeHero.posterPath}
                     fallbackSrc={activeHero.fallbackBackdrop || activeHero.fallbackPoster}
+                    secondaryFallbackSrc={activeHero.fallbackPoster}
                     size="w1280"
+                    priority
                     alt={`${activeHero.title} backdrop`}
                     titleForFallback={activeHero.title}
-                    className="h-full w-full object-cover object-center"
+                    className="h-full w-full object-cover object-[50%_22%]"
                   />
                 </div>
                 {/* Top Contrast Scrim moves upward with hero artwork */}
-                <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-transparent pointer-events-none" />
+                <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-transparent pointer-events-none" />
               </div>
             </motion.div>
           </AnimatePresence>
 
           {/* Bottom & Side Cinema Contrast Scrims */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#050609] via-[#050609]/55 to-transparent pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#050609] via-[#050609]/50 to-transparent pointer-events-none" />
           <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#050609]/85 via-[#050609]/25 to-transparent pointer-events-none" />
 
           <div
-            className="relative z-10 flex flex-col justify-end min-h-[380px] sm:min-h-[440px] lg:min-h-[480px] px-4 sm:px-6 lg:px-8 pt-20 pb-5 sm:pb-8 max-w-2xl lg:max-w-3xl"
+            ref={heroSwipeTrackRef}
+            className={`relative z-10 flex flex-col justify-end ${
+              activeHero.posterPath || activeHero.fallbackPoster ? 'min-h-[430px]' : 'min-h-[310px]'
+            } sm:min-h-[460px] lg:min-h-[540px] px-4 sm:px-6 lg:px-8 pt-24 pb-5 sm:pb-8 max-w-2xl lg:max-w-3xl will-change-transform`}
           >
             <motion.div
               key={`hero-info-${activeHero.mediaType}-${activeHero.id}`}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0, x: heroSwipeDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             >
-              {/* Title Logo PNG (when available) or crisp display title */}
+              {/* Title Logo PNG (when available) or crisp display title — exclusive elastic rubber pull target */}
               <div className="mb-3.5">
-                {activeHeroLogo ? (
-                  <img
-                    key={activeHeroLogo}
-                    src={activeHeroLogo}
-                    alt={activeHero.title}
-                    referrerPolicy="no-referrer"
-                    onError={() => {
-                      if (!activeHeroKey) return;
-                      setHeroLogos((prev) => {
-                        const curr = prev[activeHeroKey];
-                        if (!curr) return prev;
-                        return { ...prev, [activeHeroKey]: { ...curr, idx: curr.idx + 1 } };
-                      });
-                    }}
-                    className="max-h-[76px] sm:max-h-[96px] max-w-[240px] sm:max-w-[340px] w-auto object-contain object-left drop-shadow-[0_6px_20px_rgba(0,0,0,0.85)]"
-                  />
-                ) : (
-                  <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.06] text-balance drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)]">
-                    {activeHero.title}
-                  </h1>
-                )}
+                <div
+                  ref={heroLogoRef}
+                  data-hero-logo="true"
+                  {...logoRubberHandlers}
+                  className="inline-block max-w-full cursor-grab active:cursor-grabbing select-none touch-none will-change-transform"
+                  style={{ transformOrigin: 'center center' }}
+                >
+                  {activeHeroLogo ? (
+                    <img
+                      key={activeHeroLogo}
+                      src={activeHeroLogo}
+                      alt={activeHero.title}
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!activeHeroKey) return;
+                        setHeroLogos((prev) => {
+                          const curr = prev[activeHeroKey];
+                          if (!curr) return prev;
+                          return { ...prev, [activeHeroKey]: { ...curr, idx: curr.idx + 1 } };
+                        });
+                      }}
+                      className="max-h-[76px] sm:max-h-[96px] max-w-[240px] sm:max-w-[340px] w-auto object-contain object-left drop-shadow-[0_6px_20px_rgba(0,0,0,0.85)] pointer-events-none"
+                    />
+                  ) : (
+                    <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.06] text-balance drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)]">
+                      {activeHero.title}
+                    </h1>
+                  )}
+                </div>
               </div>
 
               {/* Metadata Chips Row (Year · Type · IMDb Rating) */}
@@ -785,7 +597,12 @@ export const HomeScreen: React.FC = React.memo(() => {
                 <button
                   key={`${slide.mediaType}-${slide.id}`}
                   type="button"
-                  onClick={() => setHeroIndex(idx)}
+                  onClick={() => {
+                    const current = heroIndex % heroSlides.length;
+                    setHeroSwipeDir(idx >= current ? 1 : -1);
+                    setHeroIndex(idx);
+                    setHeroInteractionTick((t) => t + 1);
+                  }}
                   aria-label={`Slide ${idx + 1}`}
                   className={`h-[3px] rounded-full transition-[transform,background-color,opacity] duration-200 ${
                     idx === heroIndex % heroSlides.length

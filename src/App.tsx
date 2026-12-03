@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Bookmark,
-  Clapperboard,
   HardDriveDownload,
   Home,
   Layers,
@@ -10,6 +9,8 @@ import {
   Settings,
   Sparkles,
   Tv,
+  Music2,
+  Flame,
 } from 'lucide-react';
 import { AnimeCatalogScreen } from './components/AnimeCatalogScreen';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -25,6 +26,13 @@ import { VideoPlayerScreen } from './components/VideoPlayerScreen';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AppProvider, useAppState } from './state/AppContext';
+import { MusicProvider, useMusic } from './state/MusicContext';
+import { MusicScreen } from './components/music/MusicScreen';
+import { MusicMiniPlayer } from './components/music/MusicMiniPlayer';
+import { MusicPlayerModal } from './components/music/MusicPlayerModal';
+import { MusicQueueModal } from './components/music/MusicQueueModal';
+import { MusicLyricsModal } from './components/music/MusicLyricsModal';
+import { MusicQualityModal } from './components/music/MusicQualityModal';
 import { nativeAndroidBridge } from './services/nativeAndroidBridge';
 import { NavTab, THEME_ACCENTS } from './types/media';
 
@@ -35,8 +43,8 @@ const DOCK_ITEMS: Array<{
 }> = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'search', label: 'Search', icon: Search },
-  { id: 'movies', label: 'Movies', icon: Clapperboard },
-  { id: 'anime', label: 'Anime', icon: Sparkles },
+  { id: 'anime', label: 'Anime', icon: Flame },
+  { id: 'music', label: 'Music', icon: Music2 },
   { id: 'live', label: 'Live TV', icon: Tv },
   { id: 'library', label: 'Settings', icon: Settings },
 ];
@@ -66,6 +74,19 @@ const AppShell: React.FC = () => {
     cancelCinematicIntro,
   } = useAppState();
 
+  const {
+    isPlayerOpen,
+    isLyricsOpen,
+    isQueueOpen,
+    isQualityModalOpen,
+    closePlayer,
+    closeLyrics,
+    closeQueue,
+    closeQualityModal,
+  } = useMusic();
+
+  const isMusicModalOpen = isPlayerOpen || isLyricsOpen || isQueueOpen || isQualityModalOpen;
+
   const accent = THEME_ACCENTS[themeColor || 'red'];
 
   const [navVisible, setNavVisible] = React.useState(true);
@@ -78,6 +99,22 @@ const AppShell: React.FC = () => {
 
   React.useEffect(() => {
     return nativeAndroidBridge.registerBackButtonHandler(() => {
+      if (isLyricsOpen) {
+        closeLyrics();
+        return true;
+      }
+      if (isQueueOpen) {
+        closeQueue();
+        return true;
+      }
+      if (isQualityModalOpen) {
+        closeQualityModal();
+        return true;
+      }
+      if (isPlayerOpen) {
+        closePlayer();
+        return true;
+      }
       if (cinematicIntroTarget) {
         cancelCinematicIntro();
         return true;
@@ -104,9 +141,17 @@ const AppShell: React.FC = () => {
     activeTab,
     cancelCinematicIntro,
     cinematicIntroTarget,
+    closeLyrics,
     closeMediaDetails,
     closePlayback,
+    closePlayer,
+    closeQualityModal,
+    closeQueue,
     closeServerPicker,
+    isLyricsOpen,
+    isPlayerOpen,
+    isQualityModalOpen,
+    isQueueOpen,
     playerSession,
     selectedMedia,
     serverPickerTarget,
@@ -313,8 +358,8 @@ const AppShell: React.FC = () => {
         </div>
       </aside>
 
-      {/* Mobile Compact Header (visible only on Home tab, hidden on movies, series, live tv, and settings) */}
-      {activeTab === 'home' && (
+      {/* Mobile Compact Header (visible on Home & Anime tabs, hidden on movies, live tv, and settings) */}
+      {(activeTab === 'home' || activeTab === 'anime') && (
         <header
           className={`lg:hidden fixed top-0 inset-x-0 z-30 h-[56px] px-4 flex items-center justify-between transition-colors duration-200 ${
             !scrolledDown
@@ -335,7 +380,7 @@ const AppShell: React.FC = () => {
               type="button"
               onClick={() => setActiveTab('search')}
               aria-label="Search catalog"
-              className="h-10 w-10 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/20 text-white backdrop-blur-md shadow-sm active:scale-95 transition-all ui-tactile"
+              className="h-10 w-10 flex items-center justify-center rounded-full bg-[#0D1220]/88 hover:bg-[#172038] border border-white/20 text-white shadow-sm active:scale-95 transition-[transform,background-color] duration-150 ui-tactile"
             >
               <Search className="h-4.5 w-4.5" />
             </button>
@@ -375,6 +420,7 @@ const AppShell: React.FC = () => {
           {activeTab === 'home' && <HomeScreen />}
           {activeTab === 'movies' && <CatalogGridScreen mediaType="movie" />}
           {activeTab === 'anime' && <AnimeCatalogScreen />}
+          {activeTab === 'music' && <MusicScreen />}
           {activeTab === 'live' && <LiveTvScreen />}
           {activeTab === 'search' && <SearchScreen />}
           {activeTab === 'library' &&
@@ -385,14 +431,24 @@ const AppShell: React.FC = () => {
         </motion.div>
       </main>
 
-      {/* Floating Smooth Animated Mobile Navigation Dock */}
-      <motion.nav
-        initial={{ y: 24, opacity: 0 }}
-        animate={{ y: navVisible ? 0 : 80, opacity: navVisible ? 1 : 0 }}
-        transition={{ type: 'spring', stiffness: 350, damping: 28 }}
-        aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-2 inset-x-3 z-30 h-[62px] px-3 rounded-2xl bg-[#0D1220]/95 border border-white/20 shadow-[0_16px_40px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.25)] flex items-center justify-between backdrop-blur-xl"
-      >
+      {/* Global persistent mini player when browsing any non-fullscreen view */}
+      {!isMusicModalOpen && <MusicMiniPlayer />}
+
+      {/* Fullscreen Music Modals mounted at root level above mobile dock (no z-index stacking trap) */}
+      <MusicPlayerModal />
+      <MusicQueueModal />
+      <MusicLyricsModal />
+      <MusicQualityModal />
+
+      {/* Floating Smooth Animated Mobile Navigation Dock (hidden when fullscreen music modal is open) */}
+      {!isMusicModalOpen && (
+        <motion.nav
+          initial={{ y: 24, opacity: 0 }}
+          animate={{ y: navVisible ? 0 : 80, opacity: navVisible ? 1 : 0 }}
+          transition={{ type: 'spring', stiffness: 350, damping: 28 }}
+          aria-label="Mobile navigation"
+          className="lg:hidden fixed bottom-2 inset-x-3 z-30 h-[62px] px-3 rounded-2xl bg-[#0D1220]/96 border border-white/20 shadow-[0_16px_40px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.25)] flex items-center justify-between"
+        >
         {DOCK_ITEMS.filter((item) => item.id !== 'search').map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -443,7 +499,8 @@ const AppShell: React.FC = () => {
             </motion.button>
           );
         })}
-      </motion.nav>
+        </motion.nav>
+      )}
 
       {/* Media Details Overlay */}
       <AnimatePresence>
@@ -631,7 +688,9 @@ export default function App() {
     <AppErrorBoundary>
       <MotionConfig reducedMotion="user">
         <AppProvider>
-          <AppShell />
+          <MusicProvider>
+            <AppShell />
+          </MusicProvider>
         </AppProvider>
       </MotionConfig>
     </AppErrorBoundary>

@@ -1,29 +1,37 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calendar,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Film,
   Info,
-  Loader2,
   Play,
   Plus,
-  Check,
-  RotateCcw,
-  Sparkles,
+  Tv,
+  X,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { CURATED_ANIME, TMDB_GENRES } from '../data/curatedCatalog';
-import { tmdbService } from '../services/tmdbService';
+import { AnimatePresence, motion } from 'motion/react';
+import { CURATED_ANIME } from '../data/curatedCatalog';
+import { useHeroSwipe } from '../hooks/useHeroSwipe';
+import { useLogoRubber } from '../hooks/useLogoRubber';
+import { usePageRubber } from '../hooks/usePageRubber';
+import { getTmdbImageUrl, tmdbService } from '../services/tmdbService';
 import { useAppState } from '../state/AppContext';
-import { Genre, MediaItem, THEME_ACCENTS } from '../types/media';
-import {
-  DISCOVER_COUNTRIES,
-  DISCOVER_YEARS,
-  GenreSelectionFilter,
-} from './GenreSelectionFilter';
+import { Genre, MediaItem, WatchProgressItem } from '../types/media';
 import { MediaCard } from './MediaCard';
 import { MediaPosterImage } from './MediaPosterImage';
 
-type SortOption = 'popular' | 'rating' | 'newest';
+function formatRemaining(currentTime: number, duration: number): string {
+  const remaining = Math.max(0, Math.floor((duration - currentTime) / 60));
+  if (remaining <= 1) return '1m left';
+  if (remaining >= 60) {
+    const h = Math.floor(remaining / 60);
+    const m = remaining % 60;
+    return `${h}h ${m}m left`;
+  }
+  return `${remaining}m left`;
+}
 
 interface CarouselRowProps {
   title: string;
@@ -55,7 +63,7 @@ const CarouselRow: React.FC<CarouselRowProps> = React.memo(({
       <div className="flex items-start justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <div>
           <div className="flex items-center gap-2.5">
-            <span className="w-1 h-5 rounded-full bg-[#8B5CF6] shrink-0" aria-hidden="true" />
+            <span className="w-1 h-5 rounded-full bg-[#E50914] shrink-0" aria-hidden="true" />
             <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white">
               {title}
             </h2>
@@ -101,492 +109,669 @@ const CarouselRow: React.FC<CarouselRowProps> = React.memo(({
 export const AnimeCatalogScreen: React.FC = React.memo(() => {
   const {
     catalogRefreshTick,
+    continueWatching,
+    removeWatchProgress,
+    clearWatchHistory,
     openMediaDetails,
-    openServerPicker,
+    startPlayback,
     isInWatchlist,
     toggleWatchlist,
-    themeColor,
+    openServerPicker,
   } = useAppState();
-  const accent = THEME_ACCENTS[themeColor || 'red'];
 
-  const [items, setItems] = useState<MediaItem[]>(CURATED_ANIME);
-  const [discoverItems, setDiscoverItems] = useState<MediaItem[]>([]);
-  const [discoverPage, setDiscoverPage] = useState(1);
-  const [discoverTotalPages, setDiscoverTotalPages] = useState(1);
-  const [loadingMore, setLoadingMore] = useState(false);
-
-  const [genres, setGenres] = useState<Genre[]>([
-    { id: 16, name: 'Animation' },
-    { id: 878, name: 'Sci-Fi' },
-    { id: 12, name: 'Adventure' },
-    { id: 18, name: 'Drama' },
-    { id: 28, name: 'Action' },
-    { id: 14, name: 'Fantasy' },
-  ]);
-  const [selectedGenre, setSelectedGenre] = useState<number | 'all' | 'archive'>('all');
-  const [selectedCountry, setSelectedCountry] = useState<string>('all');
-  const [selectedYear, setSelectedYear] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<SortOption>('popular');
-  const [loading, setLoading] = useState(true);
+  const [trendingAnimeToday, setTrendingAnimeToday] = useState<MediaItem[]>([]);
+  const [popularAnimeSeries, setPopularAnimeSeries] = useState<MediaItem[]>([]);
+  const [popularAnimeMovies, setPopularAnimeMovies] = useState<MediaItem[]>([]);
+  const [topRatedAnime, setTopRatedAnime] = useState<MediaItem[]>([]);
+  const [airingAnime, setAiringAnime] = useState<MediaItem[]>([]);
+  const [genres] = useState<Genre[]>(() => tmdbService.getAnimeGenres());
+  const [selectedGenreId, setSelectedGenreId] = useState<number>(10759);
+  const [genreItems, setGenreItems] = useState<MediaItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
   const [heroIndex, setHeroIndex] = useState(0);
+  const [heroSwipeDir, setHeroSwipeDir] = useState<1 | -1>(1);
+  const [heroInteractionTick, setHeroInteractionTick] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
+  const [heroLogos, setHeroLogos] = useState<Record<string, { candidates: string[]; idx: number }>>({});
 
-  // Load initial anime items
   useEffect(() => {
     let active = true;
-    const loadAnime = async () => {
-      setLoading(true);
-      try {
-        const res = await tmdbService.discoverCatalog({
-          type: 'tv',
-          genreId: 16,
-          page: 1,
-        });
-        if (!active) return;
-        const mergedMap = new Map<string, MediaItem>();
-        for (const item of [...CURATED_ANIME, ...res.items]) {
-          const key = String(item.id);
-          if (!mergedMap.has(key)) {
-            mergedMap.set(key, item);
-          }
-        }
-        setItems(Array.from(mergedMap.values()));
-      } catch {
-        setItems(CURATED_ANIME);
-      } finally {
-        if (active) setLoading(false);
-      }
+    const loadAnimeData = async () => {
+      setIsLoading(true);
+      const [todayRes, seriesRes, moviesRes, topRes, airingRes] = await Promise.all([
+        tmdbService.getTrendingAnimeToday(),
+        tmdbService.getPopularAnimeSeries(),
+        tmdbService.getPopularAnimeMovies(),
+        tmdbService.getTopRatedAnime(),
+        tmdbService.getAiringAnime(),
+      ]);
+
+      if (!active) return;
+      setTrendingAnimeToday(todayRes.length > 0 ? todayRes : CURATED_ANIME);
+      setPopularAnimeSeries(seriesRes.items.length > 0 ? seriesRes.items : CURATED_ANIME);
+      setPopularAnimeMovies(moviesRes.items);
+      setTopRatedAnime(topRes.items.length > 0 ? topRes.items : CURATED_ANIME);
+      setAiringAnime(airingRes);
+      setIsLoading(false);
     };
 
-    void loadAnime();
+    void loadAnimeData();
     return () => {
       active = false;
     };
   }, [catalogRefreshTick]);
 
-  // Hero banner auto-rotation
-  const heroList = useMemo(() => items.slice(0, 5), [items]);
-
   useEffect(() => {
-    if (heroPaused || heroList.length <= 1) return;
-    const timer = setInterval(() => {
-      setHeroIndex((prev) => (prev + 1) % heroList.length);
-    }, 6500);
-    return () => clearInterval(timer);
-  }, [heroPaused, heroList.length]);
-
-  const activeHero = heroList[heroIndex] || heroList[0];
-
-  const isDiscoverActive =
-    selectedGenre !== 'archive' &&
-    (selectedGenre !== 'all' ||
-      selectedCountry !== 'all' ||
-      selectedYear !== 'all' ||
-      sortBy !== 'popular' ||
-      discoverPage > 1);
-
-  useEffect(() => {
-    if (!isDiscoverActive) {
-      setDiscoverItems([]);
-      setDiscoverTotalPages(1);
-      return;
-    }
-
     let active = true;
-    const runDiscover = async () => {
-      if (discoverPage === 1) {
-        setLoading(true);
-      } else {
-        setLoadingMore(true);
-      }
-
-      const genreId = selectedGenre === 'all' ? 16 : (selectedGenre as number);
-      const discoverRes = await tmdbService.discoverCatalog({
-        type: 'tv',
-        genreId,
-        year: selectedYear,
-        country: selectedCountry,
-        sortBy,
-        page: discoverPage,
-      });
-
-      if (!active) return;
-
-      setDiscoverItems((prev) => {
-        if (discoverPage === 1) return discoverRes.items;
-        const nextMap = new Map<string, MediaItem>();
-        for (const existing of prev) {
-          nextMap.set(String(existing.id), existing);
-        }
-        for (const item of discoverRes.items) {
-          if (!nextMap.has(String(item.id))) nextMap.set(String(item.id), item);
-        }
-        return Array.from(nextMap.values());
-      });
-      setDiscoverTotalPages(discoverRes.totalPages);
-      setLoading(false);
-      setLoadingMore(false);
+    const loadGenre = async () => {
+      const items = await tmdbService.getAnimeByGenre(selectedGenreId);
+      if (active) setGenreItems(items);
     };
-
-    void runDiscover();
+    void loadGenre();
     return () => {
       active = false;
     };
-  }, [
-    isDiscoverActive,
-    selectedGenre,
-    selectedCountry,
-    selectedYear,
-    sortBy,
-    discoverPage,
-    catalogRefreshTick,
-  ]);
+  }, [selectedGenreId, catalogRefreshTick]);
 
-  const filteredItems = useMemo(() => {
-    if (isDiscoverActive) {
-      return discoverItems;
+  const heroSlides = useMemo(() => {
+    const mixed: MediaItem[] = [];
+    const seen = new Set<string>();
+    const addUnique = (item?: MediaItem) => {
+      if (!item) return;
+      const key = `${item.mediaType}:${item.id}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        mixed.push(item);
+      }
+    };
+    const maxLen = Math.max(popularAnimeSeries.length, popularAnimeMovies.length, trendingAnimeToday.length);
+    for (let i = 0; i < maxLen && mixed.length < 6; i += 1) {
+      addUnique(popularAnimeSeries[i]);
+      if (mixed.length < 6) addUnique(popularAnimeMovies[i]);
+      if (mixed.length < 6) addUnique(trendingAnimeToday[i]);
     }
-    return items.filter((item) => {
-      if (selectedGenre !== 'all' && selectedGenre !== 'archive') {
-        if (!item.genreIds.includes(selectedGenre)) return false;
-      }
-      if (selectedYear !== 'all') {
-        const y = parseInt((item.releaseDate || '').slice(0, 4), 10);
-        if (selectedYear === '2020s') {
-          if (y < 2020 || y > 2029) return false;
-        } else if (String(y) !== selectedYear) {
-          return false;
+    if (mixed.length > 0) return mixed;
+    return topRatedAnime.length > 0 ? topRatedAnime.slice(0, 6) : CURATED_ANIME.slice(0, 6);
+  }, [popularAnimeSeries, popularAnimeMovies, trendingAnimeToday, topRatedAnime]);
+
+  useEffect(() => {
+    if (heroSlides.length <= 1 || heroPaused) return;
+    const timer = window.setInterval(() => {
+      setHeroSwipeDir(1);
+      setHeroIndex((prev) => (prev + 1) % heroSlides.length);
+    }, 7000);
+    return () => window.clearInterval(timer);
+  }, [heroSlides.length, heroPaused, heroInteractionTick]);
+
+  const handleHeroNext = useCallback(() => {
+    if (heroSlides.length <= 1) return;
+    setHeroSwipeDir(1);
+    setHeroIndex((prev) => (prev + 1) % heroSlides.length);
+    setHeroInteractionTick((t) => t + 1);
+  }, [heroSlides.length]);
+
+  const handleHeroPrev = useCallback(() => {
+    if (heroSlides.length <= 1) return;
+    setHeroSwipeDir(-1);
+    setHeroIndex((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
+    setHeroInteractionTick((t) => t + 1);
+  }, [heroSlides.length]);
+
+  const { swipeTrackRef: heroSwipeTrackRef, swipeHandlers: heroSwipeHandlers } = useHeroSwipe({
+    slideCount: heroSlides.length,
+    onNext: handleHeroNext,
+    onPrev: handleHeroPrev,
+    onPauseChange: setHeroPaused,
+  });
+
+  const pageRootRef = usePageRubber();
+  const activeHero = heroSlides[heroIndex % Math.max(1, heroSlides.length)];
+  const activeHeroKey = activeHero ? `${activeHero.mediaType}:${activeHero.id}` : '';
+  const { logoRef: heroLogoRef, logoRubberHandlers } = useLogoRubber({
+    activeKey: activeHeroKey,
+    onPauseChange: setHeroPaused,
+  });
+  const activeHeroLogoEntry = activeHeroKey ? heroLogos[activeHeroKey] : undefined;
+  const activeHeroLogo =
+    activeHeroLogoEntry && activeHeroLogoEntry.idx < activeHeroLogoEntry.candidates.length
+      ? activeHeroLogoEntry.candidates[activeHeroLogoEntry.idx]
+      : null;
+  const heroSaved = activeHero ? isInWatchlist(activeHero.id, activeHero.mediaType) : false;
+
+  const heroLogosRef = useRef(heroLogos);
+  heroLogosRef.current = heroLogos;
+
+  // Fetch official title logo candidates for current hero slide (identical to HomeScreen)
+  useEffect(() => {
+    if (!activeHero) return;
+    const key = `${activeHero.mediaType}:${activeHero.id}`;
+    if (key in heroLogosRef.current) return;
+    let active = true;
+    tmdbService
+      .getMediaLogoCandidates(activeHero.id, activeHero.mediaType, activeHero.imdbId)
+      .then((candidates) => {
+        if (active) {
+          setHeroLogos((prev) => ({ ...prev, [key]: { candidates, idx: 0 } }));
         }
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeHero]);
+
+  // Preload adjacent hero slide artwork so manual swiping renders instantaneously
+  useEffect(() => {
+    if (heroSlides.length <= 1 || typeof window === 'undefined') return;
+    const isMobile = window.innerWidth < 640;
+    const len = heroSlides.length;
+    const nextSlide = heroSlides[(heroIndex + 1) % len];
+    const prevSlide = heroSlides[(heroIndex - 1 + len) % len];
+    for (const slide of [nextSlide, prevSlide]) {
+      if (!slide) continue;
+      const url = isMobile
+        ? getTmdbImageUrl(slide.posterPath || slide.backdropPath, 'w780') ||
+          slide.fallbackPoster ||
+          slide.fallbackBackdrop
+        : getTmdbImageUrl(slide.backdropPath || slide.posterPath, 'w1280') ||
+          slide.fallbackBackdrop ||
+          slide.fallbackPoster;
+      if (url) {
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        img.src = url;
       }
-      return true;
-    });
-  }, [items, isDiscoverActive, discoverItems, selectedGenre, selectedYear]);
+    }
+  }, [heroIndex, heroSlides]);
 
-  const topTodayList = useMemo(
-    () => [...items].sort((a, b) => b.voteAverage - a.voteAverage).slice(0, 10),
-    [items]
+  const handleHeroPlay = useCallback(
+    (item: MediaItem) => {
+      openServerPicker({
+        mediaId: item.id,
+        mediaType: item.mediaType,
+        title: item.title,
+        subtitle: item.mediaType === 'tv' ? 'Season 1 · Episode 1' : undefined,
+        posterPath: item.posterPath,
+        backdropPath: item.backdropPath,
+        fallbackPoster: item.fallbackPoster,
+        fallbackBackdrop: item.fallbackBackdrop,
+        imdbId: item.imdbId,
+        dejavuId: item.dejavuId,
+        archiveIdentifier: item.archiveIdentifier,
+        genreIds: item.genreIds,
+        originalLanguage: item.originalLanguage,
+        releaseYear: item.releaseDate
+          ? parseInt(item.releaseDate.slice(0, 4), 10) || undefined
+          : undefined,
+        seasonNumber: item.mediaType === 'tv' ? 1 : undefined,
+        episodeNumber: item.mediaType === 'tv' ? 1 : undefined,
+      });
+    },
+    [openServerPicker]
   );
 
-  const actionAdventureList = useMemo(
-    () => items.filter((i) => i.genreIds.includes(28) || i.genreIds.includes(12)).slice(0, 10),
-    [items]
-  );
-
-  const sciFiList = useMemo(
-    () => items.filter((i) => i.genreIds.includes(878)).slice(0, 10),
-    [items]
-  );
-
-  const fantasyList = useMemo(
-    () => items.filter((i) => i.genreIds.includes(14) || i.genreIds.includes(18)).slice(0, 10),
-    [items]
-  );
-
-  const inWatchlist = activeHero ? isInWatchlist(activeHero.id, activeHero.mediaType) : false;
-
-  const handleHeroPlay = (item: MediaItem) => {
-    openServerPicker({
-      mediaId: item.id,
-      mediaType: item.mediaType,
-      title: item.title,
-      subtitle: item.mediaType === 'tv' ? 'Season 1 · Episode 1' : undefined,
-      posterPath: item.posterPath,
-      backdropPath: item.backdropPath,
-      fallbackPoster: item.fallbackPoster,
-      fallbackBackdrop: item.fallbackBackdrop,
-      imdbId: item.imdbId,
-      dejavuId: item.dejavuId,
-      archiveIdentifier: item.archiveIdentifier,
-      genreIds: item.genreIds,
-      originalLanguage: item.originalLanguage,
-      releaseYear: item.releaseDate ? parseInt(item.releaseDate.slice(0, 4), 10) || undefined : undefined,
-      seasonNumber: item.mediaType === 'tv' ? 1 : undefined,
-      episodeNumber: item.mediaType === 'tv' ? 1 : undefined,
+  const handleResumeItem = (progress: WatchProgressItem) => {
+    startPlayback({
+      mediaId: progress.mediaId,
+      mediaType: progress.mediaType,
+      title: progress.title,
+      subtitle:
+        progress.mediaType === 'tv' && progress.seasonNumber && progress.episodeNumber
+          ? `S${progress.seasonNumber} E${progress.episodeNumber}${
+              progress.episodeTitle ? ` · ${progress.episodeTitle}` : ''
+            }`
+          : undefined,
+      posterPath: progress.posterPath,
+      backdropPath: progress.backdropPath,
+      fallbackPoster: progress.fallbackPoster,
+      fallbackBackdrop: progress.fallbackBackdrop,
+      seasonNumber: progress.seasonNumber,
+      episodeNumber: progress.episodeNumber,
+      episodeTitle: progress.episodeTitle,
+      initialTime: progress.currentTime,
     });
   };
 
+  const animeIdSet = useMemo(() => {
+    const ids = new Set<number>();
+    for (const pool of [
+      CURATED_ANIME,
+      trendingAnimeToday,
+      popularAnimeSeries,
+      popularAnimeMovies,
+      topRatedAnime,
+      airingAnime,
+      genreItems,
+    ]) {
+      for (const item of pool) {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [
+    trendingAnimeToday,
+    popularAnimeSeries,
+    popularAnimeMovies,
+    topRatedAnime,
+    airingAnime,
+    genreItems,
+  ]);
+
+  const animeContinueWatching = useMemo(
+    () => continueWatching.filter((p) => animeIdSet.has(p.mediaId)),
+    [continueWatching, animeIdSet]
+  );
+
   return (
-    <div className="min-h-screen bg-[#07090E] text-slate-100 pb-28 space-y-8">
-      {/* Cinematic Hero Banner Carousel */}
-      {activeHero && (
+    <div ref={pageRootRef} className="pb-12 space-y-8 bg-[#050609] select-none touch-pan-y">
+      {/* Featured Full-Bleed Auto-Rotating Hero Banner (identical to HomeScreen) */}
+      {activeHero && !isLoading ? (
         <section
+          data-hero-banner="true"
+          className="relative w-full overflow-hidden bg-[#050609] select-none touch-pan-y"
           onMouseEnter={() => setHeroPaused(true)}
           onMouseLeave={() => setHeroPaused(false)}
-          className="relative w-full h-[460px] sm:h-[540px] lg:h-[620px] overflow-hidden bg-black select-none"
+          {...heroSwipeHandlers}
         >
-          <AnimatePresence mode="wait">
+          <AnimatePresence initial={false}>
             <motion.div
-              key={activeHero.id}
-              initial={{ opacity: 0, scale: 1.04 }}
+              key={`${activeHero.mediaType}-${activeHero.id}`}
+              initial={{ opacity: 0, scale: 1.03 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
-              transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
               className="absolute inset-0"
             >
-              <MediaPosterImage
-                path={activeHero.backdropPath || activeHero.posterPath}
-                fallbackSrc={activeHero.fallbackBackdrop || activeHero.fallbackPoster}
-                size="w1280"
-                alt={`${activeHero.title} backdrop`}
-                titleForFallback={activeHero.title}
-                className="w-full h-full object-cover object-center filter brightness-[0.85]"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#07090E] via-[#07090E]/50 to-transparent" />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#07090E] via-transparent to-transparent" />
+              <div className="relative h-full w-full">
+                {/* Mobile portrait framing matches HomeScreen hero proportions */}
+                <div className="sm:hidden h-full w-full">
+                  <MediaPosterImage
+                    path={activeHero.posterPath || activeHero.backdropPath}
+                    secondaryPath={activeHero.backdropPath}
+                    fallbackSrc={activeHero.fallbackPoster || activeHero.fallbackBackdrop}
+                    secondaryFallbackSrc={activeHero.fallbackBackdrop}
+                    size="w780"
+                    priority
+                    alt={`${activeHero.title} artwork`}
+                    titleForFallback={activeHero.title}
+                    className={`h-full w-full object-cover ${
+                      activeHero.posterPath ? 'object-[50%_18%]' : 'object-center'
+                    }`}
+                  />
+                </div>
+                {/* Tablet & Desktop cinematic widescreen backdrop */}
+                <div className="hidden sm:block h-full w-full">
+                  <MediaPosterImage
+                    path={activeHero.backdropPath || activeHero.posterPath}
+                    secondaryPath={activeHero.posterPath}
+                    fallbackSrc={activeHero.fallbackBackdrop || activeHero.fallbackPoster}
+                    secondaryFallbackSrc={activeHero.fallbackPoster}
+                    size="w1280"
+                    priority
+                    alt={`${activeHero.title} backdrop`}
+                    titleForFallback={activeHero.title}
+                    className="h-full w-full object-cover object-[50%_22%]"
+                  />
+                </div>
+                {/* Top Contrast Scrim moves upward with hero artwork */}
+                <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-transparent pointer-events-none" />
+              </div>
             </motion.div>
           </AnimatePresence>
 
-          <div className="absolute inset-x-0 bottom-0 z-20 px-4 sm:px-8 lg:px-12 pb-10 max-w-5xl space-y-4">
-            <div className="flex items-center gap-2.5">
-              <span className="px-2.5 py-1 rounded-md bg-purple-600/90 text-white text-xs font-bold tracking-wide uppercase shadow-md">
-                Anime Series
-              </span>
-              {activeHero.releaseDate && (
-                <div className="px-2.5 py-1 rounded-md bg-white/10 backdrop-blur-md text-white text-xs font-medium">
-                  {activeHero.releaseDate.slice(0, 4)}
+          {/* Bottom & Side Cinema Contrast Scrims */}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#050609] via-[#050609]/50 to-transparent pointer-events-none" />
+          <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#050609]/85 via-[#050609]/25 to-transparent pointer-events-none" />
+
+          <div
+            ref={heroSwipeTrackRef}
+            className={`relative z-10 flex flex-col justify-end ${
+              activeHero.posterPath || activeHero.fallbackPoster ? 'min-h-[430px]' : 'min-h-[310px]'
+            } sm:min-h-[460px] lg:min-h-[540px] px-4 sm:px-6 lg:px-8 pt-24 pb-5 sm:pb-8 max-w-2xl lg:max-w-3xl will-change-transform`}
+          >
+            <motion.div
+              key={`hero-info-${activeHero.mediaType}-${activeHero.id}`}
+              initial={{ opacity: 0, x: heroSwipeDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {/* Title Logo PNG (when available) or crisp display title — exclusive elastic rubber pull target */}
+              <div className="mb-3.5">
+                <div
+                  ref={heroLogoRef}
+                  data-hero-logo="true"
+                  {...logoRubberHandlers}
+                  className="inline-block max-w-full cursor-grab active:cursor-grabbing select-none touch-none will-change-transform"
+                  style={{ transformOrigin: 'center center' }}
+                >
+                  {activeHeroLogo ? (
+                    <img
+                      key={activeHeroLogo}
+                      src={activeHeroLogo}
+                      alt={activeHero.title}
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!activeHeroKey) return;
+                        setHeroLogos((prev) => {
+                          const curr = prev[activeHeroKey];
+                          if (!curr) return prev;
+                          return { ...prev, [activeHeroKey]: { ...curr, idx: curr.idx + 1 } };
+                        });
+                      }}
+                      className="max-h-[76px] sm:max-h-[96px] max-w-[240px] sm:max-w-[340px] w-auto object-contain object-left drop-shadow-[0_6px_20px_rgba(0,0,0,0.85)] pointer-events-none"
+                    />
+                  ) : (
+                    <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.06] text-balance drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)]">
+                      {activeHero.title}
+                    </h1>
+                  )}
                 </div>
-              )}
-              {activeHero.voteAverage > 0 && (
-                <div className="px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-bold">
-                  ★ {activeHero.voteAverage}
+              </div>
+
+              {/* Metadata Chips Row (Year · Type · IMDb Rating) */}
+              <div className="flex flex-wrap items-center gap-2">
+                {activeHero.releaseDate && (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-black/65 border border-white/15 text-xs font-medium text-slate-100 inline-flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5 text-slate-300" />
+                    <span className="font-mono-tabular">
+                      {String(activeHero.releaseDate).slice(0, 4)}
+                    </span>
+                  </div>
+                )}
+                <div className="px-2.5 py-1.5 rounded-xl bg-black/65 border border-white/15 text-xs font-medium text-slate-100 inline-flex items-center gap-1.5">
+                  {activeHero.mediaType === 'tv' ? (
+                    <Tv className="h-3.5 w-3.5 text-slate-300" />
+                  ) : (
+                    <Film className="h-3.5 w-3.5 text-slate-300" />
+                  )}
+                  <span>{activeHero.mediaType === 'tv' ? 'Anime Series' : 'Anime Movie'}</span>
                 </div>
-              )}
-            </div>
+                {activeHero.voteAverage > 0 && (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-black/65 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 font-mono-tabular">
+                    <span className="px-1.5 py-0.5 rounded bg-[#F5C518] text-slate-950 font-black text-[10px] leading-none tracking-tight">
+                      IMDb
+                    </span>
+                    <span>{activeHero.voteAverage.toFixed(1)}/10</span>
+                  </div>
+                )}
+              </div>
+            </motion.div>
 
-            <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white drop-shadow-lg line-clamp-2">
-              {activeHero.title}
-            </h1>
-
-            <p className="text-xs sm:text-sm lg:text-base text-slate-300 line-clamp-3 max-w-2xl drop-shadow">
-              {activeHero.overview}
-            </p>
-
-            <div className="flex flex-wrap items-center gap-3.5 pt-2">
+            {/* Primary Hero CTA Row (Play + Details + Watchlist +) */}
+            <div className="mt-4 flex items-center gap-2.5 sm:gap-3">
               <button
                 type="button"
                 onClick={() => handleHeroPlay(activeHero)}
-                className={`min-h-[48px] px-7 py-3 rounded-2xl ${accent.bgClass} hover:opacity-90 text-white font-bold text-sm sm:text-base inline-flex items-center gap-2.5 shadow-xl shadow-purple-600/30 active:scale-95 transition-all ui-tactile`}
+                className="min-h-[46px] flex-1 sm:flex-none sm:min-w-[168px] px-7 rounded-full bg-white hover:bg-slate-100 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(255,255,255,0.2)] ui-tactile whitespace-nowrap shrink-0"
               >
-                <Play className="h-5 w-5 fill-current" />
-                <span>Play Now</span>
+                <Play className="h-4 w-4 fill-current" />
+                <span>Play</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => openMediaDetails(activeHero.id, activeHero.mediaType, activeHero)}
-                className="min-h-[48px] px-6 py-3 rounded-2xl bg-white/[0.12] hover:bg-white/[0.2] border border-white/20 text-white font-semibold text-sm sm:text-base inline-flex items-center gap-2 backdrop-blur-md active:scale-95 transition-all ui-tactile"
+                className="min-h-[46px] px-6 rounded-full bg-white/[0.14] hover:bg-white/[0.22] border border-white/25 text-white font-semibold text-sm flex items-center justify-center gap-2 ui-tactile whitespace-nowrap shrink-0"
               >
-                <Info className="h-5 w-5" />
+                <Info className="h-4 w-4" />
                 <span>Details</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => toggleWatchlist(activeHero)}
-                aria-label="Add to Watchlist"
-                className="h-12 w-12 rounded-2xl bg-white/[0.12] hover:bg-white/[0.20] border border-white/20 text-white flex items-center justify-center backdrop-blur-md active:scale-95 transition-transform"
+                aria-label={
+                  heroSaved
+                    ? `Remove ${activeHero.title} from Watchlist`
+                    : `Add ${activeHero.title} to Watchlist`
+                }
+                className="h-[46px] w-[46px] shrink-0 rounded-full bg-white/[0.14] hover:bg-white/[0.22] border border-white/25 text-white flex items-center justify-center ui-tactile"
               >
-                {inWatchlist ? <Check className="h-5 w-5 text-emerald-400" /> : <Plus className="h-5 w-5" />}
+                {heroSaved ? (
+                  <Check className="h-4 w-4 text-emerald-400" />
+                ) : (
+                  <Plus className="h-5 w-5" />
+                )}
               </button>
             </div>
+          </div>
 
-            {/* Pagination Dots */}
-            <div className="flex items-center gap-2 pt-3">
-              {heroList.map((hero, idx) => (
+          {/* Centered Hero Carousel Dash Indicators */}
+          {heroSlides.length > 1 && (
+            <div className="relative z-10 pb-3 flex items-center justify-center gap-1.5">
+              {heroSlides.map((slide, idx) => (
                 <button
-                  key={hero.id}
+                  key={`${slide.mediaType}-${slide.id}`}
                   type="button"
-                  onClick={() => setHeroIndex(idx)}
-                  className={`h-2 rounded-full transition-all ${
-                    idx === heroIndex ? 'w-8 bg-purple-500' : 'w-2 bg-white/30 hover:bg-white/60'
+                  onClick={() => {
+                    const current = heroIndex % heroSlides.length;
+                    setHeroSwipeDir(idx >= current ? 1 : -1);
+                    setHeroIndex(idx);
+                    setHeroInteractionTick((t) => t + 1);
+                  }}
+                  aria-label={`Slide ${idx + 1}`}
+                  className={`h-[3px] rounded-full transition-[transform,background-color,opacity] duration-200 ${
+                    idx === heroIndex % heroSlides.length
+                      ? 'w-7 bg-white scale-y-125'
+                      : 'w-5 bg-white/30 hover:bg-white/55'
                   }`}
                 />
               ))}
             </div>
-          </div>
+          )}
         </section>
+      ) : (
+        <div className="h-[470px] w-full bg-[#121620] liquid-skeleton" />
       )}
 
-      {/* Anime Header Title & Filter Controls */}
-      <div className="max-w-[1700px] mx-auto px-4 sm:px-8 space-y-6 pt-2">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5 mb-1">
-              <span className={`p-2 rounded-xl ${accent.bgClass} text-white shadow-md`}>
-                <Sparkles className="h-5 w-5" />
-              </span>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                Anime Universe
-              </h1>
-            </div>
-            <p className="text-sm text-slate-400">
-              Immersive Japanese animation, cinematic action series, and fantasy adventures.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="bg-white/[0.06] border border-white/15 rounded-xl px-3.5 py-2 text-sm text-slate-200 focus:outline-none focus:border-white/40"
-            >
-              <option value="popular" className="bg-[#0B0E16]">Most Popular</option>
-              <option value="rating" className="bg-[#0B0E16]">Highest Rated</option>
-              <option value="newest" className="bg-[#0B0E16]">Newest Releases</option>
-            </select>
-
+      {/* Continue Watching Anime Carousel */}
+      {animeContinueWatching.length > 0 && (
+        <CarouselRow
+          title="Continue Watching"
+          rightAction={
             <button
               type="button"
-              onClick={() => {
-                setSelectedGenre('all');
-                setSelectedCountry('all');
-                setSelectedYear('all');
-                setSortBy('popular');
-                setDiscoverPage(1);
-              }}
-              aria-label="Reset filters"
-              className="p-2.5 rounded-xl bg-white/[0.06] border border-white/15 hover:bg-white/[0.12] text-slate-300 transition-colors"
+              onClick={clearWatchHistory}
+              className="min-h-[36px] px-2 text-xs font-medium text-slate-300 hover:text-white transition-colors"
             >
-              <RotateCcw className="h-4 w-4" />
+              Clear
             </button>
-          </div>
-        </div>
-
-        <GenreSelectionFilter
-          genres={genres}
-          selectedGenre={selectedGenre}
-          onGenreChange={(nextGenre) => {
-            setSelectedGenre(nextGenre);
-            setDiscoverPage(1);
-          }}
-          selectedCountry={selectedCountry}
-          onCountryChange={(nextCountry) => {
-            setSelectedCountry(nextCountry);
-            setDiscoverPage(1);
-          }}
-          selectedYear={selectedYear}
-          onYearChange={(nextYear) => {
-            setSelectedYear(nextYear);
-            setDiscoverPage(1);
-          }}
-          accentHex={accent.hex}
-          layoutPrefix="catalog-anime"
-          activeFilterLabels={[]}
-          onResetAll={() => {
-            setSelectedGenre('all');
-            setSelectedCountry('all');
-            setSelectedYear('all');
-            setSortBy('popular');
-            setDiscoverPage(1);
-          }}
-        />
-      </div>
-
-      {/* Carousel Rows (Top Today, Action, Sci-Fi, Fantasy) */}
-      {!isDiscoverActive && (
-        <div className="space-y-10">
-          {topTodayList.length > 0 && (
-            <CarouselRow title="Top Today" subtitle="Highest rated anime trending right now">
-              {topTodayList.map((item, index) => (
-                <div key={`top-${item.id}-${index}`} className="w-[180px] sm:w-[210px] shrink-0">
-                  <MediaCard item={item} glassHover />
-                </div>
-              ))}
-            </CarouselRow>
-          )}
-
-          {actionAdventureList.length > 0 && (
-            <CarouselRow title="Action & Epic Adventures" subtitle="High-octane battles and legendary quests">
-              {actionAdventureList.map((item, index) => (
-                <div key={`action-${item.id}-${index}`} className="w-[180px] sm:w-[210px] shrink-0">
-                  <MediaCard item={item} glassHover />
-                </div>
-              ))}
-            </CarouselRow>
-          )}
-
-          {sciFiList.length > 0 && (
-            <CarouselRow title="Sci-Fi & Cyberpunk" subtitle="Futuristic megacities, mechas, and neural links">
-              {sciFiList.map((item, index) => (
-                <div key={`scifi-${item.id}-${index}`} className="w-[180px] sm:w-[210px] shrink-0">
-                  <MediaCard item={item} glassHover />
-                </div>
-              ))}
-            </CarouselRow>
-          )}
-
-          {fantasyList.length > 0 && (
-            <CarouselRow title="Fantasy & Supernatural" subtitle="Mystical realms, magic spells, and legendary spirits">
-              {fantasyList.map((item, index) => (
-                <div key={`fantasy-${item.id}-${index}`} className="w-[180px] sm:w-[210px] shrink-0">
-                  <MediaCard item={item} glassHover />
-                </div>
-              ))}
-            </CarouselRow>
-          )}
-        </div>
-      )}
-
-      {/* All Anime Grid (or discover results) */}
-      <div className="max-w-[1700px] mx-auto px-4 sm:px-8 space-y-6">
-        <div className="flex items-center gap-2.5 pt-4">
-          <span className="w-1 h-5 rounded-full bg-purple-500 shrink-0" aria-hidden="true" />
-          <h2 className="font-display text-xl font-bold tracking-tight text-white">
-            {isDiscoverActive ? 'Search & Discover Anime' : 'All Anime Catalog'}
-          </h2>
-        </div>
-
-        {loading && filteredItems.length === 0 ? (
-          <div className="flex items-center justify-center py-32">
-            <Loader2 className={`h-10 w-10 animate-spin ${accent.textClass}`} />
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="text-center py-28 bg-white/[0.02] border border-white/10 rounded-2xl">
-            <p className="text-slate-400 text-base mb-2">No anime found matching your filter.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedGenre('all');
-                setSelectedCountry('all');
-                setSelectedYear('all');
-              }}
-              className={`px-4 py-2 rounded-xl text-sm font-bold text-white ${accent.bgClass}`}
-            >
-              Clear Filters
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-6">
-              {filteredItems.map((item, index) => (
-                <motion.div
-                  key={`${item.mediaType}-${item.id}-${index}`}
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.25, delay: (index % 12) * 0.03 }}
+          }
+        >
+          {animeContinueWatching.map((progress) => {
+            const ratio =
+              progress.duration > 0 ? progress.currentTime / progress.duration : 0.1;
+            const isSeries = progress.mediaType === 'tv';
+            return (
+              <div
+                key={progress.key}
+                className="relative group shrink-0 w-[244px] sm:w-[288px] live-glass-card"
+              >
+                <div
+                  onClick={() => handleResumeItem(progress)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleResumeItem(progress);
+                    }
+                  }}
+                  className="relative aspect-video overflow-hidden rounded-2xl bg-[#111520] border border-white/[0.14] group-hover:border-white/30 shadow-[0_12px_28px_rgba(0,0,0,0.45)] cursor-pointer transition-colors duration-150"
                 >
-                  <MediaCard item={item} glassHover />
-                </motion.div>
-              ))}
-            </div>
+                  <MediaPosterImage
+                    path={progress.backdropPath || progress.posterPath}
+                    fallbackSrc={progress.fallbackBackdrop || progress.fallbackPoster}
+                    size="w780"
+                    alt={progress.title}
+                    titleForFallback={progress.title}
+                    className="h-full w-full object-cover transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
+                  />
 
-            {isDiscoverActive && discoverPage < discoverTotalPages && (
-              <div className="mt-12 flex justify-center">
-                <button
-                  type="button"
-                  disabled={loadingMore}
-                  onClick={() => setDiscoverPage((p) => p + 1)}
-                  className={`px-6 py-3 rounded-xl font-bold text-sm text-white ${accent.bgClass} flex items-center gap-2 shadow-lg active:scale-95 transition-transform`}
-                >
-                  {loadingMore && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Load More Anime
-                </button>
+                  <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 pointer-events-none">
+                    {isSeries ? (
+                      <Tv className="h-3 w-3 text-slate-200" />
+                    ) : (
+                      <Film className="h-3 w-3 text-slate-200" />
+                    )}
+                    <span className="font-mono-tabular">
+                      {isSeries
+                        ? `S${progress.seasonNumber || 1} · E${progress.episodeNumber || 1}`
+                        : 'Movie'}
+                    </span>
+                  </div>
+
+                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                    <div className="h-11 w-11 rounded-full bg-black/70 border border-white/30 flex items-center justify-center text-white group-hover:bg-[#E50914] group-hover:border-[#E50914] group-hover:scale-105 transition-[transform,background-color,border-color] duration-150">
+                      <Play className="h-5 w-5 fill-current ml-0.5" />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeWatchProgress(progress.key);
+                    }}
+                    aria-label={`Remove ${progress.title} from Continue Watching`}
+                    className="absolute top-2 right-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-full bg-black/75 text-slate-200 hover:text-white opacity-0 group-hover:opacity-100 focus:opacity-100 ui-tactile"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+
+                  <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
+                    <div
+                      className="h-full bg-[#E50914]"
+                      style={{ width: `${Math.min(100, Math.max(5, ratio * 100))}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-2 px-0.5 flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-white truncate">
+                    {progress.title}
+                  </h3>
+                  <span className="text-[11px] text-slate-400 font-mono-tabular shrink-0">
+                    {formatRemaining(progress.currentTime, progress.duration)}
+                  </span>
+                </div>
               </div>
-            )}
-          </>
-        )}
-      </div>
+            );
+          })}
+        </CarouselRow>
+      )}
+
+      {/* Top Today Anime Section */}
+      {trendingAnimeToday.length > 0 && (
+        <CarouselRow title="Top Today" subtitle="Top trending anime today">
+          {trendingAnimeToday.map((item) => (
+            <div key={`anime-today-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
+            </div>
+          ))}
+        </CarouselRow>
+      )}
+
+      {/* Popular Anime Series Carousel */}
+      {popularAnimeSeries.length > 0 && (
+        <CarouselRow title="Popular Anime Series" subtitle="Most watched episodic anime">
+          {popularAnimeSeries.map((item) => (
+            <div key={`anime-series-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
+            </div>
+          ))}
+        </CarouselRow>
+      )}
+
+      {/* Anime Movies Carousel */}
+      {popularAnimeMovies.length > 0 && (
+        <CarouselRow title="Anime Movies" subtitle="Acclaimed Japanese animated films">
+          {popularAnimeMovies.map((item) => (
+            <div key={`anime-movie-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
+            </div>
+          ))}
+        </CarouselRow>
+      )}
+
+      {/* Top Rated Anime Carousel */}
+      {topRatedAnime.length > 0 && (
+        <CarouselRow title="Top Rated" subtitle="Highest rated anime of all time">
+          {topRatedAnime.map((item) => (
+            <div key={`anime-top-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
+            </div>
+          ))}
+        </CarouselRow>
+      )}
+
+      {/* New & Airing Anime Carousel */}
+      {airingAnime.length > 0 && (
+        <CarouselRow title="New & Airing Anime" subtitle="Latest seasonal releases">
+          {airingAnime.map((item) => (
+            <div key={`anime-airing-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
+              <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
+            </div>
+          ))}
+        </CarouselRow>
+      )}
+
+      {/* Browse by Genre (identical to HomeScreen) */}
+      <section className="space-y-4 ui-enter">
+        <div className="px-4 sm:px-6 lg:px-8 space-y-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-1 h-5 rounded-full bg-[#E50914] shrink-0" aria-hidden="true" />
+            <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white">
+              Browse by Genre
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {genres.map((genre) => {
+              const active = genre.id === selectedGenreId;
+              return (
+                <button
+                  key={genre.id}
+                  type="button"
+                  onClick={() => setSelectedGenreId(genre.id)}
+                  className={`relative min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-medium ui-tactile whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'text-white'
+                      : 'bg-white/[0.05] text-slate-300 border border-white/[0.10] hover:text-white hover:bg-white/[0.10]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="anime-genre-liquid"
+                      transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                      className="absolute inset-0 rounded-full bg-white/[0.18] border border-white/30"
+                    />
+                  )}
+                  <span className="relative z-10">{genre.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex gap-3.5 sm:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2 pt-1">
+          {genreItems.length > 0 ? (
+            genreItems.map((item) => (
+              <div
+                key={`anime-genre-${selectedGenreId}-${item.mediaType}-${item.id}`}
+                className="shrink-0 w-[142px] sm:w-[164px]"
+              >
+                <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />
+              </div>
+            ))
+          ) : (
+            <div className="px-4 py-8 text-sm text-slate-400">
+              No anime titles in this genre.
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 });

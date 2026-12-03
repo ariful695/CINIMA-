@@ -24,10 +24,11 @@ import { StreamSource, SubtitleTrack, THEME_ACCENTS } from '../types/media';
 import { MediaPosterImage } from './MediaPosterImage';
 
 import {
+  cleanStreamDisplayLabel,
   extractLanguageTags,
   getAvailableLanguages,
-  getCanonicalProviderName,
   getSourceFlags,
+  isPlavioHdSource,
   matchesQualityFilter,
   matchesSourceTypeFilter,
   QualityFilter,
@@ -278,13 +279,17 @@ export const ServerPickerModal: React.FC = React.memo(() => {
         }
 
         if (q) {
-          const hay = `${s.label} ${s.audioLanguage || ''} ${s.quality}`.toLowerCase();
+          const hay = `${cleanStreamDisplayLabel(s.label)} ${s.audioLanguage || ''} ${s.quality}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
 
         return true;
       })
       .sort((a, b) => {
+        const aPlavio = isPlavioHdSource(a);
+        const bPlavio = isPlavioHdSource(b);
+        if (aPlavio !== bPlavio) return aPlavio ? -1 : 1;
+
         if (sortBy === 'quality') {
           const qDiff = getQualityRank(b.quality) - getQualityRank(a.quality);
           if (qDiff !== 0) return qDiff;
@@ -365,7 +370,7 @@ export const ServerPickerModal: React.FC = React.memo(() => {
       aria-modal="true"
       aria-labelledby="server-picker-title"
       onClick={closeServerPicker}
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4 select-none"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/85 p-0 sm:p-4 select-none"
     >
       <motion.div
         initial={{ opacity: 0, y: 24, scale: 0.96 }}
@@ -601,7 +606,6 @@ export const ServerPickerModal: React.FC = React.memo(() => {
                     <div className="space-y-3">
                       {filteredFullSources.map((source, idx) => {
                         const audioLang = source.audioLanguage ? extractLanguageTags(source.audioLanguage)[0] : 'Original Audio';
-                        const providerName = getCanonicalProviderName(source);
                         return (
                           <button
                             key={`${source.id}-${idx}`}
@@ -609,9 +613,11 @@ export const ServerPickerModal: React.FC = React.memo(() => {
                             onClick={() => handleSelectSource(source)}
                             className="perf-row ui-row-hover relative overflow-hidden w-full text-left px-4 pt-8 pb-4 rounded-2xl bg-gradient-to-r from-zinc-900/95 to-zinc-900/80 hover:from-zinc-800/95 hover:to-zinc-800/90 border border-white/15 hover:border-emerald-500/50 flex items-center justify-between gap-4 group shadow-xl"
                           >
-                            <span className="absolute top-0 right-0 max-w-[190px] px-2.5 py-1 rounded-bl-xl bg-white/[0.08] border-b border-l border-white/15 text-[10px] font-bold tracking-wide text-slate-200 inline-flex items-center gap-1.5">
+                            <span
+                              className="absolute top-0 right-0 max-w-[190px] px-2.5 py-1 rounded-bl-xl bg-white/[0.08] border-b border-l border-white/15 text-[10px] font-bold tracking-wider text-slate-200 inline-flex items-center gap-1.5"
+                            >
                               <Server className="h-3 w-3 shrink-0 text-emerald-400" />
-                              <span className="truncate">{providerName}</span>
+                              <span className="truncate">Server {idx + 1}</span>
                             </span>
 
                             <div className="min-w-0 flex items-center gap-4">
@@ -670,7 +676,6 @@ export const ServerPickerModal: React.FC = React.memo(() => {
 
                   <div className="space-y-2.5">
                     {trailerSources.map((source, idx) => {
-                      const providerName = getCanonicalProviderName(source);
                       return (
                         <button
                           key={`${source.id}-${idx}`}
@@ -678,9 +683,11 @@ export const ServerPickerModal: React.FC = React.memo(() => {
                           onClick={() => handleSelectSource(source)}
                           className="perf-row ui-row-hover relative overflow-hidden w-full text-left px-4 pt-8 pb-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800/90 border border-white/15 hover:border-red-500/50 flex items-center justify-between gap-4 group shadow-lg"
                         >
-                          <span className="absolute top-0 right-0 max-w-[190px] px-2.5 py-1 rounded-bl-xl bg-white/[0.08] border-b border-l border-white/15 text-[10px] font-bold tracking-wide text-slate-200 inline-flex items-center gap-1.5">
+                          <span
+                            className="absolute top-0 right-0 max-w-[190px] px-2.5 py-1 rounded-bl-xl bg-white/[0.08] border-b border-l border-white/15 text-[10px] font-bold tracking-wider text-slate-200 inline-flex items-center gap-1.5"
+                          >
                             <Server className="h-3 w-3 shrink-0 text-red-400" />
-                            <span className="truncate">{providerName}</span>
+                            <span className="truncate">Trailer {idx + 1}</span>
                           </span>
 
                           <div className="min-w-0 flex items-center gap-3.5">
@@ -689,10 +696,10 @@ export const ServerPickerModal: React.FC = React.memo(() => {
                             </div>
                             <div className="min-w-0 space-y-1">
                               <p className="font-display text-sm font-bold text-white truncate group-hover:text-red-300 transition-colors">
-                                {source.label}
+                                {cleanStreamDisplayLabel(source.label, 'Official Studio Trailer')}
                               </p>
                               <p className="text-xs text-slate-300 truncate">
-                                {source.note || 'Official high-definition trailer'}
+                                {cleanStreamDisplayLabel(source.note, 'Official high-definition trailer')}
                               </p>
                             </div>
                           </div>
