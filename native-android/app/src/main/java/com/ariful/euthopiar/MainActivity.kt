@@ -186,8 +186,11 @@ private fun Hero(film: Film, onSelect: (Film) -> Unit) {
 private fun FilmRow(title: String, films: List<Film>, onSelect: (Film) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 18.dp)) { films.forEach { FilmPoster(it, onSelect) } }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    for (film in films) {
+        FilmPoster(film, onSelect)
     }
+    
 }
 
 @Composable
