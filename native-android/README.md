@@ -1,15 +1,15 @@
-# EUTHOPIAR native Android
+# Native EUTHOPIAR Android
 
-This is the beginning of a **native Kotlin + Jetpack Compose** Android app, separate from the existing Capacitor wrapper. It uses package ID `com.ariful.euthopiar`, app name `EUTHOPIAR`, a dark cinematic design based on the website, and Media3/ExoPlayer for playback.
+Native Kotlin + Jetpack Compose application (`com.ariful.euthopiar`), independent of the Capacitor/WebView app. API base is configured as `https://cinima-1.onrender.com`.
 
-## Open and run
+## Run
+Open this directory in Android Studio, use JDK 17 and Android SDK 35, sync Gradle, then run `app` on a device/emulator.
 
-Open this `native-android/` directory in Android Studio, allow Gradle sync, then run the `app` configuration on an Android device or emulator. Requirements: Android Studio with JDK 17 and Android SDK 35.
+## Integrated screens
+- Home loads trending titles, popular TV and top-rated movies from TMDB endpoints through the deployed server's `/api/tmdb/*` proxy.
+- Movies and TV load live TMDB Discover results.
+- Search calls TMDB multi-search through the server proxy.
+- Details fetches full TMDB metadata; **Find streams** calls `/api/nuvio/streams` and displays sources returned by the backend.
+- Player uses Android Media3/ExoPlayer for the selected source.
 
-The API base URL is configured in `app/build.gradle.kts` as `https://cinima-1.onrender.com`.
-
-## Current milestone
-
-The project includes native Home, Search, Movies, TV, Details, and Media3 Player screens. The titles currently shown are **preview fixtures**, not live catalog results. The website's Express backend has not yet been mapped to native catalog/detail/stream endpoints, so those screens need an API integration pass before this is a feature-complete replacement. The player accepts an authorized HTTP(S) media URL directly for now.
-
-This app does not load the website in a WebView. Existing `android/`, React, and backend files are unchanged.
+The Render free instance may take a short time to wake on the first request. Stream sources are subject to availability, backend health, and provider rights; no source is guaranteed. This project remains an early native port, not yet a complete replacement for every website feature.
