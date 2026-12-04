@@ -56,7 +56,9 @@ import {
   cleanStreamDisplayLabel,
   extractLanguageTags,
   getAvailableLanguages,
+  getCanonicalProviderName,
   getCanonicalStreamTargetUrl,
+  getShortProviderName,
   getSourceFlags,
   isPlavioHdSource,
   matchesQualityFilter,
@@ -327,12 +329,12 @@ function selectMostCompatibleSource(
       }
     }
 
-    // 1.5 Verified & PlavioHD priority bonus
+    // 1.5 Verified & PlavioHD priority bonus (PlavioHD always ranks #1 on top)
     if (s.isVerified) {
       score += 600;
     }
     if (isPlavioHdSource(s)) {
-      score += 350;
+      score += isServerRemuxUrl(s.url) ? 700 : 950;
     }
 
     // 2. Browser playable format hierarchy (HLS > DASH > MP4 > embed > youtube)
@@ -542,6 +544,7 @@ const CinemaPrebufferHUD: React.FC<{
       : session.subtitle || '';
 
   const metadataParts = [
+    activeSource ? getShortProviderName(activeSource) : null,
     audioTag ? `${audioTag} Audio` : activeSource ? 'Original Audio' : null,
     activeSource?.quality || null,
     activeSource?.format ? activeSource.format.toUpperCase() : null,
@@ -1540,9 +1543,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     qualityBaseSourceRef.current = null;
     pendingQualityFallbackRef.current = null;
     setSelectedQualityOption('auto');
-    if (isLive) {
-      setActiveSource(null);
-    }
+    activeSourceRef.current = null;
+    setActiveSource(null);
   }, [sessionKey, session.initialTime, isLive]);
 
   useEffect(() => {
@@ -1658,6 +1660,14 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     setStreamError(null);
     if (!isLive || !session.liveChannel) {
       setIsBuffering(false);
+    }
+    if (!isLive) {
+      activeSourceRef.current = null;
+      setActiveSource(null);
+      setSources([]);
+      setSubtitles([]);
+      setResolvedSubUrls({});
+      setHasFirstFrame(false);
     }
     setDrawerTypeFilter('all');
     setSelectedQualityOption('auto');
@@ -4117,7 +4127,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                   ) : (
                     <>
                       <Server className="h-4 w-4" />
-                      <span>Sources ({sources.length})</span>
+                      <span>
+                        {activeSource
+                          ? `${getShortProviderName(activeSource)} · ${sources.length}`
+                          : `Sources (${sources.length})`}
+                      </span>
                     </>
                   )}
                 </button>
@@ -4944,7 +4958,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     ) : (
                       <>
                         <Server className="h-4 w-4" />
-                        <span>Sources ({sources.length})</span>
+                        <span>
+                          {activeSource
+                            ? `${getShortProviderName(activeSource)} · ${sources.length}`
+                            : `Sources (${sources.length})`}
+                        </span>
                       </>
                     )}
                   </button>
@@ -5293,7 +5311,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     ) : (
                       <>
                         <Server className="h-4 w-4" />
-                        <span>Sources ({sources.length})</span>
+                        <span>
+                          {activeSource
+                            ? `${getShortProviderName(activeSource)} · ${sources.length}`
+                            : `Sources (${sources.length})`}
+                        </span>
                       </>
                     )}
                   </button>
@@ -5841,10 +5863,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 }`}
               >
                 <span
+                  title={getCanonicalProviderName(src)}
                   className="absolute top-0 right-0 max-w-[160px] px-2.5 py-0.5 rounded-bl-xl bg-white/[0.09] border-b border-l border-white/15 text-[10px] font-bold tracking-wider text-slate-200 inline-flex items-center gap-1"
                 >
                   <Server className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
-                  <span className="truncate">Server {idx + 1}</span>
+                  <span className="truncate">{getShortProviderName(src)} · #{idx + 1}</span>
                 </span>
 
                 {idx === 0 && (

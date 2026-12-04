@@ -17,6 +17,7 @@ export const MusicHomeScreen: React.FC = () => {
     setActiveMusicView,
     currentTrack,
     isPlaying,
+    playAlbum,
   } = useMusic();
 
   const [data, setData] = useState<TrendingResponse | null>(null);
@@ -396,16 +397,34 @@ export const MusicHomeScreen: React.FC = () => {
                         coverUrl: album.coverUrl,
                         trackCount: album.songCount || 8,
                         tracks: [],
+                        isAlbum: true,
+                        year: album.year,
                       })
                     }
-                    className="perf-card p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] active:scale-[0.98] cursor-pointer transition-[transform,background-color] duration-150"
+                    className="perf-card p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] active:scale-[0.98] cursor-pointer transition-[transform,background-color] duration-150 group"
                   >
-                    <MusicArtwork
-                      src={album.coverUrl}
-                      alt={album.title}
-                      variant="rounded"
-                      className="w-full aspect-square mb-3 shadow-md"
-                    />
+                    <div className="relative mb-3">
+                      <MusicArtwork
+                        src={album.coverUrl}
+                        alt={album.title}
+                        variant="rounded"
+                        className="w-full aspect-square shadow-md"
+                      />
+                      <motion.button
+                        whileHover={{ scale: 1.1 }}
+                        whileTap={{ scale: 0.9 }}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playAlbum(album.id);
+                        }}
+                        aria-label={`Play album ${album.title}`}
+                        className="absolute bottom-2.5 right-2.5 h-10 w-10 rounded-full bg-[#5842B8] hover:bg-[#664FD0] text-white shadow-xl flex items-center justify-center opacity-90 sm:opacity-0 group-hover:opacity-100 transition-all duration-150"
+                      >
+                        <Play className="h-4.5 w-4.5 fill-current translate-x-0.5" />
+                      </motion.button>
+                    </div>
+
                     <h3 className="text-sm font-semibold text-white truncate">
                       {album.title}
                     </h3>

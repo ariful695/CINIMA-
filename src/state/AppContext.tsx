@@ -681,7 +681,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         { key: 'core:cinemeta', url: 'https://v3-cinemeta.strem.io/manifest.json', name: 'Cinemeta Catalog' },
         { key: 'core:opensubtitles', url: 'https://opensubtitles-v3.strem.io/manifest.json', name: 'OpenSubtitles v3' },
         { key: 'core:bengali_serials', url: '/api/bengali/catalog', name: 'Zee Bangla & Bengali Serials' },
-        { key: 'core:plaviohd', url: 'https://hd.plavio.site/manifest.json', name: 'PlavioHD' },
+        { key: 'core:plaviohd', url: 'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json', name: 'PlavioHD' },
       ];
       for (const cp of coreProviders) {
         targets.push({ key: cp.key, kind: 'core', url: cp.url, name: cp.name });

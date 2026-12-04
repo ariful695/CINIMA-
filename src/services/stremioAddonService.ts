@@ -8,7 +8,13 @@ import {
 import { STREMIO_ADDONS_NET_DIRECTORY } from '../data/nuvioAndStremioCatalog';
 import { storageService } from './storageService';
 import { tmdbService } from './tmdbService';
-import { isLiveTvProviderMetadata } from '../utils/streamFilters';
+import { isLiveTvProviderMetadata, isPlavioHdSource } from '../utils/streamFilters';
+import { doesTextMatchTargetEpisode, extractEpisodeSignals } from '../utils/episodeMatcher';
+import {
+  EpisodeMappingResult,
+  fetchClientEpisodeMapping,
+  shouldUseImdbNumberingForStremioAddon,
+} from '../utils/episodeMapping';
 
 const LIVE_TV_CATALOG_MANIFESTS = new Set(
   STREMIO_ADDONS_NET_DIRECTORY.filter((a) => a.category === 'Live TV & Sports').map((a) =>
@@ -92,9 +98,10 @@ export const POPULAR_STREMIO_PRESETS: Array<{
     description: 'Hindi, Dual-Audio & English movie and TV series streams',
   },
   {
-    name: 'PlavioHD (Direct HD Movies & Series)',
-    manifestUrl: 'https://hd.plavio.site/manifest.json',
-    description: 'Direct HTTPS HD movies, series and live streams',
+    name: 'PlavioHD (Hindi, Multi & HD Streams)',
+    manifestUrl:
+      'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json',
+    description: 'Direct HTTPS HD Hindi, Multi-Audio & English movies, series and anime streams',
   },
 ];
 
@@ -213,7 +220,7 @@ export function extractAudioLanguages(text: string): string[] {
     if (lang && !found.includes(lang)) found.push(lang);
   };
 
-  if (/\b(hindi|hin|hi|bolly|bollywood|hindustani)\b|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|dual[-\s+_/]audio.*hin|hin.*dual|🇮🇳/i.test(text)) add('Hindi');
+  if (/\b(hindi|hin|bolly|bollywood|hindustani)\b|\bhi\b(?![\s-]?(?:fi|res|speed|def|end|hat|tech)\b)|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|dual[-\s+_/]audio.*hin|hin.*dual|🇮🇳/i.test(text)) add('Hindi');
   if (/\b(bengali|bangla)\b|\[ben\]|\(ben\)|🇧🇩/i.test(text)) add('Bengali');
   if (/\btamil\b|\[tam\]|\(tam\)/i.test(text)) add('Tamil');
   if (/\btelugu\b|\[tel\]|\(tel\)/i.test(text)) add('Telugu');
@@ -255,35 +262,57 @@ const STREMIO_NOISE_WORDS = new Set([
   'the', 'a', 'an', 'and', 'or', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'from', 'by',
   '1080p', '720p', '480p', '2160p', '4k', 'uhd', 'fhd', 'hd', 'sd', 'web', 'webdl', 'webrip',
   'bluray', 'brrip', 'bdrip', 'dvdrip', 'hdrip', 'cam', 'hdcam', 'hdts', 'ts', 'remux',
-  'repack', 'proper', 'extended', 'unrated', 'x264', 'x265', 'hevc', 'avc', '10bit', '8bit',
-  'aac', 'ac3', 'eac3', 'ddp', 'ddp5', 'dts', 'truehd', 'atmos', 'hindi', 'english',
-  'bengali', 'tamil', 'telugu', 'dual', 'audio', 'multi', 'dub', 'dubbed', 'sub', 'subbed',
-  'esub', 'esubs', 'mkv', 'mp4', 'avi', 'yts', 'yify', 'rarbg', 'ettv', 'eztv', 'tgx',
+  'repack', 'proper', 'extended', 'unrated', 'x264', 'x265', 'h264', 'h265', 'hevc', 'avc', '10bit', '8bit',
+  'aac', 'aac5', 'ac3', 'eac3', 'dd', 'dd5', 'ddp', 'ddp5', 'dts', 'truehd', 'atmos', 'flac', 'opus',
+  'hindi', 'hin', 'english', 'eng', 'bengali', 'ben', 'tamil', 'tam', 'telugu', 'tel', 'malayalam', 'mal',
+  'kannada', 'kan', 'marathi', 'mar', 'punjabi', 'pan', 'japanese', 'jpn', 'jap', 'korean', 'kor',
+  'dual', 'audio', 'multi', 'dub', 'dubbed', 'sub', 'subbed', 'esub', 'esubs', 'msub', 'hdtv', 'dl', 'rip',
+  'mkv', 'mp4', 'avi', 'yts', 'yify', 'rarbg', 'ettv', 'eztv', 'tgx', 'ember', 'subsplease', 'erai', 'raws',
+  'judas', 'dkb', 'toonshub', 'deadfish', 'asw', 'kametsu', 'horriblesubs',
   'torrentio', 'mediafusion', 'comet', 'bollystreams', 'cncverse', 'bridge', 'stremify', 'webstreamr',
-  'nf', 'amzn', 'dsnp', 'hbo', 'atvp', 'hulu', 'hdr', 'hdr10', 'dv', 'seeds', 'seed', 'seeders',
-  'peers', 'server', 'fast', 'direct', 'stream', 'streams', 'mirror', 'source', 'hubcloud', 'fsl',
-  'gdflix', 'vcloud', 'hubdrive', 'fourkhdhub', 'mbps', 'kbps', 'gb', 'mb', 'no', 'included', 'subtitles',
+  'plavio', 'plaviohd', 'hdhub', 'hdhub4u', '4khdhub', 'vegamovies', 'moviesdrive', 'moviesmod', 'desiflix',
+  'hindmoviez', 'netmirror', 'cinefreak', 'animelok', 'animesalt', 'animeworld', 'toonhub', 'katmoviehd',
+  'bollyflix', 'mkvcinemas', 'filmyzilla',
+  'nf', 'amzn', 'dsnp', 'hbo', 'atvp', 'hulu', 'hdr', 'hdr10', 'dv', 'sdr', 'seeds', 'seed', 'seeders',
+  'peers', 'server', 'fast', 'direct', 'stream', 'streams', 'mirror', 'source', 'hubcloud', 'fsl', 'gpdl',
+  'gdflix', 'vcloud', 'hubdrive', 'pixeldrain', 'pixel', 'workers', 'cloudflare', 'cdn', 'fourkhdhub',
+  'mbps', 'kbps', 'gb', 'mb', 'kb', 'no', 'included', 'subtitles', 'season', 'episode', 'ep', 'vol',
+  'part', 'cour', 'complete', 'pack', 'batch', 'vostfr', 'nyaa', '1337x', 'tpb', 'rar', 'org', 'com', 'net',
 ]);
 
 function tokenizeForMatch(text: string): string[] {
-  const normalized = text
+  const withoutTech = (text || '')
+    .replace(/\[[0-9a-fA-F]{6,10}\]/g, ' ')
+    .replace(/\bS0*\d{1,2}(?:[.\s_-]*E0*\d{1,3}(?:[-~]E?\d{1,3})?)?\b/gi, ' ')
+    .replace(/\b0*\d{1,2}x0*\d{2,3}\b/gi, ' ')
+    .replace(/\b(?:Season|Episode|Ep\.?)[.\s_-]*0*\d{1,3}\b/gi, ' ')
+    .replace(/\b\d{3,4}p\b/gi, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:gb|mb|kb|gib|mib|kib)\b/gi, ' ')
+    .replace(/\b\d\.\d(?:\.\d)?\b/g, ' ');
+  const normalized = withoutTech
     .replace(/(?<=\b[a-zA-Z])\.(?=[a-zA-Z]\b)/g, '')
     .replace(/\b([a-zA-Z])\.(?=\s|$)/g, '$1');
   return normalized
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !STREMIO_NOISE_WORDS.has(w) && !/^\d{4}$/.test(w));
+    .filter((w) => w.length >= 2 && !STREMIO_NOISE_WORDS.has(w) && !/^\d+$/.test(w));
 }
 
 function isStremioStreamRelevant(
   rawText: string,
   params: StremioResolveParams,
-  hasExplicitFilenameOrYear: boolean,
-  hasFileIdx = false
+  _hasExplicitFilenameOrYear: boolean,
+  hasFileIdx = false,
+  filename?: string,
+  primaryTitleLine?: string,
+  mapping?: EpisodeMappingResult | null
 ): boolean {
   if (!rawText) return true;
   if (/\b(sample|trailer|promo|teaser|camrip)\b/i.test(rawText)) {
+    return false;
+  }
+  if (params.mediaType === 'tv' && /\b(?:ncop|nced)\d*\b/i.test(rawText)) {
     return false;
   }
   if (
@@ -294,54 +323,51 @@ function isStremioStreamRelevant(
     return false;
   }
 
-  const firstLine = rawText.split('\n')[0] || rawText;
+  const beforeCalendar = rawText.split('📅')[0] || rawText;
+  const firstLine = beforeCalendar.split('\n')[0] || beforeCalendar;
+  const primaryText = primaryTitleLine || firstLine;
+
   if (params.mediaType === 'movie') {
     if (
-      /\b(s\d{1,2}[.\s_-]*e\d{1,2}|\d{1,2}x\d{2}|complete\s+series|season\s+\d+\s+complete)\b/i.test(
-        firstLine
+      /\b(s\d{1,2}[.\s_-]*e\d{1,3}|\d{1,2}x\d{2,3}|complete\s+series|season\s+\d+\s+complete)\b/i.test(
+        primaryText
       )
     ) {
       return false;
     }
   } else if (params.mediaType === 'tv' && params.seasonNumber && params.episodeNumber) {
-    const epMatch =
-      rawText.match(/\bS(\d{1,2})[.\s_-]*E(\d{1,2})\b/i) ||
-      rawText.match(/\b(\d{1,2})x(\d{2})\b/i) ||
-      rawText.match(/\bSeason[.\s_-]*(\d{1,2})[.\s_-]*Episode[.\s_-]*(\d{1,2})\b/i);
-    if (epMatch) {
-      const sNum = parseInt(epMatch[1], 10);
-      const eNum = parseInt(epMatch[2], 10);
-      if (sNum !== params.seasonNumber || eNum !== params.episodeNumber) {
+    if (
+      !doesTextMatchTargetEpisode({
+        filename,
+        primaryText,
+        fullText: beforeCalendar,
+        season: params.seasonNumber,
+        episode: params.episodeNumber,
+        absoluteEpisode: mapping?.absoluteEpisode,
+        alternatePairs: mapping?.alternatePairs,
+        episodeTitle: mapping?.episodeTitle,
+        conflictingEpisodeTitles: mapping?.conflictingEpisodeTitles,
+        hasFileIdx,
+      })
+    ) {
+      return false;
+    }
+
+    // Reject untagged movie release year mismatches across ALL seasons (>= 1)
+    const years = Array.from(primaryText.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) =>
+      Number(m[1])
+    );
+    const hasAnySeriesHint = /\b(season|episode|ep\.?\s*\d+|s\d{1,2}|complete|pack|batch)\b/i.test(
+      beforeCalendar
+    );
+    if (years.length > 0 && !hasAnySeriesHint) {
+      if (!params.releaseYear || !years.some((y) => Math.abs(y - params.releaseYear!) <= 1)) {
         return false;
-      }
-    } else {
-      const seasonOnlyMatch = rawText.match(/\bS(\d{1,2})\b(?!\s*E\d)/i) || rawText.match(/\bSeason\s*(\d{1,2})\b/i);
-      if (seasonOnlyMatch) {
-        const sNum = parseInt(seasonOnlyMatch[1], 10);
-        if (sNum !== params.seasonNumber) {
-          return false;
-        }
-      }
-      // BUG-04: Reject season packs when fileIdx is absent
-      if (/\b(complete|season\s*\d+|s\d{1,2}\s*pack)\b/i.test(rawText) && !hasFileIdx) {
-        return false;
-      }
-      // BUG-03: Enforce untagged movie release year check across ALL seasons (>= 1)
-      const years = Array.from(firstLine.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) =>
-        Number(m[1])
-      );
-      const hasAnySeriesHint = /\b(season|episode|ep\.?\s*\d+|s\d{1,2}|complete|pack)\b/i.test(
-        rawText
-      );
-      if (years.length > 0 && !hasAnySeriesHint) {
-        if (!params.releaseYear || !years.some((y) => Math.abs(y - params.releaseYear!) <= 1)) {
-          return false;
-        }
       }
     }
   }
 
-  // Enforce title token overlap when stream carries an explicit movie filename, release year, or descriptive title
+  // Strictly enforce title token overlap when stream or filename carries descriptive title tokens
   if (params.title) {
     const expectedTokens = tokenizeForMatch(params.title);
     const addonTokens = new Set([
@@ -352,6 +378,10 @@ function isStremioStreamRelevant(
       'peerflix',
       'pipe',
       'hdhub',
+      'hdhub4u',
+      '4khdhub',
+      'plavio',
+      'plaviohd',
       'notorrent',
       'ilcorsaroviola',
       'icv',
@@ -359,36 +389,31 @@ function isStremioStreamRelevant(
       'truespec',
       'verified',
       'original',
+      'stremthru',
+      'torz',
+      'filtorrent',
+      'ytztvio',
+      'cncverse',
+      'bollywood',
     ]);
-    const candidateTokens = tokenizeForMatch(firstLine).filter((t) => !addonTokens.has(t));
-    const hasHindiOrIndicTag =
-      /\b(hindi|hin|hi|bolly|bollywood|hindustani|desiflix|hindmoviez)\b|\[hin(?:di)?\]|\(hin(?:di)?\)|[\u0900-\u097F\u0980-\u09FF]|🇮🇳/i.test(
-        rawText
-      );
-    const releaseYearMatches = Boolean(
-      params.releaseYear &&
-        new RegExp(`\\b(${params.releaseYear - 1}|${params.releaseYear}|${params.releaseYear + 1})\\b`).test(
-          firstLine
-        )
-    );
-    if (expectedTokens.length >= 2 && candidateTokens.length >= 2) {
+    const titleInspectionLine = filename ? `${filename} ${primaryText}` : primaryText;
+    const candidateTokens = tokenizeForMatch(titleInspectionLine).filter((t) => !addonTokens.has(t));
+    const hasDescriptiveCandidateWord = candidateTokens.some((t) => /[a-z]{3,}/.test(t));
+
+    if (expectedTokens.length >= 1 && hasDescriptiveCandidateWord) {
       const expectedJoined = expectedTokens.join('');
       const candidateJoined = candidateTokens.join('');
       const matchedCount = expectedTokens.filter(
         (et) =>
           candidateTokens.some(
-            (ct) => ct === et || (et.length >= 4 && ct.length >= 4 && (ct.includes(et) || et.includes(ct)))
-          ) || (et.length >= 3 && candidateJoined.includes(et))
+            (ct) => ct === et || (et.length >= 5 && ct.length >= 5 && (ct.includes(et) || et.includes(ct)))
+          ) || (et.length >= 5 && candidateJoined.includes(et))
       ).length;
       const joinedMatch =
         expectedJoined.length >= 6 &&
         (candidateJoined.includes(expectedJoined) || expectedJoined.includes(candidateJoined));
-      const minNeeded = 1;
-      if (
-        matchedCount < minNeeded &&
-        !joinedMatch &&
-        !(hasHindiOrIndicTag && (!hasExplicitFilenameOrYear || releaseYearMatches))
-      ) {
+      const minNeeded = expectedTokens.length >= 2 ? 2 : 1;
+      if (matchedCount < minNeeded && !joinedMatch) {
         return false;
       }
     }
@@ -624,6 +649,20 @@ export const stremioAddonService = {
       }
     }
 
+    const episodeMapping =
+      params.mediaType === 'tv' && params.tmdbId && params.seasonNumber && params.episodeNumber
+        ? await fetchClientEpisodeMapping({
+            tmdbId: params.tmdbId,
+            imdbId: targetImdbId,
+            season: params.seasonNumber,
+            episode: params.episodeNumber,
+          })
+        : null;
+
+    if (!targetImdbId && episodeMapping?.imdbId) {
+      targetImdbId = episodeMapping.imdbId;
+    }
+
     const baseId =
       targetImdbId && targetImdbId.startsWith('tt')
         ? targetImdbId
@@ -636,10 +675,14 @@ export const stremioAddonService = {
     }
 
     const stremioType = params.mediaType === 'tv' ? 'series' : 'movie';
-    const streamSegment =
+    const tmdbSegment =
       params.mediaType === 'tv'
         ? `${baseId}:${params.seasonNumber || 1}:${params.episodeNumber || 1}`
         : baseId;
+    const imdbSegment =
+      params.mediaType === 'tv' && episodeMapping?.differsFromTmdb
+        ? `${baseId}:${episodeMapping.imdbSeason}:${episodeMapping.imdbEpisode}`
+        : tmdbSegment;
 
     const sources: StreamSource[] = [];
 
@@ -684,11 +727,43 @@ export const stremioAddonService = {
         try {
           const [, manifestQuery] = (addon.manifestUrl || '').split('?');
           const cleanBase = addon.baseUrl.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/+$/, '');
-          const endpointUrl = `${cleanBase}/stream/${stremioType}/${streamSegment}.json${
-            manifestQuery ? `?${manifestQuery}` : ''
-          }`;
-          const data = await fetchAddonJson(endpointUrl);
-          const streams = data?.streams || [];
+          const addonHint = `${addon.manifestUrl || ''} ${addon.name || ''}`;
+          const usesImdb = shouldUseImdbNumberingForStremioAddon(addonHint);
+          const primarySegment =
+            params.mediaType === 'tv' && episodeMapping?.differsFromTmdb && usesImdb
+              ? imdbSegment
+              : tmdbSegment;
+          const buildEndpoint = (seg: string) =>
+            `${cleanBase}/stream/${stremioType}/${seg}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
+
+          const data = await fetchAddonJson(buildEndpoint(primarySegment));
+          let streams = data?.streams || [];
+
+          // Hybrid addons (PlavioHD / HdHub) mix IMDb-indexed BluRay sources with TMDB mirrors on shows like Money Heist:
+          // if IMDb segment yielded fewer than 2 explicit episode-verified streams, also inspect TMDB segment
+          if (
+            params.mediaType === 'tv' &&
+            episodeMapping?.differsFromTmdb &&
+            /plavio|hdhub/i.test(addonHint)
+          ) {
+            const explicitImdbCount = streams.filter((st) => {
+              const fn = st.behaviorHints?.filename || '';
+              const tt = (st.title || st.name || '').split('📅')[0];
+              const sig = extractEpisodeSignals(`${fn} ${tt}`);
+              return sig.pairs.length > 0 || sig.episodesOnly.length > 0;
+            }).length;
+            if (explicitImdbCount < 2) {
+              const tmdbFallbackData = await fetchAddonJson(buildEndpoint(tmdbSegment));
+              if (tmdbFallbackData?.streams?.length) {
+                const existingUrls = new Set(streams.map((st) => st.url).filter(Boolean));
+                for (const st of tmdbFallbackData.streams) {
+                  if (st.url && existingUrls.has(st.url)) continue;
+                  streams.push(st);
+                }
+              }
+            }
+          }
+
           const addonCollected: StreamSource[] = [];
 
           streams.forEach((s, idx) => {
@@ -712,9 +787,36 @@ export const stremioAddonService = {
               s.behaviorHints?.filename || /\b(19\d{2}|20\d{2})\b/.test(rawText)
             );
 
-            const hasFileIdx = typeof s.fileIdx === 'number' || Boolean(s.url);
+            const rawTitleLine = (s.title || s.name || '').split('📅')[0].split('\n')[0].trim();
+            const hasFileIdx = typeof s.fileIdx === 'number';
 
-            if (!isStremioStreamRelevant(rawText, params, hasExplicitFilenameOrYear, hasFileIdx)) {
+            // Reject untagged >6GB streams on TV shows/anime (blocks giant season-pack blobs like MoviesHunt 38.9GB / 6.2GB)
+            const sigCheck = extractEpisodeSignals(
+              [s.behaviorHints?.filename, rawTitleLine, s.name].filter(Boolean).join(' ')
+            );
+            const hasExplicitEpisodeTag = sigCheck.pairs.length > 0 || sigCheck.episodesOnly.length > 0;
+            const hasExplicitFilename = Boolean(s.behaviorHints?.filename?.trim());
+            if (
+              params.mediaType === 'tv' &&
+              sizeGb !== undefined &&
+              sizeGb > 6 &&
+              !hasExplicitEpisodeTag &&
+              !hasExplicitFilename
+            ) {
+              return;
+            }
+
+            if (
+              !isStremioStreamRelevant(
+                rawText,
+                params,
+                hasExplicitFilenameOrYear,
+                hasFileIdx,
+                s.behaviorHints?.filename,
+                rawTitleLine,
+                episodeMapping
+              )
+            ) {
               return;
             }
 
@@ -771,29 +873,44 @@ export const stremioAddonService = {
               return;
             }
             if (streamUrl && (streamUrl.startsWith('http://') || streamUrl.startsWith('https://'))) {
+              const pdPageMatch = streamUrl.match(/^https?:\/\/pixeldrain\.(?:com|dev|net)\/u\/([a-zA-Z0-9_-]+)(?:[?#].*)?$/i);
+              const resolvedHttpUrl = pdPageMatch?.[1]
+                ? `https://pixeldrain.com/api/file/${pdPageMatch[1]}?download`
+                : streamUrl;
               const title = s.title || s.name || s.description || `${addon.name} Stream ${idx + 1}`;
               if (
                 /\b(live\s*tv|iptv|24\/7\s*live|channel\s*\d+)\b/i.test(`${title} ${s.name || ''}`) ||
-                /\.ts(\?|$)/i.test(streamUrl) ||
-                /(?:\.(?:zip|rar|7z)(?:\b|$|%22|%27|&)|:\/\/ddl2\.[^/]*\.workers\.dev\/)/i.test(streamUrl)
+                /\.ts(\?|$)/i.test(resolvedHttpUrl) ||
+                /(?:\.(?:zip|rar|7z)(?:\b|$|%22|%27|&)|:\/\/ddl2\.[^/]*\.workers\.dev\/)/i.test(resolvedHttpUrl)
               ) {
                 return;
               }
-              // Reject season packs from wrong seasons encoded inside signed download filenames
-              if (params.mediaType === 'tv' && params.seasonNumber) {
+              // Reject wrong episodes or wrong seasons encoded inside signed download filenames
+              if (params.mediaType === 'tv' && params.seasonNumber && params.episodeNumber) {
                 let decodedUrlName = '';
                 try {
-                  decodedUrlName = decodeURIComponent(streamUrl);
+                  decodedUrlName = decodeURIComponent(resolvedHttpUrl);
                 } catch {
-                  decodedUrlName = streamUrl;
+                  decodedUrlName = resolvedHttpUrl;
                 }
-                const urlSeasonMatch = decodedUrlName.match(/\bS(\d{1,2})\b(?!E\d)/i);
-                if (urlSeasonMatch && parseInt(urlSeasonMatch[1], 10) !== params.seasonNumber) {
+                if (
+                  !doesTextMatchTargetEpisode({
+                    filename: s.behaviorHints?.filename,
+                    primaryText: decodedUrlName,
+                    season: params.seasonNumber,
+                    episode: params.episodeNumber,
+                    absoluteEpisode: episodeMapping?.absoluteEpisode,
+                    alternatePairs: episodeMapping?.alternatePairs,
+                    episodeTitle: episodeMapping?.episodeTitle,
+                    conflictingEpisodeTitles: episodeMapping?.conflictingEpisodeTitles,
+                    hasFileIdx: false,
+                  })
+                ) {
                   return;
                 }
               }
 
-              const lowerUrl = streamUrl.toLowerCase();
+              const lowerUrl = resolvedHttpUrl.toLowerCase();
               const isHls =
                 lowerUrl.includes('.m3u8') ||
                 rawText.toUpperCase().includes('HLS') ||
@@ -806,7 +923,7 @@ export const stremioAddonService = {
               const urlWithoutQuery = lowerUrl.split('?')[0];
               let innerQueryUrl = '';
               try {
-                innerQueryUrl = (new URL(streamUrl).searchParams.get('url') || '').toLowerCase();
+                innerQueryUrl = (new URL(resolvedHttpUrl).searchParams.get('url') || '').toLowerCase();
               } catch {}
               const isExplicitBrowserMp4 =
                 (/\.(mp4|webm)(\?|$)/i.test(urlWithoutQuery) && !innerQueryUrl) ||
@@ -835,9 +952,9 @@ export const stremioAddonService = {
               // BUG-11: Keep HLS/DASH dual-audio as one single Dual item; remux non-HLS multi-audio per track consistently
               if ((isHls || isDash) && languages.length > 1) {
                 const dualLabel = `Dual (${languages.join(' / ')})`;
-                const finalUrl = streamUrl.startsWith('/api/')
-                  ? streamUrl
-                  : `/api/stream-proxy?url=${encodeURIComponent(streamUrl)}${
+                const finalUrl = resolvedHttpUrl.startsWith('/api/')
+                  ? resolvedHttpUrl
+                  : `/api/stream-proxy?url=${encodeURIComponent(resolvedHttpUrl)}${
                       encodedHeaders ? `&h=${encodeURIComponent(encodedHeaders)}` : ''
                     }`;
                 addonCollected.push({
@@ -854,23 +971,23 @@ export const stremioAddonService = {
                   note: `Stremio · ${addon.name} · ${quality}`,
                   isDefault: false,
                   isDirectPlayable: !s.behaviorHints?.notWebReady,
-                  isVerified: false,
+                  isVerified: hasExplicitEpisodeTag,
                 });
               } else {
                 const isMultiLang = languages.length > 1;
                 languages.forEach((singleLang, langIdx) => {
                   const needsRemuxForTrack = isMkvOrUnsupported || (!isHls && !isDash && isMultiLang);
                   const needsProxy =
-                    needsRemuxForTrack || Boolean(encodedHeaders) || !streamUrl.startsWith('/api/');
+                    needsRemuxForTrack || Boolean(encodedHeaders) || !resolvedHttpUrl.startsWith('/api/');
                   const remuxLangQuery =
                     isMultiLang && singleLang && !/^(original|multi|dual)$/i.test(singleLang)
                       ? `&lang=${encodeURIComponent(singleLang)}`
                       : '';
                   const finalUrl = needsProxy
-                    ? `/api/stream-proxy?url=${encodeURIComponent(streamUrl)}${
+                    ? `/api/stream-proxy?url=${encodeURIComponent(resolvedHttpUrl)}${
                         encodedHeaders ? `&h=${encodeURIComponent(encodedHeaders)}` : ''
                       }${needsRemuxForTrack ? `&remux=1${isHevc ? '&hevc=1' : ''}${remuxLangQuery}` : ''}`
-                    : streamUrl;
+                    : resolvedHttpUrl;
 
                   addonCollected.push({
                     id: `stremio-${addon.id}-${idx}-l${langIdx}`,
@@ -886,7 +1003,7 @@ export const stremioAddonService = {
                     note: `Stremio · ${addon.name} · ${quality}`,
                     isDefault: false,
                     isDirectPlayable: !needsRemuxForTrack && !s.behaviorHints?.notWebReady,
-                    isVerified: false,
+                    isVerified: hasExplicitEpisodeTag,
                   });
                 });
               }
@@ -934,7 +1051,13 @@ export const stremioAddonService = {
 
               const seasonEpQuery =
                 params.mediaType === 'tv' && params.seasonNumber && params.episodeNumber
-                  ? `&season=${params.seasonNumber}&episode=${params.episodeNumber}`
+                  ? `&season=${params.seasonNumber}&episode=${params.episodeNumber}${
+                      episodeMapping?.absoluteEpisode ? `&absEp=${episodeMapping.absoluteEpisode}` : ''
+                    }${
+                      episodeMapping?.differsFromTmdb
+                        ? `&altSeason=${episodeMapping.imdbSeason}&altEp=${episodeMapping.imdbEpisode}`
+                        : ''
+                    }`
                   : '';
 
               const isMultiLang = languages.length > 1;
@@ -1001,10 +1124,13 @@ export const stremioAddonService = {
             : addonCollected;
 
           const getSortTier = (item: StreamSource): number => {
+            if (isPlavioHdSource(item)) return item.isVerified ? -2 : 0.5;
             const u = (item.url || '').toLowerCase();
             if (u.includes('/api/torrent/stream')) return 4;
-            if (item.format === 'hls') return 0;
-            if (item.format === 'dash' || (item.isDirectPlayable !== false && !u.includes('remux=1'))) return 1;
+            if (item.format === 'hls') return item.isVerified ? -1 : 0;
+            if (item.format === 'dash' || (item.isDirectPlayable !== false && !u.includes('remux=1'))) {
+              return item.isVerified ? 0 : 1;
+            }
             if (u.includes('googleusercontent.com')) return 3;
             return 2;
           };
@@ -1020,13 +1146,14 @@ export const stremioAddonService = {
             return (b.seeders || 0) - (a.seeders || 0);
           });
 
-          // Preserve diversity across languages, prioritizing Hindi streams first so 5 other high-seeder languages never crowd out Hindi at the 60-item cap
+          // Prioritize PlavioHD on top, then Hindi streams so other languages never crowd out Hindi or PlavioHD at the 60-item cap
           const perLangCount = new Map<string, number>();
           const balanced: StreamSource[] = [];
-          const hindiFirstPool = [
-            ...filtered.filter((item) => isHindiOrDual(item)),
-            ...filtered.filter((item) => !isHindiOrDual(item)),
-          ];
+          const plavioHindi = filtered.filter((item) => isPlavioHdSource(item) && isHindiOrDual(item));
+          const plavioOther = filtered.filter((item) => isPlavioHdSource(item) && !isHindiOrDual(item));
+          const otherHindi = filtered.filter((item) => !isPlavioHdSource(item) && isHindiOrDual(item));
+          const otherRest = filtered.filter((item) => !isPlavioHdSource(item) && !isHindiOrDual(item));
+          const hindiFirstPool = [...plavioHindi, ...plavioOther, ...otherHindi, ...otherRest];
           for (const item of hindiFirstPool) {
             const langKey = (item.audioLanguage || 'Original').toLowerCase();
             const count = perLangCount.get(langKey) || 0;

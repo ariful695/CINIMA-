@@ -535,7 +535,7 @@ const AppShell: React.FC = () => {
       <AnimatePresence>
         {playerSession && (
           <motion.div
-            key={`player-${playerSession.mediaType}-${playerSession.mediaId}-${playerSession.liveChannel?.id || ''}`}
+            key={`player-${playerSession.mediaType}-${playerSession.mediaId}-${playerSession.seasonNumber || 0}-${playerSession.episodeNumber || 0}-${playerSession.liveChannel?.id || ''}`}
             initial={{ opacity: 0, scale: 0.97 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.97 }}

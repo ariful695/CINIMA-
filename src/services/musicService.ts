@@ -58,17 +58,48 @@ class MusicService {
 
   async resolveStream(
     title: string,
-    artist: string
-  ): Promise<{ youtubeId?: string; youtubeIds?: string[]; duration?: number; audioUrl?: string }> {
+    artist: string,
+    duration?: number
+  ): Promise<{
+    sourceType?: 'saavn' | 'youtube';
+    directAudioUrl?: string;
+    audioUrl160?: string;
+    audioUrl96?: string;
+    youtubeId?: string;
+    youtubeIds?: string[];
+    duration?: number;
+    audioUrl?: string;
+  }> {
     try {
-      const res = await fetch(
-        `/api/music/resolve-stream?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`
-      );
+      const params = new URLSearchParams({ title, artist });
+      if (duration && duration > 0) params.set('duration', String(Math.round(duration)));
+      const res = await fetch(`/api/music/resolve-stream?${params.toString()}`);
       if (!res.ok) return {};
       return await res.json();
     } catch {
       return {};
     }
+  }
+
+  async getRadioRecommendations(
+    track: MusicTrack,
+    excludeIds: string[] = [],
+    signal?: AbortSignal
+  ): Promise<{ genre: string; mood: string; language: string; tracks: MusicTrack[] }> {
+    const params = new URLSearchParams({
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album || '',
+    });
+    if (track.genre) params.set('genre', track.genre);
+    if (track.mood) params.set('mood', track.mood);
+    if (track.language) params.set('language', track.language);
+    if (excludeIds.length > 0) params.set('excludeIds', excludeIds.slice(0, 30).join(','));
+
+    const res = await fetch(`/api/music/radio?${params.toString()}`, { signal });
+    if (!res.ok) throw new Error('Failed to fetch radio recommendations');
+    return res.json();
   }
 
   async getAlbumDetails(id: string): Promise<MusicAlbum> {
@@ -306,6 +337,24 @@ class MusicService {
       // ignore
     }
   }
+
+  getAutoplayEnabled(): boolean {
+    try {
+      const raw = localStorage.getItem('nocturne_autoplay_radio_v1');
+      return raw === null ? true : raw === 'true';
+    } catch {
+      return true;
+    }
+  }
+
+  setAutoplayEnabled(enabled: boolean) {
+    try {
+      localStorage.setItem('nocturne_autoplay_radio_v1', String(enabled));
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export const musicService = new MusicService();
+

@@ -15,10 +15,18 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import * as cheerio from 'cheerio';
 import CryptoJS from 'crypto-js';
 import { musicRouter } from './src/server/musicRouter';
+import { doesTextMatchTargetEpisode, extractEpisodeSignals } from './src/utils/episodeMatcher';
+import {
+  EpisodeMappingResult,
+  EpisodePair,
+  IMDb_SEASON_INDEXED_SCRAPERS,
+  normalizeEpisodeTitleForMatch,
+} from './src/utils/episodeMapping';
 
 const serverRequire = createRequire(import.meta.url);
 interface TorrentFileLike {
   name: string;
+  path?: string;
   length: number;
   offset?: number;
   select: () => void;
@@ -69,7 +77,7 @@ const CB_HINDI_SCRAPER_IDS = new Set([
   'hdmovie2', 'movies4u', 'hindmoviez', 'uhdmovies', 'zinkmovies', 'xdmovies',
   'dooflix', 'ctgmovies', 'moonflix', 'peachify', 'gramcinema', 'hdghartv',
   'fibwatch', 'xpass', '1shows', 'toonhub', 'animelok', 'ls2allanimes',
-  'animedekho', 'anikototv', 'cinefreak', 'movieshunt', 'goated', 'reanime', 'kurage'
+  'animedekho', 'anikototv', 'cinefreak', 'movieshunt', 'goated', 'reanime', 'kurage', 'anikage', 'anizen'
 ]);
 
 const DEFAULT_UA =
@@ -271,6 +279,7 @@ interface TmdbTitleMeta {
 
 const tmdbMetaCache = new Map<string, { fetchedAt: number; data: TmdbTitleMeta | null }>();
 const imdbResolveCache = new Map<string, { fetchedAt: number; imdbId?: string }>();
+const episodeMappingCache = new Map<string, { fetchedAt: number; data: EpisodeMappingResult }>();
 const streamsResultCache = new Map<string, { fetchedAt: number; payload: unknown }>();
 
 async function fetchTmdbTitleMeta(
@@ -465,6 +474,271 @@ async function resolveImdbIdServerSide(
   return undefined;
 }
 
+interface CinemetaVideoEntry {
+  season?: number;
+  episode?: number;
+  number?: number;
+  name?: string;
+  title?: string;
+  released?: string;
+}
+
+const cinemetaMetaCache = new Map<string, { fetchedAt: number; videos: CinemetaVideoEntry[] }>();
+
+async function fetchCinemetaVideos(imdbId: string): Promise<CinemetaVideoEntry[]> {
+  if (!/^tt\d+$/i.test(imdbId)) return [];
+  const cached = cinemetaMetaCache.get(imdbId);
+  if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) {
+    return cached.videos;
+  }
+  try {
+    const res = await fetch(`https://v3-cinemeta.strem.io/meta/series/${imdbId}.json`, {
+      headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { meta?: { videos?: CinemetaVideoEntry[] } };
+    const videos = Array.isArray(json?.meta?.videos) ? json.meta.videos : [];
+    cinemetaMetaCache.set(imdbId, { fetchedAt: Date.now(), videos });
+    return videos;
+  } catch {
+    return [];
+  }
+}
+
+function dateDayDiff(a?: string, b?: string): number {
+  if (!a || !b) return 9999;
+  const da = Date.parse(a.slice(0, 10));
+  const db = Date.parse(b.slice(0, 10));
+  if (!Number.isFinite(da) || !Number.isFinite(db)) return 9999;
+  return Math.abs(Math.round((da - db) / (1000 * 60 * 60 * 24)));
+}
+
+function episodeTitleOverlapScore(a?: string, b?: string): number {
+  const na = normalizeEpisodeTitleForMatch(a);
+  const nb = normalizeEpisodeTitleForMatch(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  if (na.length >= 8 && nb.length >= 8 && (na.includes(nb) || nb.includes(na))) return 0.92;
+  const ta = new Set(na.split(' ').filter((w) => w.length >= 2));
+  const tb = new Set(nb.split(' ').filter((w) => w.length >= 2));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let inter = 0;
+  for (const w of ta) if (tb.has(w)) inter += 1;
+  return inter / Math.max(ta.size, tb.size);
+}
+
+async function resolveServerEpisodeMapping(params: {
+  tmdbId: number;
+  imdbId?: string;
+  season: number;
+  episode: number;
+  apiKey?: string;
+}): Promise<EpisodeMappingResult> {
+  const { tmdbId, season, episode, apiKey } = params;
+  let imdbId = params.imdbId && /^tt\d+$/i.test(params.imdbId) ? params.imdbId : undefined;
+  const cacheKey = `${tmdbId}:${imdbId || ''}:${season}:${episode}`;
+  const cached = episodeMappingCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) {
+    return cached.data;
+  }
+
+  const fallbackResult: EpisodeMappingResult = {
+    tmdbId,
+    imdbId,
+    tmdbSeason: season,
+    tmdbEpisode: episode,
+    absoluteEpisode: episode,
+    imdbSeason: season,
+    imdbEpisode: episode,
+    differsFromTmdb: false,
+    alternatePairs: [],
+    conflictingEpisodeTitles: [],
+  };
+
+  if (!tmdbId || season <= 0 || episode <= 0) return fallbackResult;
+
+  const effectiveKey = (apiKey || DEFAULT_TMDB_KEY).trim();
+  const isBearer = effectiveKey.length > 45 && effectiveKey.includes('.');
+  const headers: Record<string, string> = isBearer
+    ? { Authorization: `Bearer ${effectiveKey}`, Accept: 'application/json' }
+    : { Accept: 'application/json' };
+  const buildTmdbUrl = (p: string) => {
+    const u = new URL(`https://api.themoviedb.org/3/${p}`);
+    if (!isBearer && effectiveKey) u.searchParams.set('api_key', effectiveKey);
+    return u.toString();
+  };
+
+  try {
+    const [showRes, seasonRes] = await Promise.all([
+      fetch(buildTmdbUrl(`tv/${tmdbId}?append_to_response=external_ids`), {
+        headers,
+        signal: AbortSignal.timeout(4000),
+      }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(buildTmdbUrl(`tv/${tmdbId}/season/${season}`), {
+        headers,
+        signal: AbortSignal.timeout(4000),
+      }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
+
+    const showJson = showRes as {
+      name?: string;
+      seasons?: Array<{ season_number?: number; episode_count?: number }>;
+      external_ids?: { imdb_id?: string };
+    } | null;
+    const seasonJson = seasonRes as {
+      episodes?: Array<{ episode_number?: number; name?: string; air_date?: string }>;
+    } | null;
+
+    if (!imdbId && showJson?.external_ids?.imdb_id && /^tt\d+$/i.test(showJson.external_ids.imdb_id)) {
+      imdbId = showJson.external_ids.imdb_id;
+    }
+    if (!imdbId) {
+      imdbId = await resolveImdbIdServerSide(String(tmdbId), 'tv', apiKey, showJson?.name);
+    }
+
+    const showTitleNorm = normalizeEpisodeTitleForMatch(showJson?.name);
+
+    // Compute cumulative absolute episode across regular TMDB seasons (> 0)
+    let absoluteEpisode = episode;
+    const tmdbSeasons = Array.isArray(showJson?.seasons) ? showJson.seasons : [];
+    const priorRegularCount = tmdbSeasons
+      .filter((s) => typeof s.season_number === 'number' && s.season_number > 0 && s.season_number < season)
+      .reduce((acc, s) => acc + (s.episode_count || 0), 0);
+    if (priorRegularCount > 0) {
+      absoluteEpisode = priorRegularCount + episode;
+    }
+
+    const tmdbSeasonEps = Array.isArray(seasonJson?.episodes) ? seasonJson.episodes : [];
+    const targetTmdbEp = tmdbSeasonEps.find((e) => e.episode_number === episode);
+    const episodeTitle = targetTmdbEp?.name?.trim() || undefined;
+    const episodeAirDate = targetTmdbEp?.air_date?.trim() || undefined;
+    const normTargetTitle = normalizeEpisodeTitleForMatch(episodeTitle);
+
+    const conflictingSet = new Set<string>();
+    const addConflictCandidate = (rawName?: string) => {
+      const norm = normalizeEpisodeTitleForMatch(rawName);
+      if (!norm || norm.length < 10) return;
+      if (/^(?:episode\s+\d+|part\s+\d+|pilot|finale|prologue|epilogue)$/.test(norm)) return;
+      if (showTitleNorm && (showTitleNorm.includes(norm) || norm === showTitleNorm)) return;
+      if (normTargetTitle && (norm === normTargetTitle || (normTargetTitle.length >= 6 && (norm.includes(normTargetTitle) || normTargetTitle.includes(norm))))) {
+        return;
+      }
+      conflictingSet.add(norm);
+    };
+
+    for (const epItem of tmdbSeasonEps) {
+      if (epItem.episode_number !== episode) addConflictCandidate(epItem.name);
+    }
+
+    let imdbSeason = season;
+    let imdbEpisode = episode;
+    let matchedViaCinemeta = false;
+
+    if (imdbId) {
+      const rawVideos = await fetchCinemetaVideos(imdbId);
+      const regularVideos = rawVideos
+        .map((v) => ({
+          season: Number(v.season || 0),
+          episode: Number(v.episode ?? v.number ?? 0),
+          title: (v.name || v.title || '').trim(),
+          released: (v.released || '').slice(0, 10),
+        }))
+        .filter((v) => v.season > 0 && v.episode > 0)
+        .sort((a, b) => (a.season !== b.season ? a.season - b.season : a.episode - b.episode));
+
+      for (const v of regularVideos) {
+        addConflictCandidate(v.title);
+      }
+
+      if (regularVideos.length > 0) {
+        // Strategy A: Match by normalized episode title + compatible air date (or high title similarity)
+        if (episodeTitle) {
+          let bestTitleVideo: typeof regularVideos[number] | null = null;
+          let bestScore = 0;
+          for (const v of regularVideos) {
+            const titleScore = episodeTitleOverlapScore(episodeTitle, v.title);
+            if (titleScore < 0.78) continue;
+            const daysApart = dateDayDiff(episodeAirDate, v.released);
+            const dateBonus = daysApart <= 3 ? 0.2 : daysApart <= 30 ? 0.05 : episodeAirDate && v.released ? -0.35 : 0;
+            const total = titleScore + dateBonus;
+            if (total > bestScore) {
+              bestScore = total;
+              bestTitleVideo = v;
+            }
+          }
+          if (bestTitleVideo && bestScore >= 0.85) {
+            imdbSeason = bestTitleVideo.season;
+            imdbEpisode = bestTitleVideo.episode;
+            matchedViaCinemeta = true;
+          }
+        }
+
+        // Strategy B: Match by exact/close air date batch (handles Netflix batch drops like Money Heist 2019-07-19!)
+        if (!matchedViaCinemeta && episodeAirDate) {
+          const sameDayCinemeta = regularVideos.filter((v) => dateDayDiff(episodeAirDate, v.released) <= 1);
+          if (sameDayCinemeta.length === 1) {
+            imdbSeason = sameDayCinemeta[0].season;
+            imdbEpisode = sameDayCinemeta[0].episode;
+            matchedViaCinemeta = true;
+          } else if (sameDayCinemeta.length > 1) {
+            const sameDayTmdb = tmdbSeasonEps.filter(
+              (e) => e.air_date && dateDayDiff(episodeAirDate, e.air_date) <= 1
+            );
+            const idxInDayBatch = sameDayTmdb.findIndex((e) => e.episode_number === episode);
+            if (idxInDayBatch >= 0 && idxInDayBatch < sameDayCinemeta.length) {
+              imdbSeason = sameDayCinemeta[idxInDayBatch].season;
+              imdbEpisode = sameDayCinemeta[idxInDayBatch].episode;
+              matchedViaCinemeta = true;
+            }
+          }
+        }
+
+        // Strategy C: Cumulative regular episode index when TMDB & Cinemeta split total seasons differently
+        if (!matchedViaCinemeta && absoluteEpisode >= 1 && absoluteEpisode <= regularVideos.length) {
+          const tmdbMaxSeason = Math.max(0, ...tmdbSeasons.filter((s) => (s.season_number || 0) > 0).map((s) => s.season_number || 0));
+          const cinMaxSeason = Math.max(0, ...regularVideos.map((v) => v.season));
+          const sameSeasonEpMissing = !regularVideos.some((v) => v.season === season && v.episode === episode);
+          if (tmdbMaxSeason !== cinMaxSeason || sameSeasonEpMissing) {
+            const byAbs = regularVideos[absoluteEpisode - 1];
+            if (byAbs && (!episodeAirDate || !byAbs.released || dateDayDiff(episodeAirDate, byAbs.released) <= 10)) {
+              imdbSeason = byAbs.season;
+              imdbEpisode = byAbs.episode;
+              matchedViaCinemeta = true;
+            }
+          }
+        }
+      }
+    }
+
+    // Remove the Cinemeta target title too from conflicting titles (just in case Cinemeta localized slightly differently)
+    const differsFromTmdb = imdbSeason !== season || imdbEpisode !== episode;
+    const alternatePairs: EpisodePair[] = differsFromTmdb
+      ? [{ season: imdbSeason, episode: imdbEpisode }]
+      : [];
+
+    const result: EpisodeMappingResult = {
+      tmdbId,
+      imdbId,
+      showTitle: showJson?.name?.trim() || undefined,
+      tmdbSeason: season,
+      tmdbEpisode: episode,
+      absoluteEpisode,
+      episodeTitle,
+      episodeAirDate,
+      imdbSeason,
+      imdbEpisode,
+      differsFromTmdb,
+      alternatePairs,
+      conflictingEpisodeTitles: Array.from(conflictingSet).slice(0, 350),
+    };
+    episodeMappingCache.set(cacheKey, { fetchedAt: Date.now(), data: result });
+    return result;
+  } catch {
+    return fallbackResult;
+  }
+}
+
 function tokenizeTitle(str: string): string[] {
   const normStr = str
     .replace(/(?<=\b[a-zA-Z])\.(?=[a-zA-Z]\b)/g, '')
@@ -485,7 +759,8 @@ function isStreamTitleRelevant(
   scraperId: string,
   mediaType?: 'movie' | 'tv',
   season?: number,
-  episode?: number
+  episode?: number,
+  mapping?: EpisodeMappingResult | null
 ): boolean {
   // Always reject obvious trailers, samples, teasers, clips, or shorts
   if (/\b(trailer|teaser|sample|promo|preview|clip|sneakpeek|short|featurette|bts)\b/i.test(rawText)) {
@@ -504,21 +779,30 @@ function isStreamTitleRelevant(
     }
   }
 
-  // Enforce episode matching on TV series when SxxExx or 1x01 is present in stream label
+  // Enforce episode & season matching on TV series and anime (supports SxxExx, IMDb split alternate pairs, episode titles, and anime "- 05")
   let hasMatchingEpisodeTag = false;
   if (mediaType === 'tv' && season && episode) {
-    const epMatch =
-      rawText.match(/\bS(\d{1,2})[.\s_-]*E(\d{1,2})\b/i) ||
-      rawText.match(/\b(\d{1,2})x(\d{2})\b/i) ||
-      rawText.match(/\bSeason\s*(\d{1,2})\b[\s,._-]*Episode\s*(\d{1,2})\b/i);
-    if (epMatch) {
-      const sNum = parseInt(epMatch[1], 10);
-      const eNum = parseInt(epMatch[2], 10);
-      if (sNum !== season || eNum !== episode) {
-        return false;
-      }
-      hasMatchingEpisodeTag = true;
+    if (
+      !doesTextMatchTargetEpisode({
+        primaryText: rawText,
+        fullText: `${rawText} ${streamUrl}`,
+        season,
+        episode,
+        absoluteEpisode: mapping?.absoluteEpisode,
+        alternatePairs: mapping?.alternatePairs,
+        episodeTitle: mapping?.episodeTitle,
+        conflictingEpisodeTitles: mapping?.conflictingEpisodeTitles,
+        hasFileIdx: false,
+      })
+    ) {
+      return false;
     }
+    const sig = extractEpisodeSignals(rawText);
+    const allowedPairs = [{ season, episode }, ...(mapping?.alternatePairs || [])];
+    hasMatchingEpisodeTag =
+      sig.pairs.some((p) => allowedPairs.some((ap) => p.season === ap.season && p.episode === ap.episode)) ||
+      sig.episodesOnly.includes(episode) ||
+      (typeof mapping?.absoluteEpisode === 'number' && sig.episodesOnly.includes(mapping.absoluteEpisode));
   }
 
   if (!meta || !meta.title) return true;
@@ -572,60 +856,43 @@ function isStreamTitleRelevant(
     }
   }
 
-  // If candidate includes a multi-word descriptive title/filename, verify strong overlap
+  // If candidate includes a descriptive title/filename (even 1-word wrong title like "Boruto"), verify strong overlap
   if (expectedTokens.length > 0 && candidateTokens.length >= 1) {
     const genericPrefixes = new Set([
       scraperId.toLowerCase(),
-      'vidrock',
-      'castle',
-      'netmirror',
-      'desiflix',
-      'moviebox',
-      'hdhub4u',
-      '4khdhub',
-      'vegamovies',
-      'moviesdrive',
-      'moviesmod',
-      'purstream',
-      'movix',
-      'torrentio',
-      'stream',
-      'server',
-      'direct',
-      'mirror',
-      'watch',
-      'master',
-      'index',
-      'video',
-      'playlist',
-      'shared',
-      'vip',
-      'fast',
-      'proxy',
-      'cloud',
-      'link',
-      'play',
-      'cdn',
+      'vidrock', 'castle', 'netmirror', 'desiflix', 'moviebox', 'hdhub4u', '4khdhub',
+      'vegamovies', 'moviesdrive', 'moviesmod', 'purstream', 'movix', 'torrentio',
+      'stream', 'server', 'direct', 'mirror', 'watch', 'master', 'index', 'video',
+      'playlist', 'shared', 'vip', 'fast', 'proxy', 'cloud', 'link', 'play', 'cdn',
+      'hindi', 'english', 'bengali', 'tamil', 'telugu', 'malayalam', 'japanese', 'korean',
+      'sub', 'dub', 'subbed', 'dubbed', 'multi', 'dual', 'audio', 'mkv', 'mp4', 'hls',
+      'web', 'dl', 'webdl', 'webrip', 'bluray', 'hdrip', 'hevc', 'x264', 'x265', 'avc',
+      'nf', 'amzn', 'dsnp', 'hbo', 'episode', 'season',
     ]);
     const expectedSet = new Set(expectedTokens);
     const meaningfulCandidate = candidateTokens.filter(
       (t) =>
         expectedSet.has(t) ||
-        (!genericPrefixes.has(t) && !/^\d{3,4}p?$/.test(t) && !/^s\d{1,2}e\d{1,2}$/i.test(t))
+        (!genericPrefixes.has(t) && !/^\d{3,4}p?$/.test(t) && !/^s\d{1,2}e\d{1,3}$/i.test(t) && !/^\d+$/.test(t))
     );
-    if (meaningfulCandidate.length >= 2) {
+    if (meaningfulCandidate.length >= 1) {
       const primaryExpected = tokenizeTitle(meta.title);
       const primaryList = primaryExpected.length > 0 ? primaryExpected : expectedTokens;
-      const matchedPrimary = primaryList.filter((et) =>
-        meaningfulCandidate.some((ct) => ct === et || ct.includes(et) || et.includes(ct))
-      ).length;
-      const matchedAny = expectedTokens.filter((et) =>
-        meaningfulCandidate.some((ct) => ct === et || ct.includes(et) || et.includes(ct))
-      ).length;
+      const candJoined = meaningfulCandidate.join('');
+      const primaryJoined = primaryList.join('');
+      const expectedJoined = expectedTokens.join('');
+      const tokenMatches = (et: string) =>
+        meaningfulCandidate.some(
+          (ct) => ct === et || (et.length >= 5 && ct.length >= 5 && (ct.includes(et) || et.includes(ct)))
+        );
+      const matchedPrimary = primaryList.filter(tokenMatches).length;
+      const matchedAny = expectedTokens.filter(tokenMatches).length;
+      const joinedMatch =
+        (primaryJoined.length >= 6 && (candJoined.includes(primaryJoined) || primaryJoined.includes(candJoined))) ||
+        (expectedJoined.length >= 6 && (candJoined.includes(expectedJoined) || expectedJoined.includes(candJoined)));
 
-      // Require >= 1 token to match for high flexibility with transliterated or shorthand titles
-      const minRequired = 1;
-      if (matchedPrimary < minRequired && matchedAny < minRequired) {
+      const minRequired = primaryList.length >= 2 ? 2 : 1;
+      if (matchedPrimary < minRequired && matchedAny < minRequired && !joinedMatch) {
         return false;
       }
     }
@@ -641,7 +908,7 @@ const SCRAPER_MATCH_GENERIC_WORDS = new Set([
   'sub', 'subbed', 'dual', 'audio', 'multi', 'hd', 'fhd', 'uhd', '4k', 'shared', 'special',
   'full', 'movie', 'movies', 'film', 'films', 'new', 'all', 'episodes', 'episode', 'ep',
   'web', 'webdl', 'webrip', 'hdrip', 'bluray', '1080p', '720p', 'official', 'dubbing', 'hq',
-  'anime', 'cartoon',
+  'anime', 'cartoon', 'part', 'cour', 'vol', 'volume', 'tv', 'ova', 'oad', '1st', '2nd', '3rd', '4th',
 ]);
 
 function isStrictScraperMatchedTitle(
@@ -653,10 +920,11 @@ function isStrictScraperMatchedTitle(
   const cleaned = matchedTitleRaw
     .replace(/\s*\([^)]*\)\s*/g, ' ')
     .replace(/\s*\[[^\]]*\]\s*/g, ' ')
-    .replace(/\bS\d{1,2}\s*E\d{1,2}\b/gi, ' ')
+    .replace(/\bS\d{1,2}[.\s_-]*E\d{1,3}\b/gi, ' ')
     .replace(/\bS\d{1,2}\b/gi, ' ')
     .replace(/\bSeason\s*\d{1,2}\b/gi, ' ')
-    .replace(/\bEpisode\s*\d{1,3}\b/gi, ' ')
+    .replace(/\b(?:Episode|Ep\.?)\s*\d{1,3}\b/gi, ' ')
+    .replace(/\b\d+(?:st|nd|rd|th)\s*Season\b/gi, ' ')
     .trim();
   if (!cleaned) return true;
 
@@ -691,9 +959,13 @@ function isStrictScraperMatchedTitle(
   const references = [primaryTokens, originalTokens].filter((arr) => arr.length > 0);
   if (references.length === 0 || candTokens.length === 0) return true;
 
+  const candJoined = candTokens.join('');
+
   // Matched title must contain expected tokens AND must not introduce unexpected spin-off/sequel tokens
-  // (e.g., "Dexter: Resurrection" when searching "Dexter", or "Pokémon: The Movie 2000" for "The Mentalist")
   return references.some((refTokens) => {
+    const refJoined = refTokens.join('');
+    if (refJoined && candJoined === refJoined) return true;
+
     const matchedFromRef = refTokens.filter((rt) =>
       candTokens.some((ct) => ct === rt || (rt.length >= 4 && ct.includes(rt)))
     ).length;
@@ -806,10 +1078,12 @@ const createAxiosShim = (
 
 const axiosShim = createAxiosShim();
 
+const cheerioCjsCompat = Object.assign({}, cheerio, { default: cheerio });
+
 const customRequire = (modName: string) => {
   const cleanName = modName.replace(/^node:/, '');
   if (cleanName === 'cheerio-without-node-native' || cleanName === 'cheerio') {
-    return cheerio;
+    return cheerioCjsCompat;
   }
   if (cleanName === 'crypto-js') {
     return CryptoJS;
@@ -891,8 +1165,167 @@ async function fetchScraperCode(scriptUrl: string, timeoutMs = 8500, maxAttempts
   throw lastErr instanceof Error ? lastErr : new Error('Failed to load scraper script');
 }
 
-function compileScraperModule(code: string, onLog?: (msg: string) => void) {
-  const cleanCode = code.replace(/^#![^\r\n]*\r?\n/, '');
+function patchNuvioScraperCode(scraperId: string, rawCode: string): string {
+  const id = (scraperId || '').toLowerCase().replace(/^(?:cb|nuvio)-/, '');
+  let code = rawCode;
+
+  if (id === 'vegamovies') {
+    code = code
+      .replace(
+        'for (const block of uniqueBlocks.slice(0, 3)) {',
+        `const _filteredBlocks = (mediaType === "tv" && season) ? uniqueBlocks.filter((b) => { const _sNums = [...(b.heading || "").matchAll(/(?:season|s)[.\\s_-]*0*(\\d{1,2})(?![\\dEe])/gi)].map((m) => Number(m[1])); return _sNums.length === 0 || _sNums.includes(Number(season)); }) : uniqueBlocks;\n      for (const block of _filteredBlocks.slice(0, 4)) {`
+      )
+      .replace(
+        'const finalLinks = allLinks.slice(0, 2);',
+        `let finalLinks = allLinks.slice(0, 2);
+            if (mediaType === "tv" && episode) {
+              const _epNum = Number(episode);
+              const _epRe = new RegExp("(?:episode|ep\\\\.?|e)[\\\\s._-]*0*" + _epNum + "(?!\\\\d)", "i");
+              const _seRe = season ? new RegExp("(?:s0*" + Number(season) + "[\\\\s._-]*e0*" + _epNum + "|\\\\b" + Number(season) + "x0*" + _epNum + ")(?!\\\\d)", "i") : null;
+              const _matchedLinks = allLinks.filter((m) => {
+                const _ctx = (m[2] || "") + " " + nexHtml.slice(Math.max(0, (m.index || 0) - 220), (m.index || 0) + (m[0] || "").length + 80);
+                return (_seRe && _seRe.test(_ctx)) || _epRe.test(_ctx);
+              });
+              finalLinks = _matchedLinks.length > 0 ? _matchedLinks.slice(0, 2) : (/episode\\s*\\d+|ep\\.?\\s*0*\\d+/i.test(nexHtml) ? [] : []);
+            }`
+      );
+  } else if (id === 'ls2allanimes') {
+    code = code
+      .replace(
+        /return String\(r\.tmdb_id\) === cleanId;\s*\}\)\s*\|\|\s*results\[0\];/,
+        'return String(r.tmdb_id) === cleanId;\n      }); if (!match) return null;'
+      );
+  } else if (id === 'anizen') {
+    code = code
+      .replace(
+        /if\s*\(cleanItem\.includes\(cleanQuery\)\s*\|\|\s*cleanQuery\.includes\(cleanItem\)\)\s*\{\s*matchHref\s*=\s*href;\s*matchTitle\s*=\s*itemTitle;\s*\}/,
+        `if (cleanItem.includes(cleanQuery) || cleanQuery.includes(cleanItem)) {
+          const _sWant = Number(seasonNum) || 1;
+          const _hasSeasonTag = new RegExp("\\\\b(?:season|part|s)\\\\s*" + _sWant + "\\\\b|\\\\b" + _sWant + "(?:st|nd|rd|th)\\\\s*season\\\\b", "i").test(itemTitle);
+          const _hasOtherSeason = [...itemTitle.matchAll(/\\b(?:season|part)\\s*(\\d+)|(\\d+)(?:st|nd|rd|th)\\s*season\\b/gi)].some((m) => Number(m[1] || m[2]) !== _sWant);
+          if (!matchHref || (_hasSeasonTag && !_hasOtherSeason) || (_sWant === 1 && !_hasOtherSeason && itemTitle.length < matchTitle.length)) {
+            if (!(_sWant > 1 && _hasOtherSeason)) { matchHref = href; matchTitle = itemTitle; }
+          }
+        }`
+      )
+      .replace(
+        /if\s*\(!matchHref\)\s*\{\s*const firstEl\s*=\s*\$\("\.ani\.items \.item[\s\S]*?\}\s*if\s*\(!matchHref\)/,
+        'if (!matchHref)'
+      )
+      .replace(
+        'targetEpEl = $ep("ul.ep-range a, a[data-ids]").first();',
+        'return [];'
+      );
+  } else if (id === 'anikage') {
+    code = code
+      .replace(
+        /const matchedEp\s*=\s*epList\.find\(\(e\)\s*=>\s*Number\(e\.seasonNumber\)\s*===\s*reqSeason\s*&&\s*Number\(e\.episodeInSeason\)\s*===\s*reqEpisode\)\s*\|\|\s*epList\.find\(\(e\)\s*=>\s*Number\(e\.number\)\s*===\s*reqEpisode\)\s*\|\|\s*epList\[0\];/,
+        `const _hasSeasonMeta = epList.some((e) => Number(e.seasonNumber) > 0);
+        const matchedEp = epList.find((e) => Number(e.seasonNumber) === reqSeason && Number(e.episodeInSeason) === reqEpisode) || (reqSeason <= 1 && !_hasSeasonMeta ? epList.find((e) => Number(e.number) === reqEpisode) : null);
+        if (!matchedEp && epList.length > 0) return [];`
+      )
+      .replace(
+        'episode: targetEpNum,',
+        'episode: reqEpisode,'
+      );
+  } else if (id === 'animesalt') {
+    code = code
+      .replace(
+        'const epPattern = new RegExp(`[\\\\b/-]${s}x${e}[\\\\b/]`, "i");',
+        'const epPattern = new RegExp("(?:^|[/-])" + s + "x" + e + "(?:[/-]|$)", "i");'
+      )
+      .replace(
+        'const pageRes = yield fetch(targetUrl, { headers: DEFAULT_HEADERS });',
+        'if (isSeries && !String(targetUrl).includes("/episode/")) return [];\n      const pageRes = yield fetch(targetUrl, { headers: DEFAULT_HEADERS });\n      if (isSeries && pageRes && pageRes.url && !String(pageRes.url).includes("/episode/")) return [];'
+      );
+  } else if (id === 'netmirror') {
+    code = code
+      .replace(
+        'return sStr.includes(`season ${season}`) || sStr.includes(`s${season}`) || sStr.includes(`season 0${season}`) || sStr.includes(`s0${season}`) || sStr.startsWith(`${season}`) || sStr.includes(`(${season})`);',
+        'return new RegExp("(?:^|\\\\b)(?:season\\\\s*0?" + season + "|s0?" + season + ")(?:$|\\\\b)|^0?" + season + "$|\\\\(" + season + "\\\\)", "i").test(sStr);'
+      )
+      .replace(
+        'if (!targetSeason && seasons[season - 1]) {\n              targetSeason = seasons[season - 1];\n            }',
+        'if (!targetSeason && seasons.length >= season && season <= seasons.length) { /* avoid blind positional mismatch when season name conflicts */ }'
+      )
+      .replace(
+        /\}\)\s*\|\|\s*eps\[episode\s*-\s*1\];/g,
+        '});'
+      )
+      .replace(
+        '} else {\n              const eps = (postRes.episodes || []).filter(Boolean);',
+        '} else if (!(seasons.length > 0 && season > 1)) {\n              const eps = (postRes.episodes || []).filter(Boolean);'
+      );
+  } else if (id === 'castle') {
+    code = code
+      .replace(
+        'if (season && season.movieId && season.movieId !== movieId) {',
+        'if (seasonNum > 1 && seasons.length > 0 && !season) { return []; }\n        if (season && season.movieId && season.movieId !== movieId) {'
+      );
+  } else if (id === 'kurage') {
+    code = code.replace(
+      'episode: mediaType === "tv" ? alEp : null,',
+      'episode: mediaType === "tv" ? (episode || alEp) : null,'
+    );
+  } else if (id === 'animeworld') {
+    code = code
+      .replace(
+        'new RegExp(`episode[-_\\\\s]*${e}\\\\b`, "i")',
+        '(s === 1 ? new RegExp(`(?:^|[^0-9x])episode[-_\\\\s]*0*${e}\\\\b`, "i") : new RegExp(`(?:s0*${s}[-_e]|${s}x)0*${e}\\\\b`, "i"))'
+      )
+      .replace(
+        'if (!targetPageUrl && epLinks.length > 0) {\n          const idxTarget = epLinks[epLinks.length - e];\n          if (idxTarget)\n            targetPageUrl = idxTarget.href;\n        }',
+        'if (!targetPageUrl) return [];'
+      );
+  } else if (id === 'moviesdrive') {
+    code = code
+      .replace(
+        'const stag = `Season ${seasonNum}`;\n        const sep = `Ep${String(episodeNum).padStart(2, "0")}|Ep${episodeNum}`;',
+        'const stag = "\\\\bSeason\\\\s*0*" + seasonNum + "(?!\\\\d)";\n        const sep = "\\\\b(?:Ep|Episode)[\\\\s._-]*0*" + episodeNum + "(?!\\\\d)";'
+      );
+  } else if (id === 'moviesmod') {
+    code = code
+      .replace(
+        'const sTag = mediaType === "movie" ? "" : `(S0${seasonNum}|Season ${seasonNum})`;',
+        'const sTag = mediaType === "movie" ? "" : "\\\\b(?:S0*" + seasonNum + "|Season\\\\s*0*" + seasonNum + ")(?!\\\\d)";'
+      )
+      .replace(
+        /h3 a:contains\('Episode \$\{episodeNum\}'\), a:contains\('Episode \$\{episodeNum\}'\), a:contains\('Episode \$\{String\(episodeNum\)\.padStart\(2, "0"\)\}'\)/,
+        'h3 a, a'
+      )
+      .replace(
+        'let source = $(selector).first().attr("href");',
+        `let source = null;
+        if (mediaType === "tv") {
+          const _modEpRe = new RegExp("\\\\b(?:Episode|Ep\\\\.?)[\\\\s._-]*0*" + episodeNum + "(?!\\\\d)", "i");
+          source = $("h3 a, p a, a").filter((_, el) => _modEpRe.test($(el).text() || "")).first().attr("href") || null;
+          if (!source) return [];
+        } else {
+          source = $(selector).first().attr("href");
+        }`
+      );
+  } else if (id === 'toonstream' || id === 'puretoons') {
+    code = code
+      .replace(
+        'const chosen = typeMatch || searchJson.data[0];',
+        'const chosen = typeMatch || null;'
+      )
+      .replace(
+        'const chosen = typeMatch || searchJson2.data[0];',
+        'const chosen = typeMatch || null;'
+      )
+      .replace(
+        'if (epMatch) {\n            targetUrl = `${BASE_URL}${epMatch[1]}`;',
+        'if (!epMatch) return [];\n          if (epMatch) {\n            targetUrl = `${BASE_URL}${epMatch[1]}`;'
+      );
+  }
+
+  return code;
+}
+
+function compileScraperModule(code: string, onLog?: (msg: string) => void, scraperId = '') {
+  const patchedCode = scraperId ? patchNuvioScraperCode(scraperId, code) : code;
+  const cleanCode = patchedCode.replace(/^#![^\r\n]*\r?\n/, '');
   const mod: { exports: Record<string, unknown> } = { exports: {} };
 
   // Ensure global CryptoJS and cheerio are available to scrapers referencing them as free identifiers
@@ -1116,7 +1549,7 @@ function detectAllLanguagesInText(text: string): string[] {
     if (lang && !found.includes(lang)) found.push(lang);
   };
 
-  if (/\b(hindi|hin|hi|bolly|bollywood|hindustani)\b|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|🇮🇳/i.test(text)) add('Hindi');
+  if (/\b(hindi|hin|bolly|bollywood|hindustani)\b|\bhi\b(?![\s-]?(?:fi|res|speed|def|end|hat|tech)\b)|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|🇮🇳/i.test(text)) add('Hindi');
   if (/\b(bengali|bangla|ben)\b|🇧🇩/i.test(text)) add('Bengali');
   if (/\b(tamil|tam)\b/i.test(text)) add('Tamil');
   if (/\b(telugu|tel)\b/i.test(text)) add('Telugu');
@@ -1480,46 +1913,114 @@ function findTargetTorrentFile(
   engine: TorrentEngineLike,
   fileIdxParam: number,
   seasonParam?: number,
-  episodeParam?: number
+  episodeParam?: number,
+  absEpParam?: number,
+  alternatePairsParam?: EpisodePair[]
 ): { file: TorrentFileLike; fileIdx: number } | null {
   const videoRegex = /\.(mp4|mkv|webm|mov|m4v|avi)$/i;
   const files = engine.files || [];
+  const altPairs = Array.isArray(alternatePairsParam) ? alternatePairsParam.filter((p) => p.season > 0 && p.episode > 0) : [];
 
   const indexedVideos = files
     .map((file, idx) => ({ file, idx }))
     .filter(({ file }) => videoRegex.test(file.name));
 
   const nonSampleVideos = indexedVideos.filter(
-    ({ file }) => !/\b(sample|trailer|featurette|bonus)\b/i.test(file.name)
+    ({ file }) => !/\b(sample|trailer|featurette|bonus|ncop|nced|pv\d*|preview|menu)\b/i.test(file.path || file.name)
   );
   const pool = nonSampleVideos.length > 0 ? nonSampleVideos : indexedVideos;
 
+  const evalFile = (file: TorrentFileLike): 'exact' | 'episode_only' | 'neutral' | 'mismatch' => {
+    if (!seasonParam || !episodeParam || seasonParam <= 0 || episodeParam <= 0) return 'exact';
+    const fullPath = (file.path || file.name || '').replace(/\\/g, '/');
+    const pathParts = fullPath.split('/').filter(Boolean);
+    const baseName = pathParts.pop() || file.name;
+    const parentDir = pathParts.join(' ');
+
+    const sig = extractEpisodeSignals(baseName, { isFilename: true });
+    const dirSig = parentDir ? extractEpisodeSignals(parentDir, { isFilename: false }) : null;
+
+    const combinedSeasons = Array.from(
+      new Set([...(sig.seasonsOnly || []), ...(dirSig?.seasonsOnly || [])])
+    );
+    const allowedPairs: EpisodePair[] = [{ season: seasonParam, episode: episodeParam }, ...altPairs];
+    const allowedSeasons = new Set(allowedPairs.map((p) => p.season));
+
+    // Check explicit pairs in filename first, then directory
+    if (sig.pairs.length > 0) {
+      const exactPair = sig.pairs.some((p) =>
+        allowedPairs.some((ap) => {
+          if (p.season !== ap.season) return false;
+          if (p.episodeEnd && p.episodeEnd >= p.episode) {
+            return ap.episode >= p.episode && ap.episode <= p.episodeEnd && p.episodeEnd - p.episode <= 3;
+          }
+          return p.episode === ap.episode;
+        })
+      );
+      if (exactPair) {
+        return combinedSeasons.some((s) => !allowedSeasons.has(s)) ? 'mismatch' : 'exact';
+      }
+      return 'mismatch';
+    }
+
+    if (combinedSeasons.length > 0 && !combinedSeasons.some((s) => allowedSeasons.has(s))) {
+      return 'mismatch';
+    }
+
+    if (sig.episodesOnly.length > 0) {
+      // Match primary episode or absolute episode within TMDB season
+      if (
+        (sig.episodesOnly.includes(episodeParam) &&
+          (combinedSeasons.length === 0 || combinedSeasons.includes(seasonParam))) ||
+        (typeof absEpParam === 'number' &&
+          absEpParam > 0 &&
+          sig.episodesOnly.includes(absEpParam) &&
+          (combinedSeasons.length === 0 || combinedSeasons.includes(seasonParam)))
+      ) {
+        return combinedSeasons.includes(seasonParam) ? 'exact' : 'episode_only';
+      }
+      // Alternate pair match ONLY when alternate season context is explicitly present in path/folder
+      for (const ap of altPairs) {
+        if (combinedSeasons.includes(ap.season) && sig.episodesOnly.includes(ap.episode)) {
+          return 'exact';
+        }
+      }
+      return 'mismatch';
+    }
+
+    return 'neutral';
+  };
+
   if (fileIdxParam >= 0 && files[fileIdxParam] && videoRegex.test(files[fileIdxParam].name)) {
     const requestedFile = files[fileIdxParam];
-    let pointsToWrongEpisode = false;
-    if (seasonParam && episodeParam && seasonParam > 0 && episodeParam > 0 && pool.length > 1) {
-      const epTag =
-        requestedFile.name.match(/\bS(\d{1,2})[.\s_-]*E(\d{1,2})\b/i) ||
-        requestedFile.name.match(/\b(\d{1,2})x(\d{2})\b/i);
-      if (epTag && (parseInt(epTag[1], 10) !== seasonParam || parseInt(epTag[2], 10) !== episodeParam)) {
-        pointsToWrongEpisode = true;
-      }
-    }
-    if (!pointsToWrongEpisode) {
+    const verdict = evalFile(requestedFile);
+    if (verdict === 'exact' || verdict === 'episode_only') {
       return { file: requestedFile, fileIdx: fileIdxParam };
+    }
+    if (verdict === 'neutral') {
+      const hasExplicitMatchInPool = pool.some(({ file }) => {
+        const v = evalFile(file);
+        return v === 'exact' || v === 'episode_only';
+      });
+      if (!hasExplicitMatchInPool && pool.length <= 1) {
+        return { file: requestedFile, fileIdx: fileIdxParam };
+      }
     }
   }
 
-  if (seasonParam && episodeParam && seasonParam > 0 && episodeParam > 0 && pool.length > 1) {
-    const sPad = String(seasonParam).padStart(2, '0');
-    const ePad = String(episodeParam).padStart(2, '0');
-    const epRegex = new RegExp(
-      `\\b(?:S0?${seasonParam}[._\\s-]*E0?${episodeParam}|${seasonParam}x${ePad}|S${sPad}E${ePad})\\b`,
-      'i'
-    );
-    const epMatch = pool.find(({ file }) => epRegex.test(file.name));
-    if (epMatch) {
-      return { file: epMatch.file, fileIdx: epMatch.idx };
+  if (seasonParam && episodeParam && seasonParam > 0 && episodeParam > 0 && pool.length > 0) {
+    const exactMatch = pool.find(({ file }) => evalFile(file) === 'exact');
+    if (exactMatch) {
+      return { file: exactMatch.file, fileIdx: exactMatch.idx };
+    }
+    const epOnlyMatch = pool.find(({ file }) => evalFile(file) === 'episode_only');
+    if (epOnlyMatch) {
+      return { file: epOnlyMatch.file, fileIdx: epOnlyMatch.idx };
+    }
+    // Never play an obviously wrong or ambiguous untagged file inside a multi-file season pack
+    const anyTaggedMismatch = pool.some(({ file }) => evalFile(file) === 'mismatch');
+    if (anyTaggedMismatch || pool.length > 1) {
+      return null;
     }
   }
 
@@ -4105,6 +4606,27 @@ async function startServer() {
     res.json({ imdbId: imdbId || null });
   });
 
+  // Authoritative TMDB <-> IMDb/Cinemeta Episode Mapping + conflicting episode title registry
+  app.get('/api/episode-mapping', async (req, res) => {
+    const tmdbId = Number(req.query.tmdbId || 0);
+    const imdbId = typeof req.query.imdbId === 'string' ? req.query.imdbId.trim() : undefined;
+    const season = Number(req.query.season || 1);
+    const episode = Number(req.query.episode || 1);
+    const headerKey = typeof req.headers['x-tmdb-key'] === 'string' ? req.headers['x-tmdb-key'] : undefined;
+    if (!Number.isFinite(tmdbId) || tmdbId <= 0 || season <= 0 || episode <= 0) {
+      return res.status(400).json({ error: 'Invalid tmdbId/season/episode' });
+    }
+    const mapping = await resolveServerEpisodeMapping({
+      tmdbId,
+      imdbId,
+      season,
+      episode,
+      apiKey: headerKey,
+    });
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.json(mapping);
+  });
+
   // Server-side TMDB v3 proxy fallback when client network blocks api.themoviedb.org
   app.get('/api/tmdb/*', async (req, res) => {
     const subPath = String((req.params as Record<string, unknown>)[0] || '').replace(/^\/+/, '');
@@ -4979,6 +5501,10 @@ async function startServer() {
     const fileIdxParam = fileIdxRaw !== undefined && fileIdxRaw !== '' ? Number(fileIdxRaw) : -1;
     const seasonParam = req.query.season ? Number(req.query.season) : undefined;
     const episodeParam = req.query.episode ? Number(req.query.episode) : undefined;
+    const absEpParam = req.query.absEp ? Number(req.query.absEp) : undefined;
+    const altSeasonParam = req.query.altSeason ? Number(req.query.altSeason) : 0;
+    const altEpParam = req.query.altEp ? Number(req.query.altEp) : 0;
+    const altPairsParam: EpisodePair[] = altSeasonParam > 0 && altEpParam > 0 ? [{ season: altSeasonParam, episode: altEpParam }] : [];
     const trParam = String(req.query.tr || (req.body as Record<string, unknown>)?.tr || '');
     const isP2P = req.query.p2p !== '0';
     const prebufferMb = Number(req.query.prebufferMb || 2);
@@ -4992,7 +5518,7 @@ async function startServer() {
         ? trParam.split(',').map((t) => t.trim()).filter((t) => t.startsWith('udp://') || t.startsWith('http'))
         : [];
       const entry = await getReadyTorrentEntry(infoHash, extraTrackers);
-      const found = findTargetTorrentFile(entry.engine, fileIdxParam, seasonParam, episodeParam);
+      const found = findTargetTorrentFile(entry.engine, fileIdxParam, seasonParam, episodeParam, absEpParam, altPairsParam);
       if (!found) {
         return res.status(404).json({ error: 'No playable video file found in torrent' });
       }
@@ -5010,6 +5536,10 @@ async function startServer() {
     const fileIdxParam = req.query.fileIdx !== undefined && req.query.fileIdx !== '' ? Number(req.query.fileIdx) : -1;
     const seasonParam = req.query.season ? Number(req.query.season) : undefined;
     const episodeParam = req.query.episode ? Number(req.query.episode) : undefined;
+    const absEpParam = req.query.absEp ? Number(req.query.absEp) : undefined;
+    const altSeasonParam = req.query.altSeason ? Number(req.query.altSeason) : 0;
+    const altEpParam = req.query.altEp ? Number(req.query.altEp) : 0;
+    const altPairsParam: EpisodePair[] = altSeasonParam > 0 && altEpParam > 0 ? [{ season: altSeasonParam, episode: altEpParam }] : [];
     const prebufferMb = Number(req.query.prebufferMb || 2);
 
     const entry = infoHash ? activeTorrents.get(infoHash) : undefined;
@@ -5037,7 +5567,7 @@ async function startServer() {
       });
     }
 
-    const found = findTargetTorrentFile(entry.engine, fileIdxParam, seasonParam, episodeParam);
+    const found = findTargetTorrentFile(entry.engine, fileIdxParam, seasonParam, episodeParam, absEpParam, altPairsParam);
     if (!found) {
       return res.status(404).json({ error: 'No video file in torrent' });
     }
@@ -5053,6 +5583,10 @@ async function startServer() {
     const fileIdxParam = req.query.fileIdx !== undefined && req.query.fileIdx !== '' ? Number(req.query.fileIdx) : -1;
     const seasonParam = req.query.season ? Number(req.query.season) : undefined;
     const episodeParam = req.query.episode ? Number(req.query.episode) : undefined;
+    const absEpParam = req.query.absEp ? Number(req.query.absEp) : undefined;
+    const altSeasonParam = req.query.altSeason ? Number(req.query.altSeason) : 0;
+    const altEpParam = req.query.altEp ? Number(req.query.altEp) : 0;
+    const altPairsParam: EpisodePair[] = altSeasonParam > 0 && altEpParam > 0 ? [{ season: altSeasonParam, episode: altEpParam }] : [];
     const trParam = String(req.query.tr || '');
     const qualityParam = String(req.query.quality || '').trim();
     const remuxParam = req.query.remux === '1' || Boolean(qualityParam);
@@ -5087,7 +5621,7 @@ async function startServer() {
       res.on('close', releaseActiveStream);
       res.on('finish', releaseActiveStream);
 
-      const found = findTargetTorrentFile(entry.engine, fileIdxParam, seasonParam, episodeParam);
+      const found = findTargetTorrentFile(entry.engine, fileIdxParam, seasonParam, episodeParam, absEpParam, altPairsParam);
       if (!found) {
         releaseActiveStream();
         return res.status(404).json({ error: 'No playable video file found in torrent' });
@@ -5337,7 +5871,7 @@ async function startServer() {
       return res.json({ sources: [], subtitles: [], scraperResults: [] });
     }
 
-    const cacheKey = `v12::${isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
+    const cacheKey = `v14::${isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
     if (!refresh) {
       const cachedStreamRes = streamsResultCache.get(cacheKey);
       if (cachedStreamRes && Date.now() - cachedStreamRes.fetchedAt < 4 * 60 * 1000) {
@@ -5353,9 +5887,10 @@ async function startServer() {
         .replace(/[^a-zA-Z0-9]/g, '')
         .slice(-6) || 'def';
       const hasCbInList = manifestUrlList.some((u) => /cb-providers/i.test(u));
+      const hasCbClaimed = claimedRepoUrls.some((u) => /cb-providers/i.test(u));
       const shouldFetchCb =
-        !requestedIds && !skipCb && !hasCbInList && manifestUrlList.includes(DEFAULT_NUVIO_MANIFEST);
-      const [manifestEntries, claimedEntries, fetchedTmdbMeta, cbManifest] = await Promise.all([
+        !requestedIds && !skipCb && !hasCbInList && !hasCbClaimed;
+      const [manifestEntries, claimedEntries, fetchedTmdbMeta, cbManifest, episodeMapping] = await Promise.all([
         Promise.all(
           manifestUrlList.map(async (u) => {
             try {
@@ -5376,6 +5911,9 @@ async function startServer() {
         ),
         fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
         shouldFetchCb ? fetchNuvioManifest(CB_PROVIDERS_MANIFEST).catch(() => null) : Promise.resolve(null),
+        mediaType === 'tv'
+          ? resolveServerEpisodeMapping({ tmdbId: Number(tmdbId), season, episode }).catch(() => null)
+          : Promise.resolve(null),
       ]);
       const validManifests = manifestEntries.filter(
         (m): m is { url: string; data: NuvioManifest } => Boolean(m && m.data)
@@ -5430,8 +5968,9 @@ async function startServer() {
         return low;
       };
 
-      // Pre-claim scraper IDs already scheduled by earlier higher-priority repos in Wave 1A
+      // Allow working CB-Providers Hindi/Anime forks even when NuvioPlugin had an identically named broken scraper; deduplicate resolved streams by URL instead
       const seenScraperIds = new Set<string>();
+      const claimedCbIds = new Set<string>();
       for (const cm of claimedEntries) {
         if (!cm?.scrapers) continue;
         for (const s of cm.scrapers) {
@@ -5443,6 +5982,7 @@ async function startServer() {
       const primaryScrapers: NuvioScraperMeta[] = [];
       for (const mEntry of validManifests) {
         const mBaseUrl = mEntry.url.replace(/\/manifest\.json.*$/, '');
+        const isCbRepo = /cb-providers/i.test(mEntry.url);
         for (const s of mEntry.data.scrapers) {
           if (s.enabled === false) continue;
           if (isLiveTvNuvioScraper(s)) continue;
@@ -5465,6 +6005,7 @@ async function startServer() {
             if (!supportsType) continue;
           }
           seenScraperIds.add(normId);
+          if (isCbRepo) claimedCbIds.add(normId);
           primaryScrapers.push({ ...s, _baseUrl: mBaseUrl });
         }
       }
@@ -5473,9 +6014,20 @@ async function startServer() {
       if (cbManifest) {
         const cbBase = CB_PROVIDERS_MANIFEST.replace(/\/manifest\.json.*$/, '');
         extraCbScrapers = cbManifest.scrapers
-          .filter((s) => CB_HINDI_SCRAPER_IDS.has(s.id) && !isLiveTvNuvioScraper(s) && !seenScraperIds.has(normalizeDedupScraperId(s.id)))
+          .filter((s) => {
+            if (!CB_HINDI_SCRAPER_IDS.has(s.id) || isLiveTvNuvioScraper(s)) return false;
+            if (claimedCbIds.has(normalizeDedupScraperId(s.id))) return false;
+            if (disabledIdsSet && (disabledIdsSet.has(s.id) || disabledIdsSet.has(`cb-${s.id}`))) return false;
+            if (s.supportedTypes && s.supportedTypes.length > 0) {
+              const supportsType =
+                s.supportedTypes.includes(mediaType) ||
+                (isAnimationOrAnime && s.supportedTypes.includes('anime'));
+              if (!supportsType) return false;
+            }
+            return true;
+          })
           .map((s) => {
-            seenScraperIds.add(normalizeDedupScraperId(s.id));
+            claimedCbIds.add(normalizeDedupScraperId(s.id));
             return {
               ...s,
               id: `cb-${s.id}`,
@@ -5516,6 +6068,7 @@ async function startServer() {
         'cinestream',
         'flixindia',
         'hdmovie2',
+        'movies4u',
         'streamflix',
         'cb-streamflix',
         'ls2allanimes',
@@ -5527,9 +6080,15 @@ async function startServer() {
         'animesalt',
         'cb-animesalt',
         'animedekho',
+        'anikage',
+        'cb-anikage',
         'anikototv',
+        'anizen',
+        'cb-anizen',
         'kurage',
+        'cb-kurage',
         'reanime',
+        'cb-reanime',
         'zinkmovies',
         'xdmovies',
         'dooflix',
@@ -5614,8 +6173,8 @@ async function startServer() {
         count: number;
       }> = [];
 
-      const scraperFetchTimeout = isFastLane ? 3000 : 3800;
-      const scraperExecTimeout = isFastLane ? 5500 : 12000;
+      const scraperFetchTimeout = isFastLane ? 3500 : 4000;
+      const scraperExecTimeout = isFastLane ? 8500 : 13000;
 
       await Promise.allSettled(
         scrapersToRun.map(async (scraper) => {
@@ -5625,7 +6184,7 @@ async function startServer() {
             const scraperLogs: string[] = [];
             const exportsObj = compileScraperModule(code, (msg) => {
               if (scraperLogs.length < 40) scraperLogs.push(msg);
-            });
+            }, scraper.id);
             const getStreams = exportsObj.getStreams as
               | ((
                   id: string,
@@ -5640,8 +6199,17 @@ async function startServer() {
               return;
             }
 
+            const scraperIdLow = scraper.id.toLowerCase();
+            const useImdbSplit =
+              mediaType === 'tv' &&
+              Boolean(episodeMapping?.differsFromTmdb) &&
+              (IMDb_SEASON_INDEXED_SCRAPERS.has(scraperIdLow) ||
+                IMDb_SEASON_INDEXED_SCRAPERS.has(scraperIdLow.replace(/^(?:cb|nuvio)-/, '')));
+            const effectiveSeason = useImdbSplit && episodeMapping ? episodeMapping.imdbSeason : season;
+            const effectiveEpisode = useImdbSplit && episodeMapping ? episodeMapping.imdbEpisode : episode;
+
             const rawStreams = await Promise.race([
-              getStreams(tmdbId, mediaType, season, episode),
+              getStreams(tmdbId, mediaType, effectiveSeason, effectiveEpisode),
               new Promise<NuvioRawStream[]>((_, reject) =>
                 setTimeout(() => reject(new Error('timeout')), scraperExecTimeout)
               ),
@@ -5694,6 +6262,12 @@ async function startServer() {
                   return;
                 }
               }
+              if (streamUrl) {
+                const pdMatch = streamUrl.match(/^https?:\/\/(pixeldrain\.(?:com|dev|net))\/u\/([A-Za-z0-9_-]+)/i);
+                if (pdMatch?.[1] && pdMatch?.[2]) {
+                  streamUrl = `https://${pdMatch[1]}/api/file/${pdMatch[2]}?download`;
+                }
+              }
               if (
                 !streamUrl ||
                 (!streamUrl.startsWith('http://') && !streamUrl.startsWith('https://')) ||
@@ -5723,7 +6297,7 @@ async function startServer() {
                 return;
               }
 
-              if (!isStreamTitleRelevant(rawText, streamUrl, tmdbMeta, scraper.id, mediaType, season, episode)) {
+              if (!isStreamTitleRelevant(rawText, streamUrl, tmdbMeta, scraper.id, mediaType, season, episode, episodeMapping)) {
                 return;
               }
 
@@ -5991,7 +6565,7 @@ async function startServer() {
               rejectedUrls.add(cand.id);
               return;
             }
-            if (!isStreamTitleRelevant(dispFilename, probeRes.url || cand._rawUrl, tmdbMeta, cand.id, mediaType, season, episode)) {
+            if (!isStreamTitleRelevant(dispFilename, probeRes.url || cand._rawUrl, tmdbMeta, cand.id, mediaType, season, episode, episodeMapping)) {
               void probeRes.body?.cancel();
               rejectedUrls.add(cand.id);
               return;
@@ -6217,19 +6791,32 @@ async function startServer() {
         }
       };
 
-      const PROBE_BATCH = isFastLane ? 26 : 28;
-      const probeDeadlineMs = isFastLane ? 3800 : 4800;
+      const PROBE_BATCH = isFastLane ? 40 : 44;
+      const probeDeadlineMs = isFastLane ? 5000 : 6500;
+      const attemptedProbeIds = new Set<string>();
       for (let i = 0; i < roundRobinPool.length; i += PROBE_BATCH) {
         if (Date.now() - probeStartTime > probeDeadlineMs) break;
-        await Promise.allSettled(roundRobinPool.slice(i, i + PROBE_BATCH).map(probeCandidate));
+        const slice = roundRobinPool.slice(i, i + PROBE_BATCH);
+        slice.forEach((c) => attemptedProbeIds.add(c.id));
+        await Promise.allSettled(slice.map(probeCandidate));
       }
 
-      // Surface probed candidates + slow-TTFB unrejected direct Hindi CDNs; if all probes timed out before any batch finished, keep up to 12 unrejected
+      // Surface probed candidates + slow-TTFB unrejected direct Hindi CDNs + any Hindi mirrors skipped if probe deadline hit early
       const unrejectedPool = roundRobinPool.filter((c) => !rejectedUrls.has(c.id));
       const useFallbackUnverified = probedOk.size === 0 && timedOutFallbackOk.size === 0 && unrejectedPool.length > 0;
+      const unprobedHindiFallbackIds = new Set(
+        unrejectedPool
+          .filter((c) => !attemptedProbeIds.has(c.id) && isHindiSource(c))
+          .slice(0, 12)
+          .map((c) => c.id)
+      );
       const poolToExpand = useFallbackUnverified
-        ? unrejectedPool.slice(0, 12)
-        : candidates.filter((c) => (probedOk.has(c.id) || timedOutFallbackOk.has(c.id)) && !rejectedUrls.has(c.id));
+        ? unrejectedPool.slice(0, 14)
+        : candidates.filter(
+            (c) =>
+              (probedOk.has(c.id) || timedOutFallbackOk.has(c.id) || unprobedHindiFallbackIds.has(c.id)) &&
+              !rejectedUrls.has(c.id)
+          );
 
       // Split any multi-language stream into SEPARATE individual server entries (never "Hindi + English" combined!)
       const expandedCandidates: CandidateSource[] = [];

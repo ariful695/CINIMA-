@@ -20,6 +20,9 @@ export interface MusicTrack {
   youtubeId?: string;
   youtubeIds?: string[];
   score?: number;
+  genre?: string;
+  mood?: string;
+  trackNumber?: number;
 }
 
 export interface MusicAlbum {
@@ -31,6 +34,7 @@ export interface MusicAlbum {
   year?: string;
   songCount?: number;
   songs?: MusicTrack[];
+  genre?: string;
 }
 
 export interface MusicArtist {
@@ -54,6 +58,17 @@ export interface MusicPlaylist {
   trackCount: number;
   durationFormatted?: string;
   tracks: MusicTrack[];
+  isAlbum?: boolean;
+  year?: string;
+}
+
+export type PlaybackContextType = 'single' | 'album' | 'playlist' | 'artist' | 'radio';
+
+export interface PlaybackContextInfo {
+  type: PlaybackContextType;
+  label: string;
+  albumId?: string;
+  playlistId?: string;
 }
 
 export interface MusicGenre {
@@ -98,4 +113,5 @@ export interface AudioOutputDevice {
   isDefault: boolean;
   source: 'media-devices' | 'web-bluetooth';
 }
+
 

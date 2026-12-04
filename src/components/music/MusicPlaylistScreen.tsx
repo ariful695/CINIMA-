@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useMusic } from '../../state/MusicContext';
 import { musicService } from '../../services/musicService';
-import { MusicPlaylist, MusicTrack } from '../../types/music';
+import { MusicPlaylist, MusicTrack, PlaybackContextInfo } from '../../types/music';
 import { MusicArtwork, EqualizerBars } from './MusicArtwork';
 
 type SortMode = 'default' | 'title' | 'artist';
@@ -194,16 +194,29 @@ export const MusicPlaylistScreen: React.FC = () => {
     setSortMode((prev) => (prev === 'default' ? 'title' : prev === 'title' ? 'artist' : 'default'));
   };
 
+  const isAlbumContext = Boolean(
+    playlist?.isAlbum ||
+    playlist?.id?.startsWith('itunes-alb-') ||
+    playlist?.id?.startsWith('alb-')
+  );
+
+  const contextInfo: PlaybackContextInfo = {
+    type: isAlbumContext ? 'album' : 'playlist',
+    label: playlist?.title || 'Catalog',
+    albumId: isAlbumContext ? playlist?.id : undefined,
+    playlistId: !isAlbumContext ? playlist?.id : undefined,
+  };
+
   const handlePlayAll = () => {
     if (sortedTracks.length > 0) {
-      playTrack(sortedTracks[0], sortedTracks);
+      playTrack(sortedTracks[0], sortedTracks, contextInfo);
     }
   };
 
   const handleShuffle = () => {
     if (sortedTracks.length > 0) {
       const shuffled = [...sortedTracks].sort(() => Math.random() - 0.5);
-      playTrack(shuffled[0], shuffled);
+      playTrack(shuffled[0], shuffled, contextInfo);
     }
   };
 
@@ -349,7 +362,7 @@ export const MusicPlaylistScreen: React.FC = () => {
               return (
                 <div
                   key={`${track.id}-${i}`}
-                  onClick={() => playTrack(track, sortedTracks)}
+                  onClick={() => playTrack(track, sortedTracks, contextInfo)}
                   className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-colors ${
                     isCurrent
                       ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'

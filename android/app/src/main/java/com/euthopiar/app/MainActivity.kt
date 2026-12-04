@@ -13,8 +13,18 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(NativePlayerPlugin::class.java)
         super.onCreate(savedInstanceState)
-        bridge?.webView?.settings?.mediaPlaybackRequiresUserGesture = false
+        bridge?.webView?.settings?.apply {
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            domStorageEnabled = true
+        }
         configureSystemBars()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Keep webview media timers active when app is minimized so music continues playing
+        bridge?.webView?.resumeTimers()
     }
 
     private fun configureSystemBars() {

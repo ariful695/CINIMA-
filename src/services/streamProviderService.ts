@@ -17,6 +17,8 @@ import {
   isLiveTvProviderMetadata,
   isPlavioHdSource,
 } from '../utils/streamFilters';
+import { doesTextMatchTargetEpisode, extractEpisodeSignals } from '../utils/episodeMatcher';
+import { EpisodeMappingResult, fetchClientEpisodeMapping } from '../utils/episodeMapping';
 
 export interface StreamQueryParams {
   tmdbId: number;
@@ -314,23 +316,45 @@ async function resolveTmdbTrailers(params: StreamQueryParams): Promise<StreamSou
   }
 }
 
-function matchesEpisodeFilter(source: StreamSource, params: StreamQueryParams): boolean {
+function matchesEpisodeFilter(
+  source: StreamSource,
+  params: StreamQueryParams,
+  mapping?: EpisodeMappingResult | null
+): boolean {
   if (source.id.startsWith('bengali-') || source.isFullEpisode) return true;
   if (params.mediaType !== 'tv' || !params.seasonNumber || !params.episodeNumber) return true;
-  const text = `${source.label} ${source.note || ''}`;
-  const exact = new RegExp(
-    `(?:s0?${params.seasonNumber}[\\s._-]*e0?${params.episodeNumber}\\b|\\b${params.seasonNumber}x0?${params.episodeNumber}\\b|\\bseason[.\\s_-]*0?${params.seasonNumber}[.\\s_-]*episode[.\\s_-]*0?${params.episodeNumber}\\b)`,
-    'i'
-  );
-  if (exact.test(text)) return true;
-  if (/s\d{1,2}[\s._-]*e\d{1,2}|\d{1,2}x\d{1,2}/i.test(text)) return false;
-  return true;
+  if (source.format === 'youtube' && !source.isFullEpisode) return true;
+
+  // Reject oversized untagged TV sources (>6GB) that lack explicit episode identifiers
+  if (source.sizeLabel) {
+    const gbMatch = source.sizeLabel.match(/^([\d.]+)GB$/i);
+    const sizeGb = gbMatch ? parseFloat(gbMatch[1]) : 0;
+    if (sizeGb > 6 && !source.isVerified) {
+      const sig = extractEpisodeSignals(`${source.label || ''} ${source.note || ''}`);
+      if (sig.pairs.length === 0 && sig.episodesOnly.length === 0) {
+        return false;
+      }
+    }
+  }
+
+  return doesTextMatchTargetEpisode({
+    primaryText: source.label,
+    fullText: `${source.label || ''} ${source.note || ''}`,
+    season: params.seasonNumber,
+    episode: params.episodeNumber,
+    absoluteEpisode: mapping?.absoluteEpisode,
+    alternatePairs: mapping?.alternatePairs,
+    episodeTitle: mapping?.episodeTitle || params.episodeTitle,
+    conflictingEpisodeTitles: mapping?.conflictingEpisodeTitles,
+    hasFileIdx: false,
+  });
 }
 
 function rankSource(
   s: StreamSource,
   preferredRegex: RegExp | null,
-  originalRegex: RegExp
+  originalRegex: RegExp,
+  mediaType?: MediaType
 ): number {
   if (s.format === 'youtube' && !s.isFullEpisode) return 50;
   if (s.format === 'youtube' && s.isFullEpisode) return 1.5;
@@ -342,6 +366,16 @@ function rankSource(
 
   // Instant direct HTTP/HLS streams always outrank remux=1 and P2P torrents so playback starts immediately
   let score = isDirectInstant ? (s.isVerified ? -12 : -9) : !isP2P ? 2 : 14;
+  if (mediaType === 'tv') {
+    const epSig = extractEpisodeSignals(s.label || '');
+    const hasExplicitEpTag = Boolean(s.isVerified || epSig.pairs.length > 0 || epSig.episodesOnly.length > 0);
+    if (hasExplicitEpTag) {
+      score -= 4.5;
+    } else if (/^\s*(?:1080p|720p|480p|2160p|4k)\b/i.test(s.label || '') && !isP2P) {
+      // Penalize untagged generic CDN labels so verified single-episode sources rank first
+      score += 5.0;
+    }
+  }
   if (isDirectInstant && (s.format === 'hls' || s.url.includes('.m3u8'))) {
     score -= 2.0;
   }
@@ -369,13 +403,17 @@ function rankSource(
   return score;
 }
 
-function mergeResults(lists: StreamSource[][], params: StreamQueryParams): StreamSource[] {
+function mergeResults(
+  lists: StreamSource[][],
+  params: StreamQueryParams,
+  mapping?: EpisodeMappingResult | null
+): StreamSource[] {
   const deduplicated = new Map<string, StreamSource>();
   const seenIds = new Set<string>();
 
   for (const list of lists) {
     for (const s of list) {
-      if (!s.url || !matchesEpisodeFilter(s, params)) continue;
+      if (!s.url || !matchesEpisodeFilter(s, params, mapping)) continue;
       if (
         isLiveTvProviderMetadata({
           id: s.id,
@@ -414,8 +452,18 @@ function mergeResults(lists: StreamSource[][], params: StreamQueryParams): Strea
   const allSources = Array.from(deduplicated.values()).sort((a, b) => {
     const aPlavio = isPlavioHdSource(a);
     const bPlavio = isPlavioHdSource(b);
-    if (aPlavio !== bPlavio) return aPlavio ? -1 : 1;
-    const diff = rankSource(a, preferredRegex, originalRegex) - rankSource(b, preferredRegex, originalRegex);
+    if (aPlavio !== bPlavio) {
+      // Keep episode-verified PlavioHD on top; don't force untagged generic PlavioHD above verified episode streams
+      const aSig = extractEpisodeSignals(a.label || '');
+      const bSig = extractEpisodeSignals(b.label || '');
+      const aVerified = params.mediaType !== 'tv' || Boolean(a.isVerified || aSig.pairs.length > 0 || aSig.episodesOnly.length > 0);
+      const bVerified = params.mediaType !== 'tv' || Boolean(b.isVerified || bSig.pairs.length > 0 || bSig.episodesOnly.length > 0);
+      if (aPlavio && aVerified) return -1;
+      if (bPlavio && bVerified) return 1;
+    }
+    const diff =
+      rankSource(a, preferredRegex, originalRegex, params.mediaType) -
+      rankSource(b, preferredRegex, originalRegex, params.mediaType);
     if (Math.abs(diff) > 0.01) return diff;
     if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
     return (b.seeders || 0) - (a.seeders || 0);
@@ -473,6 +521,16 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
     let officialEpisodeSources: StreamSource[] = [];
     let settled = false;
 
+    let episodeMapping: EpisodeMappingResult | null = null;
+    if (effectiveType === 'tv' && params.tmdbId && params.seasonNumber && params.episodeNumber && !isCustomBengaliOnly) {
+      episodeMapping = await fetchClientEpisodeMapping({
+        tmdbId: params.tmdbId,
+        imdbId: params.imdbId,
+        season: params.seasonNumber,
+        episode: params.episodeNumber,
+      });
+    }
+
     const buildSnapshot = (): StreamResolutionResult => {
       const isBengaliRestricted = isBengaliCandidate || isCustomBengaliOnly;
       const stripDisallowed = (list: StreamSource[]) =>
@@ -489,7 +547,8 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
           stripDisallowed(dejavuRes.sources),
           stripDisallowed(customRes.sources),
         ],
-        params
+        params,
+        episodeMapping
       );
 
       let cloudStreamSources: StreamSource[] = [];
@@ -503,7 +562,7 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
         }
       }
 
-      const allSources = mergeResults([rawCandidates, cloudStreamSources], params);
+      const allSources = mergeResults([rawCandidates, cloudStreamSources], params, episodeMapping);
       return {
         sources: allSources,
         subtitles: deduplicateSubtitles([
@@ -648,7 +707,7 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
       }
       const trailerSources = await resolveTmdbTrailers(params);
       return {
-        sources: mergeResults([trailerSources], params),
+        sources: mergeResults([trailerSources], params, episodeMapping),
         subtitles: finalResult.subtitles,
       };
     }

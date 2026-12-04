@@ -22,6 +22,9 @@ import {
   Share2,
   Loader2,
   UserRound,
+  Radio,
+  Disc3,
+  Sparkles,
 } from 'lucide-react';
 import { useMusic, useMusicProgress } from '../../state/MusicContext';
 import { musicService } from '../../services/musicService';
@@ -119,6 +122,12 @@ export const MusicPlayerModal: React.FC = () => {
     openQueue,
     openQualityModal,
     openArtistView,
+    playbackContext,
+    autoplayEnabled,
+    toggleAutoplay,
+    detectedGenre,
+    detectedMood,
+    playAlbum,
   } = useMusic();
 
   const [isDownloaded, setIsDownloaded] = useState(false);
@@ -219,9 +228,20 @@ export const MusicPlayerModal: React.FC = () => {
               <ArrowLeft className="h-5 w-5" />
             </motion.button>
 
-            <p className="text-sm font-medium text-white/80 truncate text-center flex-1 px-2">
-              {currentTrack.album || 'Rhythm Studio'}
-            </p>
+            <div className="flex-1 min-w-0 text-center px-2">
+              <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#C9BEFF] px-2 py-0.5 rounded-full bg-white/5 truncate max-w-full">
+                {playbackContext?.type === 'album'
+                  ? `Album · ${playbackContext.label}`
+                  : playbackContext?.type === 'radio'
+                  ? `Autoplay Radio · ${detectedGenre || 'Similar Vibes'}`
+                  : playbackContext?.type === 'playlist'
+                  ? `Playlist · ${playbackContext.label}`
+                  : 'Rhythm Studio'}
+              </span>
+              <p className="text-xs sm:text-sm font-medium text-white/90 truncate mt-0.5">
+                {currentTrack.album || currentTrack.title}
+              </p>
+            </div>
 
             <div className="flex items-center gap-2 shrink-0 relative">
               <motion.button
@@ -269,6 +289,42 @@ export const MusicPlayerModal: React.FC = () => {
                         {isShuffled ? 'On' : 'Off'}
                       </span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleAutoplay();
+                        setShowToast(autoplayEnabled ? 'Autoplay Radio turned off' : 'Autoplay Radio activated');
+                        setTimeout(() => setShowToast(null), 2000);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium flex items-center justify-between text-white"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Radio className="h-4 w-4 text-[#C9BEFF]" />
+                        <span>Autoplay Similar</span>
+                      </span>
+                      <span className={`text-[11px] font-semibold ${autoplayEnabled ? 'text-emerald-400' : 'text-white/40'}`}>
+                        {autoplayEnabled ? 'On' : 'Off'}
+                      </span>
+                    </button>
+
+                    {currentTrack.albumId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (currentTrack.albumId) {
+                            playAlbum(currentTrack.albumId);
+                            setShowMoreMenu(false);
+                            setShowToast(`Playing album: ${currentTrack.album}`);
+                            setTimeout(() => setShowToast(null), 2000);
+                          }
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium flex items-center gap-2.5 text-white"
+                      >
+                        <Disc3 className="h-4 w-4 text-[#C9BEFF]" />
+                        <span>Play Full Album</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -384,6 +440,27 @@ export const MusicPlayerModal: React.FC = () => {
                       >
                         {currentTrack.artist}
                       </button>
+
+                      {(detectedGenre || detectedMood || currentTrack.trackNumber) && (
+                        <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                          {detectedGenre && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#2A243D] text-[#C9BEFF] ring-1 ring-[#C9BEFF]/30">
+                              <Sparkles className="h-3 w-3 text-[#C9BEFF]" />
+                              <span>{detectedGenre}</span>
+                            </span>
+                          )}
+                          {detectedMood && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/10 text-white/80">
+                              {detectedMood}
+                            </span>
+                          )}
+                          {currentTrack.trackNumber && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono-tabular bg-white/5 text-white/50">
+                              Track {currentTrack.trackNumber}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </motion.div>
                   </AnimatePresence>
                 </div>

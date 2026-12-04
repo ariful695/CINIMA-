@@ -27,6 +27,8 @@ import {
   cleanStreamDisplayLabel,
   extractLanguageTags,
   getAvailableLanguages,
+  getCanonicalProviderName,
+  getShortProviderName,
   getSourceFlags,
   isPlavioHdSource,
   matchesQualityFilter,
@@ -51,6 +53,7 @@ function scoreServerChoice(source: StreamSource, targetTitle: string, preferredL
   const isHls = source.format === 'hls' || source.url.includes('.m3u8');
   let score = 0;
 
+  if (isPlavioHdSource(source)) score += isRemux ? 700 : 950;
   if (source.isVerified) score += 500;
   if (source.isDirectPlayable !== false && !isP2P) score += 300;
   if (isHls) score += 200;
@@ -614,10 +617,11 @@ export const ServerPickerModal: React.FC = React.memo(() => {
                             className="perf-row ui-row-hover relative overflow-hidden w-full text-left px-4 pt-8 pb-4 rounded-2xl bg-gradient-to-r from-zinc-900/95 to-zinc-900/80 hover:from-zinc-800/95 hover:to-zinc-800/90 border border-white/15 hover:border-emerald-500/50 flex items-center justify-between gap-4 group shadow-xl"
                           >
                             <span
+                              title={getCanonicalProviderName(source)}
                               className="absolute top-0 right-0 max-w-[190px] px-2.5 py-1 rounded-bl-xl bg-white/[0.08] border-b border-l border-white/15 text-[10px] font-bold tracking-wider text-slate-200 inline-flex items-center gap-1.5"
                             >
                               <Server className="h-3 w-3 shrink-0 text-emerald-400" />
-                              <span className="truncate">Server {idx + 1}</span>
+                              <span className="truncate">{getShortProviderName(source)} · #{idx + 1}</span>
                             </span>
 
                             <div className="min-w-0 flex items-center gap-4">

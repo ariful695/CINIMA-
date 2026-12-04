@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowLeft, Trash2, Play, Pause, ArrowUp, ArrowDown, Music, X } from 'lucide-react';
+import { ArrowLeft, Trash2, Play, Pause, ArrowUp, ArrowDown, Music, X, Radio, Sparkles } from 'lucide-react';
 import { useMusic } from '../../state/MusicContext';
 import { MusicArtwork, EqualizerBars } from './MusicArtwork';
 
@@ -17,6 +17,12 @@ export const MusicQueueModal: React.FC = () => {
     removeFromQueue,
     reorderQueue,
     clearQueue,
+    playbackContext,
+    autoplayEnabled,
+    toggleAutoplay,
+    autoplayRadioQueue,
+    detectedGenre,
+    detectedMood,
   } = useMusic();
 
   const upcomingTracks = queue.slice(queueIndex + 1);
@@ -62,6 +68,53 @@ export const MusicQueueModal: React.FC = () => {
 
           {/* Content Area */}
           <div className="flex-1 overflow-y-auto px-5 py-5 max-w-xl w-full mx-auto space-y-6">
+            {/* Playback Context & Autoplay Banner */}
+            <div className="p-3.5 rounded-2xl bg-[#1D1B22] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#C9BEFF]">
+                  {playbackContext?.type === 'album'
+                    ? `Playing Album: ${playbackContext.label}`
+                    : playbackContext?.type === 'radio'
+                    ? `Autoplay Radio: ${detectedGenre || 'Matching Vibes'}`
+                    : playbackContext?.type === 'playlist'
+                    ? `Playing Playlist: ${playbackContext.label}`
+                    : 'Single Track Queue'}
+                </span>
+                <span className="text-xs font-mono-tabular text-slate-400">
+                  {queue.length > 0 ? `${queueIndex + 1} of ${queue.length}` : '0/0'}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1 border-t border-white/5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    autoplayEnabled ? 'bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-500/30' : 'bg-white/5 text-slate-400'
+                  }`}>
+                    <Radio className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">Autoplay Similar Songs</p>
+                    <p className="text-[10px] text-white/60 truncate">
+                      {detectedGenre ? `Continuous ${detectedGenre} & ${detectedMood || 'mood'} radio` : 'Spotify-style infinite autoplay'}
+                    </p>
+                  </div>
+                </div>
+
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  type="button"
+                  onClick={toggleAutoplay}
+                  className={`h-7 px-3.5 rounded-full text-[11px] font-bold tracking-wide transition-all shrink-0 ${
+                    autoplayEnabled
+                      ? 'bg-emerald-500 text-black shadow-md shadow-emerald-500/25'
+                      : 'bg-white/10 text-white/60 hover:bg-white/15'
+                  }`}
+                >
+                  {autoplayEnabled ? 'ON' : 'OFF'}
+                </motion.button>
+              </div>
+            </div>
+
             {/* Now Playing */}
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#C9BEFF] mb-3">
@@ -92,6 +145,21 @@ export const MusicQueueModal: React.FC = () => {
                       <p className="text-xs text-[#DFD7FF]/80 truncate mt-0.5">
                         {currentTrack.artist}
                       </p>
+                      {(detectedGenre || detectedMood) && (
+                        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                          {detectedGenre && (
+                            <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#1D1B22] text-[#C9BEFF]">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              <span>{detectedGenre}</span>
+                            </span>
+                          )}
+                          {detectedMood && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] text-white/70 bg-white/5">
+                              {detectedMood}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -217,6 +285,67 @@ export const MusicQueueModal: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Spotify-style Autoplay Radio Preview */}
+            {autoplayEnabled && autoplayRadioQueue.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Radio className="h-4 w-4 text-emerald-400 animate-pulse" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      Autoplay Next (Spotify Radio)
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-medium text-white/50">
+                    {detectedGenre || 'Matching Vibes'}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {autoplayRadioQueue.slice(0, 6).map((track, i) => (
+                    <motion.div
+                      key={`radio-${track.id}-${i}`}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(i * 0.03, 0.2) }}
+                      onClick={() =>
+                        playTrack(track, undefined, {
+                          type: 'radio',
+                          label: detectedGenre || 'Similar Songs',
+                        })
+                      }
+                      className="p-2.5 rounded-2xl bg-[#17151D] hover:bg-[#201D28] border border-white/5 flex items-center justify-between gap-3 cursor-pointer group transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <MusicArtwork
+                          src={track.coverUrl}
+                          alt={track.title}
+                          variant="scallop"
+                          className="h-10 w-10 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-semibold text-white truncate group-hover:text-[#DFD7FF]">
+                            {track.title}
+                          </h4>
+                          <p className="text-[11px] text-white/50 truncate">
+                            {track.artist}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {track.genre && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-white/60">
+                            {track.genre}
+                          </span>
+                        )}
+                        <Play className="h-3.5 w-3.5 text-[#C9BEFF] opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </div>
+                    </motion.div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </motion.div>
       )}

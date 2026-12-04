@@ -175,11 +175,13 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
   },
   {
     id: 'stremio-plaviohd',
-    name: 'PlavioHD (Direct HD Movies & Series)',
-    manifestUrl: 'https://hd.plavio.site/manifest.json',
-    baseUrl: 'https://hd.plavio.site',
+    name: 'PlavioHD (Hindi, Multi & HD Streams)',
+    manifestUrl:
+      'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json',
+    baseUrl:
+      'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D',
     enabled: true,
-    description: 'Direct HTTPS HD movies, series and live streams',
+    description: 'Direct HTTPS HD Hindi, Multi-Audio & English movies, series and anime streams',
     version: '1.0.0',
   },
 ];
@@ -586,9 +588,10 @@ export const storageService = {
         }
       }
 
-      const plavioMigrationKey = 'kinostream_plaviohd_migrated_v4';
+      const plavioMigrationKey = 'kinostream_plaviohd_migrated_v5';
       if (localStorage.getItem(plavioMigrationKey) !== '1') {
         localStorage.setItem(plavioMigrationKey, '1');
+        localStorage.setItem('kinostream_plaviohd_migrated_v4', '1');
         const existingIdx = nextList.findIndex(
           (a) =>
             a.id === 'stremio-plaviohd' ||
@@ -598,9 +601,23 @@ export const storageService = {
         if (existingIdx === -1 && plavioDef) {
           nextList = [{ ...plavioDef, enabled: true, addedAt: Date.now() }, ...nextList];
           changed = true;
-        } else if (existingIdx !== -1 && !nextList[existingIdx].enabled) {
-          nextList[existingIdx] = { ...nextList[existingIdx], enabled: true };
-          changed = true;
+        } else if (existingIdx !== -1 && plavioDef) {
+          const cur = nextList[existingIdx];
+          if (
+            !cur.enabled ||
+            cur.manifestUrl !== plavioDef.manifestUrl ||
+            cur.baseUrl !== plavioDef.baseUrl
+          ) {
+            nextList[existingIdx] = {
+              ...cur,
+              name: plavioDef.name,
+              manifestUrl: plavioDef.manifestUrl,
+              baseUrl: plavioDef.baseUrl,
+              description: plavioDef.description,
+              enabled: true,
+            };
+            changed = true;
+          }
         }
       }
 
@@ -660,6 +677,7 @@ export const storageService = {
     localStorage.setItem(hindiPackFlagKeyV3, '1');
     localStorage.setItem(p2pFixedPackKeyV5, '1');
     localStorage.setItem('kinostream_plaviohd_migrated_v4', '1');
+    localStorage.setItem('kinostream_plaviohd_migrated_v5', '1');
     localStorage.setItem(liveTvPackMigrationKeyV3, '1');
     localStorage.setItem(liveTvPlayfyMigrationKey, '1');
     return window.__KINO_API_CONFIG__?.defaultStremioAddons || DEFAULT_STREMIO_ADDONS;

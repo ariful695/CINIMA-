@@ -3200,7 +3200,7 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "id": "stremionet-plaviohd",
     "slug": "plaviohd",
     "name": "PlavioHD",
-    "manifestUrl": "https://hd.plavio.site/manifest.json",
+    "manifestUrl": "https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json",
     "description": "Built for Plavio Media — works with Plavio and any other app that supports Stremio addons. HD movies, series and live sports over direct HTTPS, no torrents.",
     "logo": "https://hd.plavio.site/logo.svg",
     "category": "Streams"

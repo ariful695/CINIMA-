@@ -1,6 +1,7 @@
 import { NUVIO_PLUGIN_REPOS, NuvioDirectoryRepo } from '../data/nuvioAndStremioCatalog';
 import { MediaType, StreamResolutionResult, StreamSource, SubtitleTrack } from '../types/media';
 import { storageService } from './storageService';
+import { doesTextMatchTargetEpisode } from '../utils/episodeMatcher';
 
 export const DEFAULT_NUVIO_REPO_URL =
   'https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json';
@@ -426,14 +427,13 @@ export const nuvioService = {
 
       const matchesNuvioEpisode = (src: StreamSource): boolean => {
         if (params.mediaType !== 'tv' || !params.seasonNumber || !params.episodeNumber) return true;
-        const text = `${src.label || ''} ${src.note || ''}`;
-        const exact = new RegExp(
-          `(?:s0?${params.seasonNumber}[\\s._-]*e0?${params.episodeNumber}\\b|\\b${params.seasonNumber}x0?${params.episodeNumber}\\b)`,
-          'i'
-        );
-        if (exact.test(text)) return true;
-        if (/\bs\d{1,2}[\s._-]*e\d{1,2}\b|\b\d{1,2}x\d{1,2}\b/i.test(text)) return false;
-        return true;
+        return doesTextMatchTargetEpisode({
+          primaryText: src.label,
+          fullText: `${src.label || ''} ${src.note || ''}`,
+          season: params.seasonNumber,
+          episode: params.episodeNumber,
+          hasFileIdx: false,
+        });
       };
 
       const timerFn = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
@@ -524,10 +524,10 @@ export const nuvioService = {
 
       const jobs: Promise<void>[] = [];
 
-      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Abinanthankv & custom repos first without waiting on slow 8s+ scrapers
+      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Abinanthankv & custom repos first without waiting on slow 10s+ scrapers
       if (hindiFastGroup.length > 0) {
         const ep1A = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(hindiFastGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1A, 1, 16000));
+        jobs.push(processEndpoint(ep1A, 1, 22000));
       }
 
       // Wave 1B (Remaining Fast-Lane): skips scrapers already claimed by Wave 1A so no scraper executes twice
@@ -537,7 +537,7 @@ export const nuvioService = {
             ? `&claimedRepos=${encodeURIComponent(hindiFastGroup.join(','))}`
             : '';
         const ep1B = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(generalFastGroup.join(','))}${claimedParam}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1B, 2, 16000));
+        jobs.push(processEndpoint(ep1B, 2, 22000));
       }
 
       // Wave 2 (Deep / Multi-hop Scrapers): runs moviesdrive, moviebox, toonstream, moviesmod, uhdmovies, hianime, animekai, etc. once each with 12s budget

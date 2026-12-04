@@ -7,6 +7,7 @@ import {
   Loader2,
   Disc,
   RefreshCw,
+  Play,
 } from 'lucide-react';
 import { useMusic } from '../../state/MusicContext';
 import { musicService } from '../../services/musicService';
@@ -23,6 +24,7 @@ export const MusicSearchScreen: React.FC = () => {
     toggleLike,
     openArtistView,
     openPlaylistView,
+    playAlbum,
   } = useMusic();
 
   const [query, setQuery] = useState(activeGenreQuery || '');
@@ -347,7 +349,12 @@ export const MusicSearchScreen: React.FC = () => {
                     return (
                       <div
                         key={track.id}
-                        onClick={() => playTrack(track, songs)}
+                        onClick={() =>
+                          playTrack(track, songs, {
+                            type: 'playlist',
+                            label: `Search: ${query}`,
+                          })
+                        }
                         className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-colors ${
                           isCurrent
                             ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'
@@ -381,9 +388,20 @@ export const MusicSearchScreen: React.FC = () => {
                             >
                               {track.title}
                             </h4>
-                            <p className="text-xs text-slate-400 truncate mt-0.5">
-                              {track.artist} · {track.album}
-                            </p>
+                            <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5 truncate">
+                              <span className="truncate">{track.artist}</span>
+                              {track.album && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="truncate">{track.album}</span>
+                                </>
+                              )}
+                              {track.genre && (
+                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/5 text-[#C9BEFF] shrink-0">
+                                  {track.genre}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 
@@ -431,16 +449,33 @@ export const MusicSearchScreen: React.FC = () => {
                           coverUrl: alb.coverUrl,
                           trackCount: alb.songCount || 8,
                           tracks: [],
+                          isAlbum: true,
+                          year: alb.year,
                         })
                       }
-                      className="p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] cursor-pointer transition-colors"
+                      className="p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] cursor-pointer transition-colors group"
                     >
-                      <MusicArtwork
-                        src={alb.coverUrl}
-                        alt={alb.title}
-                        variant="rounded"
-                        className="w-full aspect-square mb-2.5"
-                      />
+                      <div className="relative mb-2.5">
+                        <MusicArtwork
+                          src={alb.coverUrl}
+                          alt={alb.title}
+                          variant="rounded"
+                          className="w-full aspect-square"
+                        />
+                        <motion.button
+                          whileHover={{ scale: 1.1 }}
+                          whileTap={{ scale: 0.9 }}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            playAlbum(alb.id);
+                          }}
+                          aria-label={`Play album ${alb.title}`}
+                          className="absolute bottom-2 right-2 h-9 w-9 rounded-full bg-[#5842B8] hover:bg-[#664FD0] text-white shadow-xl flex items-center justify-center opacity-90 sm:opacity-0 group-hover:opacity-100 transition-all duration-150"
+                        >
+                          <Play className="h-4 w-4 fill-current translate-x-0.5" />
+                        </motion.button>
+                      </div>
                       <h4 className="text-xs font-semibold text-white truncate">{alb.title}</h4>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">{alb.artist}</p>
                     </motion.div>

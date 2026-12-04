@@ -6,6 +6,7 @@ import {
   RepeatMode,
   MusicViewMode,
   AudioOutputDevice,
+  PlaybackContextInfo,
 } from '../types/music';
 import { musicService } from '../services/musicService';
 import {
@@ -38,6 +39,14 @@ interface MusicContextValue {
   likedTrackIds: Set<string>;
   followedArtistIds: Set<string>;
 
+  // Smart Context & Spotify-style Autoplay Radio
+  playbackContext: PlaybackContextInfo;
+  autoplayEnabled: boolean;
+  toggleAutoplay: () => void;
+  autoplayRadioQueue: MusicTrack[];
+  detectedGenre: string | null;
+  detectedMood: string | null;
+
   // UI state & Modals
   isPlayerOpen: boolean;
   isQueueOpen: boolean;
@@ -50,7 +59,12 @@ interface MusicContextValue {
   activeGenreQuery: string | null;
 
   // Actions
-  playTrack: (track: MusicTrack, newQueue?: MusicTrack[]) => void;
+  playTrack: (
+    track: MusicTrack,
+    newQueue?: MusicTrack[],
+    context?: PlaybackContextInfo
+  ) => void;
+  playAlbum: (albumId: string, startTrackIndex?: number) => Promise<void>;
   togglePlayPause: () => void;
   seekTo: (seconds: number) => void;
   skipBy: (deltaSeconds: number) => void;
@@ -197,6 +211,18 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const initialAudioScanDoneRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
 
+  // Playback Context & Spotify-style Autoplay Radio state
+  const [playbackContext, setPlaybackContext] = useState<PlaybackContextInfo>({
+    type: 'single',
+    label: 'Rhythm',
+  });
+  const [autoplayEnabled, setAutoplayEnabledState] = useState<boolean>(() =>
+    musicService.getAutoplayEnabled()
+  );
+  const [autoplayRadioQueue, setAutoplayRadioQueue] = useState<MusicTrack[]>([]);
+  const [detectedGenre, setDetectedGenre] = useState<string | null>(null);
+  const [detectedMood, setDetectedMood] = useState<string | null>(null);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<any>(null);
@@ -206,6 +232,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [ytActiveId, setYtActiveId] = useState<string | null>(null);
 
   const originalQueueRef = useRef<MusicTrack[]>([]);
+  const queueRef = useRef<MusicTrack[]>([]);
+  const queueIndexRef = useRef<number>(0);
   const repeatModeRef = useRef<RepeatMode>(repeatMode);
   const ytActiveRef = useRef<string | null>(ytActiveId);
   const currentTrackRef = useRef<MusicTrack | null>(currentTrack);
@@ -213,7 +241,43 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const durationRef = useRef<number>(0);
   const proxyTriedRef = useRef(false);
   const playNextRef = useRef<() => void>(() => {});
+  const togglePlayPauseRef = useRef<() => void>(() => {});
+  const playPreviousRef = useRef<() => void>(() => {});
+  const seekToRef = useRef<(sec: number) => void>(() => {});
   const playSessionIdRef = useRef(0);
+  const playbackContextRef = useRef<PlaybackContextInfo>(playbackContext);
+  const autoplayEnabledRef = useRef<boolean>(autoplayEnabled);
+  const autoplayRadioQueueRef = useRef<MusicTrack[]>(autoplayRadioQueue);
+  const detectedGenreRef = useRef<string | null>(detectedGenre);
+  const detectedMoodRef = useRef<string | null>(detectedMood);
+
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
+
+  useEffect(() => {
+    queueIndexRef.current = queueIndex;
+  }, [queueIndex]);
+
+  useEffect(() => {
+    playbackContextRef.current = playbackContext;
+  }, [playbackContext]);
+
+  useEffect(() => {
+    autoplayEnabledRef.current = autoplayEnabled;
+  }, [autoplayEnabled]);
+
+  useEffect(() => {
+    autoplayRadioQueueRef.current = autoplayRadioQueue;
+  }, [autoplayRadioQueue]);
+
+  useEffect(() => {
+    detectedGenreRef.current = detectedGenre;
+  }, [detectedGenre]);
+
+  useEffect(() => {
+    detectedMoodRef.current = detectedMood;
+  }, [detectedMood]);
 
   useEffect(() => {
     repeatModeRef.current = repeatMode;
@@ -489,8 +553,130 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return track.audioUrl || track.audioUrl160 || track.audioUrl96;
   }, []);
 
+  // MediaSession API setup for background playback notification & lock screen controls
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('mediaSession' in navigator)) return;
+
+    if (currentTrack) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: currentTrack.title,
+          artist: currentTrack.artist,
+          album: currentTrack.album || 'Rhythm',
+          artwork: currentTrack.coverUrl
+            ? [
+                { src: currentTrack.coverUrl, sizes: '96x96', type: 'image/jpeg' },
+                { src: currentTrack.coverUrl, sizes: '128x128', type: 'image/jpeg' },
+                { src: currentTrack.coverUrl, sizes: '256x256', type: 'image/jpeg' },
+                { src: currentTrack.coverUrl, sizes: '512x512', type: 'image/jpeg' },
+              ]
+            : [],
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    const setAction = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler);
+      } catch {
+        // unsupported action
+      }
+    };
+
+    setAction('play', () => {
+      togglePlayPauseRef.current();
+    });
+    setAction('pause', () => {
+      togglePlayPauseRef.current();
+    });
+    setAction('previoustrack', () => {
+      playPreviousRef.current();
+    });
+    setAction('nexttrack', () => {
+      playNextRef.current();
+    });
+    setAction('seekto', (details) => {
+      if (typeof details.seekTime === 'number') {
+        seekToRef.current(details.seekTime);
+      }
+    });
+    setAction('seekbackward', (details) => {
+      const skip = details.seekOffset || 10;
+      seekToRef.current(Math.max(0, currentTimeRef.current - skip));
+    });
+    setAction('seekforward', (details) => {
+      const skip = details.seekOffset || 10;
+      seekToRef.current(Math.min(durationRef.current || 300, currentTimeRef.current + skip));
+    });
+    setAction('stop', () => {
+      togglePlayPauseRef.current();
+    });
+  }, [currentTrack]);
+
+  // Keep MediaSession playbackState synchronized
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch {
+      // ignore
+    }
+  }, [isPlaying]);
+
+  // Keep position state synced periodically with lock screen
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !('mediaSession' in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== 'function'
+    )
+      return;
+    const dur = durationRef.current;
+    const cur = currentTimeRef.current;
+    if (dur > 0 && cur >= 0 && cur <= dur) {
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: dur,
+          playbackRate: isPlaying ? 1 : 0,
+          position: Math.min(cur, dur),
+        });
+      } catch {
+        // ignore
+      }
+    }
+  }, [currentTime, duration, isPlaying]);
+
+  // Keep background audio active when app/tab is minimized or screen is locked
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.hidden) {
+        const audio = audioRef.current;
+        if (audio && isPlaying && audio.paused && !ytActiveRef.current) {
+          audio.play().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [isPlaying]);
+
+  const toggleAutoplay = useCallback(() => {
+    setAutoplayEnabledState((prev) => {
+      const next = !prev;
+      autoplayEnabledRef.current = next;
+      musicService.setAutoplayEnabled(next);
+      return next;
+    });
+  }, []);
+
   const playTrack = useCallback(
-    (track: MusicTrack, newQueue?: MusicTrack[]) => {
+    (
+      track: MusicTrack,
+      newQueue?: MusicTrack[],
+      context?: PlaybackContextInfo
+    ) => {
       const sessionId = ++playSessionIdRef.current;
       const audio = audioRef.current;
       proxyTriedRef.current = false;
@@ -503,7 +689,85 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setIsBuffering(true);
       musicService.addToHistory(track);
 
+      if (track.genre) {
+        setDetectedGenre(track.genre);
+        detectedGenreRef.current = track.genre;
+      }
+      if (track.mood) {
+        setDetectedMood(track.mood);
+        detectedMoodRef.current = track.mood;
+      }
+
+      // Handle queue and context with pristine separation:
+      // When playing an album/playlist, strictly queue the album's tracks in track order.
+      // When clicking a single track from Search, Home, or Artist Top Tracks:
+      // Clear out the stale queue and set queue to [track] so old songs don't linger!
+      let effectiveQueue = queueRef.current;
+      if (newQueue && newQueue.length > 0) {
+        setQueue(newQueue);
+        queueRef.current = newQueue;
+        originalQueueRef.current = [...newQueue];
+        const idx = newQueue.findIndex((t) => t.id === track.id);
+        const resolvedIdx = idx >= 0 ? idx : 0;
+        setQueueIndex(resolvedIdx);
+        queueIndexRef.current = resolvedIdx;
+        effectiveQueue = newQueue;
+        const ctx: PlaybackContextInfo = context || {
+          type: 'playlist',
+          label: track.album || 'Playlist',
+          albumId: track.albumId,
+        };
+        setPlaybackContext(ctx);
+        playbackContextRef.current = ctx;
+      } else {
+        const singleQueue = [track];
+        setQueue(singleQueue);
+        queueRef.current = singleQueue;
+        originalQueueRef.current = singleQueue;
+        setQueueIndex(0);
+        queueIndexRef.current = 0;
+        effectiveQueue = singleQueue;
+        const ctx: PlaybackContextInfo = context || {
+          type: 'single',
+          label: track.title,
+          albumId: track.albumId,
+        };
+        setPlaybackContext(ctx);
+        playbackContextRef.current = ctx;
+      }
+
+      // Spotify-Style Autoplay: Fetch matching genre & mood radio recommendations
+      musicService
+        .getRadioRecommendations(
+          track,
+          effectiveQueue.map((t) => t.id)
+        )
+        .then((res) => {
+          if (playSessionIdRef.current !== sessionId) return;
+          if (res.genre) {
+            setDetectedGenre(res.genre);
+            detectedGenreRef.current = res.genre;
+          }
+          if (res.mood) {
+            setDetectedMood(res.mood);
+            detectedMoodRef.current = res.mood;
+          }
+          setAutoplayRadioQueue(res.tracks || []);
+          autoplayRadioQueueRef.current = res.tracks || [];
+        })
+        .catch(() => {});
+
       if (track.sourceType === 'itunes') {
+        // If track already has direct studio audio (cross-matched Saavn), play HTML5 audio directly!
+        if (track.audioUrl && audio && track.audioUrl.includes('saavn')) {
+          setYtActiveId(null);
+          ytActiveRef.current = null;
+          audio.src = track.audioUrl;
+          audio.currentTime = 0;
+          audio.play().catch(() => setIsPlaying(false));
+          return;
+        }
+
         const candidates =
           track.youtubeIds && track.youtubeIds.length > 0
             ? track.youtubeIds
@@ -527,29 +791,46 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             audio.play().catch(() => {});
           }
 
-          musicService.resolveStream(track.title, track.artist).then((res) => {
-            if (playSessionIdRef.current !== sessionId) return;
-            const resolvedList =
-              res.youtubeIds && res.youtubeIds.length > 0
-                ? res.youtubeIds
-                : res.youtubeId
-                ? [res.youtubeId]
-                : [];
-            if (resolvedList.length > 0) {
-              track.youtubeId = resolvedList[0];
-              track.youtubeIds = resolvedList;
-              if (audio) audio.pause();
-              ytCandidatesRef.current = resolvedList;
-              ytCandidateIdxRef.current = 0;
-              ytActiveRef.current = resolvedList[0];
-              setYtActiveId(resolvedList[0]);
-              setIsPlaying(true);
-              if (res.duration) {
-                durationRef.current = res.duration;
-                setDuration(res.duration);
+          musicService
+            .resolveStream(track.title, track.artist, track.duration)
+            .then((res) => {
+              if (playSessionIdRef.current !== sessionId) return;
+
+              // If authentic 320kbps JioSaavn studio audio was found, play through native HTML5 <audio> for uninterrupted background playback!
+              if (res.directAudioUrl && audio) {
+                setYtActiveId(null);
+                ytActiveRef.current = null;
+                audio.src = res.directAudioUrl;
+                audio.currentTime = 0;
+                audio.play().catch(() => setIsPlaying(false));
+                if (res.duration) {
+                  durationRef.current = res.duration;
+                  setDuration(res.duration);
+                }
+                return;
               }
-            }
-          });
+
+              const resolvedList =
+                res.youtubeIds && res.youtubeIds.length > 0
+                  ? res.youtubeIds
+                  : res.youtubeId
+                  ? [res.youtubeId]
+                  : [];
+              if (resolvedList.length > 0) {
+                track.youtubeId = resolvedList[0];
+                track.youtubeIds = resolvedList;
+                if (audio) audio.pause();
+                ytCandidatesRef.current = resolvedList;
+                ytCandidateIdxRef.current = 0;
+                ytActiveRef.current = resolvedList[0];
+                setYtActiveId(resolvedList[0]);
+                setIsPlaying(true);
+                if (res.duration) {
+                  durationRef.current = res.duration;
+                  setDuration(res.duration);
+                }
+              }
+            });
         }
       } else {
         setYtActiveId(null);
@@ -572,49 +853,102 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setIsBuffering(false);
         }
       }
-
-      if (newQueue && newQueue.length > 0) {
-        setQueue(newQueue);
-        originalQueueRef.current = [...newQueue];
-        const idx = newQueue.findIndex((t) => t.id === track.id);
-        setQueueIndex(idx >= 0 ? idx : 0);
-      } else {
-        setQueue((prev) => {
-          const existsIdx = prev.findIndex((t) => t.id === track.id);
-          if (existsIdx >= 0) {
-            setQueueIndex(existsIdx);
-            return prev;
-          }
-          const updated = [track, ...prev];
-          setQueueIndex(0);
-          originalQueueRef.current = updated;
-          return updated;
-        });
-      }
     },
     [audioQuality, resolveAudioUrl]
   );
 
-  const playNext = useCallback(() => {
-    if (queue.length === 0) return;
-
-    let nextIdx = queueIndex + 1;
-    if (nextIdx >= queue.length) {
-      if (repeatMode === 'all') {
-        nextIdx = 0;
-      } else {
-        setIsPlaying(false);
+  const playAlbum = useCallback(
+    async (albumId: string, startTrackIndex = 0) => {
+      try {
+        setIsBuffering(true);
+        const album = await musicService.getAlbumDetails(albumId);
+        if (album && album.songs && album.songs.length > 0) {
+          const startIndex = Math.max(0, Math.min(startTrackIndex, album.songs.length - 1));
+          const targetSong = album.songs[startIndex];
+          const albumContext: PlaybackContextInfo = {
+            type: 'album',
+            label: album.title,
+            albumId: album.id,
+          };
+          playTrack(targetSong, album.songs, albumContext);
+        }
+      } catch (err) {
+        console.warn('Failed to play album:', err);
+      } finally {
         setIsBuffering(false);
-        return;
       }
+    },
+    [playTrack]
+  );
+
+  const playNext = useCallback(() => {
+    const curQueue = queueRef.current;
+    const curIdx = queueIndexRef.current;
+    if (curQueue.length === 0) return;
+
+    let nextIdx = curIdx + 1;
+    if (nextIdx < curQueue.length) {
+      const nextTrack = curQueue[nextIdx];
+      setQueueIndex(nextIdx);
+      queueIndexRef.current = nextIdx;
+      playTrack(nextTrack, curQueue, playbackContextRef.current);
+      return;
     }
 
-    const nextTrack = queue[nextIdx];
-    if (nextTrack) {
-      setQueueIndex(nextIdx);
-      playTrack(nextTrack);
+    // Reached end of current album or playlist queue!
+    if (repeatModeRef.current === 'all') {
+      const firstTrack = curQueue[0];
+      setQueueIndex(0);
+      queueIndexRef.current = 0;
+      playTrack(firstTrack, curQueue, playbackContextRef.current);
+      return;
     }
-  }, [queue, queueIndex, repeatMode, playTrack]);
+
+    // Spotify-Style Autoplay: Seamlessly continue with matching genre & mood radio tracks!
+    if (autoplayEnabledRef.current && autoplayRadioQueueRef.current.length > 0) {
+      const nextRadioTrack = autoplayRadioQueueRef.current[0];
+      const remainingRadio = autoplayRadioQueueRef.current.slice(1);
+      setAutoplayRadioQueue(remainingRadio);
+      autoplayRadioQueueRef.current = remainingRadio;
+
+      const updatedQueue = [...curQueue, nextRadioTrack];
+      setQueue(updatedQueue);
+      queueRef.current = updatedQueue;
+      const newIdx = curQueue.length;
+      setQueueIndex(newIdx);
+      queueIndexRef.current = newIdx;
+
+      const radioContext: PlaybackContextInfo = {
+        type: 'radio',
+        label: `${detectedGenreRef.current || 'Radio'} · ${detectedMoodRef.current || 'Autoplay'}`,
+      };
+      setPlaybackContext(radioContext);
+      playbackContextRef.current = radioContext;
+
+      playTrack(nextRadioTrack, updatedQueue, radioContext);
+
+      // Fetch more recommendations if remaining queue runs low
+      if (remainingRadio.length < 4) {
+        musicService
+          .getRadioRecommendations(
+            nextRadioTrack,
+            updatedQueue.map((t) => t.id)
+          )
+          .then((res) => {
+            setAutoplayRadioQueue((prev) => [...prev, ...res.tracks]);
+            autoplayRadioQueueRef.current = [
+              ...autoplayRadioQueueRef.current,
+              ...res.tracks,
+            ];
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    setIsPlaying(false);
+    setIsBuffering(false);
+  }, [playTrack]);
 
   useEffect(() => {
     playNextRef.current = playNext;
@@ -645,6 +979,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [isPlaying, currentTrack, ytActiveId]);
 
+  useEffect(() => {
+    togglePlayPauseRef.current = togglePlayPause;
+  }, [togglePlayPause]);
+
   const seekTo = useCallback(
     (seconds: number) => {
       const dur = durationRef.current || seconds;
@@ -664,6 +1002,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [ytActiveId]
   );
+
+  useEffect(() => {
+    seekToRef.current = seekTo;
+  }, [seekTo]);
 
   const skipBy = useCallback(
     (deltaSeconds: number) => {
@@ -725,6 +1067,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       playTrack(prevTrack);
     }
   }, [seekTo, queue, queueIndex, playTrack]);
+
+  useEffect(() => {
+    playPreviousRef.current = playPrevious;
+  }, [playPrevious]);
 
   const toggleShuffle = useCallback(() => {
     setIsShuffled((prev) => {
@@ -976,6 +1322,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       likedTrackIds,
       followedArtistIds,
 
+      playbackContext,
+      autoplayEnabled,
+      toggleAutoplay,
+      autoplayRadioQueue,
+      detectedGenre,
+      detectedMood,
+
       isPlayerOpen,
       isQueueOpen,
       isLyricsOpen,
@@ -987,6 +1340,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       activeGenreQuery,
 
       playTrack,
+      playAlbum,
       togglePlayPause,
       seekTo,
       skipBy,
@@ -1043,6 +1397,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       audioQuality,
       likedTrackIds,
       followedArtistIds,
+      playbackContext,
+      autoplayEnabled,
+      toggleAutoplay,
+      autoplayRadioQueue,
+      detectedGenre,
+      detectedMood,
       isPlayerOpen,
       isQueueOpen,
       isLyricsOpen,
@@ -1053,6 +1413,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       selectedArtistName,
       activeGenreQuery,
       playTrack,
+      playAlbum,
       togglePlayPause,
       seekTo,
       skipBy,
