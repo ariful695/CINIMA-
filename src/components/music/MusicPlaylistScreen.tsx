@@ -69,31 +69,50 @@ export const MusicPlaylistScreen: React.FC = () => {
     let isMounted = true;
     setLoading(true);
 
-    musicService
-      .getPlaylistDetails(selectedPlaylist.id)
+    const isAlbumId = Boolean(
+      selectedPlaylist.isAlbum ||
+        selectedPlaylist.id.startsWith('itunes-alb-') ||
+        selectedPlaylist.id.startsWith('audius-alb-') ||
+        selectedPlaylist.id.startsWith('alb-')
+    );
+
+    const loadAsAlbum = () =>
+      musicService
+        .getAlbumDetails(selectedPlaylist.id, selectedPlaylist.title, selectedPlaylist.creator)
+        .then((alb) => ({
+          id: alb.id,
+          title: alb.title,
+          creator: alb.artist,
+          coverUrl: alb.coverUrl,
+          trackCount: alb.songs?.length || 0,
+          tracks: alb.songs || [],
+          isAlbum: true,
+          year: alb.year,
+        }));
+
+    const loadPrimary = isAlbumId
+      ? loadAsAlbum
+      : () => musicService.getPlaylistDetails(selectedPlaylist.id);
+    const loadFallback = isAlbumId
+      ? () => musicService.getPlaylistDetails(selectedPlaylist.id)
+      : loadAsAlbum;
+
+    loadPrimary()
       .then((data) => {
         if (!isMounted) return;
         setPlaylist(data);
         setLoading(false);
       })
       .catch(() => {
-        musicService
-          .getAlbumDetails(selectedPlaylist.id)
-          .then((alb) => {
+        loadFallback()
+          .then((data) => {
             if (!isMounted) return;
-            setPlaylist({
-              id: alb.id,
-              title: alb.title,
-              creator: alb.artist,
-              coverUrl: alb.coverUrl,
-              trackCount: alb.songs?.length || 0,
-              tracks: alb.songs || [],
-            });
+            setPlaylist(data);
             setLoading(false);
           })
           .catch((err) => {
             if (!isMounted) return;
-            console.warn('Failed to load playlist tracks:', err);
+            console.warn('Failed to load playlist/album tracks:', err);
             setLoading(false);
           });
       });
@@ -197,6 +216,7 @@ export const MusicPlaylistScreen: React.FC = () => {
   const isAlbumContext = Boolean(
     playlist?.isAlbum ||
     playlist?.id?.startsWith('itunes-alb-') ||
+    playlist?.id?.startsWith('audius-alb-') ||
     playlist?.id?.startsWith('alb-')
   );
 
@@ -354,16 +374,22 @@ export const MusicPlaylistScreen: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-2.5"
+          >
             {sortedTracks.map((track, i) => {
               const isCurrent = currentTrack?.id === track.id;
               const isLiked = likedTrackIds.has(track.id);
 
               return (
-                <div
+                <motion.div
                   key={`${track.id}-${i}`}
+                  whileTap={{ scale: 0.985 }}
                   onClick={() => playTrack(track, sortedTracks, contextInfo)}
-                  className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-colors ${
+                  className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                     isCurrent
                       ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'
                       : 'bg-[#1B1921] hover:bg-[#24212B]'
@@ -452,10 +478,10 @@ export const MusicPlaylistScreen: React.FC = () => {
                       </button>
                     )}
                   </div>
-                </div>
+                </motion.div>
               );
             })}
-          </div>
+          </motion.div>
         )}
       </div>
 

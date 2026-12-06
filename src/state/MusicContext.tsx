@@ -16,6 +16,7 @@ import {
   subscribeAudioDeviceChanges,
 } from '../services/audioOutputService';
 import { RhythmSvgDefs } from '../components/music/MusicArtwork';
+import { resolveApiUrl } from '../utils/apiBase';
 
 declare global {
   interface Window {
@@ -240,7 +241,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const currentTimeRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
   const proxyTriedRef = useRef(false);
-  const playNextRef = useRef<() => void>(() => {});
+  const consecutiveAutoSkipRef = useRef(0);
+  const autoAdvancingRef = useRef(false);
+  const playNextRef = useRef<(fromAutoSkip?: boolean) => void>(() => {});
   const togglePlayPauseRef = useRef<() => void>(() => {});
   const playPreviousRef = useRef<() => void>(() => {});
   const seekToRef = useRef<(sec: number) => void>(() => {});
@@ -331,6 +334,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const onPlaying = () => {
       if (!ytActiveRef.current) {
+        consecutiveAutoSkipRef.current = 0;
         setIsPlaying(true);
         setIsBuffering(false);
       }
@@ -357,7 +361,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         audio.play().catch(() => {});
         return;
       }
-      playNextRef.current();
+      playNextRef.current(false);
     };
 
     const onError = () => {
@@ -367,10 +371,33 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const directUrl = audio.src;
         if (directUrl.startsWith('http')) {
           proxyTriedRef.current = true;
-          audio.src = `/api/music/stream-proxy?url=${encodeURIComponent(directUrl)}`;
-          audio.play().catch(() => setIsPlaying(false));
+          audio.src = resolveApiUrl(`/api/music/stream-proxy?url=${encodeURIComponent(directUrl)}`);
+          audio.play().catch(() => {
+            if (
+              consecutiveAutoSkipRef.current < 3 &&
+              (queueRef.current.length > 1 || autoplayEnabledRef.current)
+            ) {
+              const sid = playSessionIdRef.current;
+              window.setTimeout(() => {
+                if (playSessionIdRef.current === sid) playNextRef.current(true);
+              }, 250);
+            } else {
+              setIsBuffering(false);
+              setIsPlaying(false);
+            }
+          });
           return;
         }
+      }
+      if (
+        consecutiveAutoSkipRef.current < 3 &&
+        (queueRef.current.length > 1 || autoplayEnabledRef.current)
+      ) {
+        const sid = playSessionIdRef.current;
+        window.setTimeout(() => {
+          if (playSessionIdRef.current === sid) playNextRef.current(true);
+        }, 250);
+        return;
       }
       setIsBuffering(false);
       setIsPlaying(false);
@@ -457,6 +484,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             if (!YTState) return;
 
             if (ev.data === YTState.PLAYING) {
+              consecutiveAutoSkipRef.current = 0;
               setIsPlaying(true);
               setIsBuffering(false);
               const d = ev.target.getDuration?.();
@@ -475,7 +503,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 ev.target.seekTo(0, true);
                 ev.target.playVideo();
               } else {
-                playNextRef.current();
+                playNextRef.current(false);
               }
             }
           },
@@ -492,8 +520,29 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ytActiveRef.current = null;
               const audio = audioRef.current;
               if (audio && track?.audioUrl) {
-                audio.src = track.audioUrl;
-                audio.play().catch(() => setIsPlaying(false));
+                audio.src = resolveApiUrl(track.audioUrl);
+                audio.play().catch(() => {
+                  if (
+                    consecutiveAutoSkipRef.current < 3 &&
+                    (queueRef.current.length > 1 || autoplayEnabledRef.current)
+                  ) {
+                    const sid = playSessionIdRef.current;
+                    window.setTimeout(() => {
+                      if (playSessionIdRef.current === sid) playNextRef.current(true);
+                    }, 250);
+                  } else {
+                    setIsBuffering(false);
+                    setIsPlaying(false);
+                  }
+                });
+              } else if (
+                consecutiveAutoSkipRef.current < 3 &&
+                (queueRef.current.length > 1 || autoplayEnabledRef.current)
+              ) {
+                const sid = playSessionIdRef.current;
+                window.setTimeout(() => {
+                  if (playSessionIdRef.current === sid) playNextRef.current(true);
+                }, 250);
               } else {
                 setIsBuffering(false);
                 setIsPlaying(false);
@@ -675,9 +724,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (
       track: MusicTrack,
       newQueue?: MusicTrack[],
-      context?: PlaybackContextInfo
+      context?: PlaybackContextInfo,
+      fromAutoSkip = false
     ) => {
       const sessionId = ++playSessionIdRef.current;
+      if (!fromAutoSkip) {
+        consecutiveAutoSkipRef.current = 0;
+      }
       const audio = audioRef.current;
       proxyTriedRef.current = false;
 
@@ -757,12 +810,16 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
         .catch(() => {});
 
-      if (track.sourceType === 'itunes') {
-        // If track already has direct studio audio (cross-matched Saavn), play HTML5 audio directly!
-        if (track.audioUrl && audio && track.audioUrl.includes('saavn')) {
+      if (track.sourceType === 'itunes' || track.sourceType === 'flix-music') {
+        // If track already has full direct studio audio (Saavn or Audius), play HTML5 audio directly!
+        if (
+          track.audioUrl &&
+          audio &&
+          (track.audioUrl.includes('saavn') || track.audioUrl.includes('audius.co'))
+        ) {
           setYtActiveId(null);
           ytActiveRef.current = null;
-          audio.src = track.audioUrl;
+          audio.src = resolveApiUrl(track.audioUrl);
           audio.currentTime = 0;
           audio.play().catch(() => setIsPlaying(false));
           return;
@@ -786,7 +843,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setYtActiveId(null);
           ytActiveRef.current = null;
           if (track.audioUrl && audio) {
-            audio.src = track.audioUrl;
+            audio.src = resolveApiUrl(track.audioUrl);
             audio.currentTime = 0;
             audio.play().catch(() => {});
           }
@@ -800,7 +857,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               if (res.directAudioUrl && audio) {
                 setYtActiveId(null);
                 ytActiveRef.current = null;
-                audio.src = res.directAudioUrl;
+                audio.src = resolveApiUrl(res.directAudioUrl);
                 audio.currentTime = 0;
                 audio.play().catch(() => setIsPlaying(false));
                 if (res.duration) {
@@ -829,6 +886,18 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   durationRef.current = res.duration;
                   setDuration(res.duration);
                 }
+              } else if (!track.audioUrl) {
+                if (
+                  consecutiveAutoSkipRef.current < 3 &&
+                  (queueRef.current.length > 1 || autoplayEnabledRef.current)
+                ) {
+                  window.setTimeout(() => {
+                    if (playSessionIdRef.current === sessionId) playNextRef.current(true);
+                  }, 250);
+                } else {
+                  setIsBuffering(false);
+                  setIsPlaying(false);
+                }
               }
             });
         }
@@ -844,13 +913,21 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         const streamUrl = resolveAudioUrl(track, audioQuality);
         if (audio && streamUrl) {
-          audio.src = streamUrl;
+          audio.src = resolveApiUrl(streamUrl);
           audio.currentTime = 0;
           audio.play().catch(() => {
             setIsBuffering(false);
           });
+        } else if (
+          consecutiveAutoSkipRef.current < 3 &&
+          (queueRef.current.length > 1 || autoplayEnabledRef.current)
+        ) {
+          window.setTimeout(() => {
+            if (playSessionIdRef.current === sessionId) playNextRef.current(true);
+          }, 250);
         } else {
           setIsBuffering(false);
+          setIsPlaying(false);
         }
       }
     },
@@ -881,77 +958,138 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [playTrack]
   );
 
-  const playNext = useCallback(() => {
-    const curQueue = queueRef.current;
-    const curIdx = queueIndexRef.current;
-    if (curQueue.length === 0) return;
+  const playNext = useCallback(
+    async (fromAutoSkip = false) => {
+      const curQueue = queueRef.current;
+      const curIdx = queueIndexRef.current;
+      if (curQueue.length === 0) return;
 
-    let nextIdx = curIdx + 1;
-    if (nextIdx < curQueue.length) {
-      const nextTrack = curQueue[nextIdx];
-      setQueueIndex(nextIdx);
-      queueIndexRef.current = nextIdx;
-      playTrack(nextTrack, curQueue, playbackContextRef.current);
-      return;
-    }
-
-    // Reached end of current album or playlist queue!
-    if (repeatModeRef.current === 'all') {
-      const firstTrack = curQueue[0];
-      setQueueIndex(0);
-      queueIndexRef.current = 0;
-      playTrack(firstTrack, curQueue, playbackContextRef.current);
-      return;
-    }
-
-    // Spotify-Style Autoplay: Seamlessly continue with matching genre & mood radio tracks!
-    if (autoplayEnabledRef.current && autoplayRadioQueueRef.current.length > 0) {
-      const nextRadioTrack = autoplayRadioQueueRef.current[0];
-      const remainingRadio = autoplayRadioQueueRef.current.slice(1);
-      setAutoplayRadioQueue(remainingRadio);
-      autoplayRadioQueueRef.current = remainingRadio;
-
-      const updatedQueue = [...curQueue, nextRadioTrack];
-      setQueue(updatedQueue);
-      queueRef.current = updatedQueue;
-      const newIdx = curQueue.length;
-      setQueueIndex(newIdx);
-      queueIndexRef.current = newIdx;
-
-      const radioContext: PlaybackContextInfo = {
-        type: 'radio',
-        label: `${detectedGenreRef.current || 'Radio'} · ${detectedMoodRef.current || 'Autoplay'}`,
-      };
-      setPlaybackContext(radioContext);
-      playbackContextRef.current = radioContext;
-
-      playTrack(nextRadioTrack, updatedQueue, radioContext);
-
-      // Fetch more recommendations if remaining queue runs low
-      if (remainingRadio.length < 4) {
-        musicService
-          .getRadioRecommendations(
-            nextRadioTrack,
-            updatedQueue.map((t) => t.id)
-          )
-          .then((res) => {
-            setAutoplayRadioQueue((prev) => [...prev, ...res.tracks]);
-            autoplayRadioQueueRef.current = [
-              ...autoplayRadioQueueRef.current,
-              ...res.tracks,
-            ];
-          })
-          .catch(() => {});
+      if (fromAutoSkip) {
+        consecutiveAutoSkipRef.current += 1;
+        if (consecutiveAutoSkipRef.current > 3) {
+          setIsPlaying(false);
+          setIsBuffering(false);
+          return;
+        }
+      } else {
+        consecutiveAutoSkipRef.current = 0;
       }
-      return;
-    }
 
-    setIsPlaying(false);
-    setIsBuffering(false);
-  }, [playTrack]);
+      const nextIdx = curIdx + 1;
+      if (nextIdx < curQueue.length) {
+        const nextTrack = curQueue[nextIdx];
+        setQueueIndex(nextIdx);
+        queueIndexRef.current = nextIdx;
+        playTrack(nextTrack, curQueue, playbackContextRef.current, fromAutoSkip);
+        return;
+      }
+
+      // Reached end of current album or playlist queue!
+      if (repeatModeRef.current === 'all') {
+        const firstTrack = curQueue[0];
+        setQueueIndex(0);
+        queueIndexRef.current = 0;
+        playTrack(firstTrack, curQueue, playbackContextRef.current, fromAutoSkip);
+        return;
+      }
+
+      // Spotify-Style Autoplay: Continue seamlessly with matching genre & mood radio (or trending fallback)
+      if (autoplayEnabledRef.current) {
+        if (autoAdvancingRef.current) return;
+        autoAdvancingRef.current = true;
+        try {
+          let radioPool = autoplayRadioQueueRef.current;
+          const excludeIds = new Set(curQueue.map((t) => t.id));
+          radioPool = radioPool.filter((t) => !excludeIds.has(t.id));
+
+          if (radioPool.length === 0) {
+            setIsBuffering(true);
+            const seedTrack = curQueue[curIdx] || curQueue[curQueue.length - 1];
+            try {
+              const res = await musicService.getRadioRecommendations(
+                seedTrack,
+                Array.from(excludeIds)
+              );
+              if (res.genre) {
+                setDetectedGenre(res.genre);
+                detectedGenreRef.current = res.genre;
+              }
+              if (res.mood) {
+                setDetectedMood(res.mood);
+                detectedMoodRef.current = res.mood;
+              }
+              radioPool = (res.tracks || []).filter((t) => !excludeIds.has(t.id));
+            } catch {
+              // fallback to trending below
+            }
+
+            if (radioPool.length === 0) {
+              try {
+                const tr = await musicService.getTrending();
+                radioPool = (tr.trendingSongs || []).filter((t) => !excludeIds.has(t.id));
+              } catch {
+                // ignore
+              }
+            }
+          }
+
+          if (radioPool.length > 0) {
+            const nextRadioTrack = radioPool[0];
+            const remainingRadio = radioPool.slice(1);
+            setAutoplayRadioQueue(remainingRadio);
+            autoplayRadioQueueRef.current = remainingRadio;
+
+            const updatedQueue = [...curQueue, nextRadioTrack];
+            setQueue(updatedQueue);
+            queueRef.current = updatedQueue;
+            const newIdx = curQueue.length;
+            setQueueIndex(newIdx);
+            queueIndexRef.current = newIdx;
+
+            const radioContext: PlaybackContextInfo = {
+              type: 'radio',
+              label: `${detectedGenreRef.current || 'Radio'} · ${detectedMoodRef.current || 'Autoplay'}`,
+            };
+            setPlaybackContext(radioContext);
+            playbackContextRef.current = radioContext;
+
+            playTrack(nextRadioTrack, updatedQueue, radioContext, fromAutoSkip);
+
+            // Top up recommendations asynchronously if remaining radio queue runs low
+            if (remainingRadio.length < 4) {
+              musicService
+                .getRadioRecommendations(
+                  nextRadioTrack,
+                  updatedQueue.map((t) => t.id)
+                )
+                .then((res) => {
+                  const existingSet = new Set(queueRef.current.map((t) => t.id));
+                  const fresh = (res.tracks || []).filter((t) => !existingSet.has(t.id));
+                  setAutoplayRadioQueue((prev) => [...prev, ...fresh]);
+                  autoplayRadioQueueRef.current = [
+                    ...autoplayRadioQueueRef.current,
+                    ...fresh,
+                  ];
+                })
+                .catch(() => {});
+            }
+            return;
+          }
+        } finally {
+          autoAdvancingRef.current = false;
+        }
+      }
+
+      setIsPlaying(false);
+      setIsBuffering(false);
+    },
+    [playTrack]
+  );
 
   useEffect(() => {
-    playNextRef.current = playNext;
+    playNextRef.current = (fromAutoSkip = false) => {
+      void playNext(fromAutoSkip);
+    };
   }, [playNext]);
 
   const togglePlayPause = useCallback(() => {
@@ -1159,7 +1297,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const newUrl = resolveAudioUrl(currentTrack, quality);
 
         if (newUrl && newUrl !== audio.src) {
-          audio.src = newUrl;
+          audio.src = resolveApiUrl(newUrl);
           audio.currentTime = curTime;
           if (wasPlaying) {
             audio.play().catch(() => {});

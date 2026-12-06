@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Play, Heart, Shuffle, ChevronRight, Disc3 } from 'lucide-react';
+import { Play, Heart, Shuffle, ChevronRight, Disc3, Radio } from 'lucide-react';
 import { useHeroSwipe } from '../../hooks/useHeroSwipe';
 import { useMusic } from '../../state/MusicContext';
 import { musicService, TrendingResponse } from '../../services/musicService';
-import { MusicTrack } from '../../types/music';
+import { FlixMusicDiscoverResponse, MusicTrack } from '../../types/music';
 import { MusicArtwork, EqualizerBars } from './MusicArtwork';
 
 export const MusicHomeScreen: React.FC = () => {
@@ -21,6 +21,8 @@ export const MusicHomeScreen: React.FC = () => {
   } = useMusic();
 
   const [data, setData] = useState<TrendingResponse | null>(null);
+  const [flixData, setFlixData] = useState<FlixMusicDiscoverResponse | null>(null);
+  const [flixTab, setFlixTab] = useState<'top' | 'trending' | 'audius' | 'playlists'>('top');
   const [recentHistory, setRecentHistory] = useState<MusicTrack[]>(() => musicService.getHistory());
   const [loading, setLoading] = useState(true);
   const [heroIdx, setHeroIdx] = useState(0);
@@ -29,7 +31,7 @@ export const MusicHomeScreen: React.FC = () => {
   const [heroPaused, setHeroPaused] = useState(false);
   const [shuffleTapCount, setShuffleTapCount] = useState(0);
 
-  // Fetch trending catalog once on mount (do NOT refetch on every song change!)
+  // Fetch trending catalog + Flix-Music discovery once on mount (do NOT refetch on every song change!)
   useEffect(() => {
     let isMounted = true;
     musicService
@@ -44,6 +46,14 @@ export const MusicHomeScreen: React.FC = () => {
         console.warn('Failed to load trending music:', err);
         setLoading(false);
       });
+
+    musicService
+      .getFlixMusicDiscover()
+      .then((res) => {
+        if (!isMounted) return;
+        setFlixData(res);
+      })
+      .catch(() => {});
 
     return () => {
       isMounted = false;
@@ -273,7 +283,12 @@ export const MusicHomeScreen: React.FC = () => {
         <div className="px-5 sm:px-8 space-y-10 mt-4">
           {/* Recently Played Section */}
           {combinedRecent.length > 0 && (
-            <section className="space-y-4">
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
               <div className="flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <h2 className="font-display text-xl sm:text-2xl font-semibold text-white tracking-tight">
@@ -327,11 +342,14 @@ export const MusicHomeScreen: React.FC = () => {
                 {combinedRecent.map((track) => {
                   const isCurrent = currentTrack?.id === track.id;
                   return (
-                    <button
+                    <motion.button
                       key={`recent-${track.id}`}
+                      whileHover={{ y: -2 }}
+                      whileTap={{ scale: 0.97 }}
+                      transition={{ type: 'spring', stiffness: 400, damping: 24 }}
                       type="button"
                       onClick={() => playTrack(track, combinedRecent)}
-                      className={`min-w-[215px] sm:min-w-[235px] lg:min-w-0 p-3 rounded-2xl text-left flex items-center justify-between gap-3 transition-colors active:scale-[0.98] shrink-0 ${
+                      className={`min-w-[215px] sm:min-w-[235px] lg:min-w-0 p-3 rounded-2xl text-left flex items-center justify-between gap-3 transition-colors shrink-0 ${
                         isCurrent
                           ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'
                           : 'bg-[#1D1B22] hover:bg-[#25222C]'
@@ -361,16 +379,21 @@ export const MusicHomeScreen: React.FC = () => {
                           <Play className="h-3.5 w-3.5 opacity-70" />
                         )}
                       </div>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
-            </section>
+            </motion.section>
           )}
 
           {/* Featured Albums Section */}
           {featuredAlbums.length > 0 && (
-            <section className="space-y-4">
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg sm:text-xl font-semibold text-white tracking-tight">
                   Featured Albums
@@ -387,8 +410,11 @@ export const MusicHomeScreen: React.FC = () => {
 
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4">
                 {featuredAlbums.slice(0, 6).map((album) => (
-                  <div
+                  <motion.div
                     key={album.id}
+                    whileHover={{ y: -3 }}
+                    whileTap={{ scale: 0.97 }}
+                    transition={{ type: 'spring', stiffness: 380, damping: 24 }}
                     onClick={() =>
                       openPlaylistView({
                         id: album.id,
@@ -401,7 +427,7 @@ export const MusicHomeScreen: React.FC = () => {
                         year: album.year,
                       })
                     }
-                    className="perf-card p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] active:scale-[0.98] cursor-pointer transition-[transform,background-color] duration-150 group"
+                    className="perf-card p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] cursor-pointer transition-colors group"
                   >
                     <div className="relative mb-3">
                       <MusicArtwork
@@ -437,15 +463,20 @@ export const MusicHomeScreen: React.FC = () => {
                         </>
                       )}
                     </div>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
-            </section>
+            </motion.section>
           )}
 
           {/* Popular Artists */}
           {popularArtists.length > 0 && (
-            <section className="space-y-4">
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg sm:text-xl font-semibold text-white tracking-tight">
                   Popular Artists
@@ -462,10 +493,13 @@ export const MusicHomeScreen: React.FC = () => {
 
               <div className="flex lg:grid lg:grid-cols-8 gap-3.5 overflow-x-auto no-scrollbar pb-1">
                 {popularArtists.map((artist) => (
-                  <div
+                  <motion.div
                     key={artist.id}
+                    whileHover={{ y: -3 }}
+                    whileTap={{ scale: 0.95 }}
+                    transition={{ type: 'spring', stiffness: 400, damping: 22 }}
                     onClick={() => openArtistView(artist.id, artist.name)}
-                    className="min-w-[100px] lg:min-w-0 p-2.5 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] active:scale-95 cursor-pointer text-center transition-[transform,background-color] duration-150 shrink-0"
+                    className="min-w-[100px] lg:min-w-0 p-2.5 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] cursor-pointer text-center transition-colors shrink-0"
                   >
                     <MusicArtwork
                       src={artist.imageUrl}
@@ -477,14 +511,241 @@ export const MusicHomeScreen: React.FC = () => {
                       {artist.name}
                     </h3>
                     <p className="text-[11px] text-slate-400 mt-0.5">Artist</p>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
-            </section>
+            </motion.section>
           )}
 
+          {/* Flix-Music · Global Charts, Direct Streams & Playlists */}
+          {flixData &&
+            (flixData.topTracks.length > 0 ||
+              flixData.audiusTracks.length > 0 ||
+              flixData.playlists.length > 0) && (
+              <section className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-9 w-9 rounded-2xl bg-[#3E2F82] flex items-center justify-center text-[#DFD7FF] shrink-0">
+                      <Radio className="h-4.5 w-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="font-display text-lg sm:text-xl font-semibold text-white tracking-tight truncate">
+                        Flix-Music
+                      </h2>
+                      <p className="text-xs text-slate-400 truncate">
+                        Global charts, Audius direct MP3 & curated playlists
+                      </p>
+                    </div>
+                  </div>
+
+                  {flixTab !== 'playlists' && (
+                    <motion.button
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.92 }}
+                      type="button"
+                      onClick={() => {
+                        const list =
+                          flixTab === 'audius'
+                            ? flixData.audiusTracks
+                            : flixTab === 'trending'
+                            ? flixData.trendingTracks
+                            : flixData.topTracks;
+                        if (list.length > 0) {
+                          playTrack(list[0], list, {
+                            type: 'playlist',
+                            label:
+                              flixTab === 'audius'
+                                ? 'Flix-Music · Audius Direct'
+                                : flixTab === 'trending'
+                                ? 'Flix-Music · Trending'
+                                : 'Flix-Music · Global Top',
+                          });
+                        }
+                      }}
+                      className="h-9 px-4 rounded-full bg-[#5842B8] hover:bg-[#664FD0] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>Play Chart</span>
+                    </motion.button>
+                  )}
+                </div>
+
+                {/* Flix-Music Sub-Navigation */}
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {(
+                    [
+                      { id: 'top', label: 'Global Top' },
+                      { id: 'trending', label: 'Trending Mix' },
+                      { id: 'audius', label: 'Audius Direct' },
+                      { id: 'playlists', label: 'Playlists' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = flixTab === tab.id;
+                    return (
+                      <motion.button
+                        key={tab.id}
+                        whileTap={{ scale: 0.94 }}
+                        type="button"
+                        onClick={() => setFlixTab(tab.id)}
+                        className={`relative h-9 px-4 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          active ? 'text-[#1C1538]' : 'bg-[#1D1B22] text-slate-300 hover:text-white hover:bg-[#25222C]'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="flixTabPill"
+                            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                            className="absolute inset-0 rounded-full bg-[#DFD7FF]"
+                          />
+                        )}
+                        <span className="relative z-10">{tab.label}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                <AnimatePresence mode="wait">
+                {flixTab === 'playlists' ? (
+                  <motion.div
+                    key="flix-playlists"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5"
+                  >
+                    {flixData.playlists.slice(0, 12).map((pl) => (
+                      <motion.div
+                        key={pl.id}
+                        whileHover={{ y: -2 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => openPlaylistView(pl)}
+                        className="perf-card p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] cursor-pointer transition-colors"
+                      >
+                        <MusicArtwork
+                          src={pl.coverUrl}
+                          alt={pl.title}
+                          variant="rounded"
+                          className="w-full aspect-square mb-2.5 shadow-md"
+                        />
+                        <h3 className="text-xs font-semibold text-white truncate">{pl.title}</h3>
+                        <p className="text-[11px] text-slate-400 truncate mt-0.5">{pl.creator}</p>
+                      </motion.div>
+                    ))}
+                  </motion.div>
+                ) : (
+                  (() => {
+                    const list =
+                      flixTab === 'audius'
+                        ? flixData.audiusTracks
+                        : flixTab === 'trending'
+                        ? flixData.trendingTracks
+                        : flixData.topTracks;
+                    const label =
+                      flixTab === 'audius'
+                        ? 'Flix-Music · Audius Direct'
+                        : flixTab === 'trending'
+                        ? 'Flix-Music · Trending'
+                        : 'Flix-Music · Global Top';
+
+                    return (
+                      <motion.div
+                        key={`flix-${flixTab}`}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                        className="grid grid-cols-1 md:grid-cols-2 gap-2.5"
+                      >
+                        {list.slice(0, 10).map((track, idx) => {
+                          const isCurrent = currentTrack?.id === track.id;
+                          const isLiked = likedTrackIds.has(track.id);
+                          return (
+                            <motion.div
+                              key={`flix-${flixTab}-${track.id}-${idx}`}
+                              whileTap={{ scale: 0.985 }}
+                              onClick={() =>
+                                playTrack(track, list, {
+                                  type: 'playlist',
+                                  label,
+                                })
+                              }
+                              className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                                isCurrent
+                                  ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'
+                                  : 'bg-[#1D1B22] hover:bg-[#25222C]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                                <span className="text-xs font-mono-tabular text-slate-400 w-5 text-center shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <div className="relative shrink-0">
+                                  <MusicArtwork
+                                    src={track.coverUrl}
+                                    alt={track.title}
+                                    variant="scallop"
+                                    className="h-12 w-12"
+                                  />
+                                  {isCurrent && isPlaying && (
+                                    <div className="absolute inset-0 flex items-center justify-center bg-black/45 rounded-full">
+                                      <EqualizerBars active />
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <h3
+                                    className={`text-sm font-semibold truncate ${
+                                      isCurrent ? 'text-[#DFD7FF]' : 'text-white'
+                                    }`}
+                                  >
+                                    {track.title}
+                                  </h3>
+                                  <p className="text-xs text-slate-400 truncate mt-0.5">
+                                    {track.artist}
+                                    {track.genre ? ` · ${track.genre}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleLike(track);
+                                  }}
+                                  aria-label={isLiked ? 'Unlike' : 'Like'}
+                                  className="h-10 w-10 rounded-full hover:bg-white/10 flex items-center justify-center text-slate-400 hover:text-white transition-colors"
+                                >
+                                  <Heart
+                                    className={`h-4 w-4 ${
+                                      isLiked ? 'fill-rose-500 text-rose-500' : ''
+                                    }`}
+                                  />
+                                </button>
+                                <span className="text-xs font-mono-tabular text-slate-400 hidden sm:inline">
+                                  {track.durationFormatted}
+                                </span>
+                              </div>
+                            </motion.div>
+                          );
+                        })}
+                      </motion.div>
+                    );
+                  })()
+                )}
+                </AnimatePresence>
+              </section>
+            )}
+
           {/* Top Tracks Chart */}
-          <section className="space-y-4">
+          <motion.section
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-4"
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg sm:text-xl font-semibold text-white tracking-tight">
                 Top Tracks
@@ -500,10 +761,11 @@ export const MusicHomeScreen: React.FC = () => {
                 const isCurrent = currentTrack?.id === track.id;
 
                 return (
-                  <div
+                  <motion.div
                     key={track.id}
+                    whileTap={{ scale: 0.985 }}
                     onClick={() => playTrack(track, trendingSongs)}
-                    className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-[transform,background-color] duration-150 ${
+                    className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                       isCurrent
                         ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'
                         : 'bg-[#1D1B22] hover:bg-[#25222C]'
@@ -571,11 +833,11 @@ export const MusicHomeScreen: React.FC = () => {
                         {track.durationFormatted}
                       </span>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
-          </section>
+          </motion.section>
         </div>
       </div>
     </div>

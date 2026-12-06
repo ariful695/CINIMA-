@@ -98,27 +98,36 @@ export const MusicArtistScreen: React.FC = () => {
       {/* Hero Banner */}
       <div className="relative h-72 sm:h-84 w-full overflow-hidden">
         {artist.imageUrl ? (
-          <img
+          <motion.img
+            initial={{ opacity: 0, scale: 1.08 }}
+            animate={{ opacity: 1, scale: 1.02 }}
+            transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
             src={artist.imageUrl}
             alt={artist.name}
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center filter brightness-75 scale-105"
+            className="w-full h-full object-cover object-center filter brightness-75"
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#3E2F82] to-[#100E14]" />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#100E14] via-[#100E14]/55 to-transparent" />
 
-        <button
+        <motion.button
+          whileTap={{ scale: 0.9 }}
           type="button"
           onClick={() => setActiveMusicView('home')}
           aria-label="Back"
           className="absolute top-4 left-4 z-20 h-11 w-11 rounded-full bg-[#24212B]/90 hover:bg-[#312D3A] flex items-center justify-center text-white transition-colors"
         >
           <ArrowLeft className="h-5 w-5" />
-        </button>
+        </motion.button>
 
-        <div className="absolute bottom-6 inset-x-6 z-20 max-w-5xl mx-auto">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="absolute bottom-6 inset-x-6 z-20 max-w-5xl mx-auto"
+        >
           <div className="flex items-center gap-1.5 text-[#DFD7FF] text-xs font-semibold mb-1">
             <BadgeCheck className="h-4 w-4 fill-[#C9BEFF] text-[#100E14]" />
             <span>Verified Artist</span>
@@ -133,7 +142,7 @@ export const MusicArtistScreen: React.FC = () => {
             <span aria-hidden="true">·</span>
             <span>{artist.monthlyListeners || 'Global Catalog'}</span>
           </div>
-        </div>
+        </motion.div>
       </div>
 
       {/* Main Content Area */}
@@ -268,7 +277,9 @@ export const MusicArtistScreen: React.FC = () => {
               {artist.albums.map((album) => (
                 <motion.div
                   key={album.id}
+                  whileHover={{ y: -3 }}
                   whileTap={{ scale: 0.96 }}
+                  transition={{ type: 'spring', stiffness: 380, damping: 24 }}
                   onClick={() =>
                     openPlaylistView({
                       id: album.id,
@@ -277,6 +288,8 @@ export const MusicArtistScreen: React.FC = () => {
                       coverUrl: album.coverUrl,
                       trackCount: album.songCount || 8,
                       tracks: [],
+                      isAlbum: true,
+                      year: album.year,
                     })
                   }
                   className="p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] cursor-pointer transition-colors"

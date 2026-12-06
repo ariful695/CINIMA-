@@ -68,10 +68,16 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = React.mem
     const list: SportsBroadcastChannel[] = [];
     const t1 = (event.team1?.name || '').toLowerCase();
     const t2 = (event.team2?.name || '').toLowerCase();
+    const matchText = `${event.leagueName} ${event.matchDesc || ''} ${t1} ${t2}`;
     const isFootballMatch =
       event.matchType === 'Football' ||
-      /football|soccer|laliga|la liga|serie a|bundesliga|ligue 1|premier league|celtic|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes/i.test(
-        `${event.leagueName} ${t1} ${t2}`
+      /\b(football|soccer|laliga|la liga|serie a|serie b|bundesliga|ligue 1|premier league|epl|efl|championship|fa cup|carabao|europa|conference league|mls|saudi pro|liga mx|scottish|celtic|rangers|hibernian|inter|milan|napoli|roma|lazio|atalanta|monza|como|juventus|bayern|dortmund|leverkusen|leipzig|augsburg|psg|lyon|marseille|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|everton|brighton|west ham|fulham|bournemouth|brentford|wolves|amedspor|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes|fc|sc|cf|afc)\b/i.test(
+        matchText
+      );
+    const isCricketMatch =
+      !isFootballMatch &&
+      /\b(cricket|t20|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|hundred|ashes|ranji|asia cup|willow|cric)\b/i.test(
+        matchText
       );
 
     for (const c of [...customSaved, ...event.channels]) {
@@ -80,15 +86,22 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = React.mem
 
       const cName = c.name.toLowerCase();
       const cPlaylist = (c.playlistName || '').toLowerCase();
+      if (/\[(?:geo-?blocked|offline|dead)\]/i.test(cName)) continue;
+      if (/\b(widevine|playready|fairplay)\b/i.test(c.drm?.type || '') && !(c.drm?.clearKeys && Object.keys(c.drm.clearKeys).length > 0)) {
+        continue;
+      }
 
-      const isChanCricket = /cricket|willow|fancode|sonyliv|ipl|psl|bbl|t20|odi|vipers|giants|shaheens|sri lanka a|pakistan a/i.test(
+      const isChanCricket = /\b(cricket|willow|fancode|sonyliv|ipl|psl|bbl|t20|odi|vipers|giants|shaheens|sri lanka a|pakistan a|ptv ?sports|a ?sports|ten ?cricket|star ?sports|sky ?sports ?cricket|fox ?cricket|super ?sport ?cricket)\b/i.test(
         `${cName} ${cPlaylist}`
       );
-      const isChanFootball = /football|soccer|laliga|ligue|serie|premier|uefa|champions|golazo|fifa|tnt ?sport|fox ?sports|cbs ?sports|bahrain|eurosport|t ?sports|tsports|sony ?ten|sony ?sports|celtic|barcelona|deportivo|tapmad|pishow/i.test(
+      const isChanFootball = /\b(football|soccer|laliga|la liga|ligue|serie|premier|uefa|champions|europa|golazo|fifa|tnt ?sport|fox ?sports|cbs ?sports|bahrain|eurosport|t ?sports|tsports|sony ?ten ?[25]|sony ?sports ?ten ?[25]|bein|dazn|celtic|barcelona|deportivo|tapmad|pishow)\b/i.test(
         `${cName} ${cPlaylist}`
       );
 
       if (isFootballMatch && isChanCricket && !isChanFootball) {
+        continue;
+      }
+      if (isCricketMatch && isChanFootball && !isChanCricket) {
         continue;
       }
 

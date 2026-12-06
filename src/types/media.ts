@@ -254,6 +254,7 @@ export type SportCategory =
   | 'all'
   | 'Cricket'
   | 'Football'
+  | 'Sports'
   | 'CricFy'
   | 'International'
   | 'League'
@@ -263,7 +264,7 @@ export type SportCategory =
   | 'Motorsport'
   | 'Basketball';
 
-export type SportsEventStatus = 'live' | 'upcoming' | 'recent' | 'highlights';
+export type SportsEventStatus = 'live' | 'upcoming' | 'recent';
 
 export interface SportsBroadcastChannel {
   id: string;

@@ -43,6 +43,7 @@ import {
 } from '../services/streamProviderService';
 import { getTmdbImageUrl, tmdbService } from '../services/tmdbService';
 import { storageService } from '../services/storageService';
+import { resolveApiUrl } from '../utils/apiBase';
 import { nativeAndroidBridge } from '../services/nativeAndroidBridge';
 import { useAppState } from '../state/AppContext';
 import {
@@ -1150,6 +1151,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     const seen = new Set<string>();
     const list = sourcePool.filter((ch) => {
       if (!ch?.streamUrl || ch.streamUrl.startsWith('stremio-lazy://')) return false;
+      const isUnsupportedDrm =
+        /\b(widevine|playready|fairplay)\b/i.test(ch.drm?.type || '') &&
+        !(ch.drm?.clearKeys && Object.keys(ch.drm.clearKeys).length > 0);
+      if (isUnsupportedDrm) return false;
       const key = ch.streamUrl.trim();
       if (seen.has(key)) return false;
       seen.add(key);
@@ -2126,9 +2131,14 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           return;
         }
 
-        const isManifestParseFailure = /manifest|parsing|non-hls/i.test(errorMsg);
+        const isHardAccessOrDrmErr =
+          /geo-?restrict|401|403|451|widevine|playready|hardware drm|license validation|drm decryption/i.test(
+            errorMsg
+          );
+        const isManifestParseFailure = !isHardAccessOrDrmErr && /manifest|parsing|non-hls/i.test(errorMsg);
         // If raw or extensionless non-HLS/non-DASH stream failed manifest parsing or needs remux, try live transcode before switching/failing
         if (
+          !isHardAccessOrDrmErr &&
           !isLikelyHls &&
           !isLikelyDash &&
           (isLikelyRawStream || isManifestParseFailure) &&
@@ -2147,7 +2157,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           return;
         }
 
-        // Switch immediately to an untouched backup feed if current feed cannot start
+        // Switch immediately to an untouched backup feed if current feed cannot start or hit geo/DRM block
         if (untouchedBackupIdx >= 0) {
           failedLiveUrlsRef.current.add(currentCh.streamUrl);
           hasPlayedFramesRef.current = false;
@@ -2163,10 +2173,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         }
 
         const isUnconfiguredHardwareDrm =
-          isLikelyDash &&
-          !currentCh.drm?.clearKeys &&
-          !currentCh.drm?.licenseUrl &&
-          /widevine|playready|hardware drm|cenc/i.test(`${errorMsg} ${currentCh.streamUrl}`);
+          isHardAccessOrDrmErr ||
+          (isLikelyDash &&
+            !currentCh.drm?.clearKeys &&
+            !currentCh.drm?.licenseUrl &&
+            /widevine|playready|hardware drm|cenc/i.test(`${errorMsg} ${currentCh.streamUrl}`));
 
         if (
           !isUnconfiguredHardwareDrm &&
@@ -2186,8 +2197,14 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           return;
         }
 
-        // Never spawn FFmpeg transcode for .m3u8 HLS playlists or .mpd MPEG-DASH feeds
-        if (!isLikelyHls && !isLikelyDash && !attempt.triedRemux && !isServerRemuxUrl(source?.url)) {
+        // Never spawn FFmpeg transcode for .m3u8 HLS playlists, .mpd MPEG-DASH feeds, or geo/DRM errors
+        if (
+          !isUnconfiguredHardwareDrm &&
+          !isLikelyHls &&
+          !isLikelyDash &&
+          !attempt.triedRemux &&
+          !isServerRemuxUrl(source?.url)
+        ) {
           liveRecoveryAttemptMapRef.current.set(currentCh.streamUrl, {
             ...attempt,
             mode: 'remux',
@@ -2297,6 +2314,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 null
               : null);
           if (anyLangFallback && anyLangFallback.id !== source.id) {
+            const wasPlaying = hasPlayedFramesRef.current;
             qualityBaseSourceRef.current = null;
             pendingQualityFallbackRef.current = null;
             hasPlayedFramesRef.current = false;
@@ -2305,7 +2323,12 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             inPlaceStallRecoveredRef.current = false;
             setSelectedQualityOption('auto');
             setIsBuffering(true);
-            showPlayerToast('Provider disconnected · Switching to alternative server...', 2800);
+            showPlayerToast(
+              wasPlaying
+                ? 'Provider disconnected · Switching to alternative server...'
+                : 'Connecting to fastest working server...',
+              2600
+            );
             setActiveSource(prepareSourceWithResume(anyLangFallback, curPos));
             return;
           }
@@ -2685,8 +2708,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         : 18000
       : hasAltVodMirrors
       ? isRemuxSrc
-        ? 22000
-        : 12000
+        ? 20000
+        : 8000
       : isRemuxSrc
       ? 24000
       : 14000;
@@ -2754,7 +2777,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         } catch {}
         dashRef.current = null;
       }
-      video.src = activeSource.url;
+      video.src = resolveApiUrl(activeSource.url);
       video.addEventListener('loadedmetadata', handleLoadedMetadata, { once: true });
       video.addEventListener('canplay', handleLoadedMetadata, { once: true });
       video.addEventListener('error', onDirectVideoError, { once: true });
@@ -2851,7 +2874,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         }
       };
 
-      hls.loadSource(activeSource.url);
+      hls.loadSource(resolveApiUrl(activeSource.url));
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
@@ -2999,7 +3022,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             request.method?.toUpperCase() === 'POST' ||
             /\/license(\b|\?|\/|$)/i.test(request.url);
           if (isLicense) {
-            request.url = `/api/license-proxy?url=${encodeURIComponent(request.url)}${hParam ? `&h=${encodeURIComponent(hParam)}` : ''}`;
+            request.url = resolveApiUrl(
+              `/api/license-proxy?url=${encodeURIComponent(request.url)}${hParam ? `&h=${encodeURIComponent(hParam)}` : ''}`
+            );
           } else {
             const reqPathLower = request.url.split('?')[0].toLowerCase();
             const isManifestReq = reqPathLower.endsWith('.mpd') || /\.mpd(\b|\?|&|$)/i.test(request.url);
@@ -3008,7 +3033,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 ? '&ck=1'
                 : ''
               : '&seg=1';
-            request.url = `/api/stream-proxy?url=${encodeURIComponent(request.url)}${hParam ? `&h=${encodeURIComponent(hParam)}` : ''}${extraFlags}`;
+            request.url = resolveApiUrl(
+              `/api/stream-proxy?url=${encodeURIComponent(request.url)}${hParam ? `&h=${encodeURIComponent(hParam)}` : ''}${extraFlags}`
+            );
           }
         }
         return request;
@@ -3049,7 +3076,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         const rawLicenseUrl = drmCfg.licenseUrl.trim();
         const resolvedLicenseUrl = activeSource.bypassProxy
           ? rawLicenseUrl
-          : `/api/license-proxy?url=${encodeURIComponent(rawLicenseUrl)}${hParam ? `&h=${encodeURIComponent(hParam)}` : ''}`;
+          : resolveApiUrl(
+              `/api/license-proxy?url=${encodeURIComponent(rawLicenseUrl)}${hParam ? `&h=${encodeURIComponent(hParam)}` : ''}`
+            );
         player.setProtectionData({
           'org.w3.clearkey': {
             serverURL: resolvedLicenseUrl,
@@ -3205,11 +3234,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         );
       });
 
-      player.initialize(video, activeSource.url, false);
+      player.initialize(video, resolveApiUrl(activeSource.url), false);
     } else {
       hlsActiveRef.current = false;
       dashActiveRef.current = false;
-      video.src = activeSource.url;
+      video.src = resolveApiUrl(activeSource.url);
       video.addEventListener('loadedmetadata', handleLoadedMetadata, { once: true });
       video.addEventListener('canplay', handleLoadedMetadata, { once: true });
       video.addEventListener('error', onDirectVideoError, { once: true });
@@ -4509,7 +4538,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               key={`${sub.id}-${idx}`}
               id={sub.id}
               kind="subtitles"
-              src={srcUrl}
+              src={resolveApiUrl(srcUrl)}
               srcLang={sub.language}
               label={sub.label}
             />

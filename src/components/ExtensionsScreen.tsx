@@ -44,6 +44,7 @@ type StremioCategoryTab =
   | 'Hindi & Regional'
   | 'Anime'
   | 'Live TV & Sports'
+  | 'Music'
   | 'Subtitles'
   | 'Catalogs';
 
@@ -1327,6 +1328,7 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
                   'Hindi & Regional',
                   'Anime',
                   'Live TV & Sports',
+                  'Music',
                   'Subtitles',
                   'Catalogs',
                 ] as const

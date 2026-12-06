@@ -245,13 +245,13 @@ const RELIABLE_CDN_PATTERN =
   /aynaott\.com|ranapkbd\.site|jmp2\.uk|streamlock\.net|wurl\.com|d3qs3d2rkhfqrt\.cloudfront\.net|rabta\.stream|cloudfront\.net|fastly\.net|mux\.dev|akamaized\.net|sofast\.tv|nellaiiptv\.com|amml\.in|live\.msnetworks\.net|bl\.rutube\.ru|live\.kinescopecdn\.net|sonymtmnew-akamaized\.pages\.dev/i;
 
 function isFootballChannelText(text: string): boolean {
-  return /\b(football|soccer|futebol|laliga|la liga|serie a|bundesliga|ligue 1|premier league|uefa|champions ?league|europa|conference league|golazo|fifa\+?|tnt ?sport|fox ?sports|cbs ?sports|bahrain ?sports|t ?sports|tsports|sony ?ten ?[25]|sony ?sports ?ten ?[25]|espn|bein|dazn|eurosport|super ?sport|tapmad|pishow)\b/i.test(
+  return /\b(football|soccer|futebol|laliga|la liga|serie a|serie b|bundesliga|ligue 1|premier league|epl|efl|championship|fa cup|carabao|uefa|champions ?league|europa|conference league|mls|saudi pro|liga mx|scottish|celtic|rangers|hibernian|inter|milan|napoli|roma|lazio|atalanta|monza|como|juventus|bayern|dortmund|leverkusen|leipzig|augsburg|psg|lyon|marseille|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|everton|brighton|west ham|fulham|bournemouth|brentford|wolves|amedspor|real madrid|barca|atletico|golazo|fifa\+?|tnt ?sport|fox ?sports|cbs ?sports|bahrain ?sports|t ?sports|tsports|sony ?ten ?[25]|sony ?sports ?ten ?[25]|espn|bein|dazn|eurosport|super ?sport|tapmad|pishow|sky ?sports ?(?:premier|football))\b/i.test(
     text
   );
 }
 
 function isCricketChannelText(text: string): boolean {
-  return /\b(cricket|t ?sports|tsports|ptv ?sports|a ?sports|dd ?sports|willow|fancode|sonyliv|sony ?ten ?[135]|sony ?sports ?ten ?[135]|cricket gold|crichd|star ?sports|ten ?cricket|fox ?cricket|sky ?sports ?cricket|super ?sport ?cricket|tnt ?sport|tapmad|ipl|bbl|psl|t20|odi)\b/i.test(
+  return /\b(cricket|t ?sports|tsports|ptv ?sports|a ?sports|dd ?sports|willow|fancode|sonyliv|sony ?ten ?[135]|sony ?sports ?ten ?[135]|cricket gold|crichd|star ?sports|ten ?cricket|fox ?cricket|sky ?sports ?cricket|super ?sport ?cricket|tapmad|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|hundred|ashes|ranji|t20|odi|test match)\b/i.test(
     text
   );
 }
@@ -653,7 +653,7 @@ function pickChannelsForMatch(
   const combinedMatchText = `${series} ${team1Name} ${team2Name} ${matchType}`;
   const isFootballMatch =
     matchType === 'Football' ||
-    /football|soccer|laliga|la liga|serie a|bundesliga|ligue 1|premier league|primeira liga|super lig|champions league|fifa|uefa|celtic|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes/i.test(
+    /\b(football|soccer|laliga|la liga|serie a|serie b|bundesliga|ligue 1|premier league|epl|efl|championship|fa cup|carabao|europa|conference league|mls|saudi pro|liga mx|scottish|primeira liga|super lig|champions league|fifa|uefa|celtic|rangers|hibernian|inter|milan|napoli|roma|lazio|atalanta|monza|como|juventus|bayern|dortmund|leverkusen|leipzig|augsburg|psg|lyon|marseille|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|everton|brighton|west ham|fulham|bournemouth|brentford|wolves|amedspor|barcelona|deportivo|mallorca|castell[oó]n|madrid|real madrid|atletico|toulouse|rennes|fc|sc|cf|afc)\b/i.test(
       combinedMatchText
     );
   const isSingleEntityMatch = Boolean(team1Name) && team1Name === team2Name;
@@ -829,7 +829,8 @@ function getSportBucket(matchType?: string): string {
     matchType === 'Football' ||
     matchType === 'Combat' ||
     matchType === 'Motorsport' ||
-    matchType === 'Basketball'
+    matchType === 'Basketball' ||
+    matchType === 'Sports'
   ) {
     return matchType;
   }
@@ -922,10 +923,13 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
     const playlistAndGroup = `${ch.playlistName || ''} ${ch.group || ''}`;
     const raw = ch.name || '';
 
-    // Exclude non-sports entertainment/movie channels (e.g., "Chef vs Chef", "Seagal vs Lundgren" on Pluto TV)
+    // Exclude non-sports entertainment/movie channels and any highlight/replay stubs
     if (
-      NON_SPORTS_PLAYLIST_REGEX.test(playlistAndGroup) &&
-      !SPORTS_PLAYLIST_OR_TITLE_REGEX.test(`${playlistAndGroup} ${raw}`)
+      (NON_SPORTS_PLAYLIST_REGEX.test(playlistAndGroup) &&
+        !SPORTS_PLAYLIST_OR_TITLE_REGEX.test(`${playlistAndGroup} ${raw}`)) ||
+      /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|pre[-\s]?show|post[-\s]?show)\b/i.test(
+        `${raw} ${ch.description || ''} ${ch.group || ''}`
+      )
     ) {
       continue;
     }
@@ -986,20 +990,28 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
     if (!left || !right) continue;
 
     const hay = `${league} ${left} ${right} ${ch.group || ''} ${ch.playlistName || ''}`.toLowerCase();
-    let sportCategory: SportCategory = 'League';
-    if (
-      /cricket|t20|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|vipers|giants|shaheens|titans|sixers|scorchers|asia cup|sri lanka a|pakistan a|willow/i.test(
+    const isCricketMatch =
+      /\b(cricket|t20|t20i|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|hundred|ashes|ranji|vipers|giants|shaheens|titans|sixers|scorchers|hurricanes|strikers|renegades|heat|knight riders|super kings|indians|royals|capitals|sunrisers|challengers|super giants|asia cup|sri lanka a|pakistan a|willow|cric)\b/i.test(
         hay
-      )
-    ) {
+      );
+    const isFootballMatch =
+      !isCricketMatch &&
+      /\b(football|soccer|futebol|laliga|la liga|serie a|serie b|bundesliga|ligue 1|premier league|epl|efl|championship|fa cup|carabao|europa|conference league|mls|saudi pro|liga mx|scottish|eredivisie|primeira liga|super lig|champions league|fifa|uefa|celtic|rangers|hibernian|inter|milan|napoli|roma|lazio|atalanta|monza|como|juventus|bayern|dortmund|leverkusen|leipzig|augsburg|psg|lyon|marseille|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|everton|brighton|west ham|fulham|bournemouth|brentford|wolves|amedspor|barcelona|deportivo|mallorca|castell[oó]n|madrid|real madrid|atletico|toulouse|rennes|fc|sc|cf|afc|tnt ?sport|bein|golazo)\b/i.test(
+        hay
+      );
+
+    let sportCategory: SportCategory = 'Sports';
+    if (/\b(boxing|ufc|mma|wwe|aew|wrestl|fight|combat|raw|smackdown)\b/i.test(hay)) {
+      sportCategory = 'Combat';
+    } else if (/\b(motorsport|formula|f1|motogp|nascar|racing|indycar)\b/i.test(hay)) {
+      sportCategory = 'Motorsport';
+    } else if (/\b(basketball|nba|wnba|euroleague)\b/i.test(hay)) {
+      sportCategory = 'Basketball';
+    } else if (isCricketMatch) {
       if (/women/i.test(hay)) sportCategory = 'Women';
       else if (/international|asia cup|world cup/i.test(hay)) sportCategory = 'International';
       else sportCategory = 'League';
-    } else if (
-      /football|soccer|laliga|la liga|serie a|bundesliga|ligue 1|premier league|celtic|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes/i.test(
-        hay
-      )
-    ) {
+    } else if (isFootballMatch) {
       sportCategory = 'Football';
     }
 
@@ -1009,7 +1021,7 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
       titleDateMs !== null && !isMultiDay && Date.now() - titleDateMs > 28 * 60 * 60 * 1000;
     const isExplicitEnded =
       isPastNonTestDate ||
-      /\b(highlights?|replay|full match)\b/i.test(`${raw} ${ch.description || ''}`) ||
+      /\b(full match)\b/i.test(`${raw} ${ch.description || ''}`) ||
       isMatchEndedText(raw, ch.description);
 
     matchChannels.push({
@@ -1125,7 +1137,18 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
       matchType: grp.sportCategory,
       leagueName: grp.league,
       matchDesc: grp.matchDesc || (grp.isExplicitEnded ? 'Completed Stream' : 'Live Match Stream'),
-      formatLabel: grp.sportCategory === 'Football' ? 'Football' : 'Live Cricket',
+      formatLabel:
+        grp.sportCategory === 'Football'
+          ? 'Football'
+          : grp.sportCategory === 'Combat'
+          ? 'Combat Sports'
+          : grp.sportCategory === 'Motorsport'
+          ? 'Motorsport'
+          : grp.sportCategory === 'Basketball'
+          ? 'Basketball'
+          : grp.sportCategory === 'Sports'
+          ? 'Live Sports'
+          : 'Live Cricket',
       status: grp.isExplicitEnded ? 'recent' : 'live',
       stateText: grp.isExplicitEnded ? 'Ended' : 'Live',
       statusSummary: summaryText,
@@ -1780,21 +1803,29 @@ function parsePlayFyDateUtc(raw?: string): number | undefined {
 
 function mapPlayFyCategory(cat?: string, title?: string): SportCategory {
   const hay = `${cat || ''} ${title || ''}`.toLowerCase();
-  if (/\b(boxing|ufc|mma|wwe|aew|wrestl|fight|combat)\b/i.test(hay)) return 'Combat';
-  if (/\b(motorsport|formula|f1|motogp|nascar|racing|indy)\b/i.test(hay)) return 'Motorsport';
+  if (/\b(boxing|ufc|mma|wwe|aew|wrestl|fight|combat|raw|smackdown)\b/i.test(hay)) return 'Combat';
+  if (/\b(motorsport|formula|f1|motogp|nascar|racing|indycar)\b/i.test(hay)) return 'Motorsport';
   if (/\b(basketball|nba|wnba|euroleague)\b/i.test(hay)) return 'Basketball';
+  const isCricketExplicit =
+    /\b(cricket|t20|t20i|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|hundred|ashes|ranji|asia cup|icc|willow|cric)\b/i.test(
+      hay
+    );
   if (
-    /\b(football|soccer|laliga|la liga|premier league|ucl|champions league|serie a|bundesliga|ligue 1)\b/i.test(
+    !isCricketExplicit &&
+    /\b(football|soccer|futebol|laliga|la liga|premier league|epl|efl|championship|fa cup|carabao|europa|conference league|ucl|champions league|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|liga mx|scottish|eredivisie|primeira liga|super lig|celtic|rangers|hibernian|inter|milan|napoli|roma|lazio|atalanta|monza|como|juventus|bayern|dortmund|leverkusen|leipzig|augsburg|psg|lyon|marseille|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|everton|brighton|west ham|fulham|bournemouth|brentford|wolves|amedspor|barcelona|real madrid|atletico|fc|sc|cf|afc)\b/i.test(
       hay
     )
   ) {
     return 'Football';
   }
-  if (/\bwomen\b/i.test(hay)) return 'Women';
-  if (/\b(international|world cup|t20i|odi|test|asia cup|icc|tour)\b/i.test(hay)) {
-    return 'International';
+  if (isCricketExplicit) {
+    if (/\bwomen\b/i.test(hay)) return 'Women';
+    if (/\b(international|world cup|t20i|odi|test|asia cup|icc|tour)\b/i.test(hay)) {
+      return 'International';
+    }
+    return 'League';
   }
-  return 'League';
+  return 'Sports';
 }
 
 let cachedPlayFyEvents: { timestamp: number; events: SportsEvent[] } | null = null;
@@ -1825,6 +1856,10 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
       if (item.hasActiveStreams === false || item.isPlaceholderOnly === true) continue;
 
       const rawTitle = (item.title || item.eventInfo?.eventName || 'Live Event').trim();
+      const highlightCheck = `${rawTitle} ${item.cat || ''} ${item.category || ''} ${item.eventInfo?.eventName || ''}`;
+      if (/\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|pre[-\s]?show|post[-\s]?show)\b/i.test(highlightCheck)) {
+        continue;
+      }
       let team1Name = (item.eventInfo?.teamA || '').trim();
       let team2Name = (item.eventInfo?.teamB || '').trim();
 
@@ -1877,7 +1912,17 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
 
       const resolvedChannels: SportsBroadcastChannel[] = Array.isArray(item.servers)
         ? item.servers
-            .filter((srv) => Boolean(srv?.url && /^https?:\/\//i.test(srv.url)))
+            .filter((srv) => {
+              if (!srv?.url || !/^https?:\/\//i.test(srv.url)) return false;
+              const srvTitle = `${srv.name || ''} ${srv.title || ''}`;
+              if (/\[(?:geo-?blocked|offline|dead)\]/i.test(srvTitle)) return false;
+              const drmType = (srv.drm?.type || '').toLowerCase();
+              const hasStaticClearKey = Boolean(srv.drm?.clearKeys && Object.keys(srv.drm.clearKeys).length > 0);
+              if (/\b(widevine|playready|fairplay)\b/i.test(drmType) && !hasStaticClearKey) {
+                return false;
+              }
+              return true;
+            })
             .map((srv, sIdx) => {
               const sUrl = srv.url!.trim();
               const isDash = /\.mpd(\b|\?|$)/i.test(sUrl);
@@ -1966,214 +2011,6 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
   }
 }
 
-let cachedPlayFyHighlights: { timestamp: number; events: SportsEvent[] } | null = null;
-
-async function fetchPlayFyHighlights(forceRefresh = false): Promise<SportsEvent[]> {
-  if (
-    !forceRefresh &&
-    cachedPlayFyHighlights &&
-    Date.now() - cachedPlayFyHighlights.timestamp < 120_000
-  ) {
-    return cachedPlayFyHighlights.events;
-  }
-
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 7500);
-  try {
-    const res = await fetch('/api/playfy/highlights', { signal: controller.signal });
-    if (!res.ok) throw new Error('Failed to fetch PlayFy highlights');
-    const data = await res.json();
-    const rawHighlights = Array.isArray(data.highlights) ? data.highlights : [];
-
-    const mapped: SportsEvent[] = [];
-    for (const item of rawHighlights) {
-      if (item.hasActiveStreams === false && (!item.servers || item.servers.length === 0)) {
-        continue;
-      }
-      const rawTitle = String(item.title || '').trim();
-      if (!rawTitle) continue;
-
-      const rawCat = String(item.category || item.cat || '').trim();
-      const sportCategory =
-        rawCat === 'Boxing' || rawCat === 'WWE'
-          ? 'Combat'
-          : rawCat === 'Cricket'
-          ? 'Cricket'
-          : 'Football';
-
-      const info = item.eventInfo;
-      const vsMatch = rawTitle.match(/(.*?)\s+(?:vs\.?|Vs\.?| v )\s+(.*)/i);
-      const team1Name = (info?.teamA || (vsMatch ? vsMatch[1].trim() : rawTitle)).trim();
-      const team2Name = (info?.teamB || (vsMatch ? vsMatch[2].trim() : rawTitle)).trim();
-      const flagA = info?.teamAFlag || item.image;
-      const flagB = info?.teamBFlag || item.image;
-      const leagueName =
-        info?.eventName ||
-        (sportCategory === 'Football' ? 'UEFA & League Highlights' : 'Sports Replay');
-
-      const numericId =
-        Number.parseInt(String(item.id), 10) ||
-        Math.abs(
-          String(item.id)
-            .split('')
-            .reduce((acc: number, ch: string) => acc + ch.charCodeAt(0), 0)
-        );
-
-      const formatsList: string[] = Array.isArray(item.formats) ? item.formats : [];
-      const resolvedChannels: SportsBroadcastChannel[] =
-        Array.isArray(item.servers) && item.servers.length > 0
-          ? item.servers
-              .filter((srv: { url?: string }) => Boolean(srv?.url))
-              .map((srv: any, sIdx: number) => {
-                const sUrl = String(srv.url || '').trim();
-                const isDash = /\.mpd(\b|\?|$)/i.test(sUrl);
-                const labelName =
-                  srv.name || srv.title || formatsList[sIdx] || `Replay Part ${sIdx + 1}`;
-                return {
-                  id: `playfy-hl-${item.id}-srv-${sIdx}`,
-                  name: labelName,
-                  quality:
-                    detectQualityTag(`${labelName} ${srv.quality || ''}`) ||
-                    (/sd|low/i.test(labelName) ? 'SD' : 'FHD'),
-                  streamUrl: sUrl,
-                  logo: item.image || flagA,
-                  playlistName: 'Match Highlights',
-                  isVerifiedPlayable: true,
-                  headers: srv.headers,
-                  streamFormat: isDash ? 'dash' : /\.mp4(\b|\?|$)/i.test(sUrl) ? 'mp4' : undefined,
-                  drm: srv.drm,
-                };
-              })
-          : [];
-
-      if (resolvedChannels.length === 0) continue;
-
-      mapped.push({
-        id: `playfy-highlight-${item.id}`,
-        matchId: numericId,
-        matchType: sportCategory,
-        leagueName,
-        matchDesc: 'Match Highlights & Full Replay',
-        formatLabel: 'Highlights / Replay',
-        status: 'highlights',
-        stateText: 'HIGHLIGHTS',
-        statusSummary: `${resolvedChannels.length} Replay Feeds (${resolvedChannels.map((c) => c.name).slice(0, 3).join(', ')}${resolvedChannels.length > 3 ? '...' : ''})`,
-        startTimeMs: Date.now() - 3600_000,
-        team1: {
-          name: team1Name,
-          shortName: team1Name.slice(0, 4).toUpperCase(),
-          flagUrl: flagA,
-          accentColor: getTeamColor(team1Name),
-        },
-        team2: {
-          name: team2Name,
-          shortName: team2Name.slice(0, 4).toUpperCase(),
-          flagUrl: flagB,
-          accentColor: getTeamColor(team2Name),
-        },
-        channels: resolvedChannels,
-      });
-    }
-
-    // Curated Cricket Highlights & Recaps:
-    mapped.push({
-      id: 'cricfy-highlight-cricket-gold',
-      matchId: 99101,
-      matchType: 'Cricket',
-      leagueName: 'Cricket Highlights & Classic Replays',
-      matchDesc: 'Historic Matches, Iconic Innings & ICC Tournament Recaps',
-      formatLabel: '24/7 Cricket Highlights',
-      status: 'highlights',
-      stateText: 'HIGHLIGHTS',
-      statusSummary: '2 Verified Classic Feeds (India & Global Recaps)',
-      startTimeMs: Date.now() - 7200_000,
-      team1: {
-        name: 'Cricket Gold Classic',
-        shortName: 'C-GLD',
-        flagUrl: 'https://m.media-amazon.com/images/I/31F7ropt9OL.png',
-        accentColor: '#D97706',
-      },
-      team2: {
-        name: 'World Cup Recaps',
-        shortName: 'WC-HL',
-        flagUrl: 'https://m.media-amazon.com/images/I/31F7ropt9OL.png',
-        accentColor: '#059669',
-      },
-      channels: [
-        {
-          id: 'cricket-gold-hd',
-          name: 'Cricket Gold HD (Classic Recaps)',
-          quality: 'HD',
-          streamUrl:
-            'https://vglivessai.akamaized.net/ptnr-lg/title-CricketGold-LGIndia/sg/v1/master/611d79b11b77e2f571934fd80ca1413453772ac7/2d588e31-21da-4f74-9fc8-a1313ce2b053/manifest.m3u8',
-          logo: 'https://m.media-amazon.com/images/I/31F7ropt9OL.png',
-          playlistName: 'Cricket Highlights',
-          isVerifiedPlayable: true,
-          streamFormat: 'hls',
-        },
-        {
-          id: 'cricket-gold-alt',
-          name: 'Cricket Gold Alt Stream',
-          quality: 'HD',
-          streamUrl: 'https://jmp2.uk/stvp-IN1300001NN',
-          logo: 'https://m.media-amazon.com/images/I/31F7ropt9OL.png',
-          playlistName: 'Cricket Highlights',
-          isVerifiedPlayable: true,
-          streamFormat: 'hls',
-        },
-      ],
-    });
-
-    mapped.push({
-      id: 'cricfy-highlight-wc-recap',
-      matchId: 99102,
-      matchType: 'Football',
-      leagueName: 'FIFA World Cup Tournament Recaps',
-      matchDesc: 'World Cup Historic Match Replays & Final Highlights',
-      formatLabel: 'Tournament Highlights',
-      status: 'highlights',
-      stateText: 'HIGHLIGHTS',
-      statusSummary: 'World Cup Recaps Stream',
-      startTimeMs: Date.now() - 5400_000,
-      team1: {
-        name: 'World Cup Highlights',
-        shortName: 'WC-HL',
-        flagUrl: 'https://img.sofascore.com/api/v1/unique-tournament/16/image',
-        accentColor: '#4338CA',
-      },
-      team2: {
-        name: 'Matchday Replays',
-        shortName: 'REPLAY',
-        flagUrl: 'https://img.sofascore.com/api/v1/unique-tournament/16/image',
-        accentColor: '#BE185D',
-      },
-      channels: [
-        {
-          id: 'wc-recap-feed',
-          name: 'WC Match Recap HD',
-          quality: 'HD',
-          streamUrl:
-            'https://prod-linear-media.toffeelive.com/cdn/live/fifa_world_cup/playlist.m3u8?e',
-          logo: 'https://img.sofascore.com/api/v1/unique-tournament/16/image',
-          playlistName: 'Tournament Highlights',
-          isVerifiedPlayable: true,
-          streamFormat: 'hls',
-        },
-      ],
-    });
-
-    cachedPlayFyHighlights = {
-      timestamp: Date.now(),
-      events: mapped,
-    };
-    return mapped;
-  } catch {
-    return cachedPlayFyHighlights?.events || [];
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
 function mergeCricfyAndFixtures(
   cricfyLiveEvents: SportsEvent[],
   fixtures: SportsEvent[]
@@ -2189,7 +2026,6 @@ function mergeCricfyAndFixtures(
     recent: 0, // Authoritative finished status overrides stale stream-only 'live'
     upcoming: 1,
     live: 2,
-    highlights: 3,
   };
 
   for (const rawFix of fixtures) {
@@ -2252,9 +2088,8 @@ function mergeCricfyAndFixtures(
 
   const priority: Record<SportsEventStatus, number> = {
     live: 0,
-    highlights: 1,
-    upcoming: 2,
-    recent: 3,
+    upcoming: 1,
+    recent: 2,
   };
 
   return result.sort((a, b) => {
@@ -2376,14 +2211,13 @@ export const cricbuzzService = {
       }
     };
 
-    const [liveRes, upcomingRes, recentRes, espnEvents, playfyLiveEvents, playfyHighlights] =
+    const [liveRes, upcomingRes, recentRes, espnEvents, playfyLiveEvents] =
       await Promise.all([
         fetchEndpoint(cfg.routes.live, 'live'),
         fetchEndpoint(cfg.routes.upcoming, 'upcoming'),
         fetchEndpoint(cfg.routes.recent, 'recent'),
         fetchEspnScoreboards(verifiedChannels, forceRefresh),
         fetchPlayFyLiveEvents(forceRefresh),
-        fetchPlayFyHighlights(forceRefresh),
       ]);
 
     const streamLiveEvents: SportsEvent[] = cricfyLiveEvents.map((ev) => ({
@@ -2431,12 +2265,6 @@ export const cricbuzzService = {
       }
     }
 
-    for (const hl of playfyHighlights) {
-      if (!streamLiveEvents.some((e) => e.id === hl.id)) {
-        streamLiveEvents.push(hl);
-      }
-    }
-
     const hitRateLimit = [liveRes.status, upcomingRes.status, recentRes.status].some(
       (s) => s === 429
     );
@@ -2446,9 +2274,8 @@ export const cricbuzzService = {
 
     const priority: Record<SportsEventStatus, number> = {
       live: 0,
-      highlights: 1,
-      upcoming: 2,
-      recent: 3,
+      upcoming: 1,
+      recent: 2,
     };
 
     // Deduplicate Cricbuzz items first (recent overrides stale live if present in both)

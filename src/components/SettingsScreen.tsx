@@ -19,6 +19,7 @@ import { motion } from 'motion/react';
 import { storageService } from '../services/storageService';
 import { streamProviderService } from '../services/streamProviderService';
 import { useAppState } from '../state/AppContext';
+import { resolveApiUrl } from '../utils/apiBase';
 import {
   MediaItem,
   THEME_ACCENTS,
@@ -612,7 +613,7 @@ export const SettingsScreen: React.FC = React.memo(() => {
               </div>
 
               <a
-                href="/api/android/archive"
+                href={resolveApiUrl('/api/android/archive')}
                 download="euthopiar-android-studio-project.tar.gz"
                 className="min-h-[40px] px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >

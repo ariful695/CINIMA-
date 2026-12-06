@@ -26,7 +26,7 @@ export interface StremioNetDirectoryAddon {
   manifestUrl: string;
   description: string;
   logo?: string;
-  category: 'Streams' | 'Hindi & Regional' | 'Anime' | 'Live TV & Sports' | 'Subtitles' | 'Catalogs';
+  category: 'Streams' | 'Hindi & Regional' | 'Anime' | 'Live TV & Sports' | 'Music' | 'Subtitles' | 'Catalogs';
 }
 
 export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
@@ -3609,6 +3609,15 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Stremio Wrapper for YTS and EZTV Torrents",
     "logo": "https://yts.lt/assets/images/website/logo-YTS.svg",
     "category": "Streams"
+  },
+  {
+    "id": "stremionet-flix-music",
+    "slug": "flix-music",
+    "name": "Flix-Music",
+    "manifestUrl": "/api/flix-music/manifest.json",
+    "description": "Global music charts, trending tracks, direct Audius MP3 & 320kbps audio streams with optional Last.fm scrobble sync.",
+    "logo": "https://raw.githubusercontent.com/Thsandorh/Flix-music/main/icon.png",
+    "category": "Music"
   },
   {
     "id": "stremionet-yukistreams",

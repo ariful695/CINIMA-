@@ -166,9 +166,12 @@ function extractClearKeyDrmConfig(
   const rawLic = (drm.licenseUrl || '').trim();
   const licenseUrl = rawLic ? resolveAddonAbsoluteUrl(rawLic, addonBaseUrl) || rawLic : undefined;
   const hasClearKeys = Object.keys(clearKeys).length > 0;
+  const isUnsupportedDrm =
+    /\b(widevine|playready|fairplay|nagra|verimatrix)\b/i.test(rawType) && !hasClearKeys;
+  if (isUnsupportedDrm) return undefined;
   if (!hasClearKeys && !licenseUrl && !rawType) return undefined;
   return {
-    type: rawType || (hasClearKeys ? 'clearKey' : undefined),
+    type: hasClearKeys ? 'clearKey' : rawType || undefined,
     clearKeys: hasClearKeys ? clearKeys : undefined,
     licenseUrl,
   };
@@ -321,11 +324,11 @@ function detectNeedsStreamRemux(
 function inferLiveCategoryGroup(rawGroup: string, channelName: string): string {
   const cleanRaw = (rawGroup || '').trim();
   const hay = `${cleanRaw} ${channelName}`.toLowerCase();
-  if (/\b(cricket|ipl|psl|bbl|cpl|t20|odi|test match|willow|cric|pcb|bcci|ptv sports|a sports|ten cricket|star sports)\b/i.test(hay)) {
-    return 'Cricket';
-  }
-  if (/\b(football|soccer|futebol|premiere|epl|premier league|ucl|champions league|la liga|serie a|bundesliga|ligue 1|mls|fifa|uefa|mutv|lfctv|real madrid|barca|sportv)\b/i.test(hay)) {
+  if (/\b(football|soccer|futebol|premiere|epl|efl|premier league|ucl|champions league|europa|conference league|la liga|laliga|serie a|bundesliga|ligue 1|mls|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|sportv|tnt ?sports?|sky sports (?:premier|football)|bein)\b/i.test(hay)) {
     return 'Football';
+  }
+  if (/\b(cricket|ipl|psl|bbl|wbbl|cpl|ilt20|sa20|bpl|lpl|mlc|t20|odi|test match|willow|cric|pcb|bcci|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket)\b/i.test(hay)) {
+    return 'Cricket';
   }
   if (/\b(esportes?|sports?)\b/i.test(cleanRaw)) return 'Sports';
   if (/\b(not[ií]cias?|news)\b/i.test(cleanRaw)) return 'News';
@@ -476,13 +479,13 @@ function sanitizeLiveChannelMeta(params: {
     .trim();
   if (!name || !/[\p{L}\p{N}]/u.test(name)) return null;
 
-  // Drop decorative divider rows, DRM-only stubs, geo-blocked/token-gated placeholders
+  // Drop decorative divider rows, highlights/replays stubs, DRM-only stubs, geo-blocked/token-gated placeholders
   if (
     /^[\s☰═─•|*_~-]+$/u.test(name) ||
     name.includes('🔒') ||
-    /\[\s*geo-?blocked\s*\]/i.test(name) ||
-    /\b(upgrade\s+to\s+premium|go\s+premium|donate|support\s+us|reinstall\s+addon|configure\s+addon|activare\s+obligatorie)\b/i.test(
-      name
+    /\[\s*(?:geo-?blocked|offline|dead)\s*\]/i.test(name) ||
+    /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|upgrade\s+to\s+premium|go\s+premium|donate|support\s+us|reinstall\s+addon|configure\s+addon|activare\s+obligatorie)\b/i.test(
+      `${name} ${extractedGroup}`
     )
   ) {
     return null;
@@ -509,7 +512,7 @@ function inferCricfyGenreCategory(genre: string, channelName: string): string {
 
   // If the channel name represents a football match/channel/tournament
   if (
-    /\b(football|soccer|laliga|la liga|serie a|bundesliga|ligue 1|premier league|celtic|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes|uefa|champions league|golazo|fifa\+?|tnt ?sport)\b/i.test(
+    /\b(football|soccer|laliga|la liga|serie a|serie b|bundesliga|ligue 1|premier league|epl|efl|championship|fa cup|carabao|europa|conference league|mls|saudi pro|scottish|celtic|rangers|hibernian|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|juventus|inter|milan|napoli|bayern|dortmund|psg|uefa|champions league|golazo|fifa\+?|tnt ?sport|bein|sky sports (?:premier|football)|fc|sc|cf|afc)\b/i.test(
       nameLower
     )
   ) {
@@ -518,7 +521,7 @@ function inferCricfyGenreCategory(genre: string, channelName: string): string {
 
   // If the channel name represents a cricket match/tournament
   if (
-    /\b(cricket|t20|odi|test match|ipl|bbl|psl|cpl|ilt20|vipers|giants|shaheens|titans|asia cup|sri lanka a|pakistan a|willow)\b/i.test(
+    /\b(cricket|t20|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|hundred|ashes|ranji|vipers|giants|shaheens|titans|sixers|scorchers|hurricanes|strikers|renegades|heat|knight riders|super kings|indians|royals|capitals|sunrisers|challengers|super giants|asia cup|sri lanka a|pakistan a|willow|cric)\b/i.test(
       nameLower
     )
   ) {
@@ -529,10 +532,19 @@ function inferCricfyGenreCategory(genre: string, channelName: string): string {
   if (inferred !== genre && inferred !== 'Live TV') {
     return inferred;
   }
-  if (g === 'FANCODE IND' || g === 'FANCODE (IND)' || g === 'SONYLIV' || g === 'CRICHD' || g === 'TAPMAD LIVE' || g === 'TAPMAD PK' || g === 'PRIME X SONYLIV') {
+  if (g === 'CRICHD' || g.includes('CRICKET')) {
     return 'Cricket';
   }
-  if (g === 'SKY SPORTS' || g === 'FREE SPORTS') {
+  if (
+    g === 'FANCODE IND' ||
+    g === 'FANCODE (IND)' ||
+    g === 'SONYLIV' ||
+    g === 'TAPMAD LIVE' ||
+    g === 'TAPMAD PK' ||
+    g === 'PRIME X SONYLIV' ||
+    g === 'SKY SPORTS' ||
+    g === 'FREE SPORTS'
+  ) {
     return 'Sports';
   }
   if (g === 'DANGAL TV' || g === 'JIOHOTSTAR' || g === 'JIO CINEMA IND' || g === 'SONY BD' || g === 'SUN NXT' || g === 'SUN NXT 2' || g === 'ZEE5 HD' || g === 'PISHOW') {
@@ -663,8 +675,17 @@ function normalizeResolvedStreams(
     if (seenFeedUrls.has(feedUrl)) continue;
     seenFeedUrls.add(feedUrl);
 
+    const labelTag = `${s.name || ''} ${s.title || ''}`;
+    if (/\[(?:geo-?blocked|offline|dead)\]/i.test(labelTag)) {
+      continue;
+    }
+
     const headers = extractStremioStreamHeaders(s, inlineHeaders);
     const drm = extractClearKeyDrmConfig(s, addonBaseUrl);
+    if (/\b(widevine|playready|fairplay)\b/i.test(s.behaviorHints?.drm?.type || '') && !drm) {
+      sawDrm = true;
+      continue;
+    }
     const isDash = isDashStreamUrl(feedUrl, s);
     const needsRemux = detectNeedsStreamRemux(feedUrl, s);
     const streamTag = (s.title || s.name || '').replace(/\s+/g, ' ').trim();

@@ -1,5 +1,4 @@
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import dns from 'node:dns/promises';
@@ -14,7 +13,7 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import * as cheerio from 'cheerio';
 import CryptoJS from 'crypto-js';
-import { musicRouter } from './src/server/musicRouter';
+import { musicRouter, flixMusicRouter } from './src/server/musicRouter';
 import { doesTextMatchTargetEpisode, extractEpisodeSignals } from './src/utils/episodeMatcher';
 import {
   EpisodeMappingResult,
@@ -1016,7 +1015,7 @@ const createAxiosShim = (
       ...((cfg.headers as Record<string, string>) || {}),
     };
     const timeoutMs =
-      typeof cfg.timeout === 'number' && cfg.timeout > 0 ? Math.min(cfg.timeout, 8000) : 5500;
+      typeof cfg.timeout === 'number' && cfg.timeout > 0 ? Math.min(cfg.timeout, 12000) : 7000;
     const bodyData =
       cfg.data !== undefined
         ? typeof cfg.data === 'string'
@@ -1359,7 +1358,7 @@ function compileScraperModule(code: string, onLog?: (msg: string) => void, scrap
   const wrappedFetch = (input: RequestInfo | URL, init: RequestInit = {}) =>
     fetch(input, {
       ...init,
-      signal: init.signal || AbortSignal.timeout(5500),
+      signal: init.signal || AbortSignal.timeout(9500),
     });
 
   const shimProcess = { env: {} as Record<string, string> };
@@ -3953,17 +3952,27 @@ function parsePlayFyM3uPlaylist(
           ...(pipeHeaders || {}),
         });
         const hasClearKeys = Object.keys(curClearKeys).length > 0;
+        const isUnsupportedDrm =
+          /\b(widevine|playready|fairplay)\b/i.test(curLicenseType) && !hasClearKeys;
         const isClearKey =
-          curLicenseType.includes('clearkey') || hasClearKeys || Boolean(curLicenseUrl);
+          !isUnsupportedDrm && (curLicenseType.includes('clearkey') || hasClearKeys);
         const drm = isClearKey
           ? {
-              type: curLicenseType.includes('widevine') ? 'widevine' : 'clearKey',
+              type: 'clearKey',
               ...(hasClearKeys ? { clearKeys: { ...curClearKeys } } : {}),
               ...(curLicenseUrl ? { licenseUrl: curLicenseUrl } : {}),
             }
           : undefined;
 
         const displayName = curName || `${categoryTitle} Channel ${items.length + 1}`;
+        const isHighlightOrDeadTag =
+          /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b)\b/i.test(
+            `${displayName} ${curGroup || ''}`
+          ) || /\[(?:geo-?blocked|offline|dead)\]/i.test(displayName);
+        if (isUnsupportedDrm || isHighlightOrDeadTag) {
+          resetCurrent();
+          continue;
+        }
         const dedupKey = `${cleanUrl}::${displayName.toLowerCase()}`;
         if (!seen.has(dedupKey)) {
           seen.add(dedupKey);
@@ -4088,8 +4097,14 @@ function parsePlayFyEventDrm(item: PlayFyServerLinkItem): PlayFyNormalizedEventS
   if (!hasClearKeys && !licenseUrl) return undefined;
 
   const itemType = String(item.type || '').trim().toLowerCase();
+  if (/\b(widevine|playready|fairplay)\b/i.test(itemType) && !hasClearKeys) {
+    return undefined;
+  }
+  if (!hasClearKeys && licenseUrl && /widevine|wv|playready|fairplay/i.test(licenseUrl)) {
+    return undefined;
+  }
   return {
-    type: itemType.includes('widevine') && !hasClearKeys ? 'widevine' : 'clearKey',
+    type: 'clearKey',
     ...(hasClearKeys ? { clearKeys } : {}),
     ...(licenseUrl ? { licenseUrl } : {}),
   };
@@ -4269,14 +4284,22 @@ async function resolvePlayFyEventStreams(
       /\/playlist\/|\/load-playlist/i.test(cleanLower);
     if (isHtmlOrEmbed && !hasMediaHint) continue;
 
+    if (/\[(?:geo-?blocked|offline|dead)\]/i.test(item.title || '')) {
+      continue;
+    }
+
+    const rawItemType = String(item.type || '').toLowerCase();
     const drm = parsePlayFyEventDrm(item);
+    const hasStaticClearKey = Boolean(drm?.clearKeys && Object.keys(drm.clearKeys).length > 0);
+    if (/\b(widevine|playready|fairplay)\b/i.test(rawItemType) && !hasStaticClearKey) {
+      continue;
+    }
     const isCencDash =
       /\/enc\/.*\/cenc[-_]?(?:sd|hd)?\.mpd|[/_.-]cenc[-_]?(?:sd|hd)?\.mpd(\b|\?|&|$)|\/dash(?:-sd)?\/enc\//i.test(
         cleanUrl
       );
-    const hasUsableClearKey = Boolean(
-      (drm?.clearKeys && Object.keys(drm.clearKeys).length > 0) || drm?.licenseUrl
-    );
+    const hasUsableClearKey =
+      hasStaticClearKey || Boolean(drm?.type === 'clearKey' && drm?.licenseUrl);
     if (isCencDash && !hasUsableClearKey) {
       continue;
     }
@@ -4356,7 +4379,21 @@ async function getPlayFyLiveEvents(): Promise<PlayFyEnrichedLiveEventItem[]> {
   );
   const baseItems = Array.isArray(raw?.channels)
     ? raw!.channels
-        .filter((e) => Boolean(e) && String(e.publish || '1') === '1' && Boolean(e.id))
+        .filter((e) => {
+          if (!e || String(e.publish || '1') !== '1' || !e.id) return false;
+          const hay = [
+            e.title,
+            e.category,
+            e.eventInfo?.eventName,
+            e.eventInfo?.teamA,
+            e.eventInfo?.teamB,
+          ]
+            .filter(Boolean)
+            .join(' ');
+          return !/\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|pre[-\s]?show|post[-\s]?show)\b/i.test(
+            hay
+          );
+        })
         .map((e) => ({
           ...e,
           image: cleanPlayFyImageUrl(e.image),
@@ -4444,81 +4481,9 @@ async function getPlayFyHighlights(): Promise<{
   categories: PlayFyHighlightCategory[];
   highlights: PlayFyEnrichedHighlightItem[];
 }> {
-  if (playFyHighlightsCache && Date.now() < playFyHighlightsCache.expiresAt) {
-    return {
-      categories: playFyHighlightsCache.categories,
-      highlights: playFyHighlightsCache.items,
-    };
-  }
-
-  const raw = await fetchPlayFyDecryptedJson<{
-    channels?: PlayFyHighlightItem[];
-    cats?: PlayFyHighlightCategory[];
-  }>('/cats/highlights.json', 8000);
-
-  const rawCategories = Array.isArray(raw?.cats) ? raw!.cats : [];
-  const baseItems = Array.isArray(raw?.channels)
-    ? raw!.channels
-        .filter((c) => Boolean(c) && String(c.publish || '1') === '1' && Boolean(c.id))
-        .map((c) => ({
-          ...c,
-          image: cleanPlayFyImageUrl(c.image),
-          eventInfo: c.eventInfo
-            ? {
-                ...c.eventInfo,
-                teamAFlag: cleanPlayFyImageUrl(c.eventInfo.teamAFlag),
-                teamBFlag: cleanPlayFyImageUrl(c.eventInfo.teamBFlag),
-                eventLogo: cleanPlayFyImageUrl(c.eventInfo.eventLogo),
-                eventBanner: cleanPlayFyImageUrl(c.eventInfo.eventBanner),
-              }
-            : undefined,
-        }))
-    : [];
-
-  const enriched: PlayFyEnrichedHighlightItem[] = new Array(baseItems.length);
-  const BATCH_SIZE = 8;
-  for (let start = 0; start < baseItems.length; start += BATCH_SIZE) {
-    const slice = baseItems.slice(start, start + BATCH_SIZE);
-    await Promise.all(
-      slice.map(async (hl, offset) => {
-        const idx = start + offset;
-        try {
-          const res = await resolvePlayFyEventStreams(String(hl.id), true);
-          let finalStreams = res.streams;
-          if (finalStreams.length === 0) {
-            const rawStreams = await resolvePlayFyEventStreams(String(hl.id), false);
-            finalStreams = rawStreams.streams;
-          }
-          enriched[idx] = {
-            ...hl,
-            hasActiveStreams: finalStreams.length > 0,
-            streamCount: finalStreams.length,
-            serverTitles: finalStreams.map((s) => s.name || s.title),
-            servers: finalStreams,
-          };
-        } catch {
-          enriched[idx] = {
-            ...hl,
-            hasActiveStreams: false,
-            streamCount: 0,
-            serverTitles: [],
-            servers: [],
-          };
-        }
-      })
-    );
-  }
-
-  const validItems = enriched.filter(Boolean);
-  playFyHighlightsCache = {
-    categories: rawCategories,
-    items: validItems,
-    expiresAt: Date.now() + 5 * 60 * 1000,
-  };
-
   return {
-    categories: rawCategories,
-    highlights: validItems,
+    categories: [],
+    highlights: [],
   };
 }
 
@@ -4532,11 +4497,34 @@ process.on('uncaughtException', (err) => {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
   app.use(express.json({ limit: '1mb' }));
   const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
 
+  // Global CORS headers for all /api/* routes (supports split hosting e.g. Vercel UI -> Render/Railway/Cloud Run backend)
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Range, X-Requested-With, Accept'
+    );
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Content-Length, Content-Range, Accept-Ranges, Content-Type'
+    );
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, uptime: Math.round(process.uptime()) });
+    res.json({
+      ok: true,
+      env: process.env.NODE_ENV || 'development',
+      uptime: Math.round(process.uptime()),
+    });
   });
 
   // Secure DNS & DoH engine status and diagnostics
@@ -6173,8 +6161,8 @@ async function startServer() {
         count: number;
       }> = [];
 
-      const scraperFetchTimeout = isFastLane ? 3500 : 4000;
-      const scraperExecTimeout = isFastLane ? 8500 : 13000;
+      const scraperFetchTimeout = isFastLane ? 4500 : 5000;
+      const scraperExecTimeout = isFastLane ? 11500 : 16000;
 
       await Promise.allSettled(
         scrapersToRun.map(async (scraper) => {
@@ -6244,9 +6232,23 @@ async function startServer() {
 
             let playableCount = 0;
             const seenUrls = new Set<string>();
-            const MAX_PER_SCRAPER = 10;
+            const MAX_PER_SCRAPER = 16;
 
-            rawStreams.forEach((raw, idx) => {
+            const orderedRawStreams = [...rawStreams].sort((a, b) => {
+              const textA = `${a?.name || ''} ${a?.title || ''} ${a?.description || ''}`;
+              const textB = `${b?.name || ''} ${b?.title || ''} ${b?.description || ''}`;
+              const fbA = /\[fallback\]/i.test(textA) ? 1 : 0;
+              const fbB = /\[fallback\]/i.test(textB) ? 1 : 0;
+              if (fbA !== fbB) return fbA - fbB;
+              const hiA = /\b(hindi|hin|dual|multi)\b|🇮🇳/i.test(textA) ? 0 : 1;
+              const hiB = /\b(hindi|hin|dual|multi)\b|🇮🇳/i.test(textB) ? 0 : 1;
+              if (hiA !== hiB) return hiA - hiB;
+              const hlsA = /\.m3u8/i.test(a?.url || '') ? 0 : 1;
+              const hlsB = /\.m3u8/i.test(b?.url || '') ? 0 : 1;
+              return hlsA - hlsB;
+            });
+
+            orderedRawStreams.forEach((raw, idx) => {
               if (playableCount >= MAX_PER_SCRAPER) return;
               let streamUrl = raw?.url?.trim();
               if (streamUrl && /\/extract\/?(?:\?|$)/i.test(streamUrl)) {
@@ -6516,6 +6518,26 @@ async function startServer() {
         return false;
       };
 
+      const readFirstBytes = async (res: globalThis.Response, maxBytes = 512): Promise<Buffer> => {
+        const reader = res.body?.getReader();
+        if (!reader) return Buffer.alloc(0);
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+          while (total < maxBytes) {
+            const { done, value } = await reader.read();
+            if (done || !value || value.length === 0) break;
+            chunks.push(value);
+            total += value.length;
+          }
+        } catch {
+          // Ignore stream abort after first bytes are read
+        } finally {
+          void reader.cancel().catch(() => {});
+        }
+        return Buffer.concat(chunks).subarray(0, maxBytes);
+      };
+
       const probeStartTime = Date.now();
       const probeCandidate = async (cand: CandidateSource) => {
         try {
@@ -6530,24 +6552,24 @@ async function startServer() {
           let probeRes = await fetch(cand._rawUrl, {
             headers,
             redirect: 'follow',
-            signal: AbortSignal.timeout(isFastLane ? 3000 : 3600),
+            signal: AbortSignal.timeout(isFastLane ? 3200 : 4000),
           });
 
-          // Some CDNs reject tiny Range headers with 416/405 — retry once without Range
+          // Some CDNs reject Range headers with 416/405 — retry once with normal GET and cancel after 512 bytes
           if ((probeRes.status === 416 || probeRes.status === 405) && headers['Range']) {
+            void probeRes.body?.cancel().catch(() => {});
             const noRangeHeaders = { ...headers };
             delete noRangeHeaders['Range'];
             probeRes = await fetch(cand._rawUrl, {
-              method: 'HEAD',
               headers: noRangeHeaders,
               redirect: 'follow',
-              signal: AbortSignal.timeout(1800),
+              signal: AbortSignal.timeout(2200),
             });
           }
 
           const ct = (probeRes.headers.get('content-type') || '').toLowerCase();
           if (probeRes.status >= 400 || ct.includes('text/html') || ct.includes('application/json')) {
-            void probeRes.body?.cancel();
+            void probeRes.body?.cancel().catch(() => {});
             rejectedUrls.add(cand.id);
             return;
           }
@@ -6561,12 +6583,12 @@ async function startServer() {
               mediaType === 'movie' &&
               /\b(s\d{1,2}e\d{1,2}|episode\s*\d+|s\d{1,2}\s*ep?\s*\d+)\b/i.test(dispFilename)
             ) {
-              void probeRes.body?.cancel();
+              void probeRes.body?.cancel().catch(() => {});
               rejectedUrls.add(cand.id);
               return;
             }
             if (!isStreamTitleRelevant(dispFilename, probeRes.url || cand._rawUrl, tmdbMeta, cand.id, mediaType, season, episode, episodeMapping)) {
-              void probeRes.body?.cancel();
+              void probeRes.body?.cancel().catch(() => {});
               rejectedUrls.add(cand.id);
               return;
             }
@@ -6578,24 +6600,24 @@ async function startServer() {
           }
           if (ct.includes('mpegurl') || ct.includes('m3u8')) {
             if (cand.format !== 'hls' && headers['Range']) {
-              void probeRes.body?.cancel();
+              void probeRes.body?.cancel().catch(() => {});
               const fullHeaders = { ...headers };
               delete fullHeaders['Range'];
               probeRes = await fetch(cand._rawUrl, {
                 headers: fullHeaders,
                 redirect: 'follow',
-                signal: AbortSignal.timeout(isFastLane ? 2000 : 2500),
+                signal: AbortSignal.timeout(isFastLane ? 2200 : 2800),
               });
               if (probeRes.status >= 400) {
-                void probeRes.body?.cancel();
+                void probeRes.body?.cancel().catch(() => {});
                 rejectedUrls.add(cand.id);
                 return;
               }
             }
             cand.format = 'hls';
           } else if (cand.format !== 'hls') {
-            // Confirm first bytes are not an HTML error page AND inspect Matroska EBML magic bytes (1A 45 DF A3)
-            const buf = Buffer.from(await probeRes.arrayBuffer());
+            // Read only first 512 bytes (never buffer a 200 OK full video file!) and verify non-HTML + MKV magic bytes
+            const buf = await readFirstBytes(probeRes, 512);
             const headText = buf.subarray(0, 160).toString('utf8').trimStart().toLowerCase();
             if (
               buf.length === 0 ||
@@ -6675,9 +6697,10 @@ async function startServer() {
               const varRes = await fetch(variantUrl, {
                 headers: varHeaders,
                 redirect: 'follow',
-                signal: AbortSignal.timeout(isFastLane ? 1600 : 2200),
+                signal: AbortSignal.timeout(isFastLane ? 1800 : 2400),
               });
               if (!varRes.ok) {
+                void varRes.body?.cancel().catch(() => {});
                 rejectedUrls.add(cand.id);
                 return;
               }
@@ -6708,15 +6731,15 @@ async function startServer() {
                 Range: 'bytes=0-511',
               },
               redirect: 'follow',
-              signal: AbortSignal.timeout(isFastLane ? 1600 : 2200),
+              signal: AbortSignal.timeout(isFastLane ? 1800 : 2400),
             });
             const segCt = (segRes.headers.get('content-type') || '').toLowerCase();
             if (segRes.status >= 400 || segCt.includes('text/html') || segCt.includes('application/json')) {
-              void segRes.body?.cancel();
+              void segRes.body?.cancel().catch(() => {});
               rejectedUrls.add(cand.id);
               return;
             }
-            const segBuf = Buffer.from(await segRes.arrayBuffer());
+            const segBuf = await readFirstBytes(segRes, 256);
             const segHead = segBuf.subarray(0, 96).toString('utf8').trimStart().toLowerCase();
             if (segHead.startsWith('<!doctype') || segHead.startsWith('<html') || segHead.startsWith('{"error')) {
               rejectedUrls.add(cand.id);
@@ -6742,11 +6765,12 @@ async function startServer() {
               }
             }
           } else if (
-            (cand._hasMultiOrUntagged || !isFastLane) &&
-            Date.now() - probeStartTime < (isFastLane ? 3400 : 4200)
+            !isFastLane &&
+            (cand._isMkv || /\b(multi|dual[\s._-]?audio|multi[\s._-]?audio)\b/i.test(cand.label)) &&
+            Date.now() - probeStartTime < 2600
           ) {
-            // Probe actual MKV/MP4 audio tracks (including MULTi/untagged Fast-Lane MKVs like 4KHDHub) and duration with ffprobe
-            const probedInfo = await probeContainerInfoAsync(cand._rawUrl, cand._rawHeaders, 2400);
+            // Probe actual MKV/MP4 audio tracks and duration with ffprobe only when needed on full lane
+            const probedInfo = await probeContainerInfoAsync(cand._rawUrl, cand._rawHeaders, 1400);
             if (probedInfo) {
               if (probedInfo.durationSeconds && isDurationMismatched(probedInfo.durationSeconds)) {
                 rejectedUrls.add(cand.id);
@@ -6773,13 +6797,12 @@ async function startServer() {
 
           probedOk.add(cand.id);
         } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err || '');
           const isTimeoutErr =
-            err instanceof Error &&
-            (err.name === 'TimeoutError' ||
-              err.name === 'AbortError' ||
-              /timeout|aborted/i.test(err.message));
+            (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
+            /timeout|aborted|terminated|econnreset|etimedout/i.test(errMsg);
           const isSlowValidCdn =
-            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|workers\.dev)/i.test(
+            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.)/i.test(
               cand._rawUrl
             ) || isHindiSource(cand);
           if (isTimeoutErr && isSlowValidCdn && cand.format !== 'hls') {
@@ -6791,8 +6814,8 @@ async function startServer() {
         }
       };
 
-      const PROBE_BATCH = isFastLane ? 40 : 44;
-      const probeDeadlineMs = isFastLane ? 5000 : 6500;
+      const PROBE_BATCH = 48;
+      const probeDeadlineMs = isFastLane ? 3800 : 4800;
       const attemptedProbeIds = new Set<string>();
       for (let i = 0; i < roundRobinPool.length; i += PROBE_BATCH) {
         if (Date.now() - probeStartTime > probeDeadlineMs) break;
@@ -6803,15 +6826,26 @@ async function startServer() {
 
       // Surface probed candidates + slow-TTFB unrejected direct Hindi CDNs + any Hindi mirrors skipped if probe deadline hit early
       const unrejectedPool = roundRobinPool.filter((c) => !rejectedUrls.has(c.id));
-      const useFallbackUnverified = probedOk.size === 0 && timedOutFallbackOk.size === 0 && unrejectedPool.length > 0;
+      const nonFallbackUnrejected = unrejectedPool.filter(
+        (c) => !/\[fallback\]/i.test(`${c.label} ${c.providerName}`)
+      );
+      const preferredUnrejected =
+        nonFallbackUnrejected.length > 0
+          ? [
+              ...nonFallbackUnrejected,
+              ...unrejectedPool.filter((c) => /\[fallback\]/i.test(`${c.label} ${c.providerName}`)),
+            ]
+          : unrejectedPool;
+      const useFallbackUnverified =
+        probedOk.size === 0 && timedOutFallbackOk.size === 0 && preferredUnrejected.length > 0;
       const unprobedHindiFallbackIds = new Set(
-        unrejectedPool
+        preferredUnrejected
           .filter((c) => !attemptedProbeIds.has(c.id) && isHindiSource(c))
           .slice(0, 12)
           .map((c) => c.id)
       );
       const poolToExpand = useFallbackUnverified
-        ? unrejectedPool.slice(0, 14)
+        ? preferredUnrejected.slice(0, 14)
         : candidates.filter(
             (c) =>
               (probedOk.has(c.id) || timedOutFallbackOk.has(c.id) || unprobedHindiFallbackIds.has(c.id)) &&
@@ -7132,19 +7166,9 @@ async function startServer() {
     }
   });
 
-  app.get('/api/playfy/highlights', async (_req, res) => {
+  app.get('/api/playfy/highlights', (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    try {
-      const data = await getPlayFyHighlights();
-      res.json({ ok: true, categories: data.categories, highlights: data.highlights });
-    } catch (err) {
-      res.status(200).json({
-        ok: false,
-        categories: [],
-        highlights: [],
-        error: err instanceof Error ? err.message : 'Failed to load PlayFy highlights',
-      });
-    }
+    res.json({ ok: true, categories: [], highlights: [] });
   });
 
   app.get('/api/playfy/stream/:type/:id.json', async (req, res) => {
@@ -7571,24 +7595,55 @@ async function startServer() {
 
   // Music streaming backend (NOCTURNE engine: JioSaavn 320kbps streams, search, charts, albums, artists, synced lyrics)
   app.use('/api/music', musicRouter);
+  // Flix-Music Stremio-compatible music addon endpoint (Catalog, Meta, Stream & Last.fm Sync)
+  app.use('/api/flix-music', flixMusicRouter);
 
-  // Create Vite server in middleware mode (HMR/WS disabled in Cloud Run preview to avoid WebSocket errors)
-  const vite = await createViteServer({
-    server: {
-      middlewareMode: true,
-      hmr: false,
-      ws: false,
-    },
-    appType: 'spa',
-  });
+  const distDir = path.resolve(import.meta.dirname, 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+  const serveProductionStatic =
+    process.env.NODE_ENV === 'production' && fs.existsSync(distIndex);
 
-  // Serve a WebSocket-free /@vite/client shim when HMR is disabled so Cloud Run
-  // preview iframes never attempt failing ws:// or wss:// connections while CSS
-  // style injection and React Refresh helpers continue working normally.
-  app.get('/@vite/client', (_req, res) => {
-    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.send(`import "/node_modules/vite/dist/client/env.mjs";
+  if (serveProductionStatic) {
+    app.use(
+      express.static(distDir, {
+        maxAge: '1d',
+        setHeaders(res, filePath) {
+          if (
+            filePath.endsWith('.html') ||
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('manifest.webmanifest')
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
+
+    // SPA fallback for client-side routes in production (never intercept /api/*)
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) return next();
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(distIndex);
+    });
+  } else {
+    // Create Vite server in middleware mode (HMR/WS disabled in Cloud Run preview to avoid WebSocket errors)
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
+      appType: 'spa',
+    });
+
+    // Serve a WebSocket-free /@vite/client shim when HMR is disabled so Cloud Run
+    // preview iframes never attempt failing ws:// or wss:// connections while CSS
+    // style injection and React Refresh helpers continue working normally.
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`import "/node_modules/vite/dist/client/env.mjs";
 
 const cspNonce =
   "document" in globalThis
@@ -7693,12 +7748,15 @@ if (customElements && !customElements.get("vite-error-overlay")) {
 
 export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle };
 `);
-  });
+    });
 
-  app.use(vite.middlewares);
+    app.use(vite.middlewares);
+  }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Full-stack server running on http://localhost:${PORT}`);
+    console.log(
+      `Full-stack server (${serveProductionStatic ? 'production static' : 'dev vite'}) running on http://0.0.0.0:${PORT}`
+    );
   });
 }
 

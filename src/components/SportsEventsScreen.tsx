@@ -4,7 +4,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardList,
-  Film,
   Flame,
   Globe,
   Heart,
@@ -20,6 +19,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { cricbuzzService } from '../services/cricbuzzService';
 import { useAppState } from '../state/AppContext';
+import { resolveApiUrl } from '../utils/apiBase';
 import {
   SportCategory,
   SportsBroadcastChannel,
@@ -124,7 +124,7 @@ function cleanEventLogoUrl(raw?: string): string | undefined {
     typeof window !== 'undefined' &&
     window.location.protocol === 'https:'
   ) {
-    return `/api/proxy?url=${encodeURIComponent(trimmed)}`;
+    return resolveApiUrl(`/api/proxy?url=${encodeURIComponent(trimmed)}`);
   }
   return trimmed;
 }
@@ -295,11 +295,17 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
     const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
       if (selectedCategory !== 'all') {
+        const eventText = `${ev.leagueName} ${ev.matchDesc} ${ev.team1.name} ${ev.team2.name}`;
+        const isCricketEvent =
+          /\b(cricket|t20|t20i|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|hundred|ashes|ranji|asia cup|icc|willow|cric)\b/i.test(
+            eventText
+          );
         const isFootballEvent =
           ev.matchType === 'Football' ||
-          /\b(football|soccer|laliga|la liga|ligue 1|serie a|serie b|bundesliga|champions league|europa league|eredivisie|primeira liga|super lig)\b/i.test(
-            `${ev.leagueName} ${ev.matchDesc}`
-          );
+          (!isCricketEvent &&
+            /\b(football|soccer|futebol|laliga|la liga|ligue 1|serie a|serie b|bundesliga|premier league|epl|efl|championship|fa cup|carabao|champions league|europa|conference league|eredivisie|primeira liga|super lig|mls|saudi pro|liga mx|scottish|celtic|rangers|hibernian|inter|milan|napoli|roma|lazio|atalanta|monza|como|juventus|bayern|dortmund|leverkusen|leipzig|augsburg|psg|lyon|marseille|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|everton|brighton|west ham|fulham|bournemouth|brentford|wolves|amedspor|barcelona|real madrid|atletico|fc|sc|cf|afc)\b/i.test(
+              eventText
+            ));
 
         if (selectedCategory === 'CricFy') {
           if (
@@ -321,17 +327,13 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
             isFootballEvent ||
             ev.matchType === 'Combat' ||
             ev.matchType === 'Motorsport' ||
-            ev.matchType === 'Basketball'
+            ev.matchType === 'Basketball' ||
+            (ev.matchType === 'Sports' && !isCricketEvent)
           ) {
             return false;
           }
         } else if (selectedCategory === 'Football') {
-          if (
-            !isFootballEvent &&
-            !/football|soccer|laliga|ligue|serie|premier/i.test(
-              `${ev.leagueName} ${ev.matchDesc}`
-            )
-          ) {
+          if (!isFootballEvent) {
             return false;
           }
         } else if (ev.matchType !== selectedCategory) {
@@ -354,17 +356,14 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
     let live = 0;
     let upcoming = 0;
     let recent = 0;
-    let highlights = 0;
     for (const ev of categoryFilteredEvents) {
       if (ev.status === 'live') live += 1;
       else if (ev.status === 'upcoming') upcoming += 1;
-      else if (ev.status === 'highlights') highlights += 1;
       else recent += 1;
     }
     return {
       all: categoryFilteredEvents.length,
       live,
-      highlights,
       upcoming,
       recent,
     };
@@ -598,26 +597,6 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
 
         <button
           type="button"
-          onClick={() => setStatusFilter('highlights')}
-          className={`relative min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 ui-tactile transition-colors ${
-            statusFilter === 'highlights'
-              ? 'border-fuchsia-500/60 text-fuchsia-200'
-              : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
-          }`}
-        >
-          {statusFilter === 'highlights' && (
-            <motion.span
-              layoutId="sports-status-liquid"
-              transition={{ type: 'spring', stiffness: 350, damping: 26 }}
-              className="absolute inset-0 rounded-xl bg-gradient-to-r from-fuchsia-500/25 to-purple-500/25 shadow-sm shadow-fuchsia-500/20"
-            />
-          )}
-          <Film className="relative z-10 h-4 w-4 text-fuchsia-400" />
-          <span className="relative z-10">Highlights ({counts.highlights})</span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setStatusFilter('upcoming')}
           className={`relative min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 ui-tactile transition-colors ${
             statusFilter === 'upcoming'
@@ -745,21 +724,17 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
         <div className="rounded-2xl liquid-glass py-14 px-6 text-center">
           <Tv className="h-9 w-9 text-slate-500 mx-auto mb-3" />
           <p className="text-sm font-semibold text-white">
-            {statusFilter === 'highlights'
-              ? 'No match highlights found in this category'
-              : statusFilter === 'live'
+            {statusFilter === 'live'
               ? 'No live matches currently streaming'
               : 'No sports events found'}
           </p>
           <p className="text-xs text-slate-400 mt-1">
-            {statusFilter === 'highlights'
-              ? 'Switch to All Highlights or check other sports for post-match replays.'
-              : 'Matches without an active streaming channel are hidden. Browse 24/7 broadcasters in the TV Channels tab or refresh.'}
+            Matches without an active streaming channel are hidden. Browse 24/7 broadcasters in the TV Channels tab or refresh.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1 ui-enter">
-          {displayedEvents.map((ev) => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1">
+          {displayedEvents.map((ev, evIdx) => {
             const logo1 =
               cleanEventLogoUrl(ev.team1.flagUrl) ||
               cleanEventLogoUrl(ev.channels[0]?.logo);
@@ -782,10 +757,18 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
             const isSingleEntity =
               ev.team1.name.trim().toLowerCase() === ev.team2.name.trim().toLowerCase();
             return (
-              <div
+              <motion.div
                 key={ev.id}
                 role="button"
                 tabIndex={0}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.22,
+                  delay: Math.min(evIdx * 0.025, 0.22),
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                whileTap={{ scale: 0.985 }}
                 onClick={() => {
                   if (ev.channels.length === 1) {
                     handleSelectChannel(ev.channels[0], ev);
@@ -803,7 +786,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                     }
                   }
                 }}
-                className="perf-card live-glass-card cursor-pointer rounded-2xl p-4 sm:p-5 hover:bg-white/[0.09] hover:border-white/35 border border-white/12 transition-[transform,background-color,border-color] duration-150 flex flex-col gap-3 group liquid-glass shadow-xl shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
+                className="perf-card live-glass-card cursor-pointer rounded-2xl p-4 sm:p-5 hover:bg-white/[0.09] hover:border-white/35 border border-white/12 transition-[background-color,border-color] duration-150 flex flex-col gap-3 group liquid-glass shadow-xl shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
               >
                 {/* Status Header */}
                 <div className="flex items-center justify-between gap-2 min-w-0">
@@ -839,20 +822,6 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                           )}
                         </>
                       )
-                    ) : ev.status === 'highlights' ? (
-                      <>
-                        <span className="relative flex h-2 w-2 shrink-0">
-                          <span className="h-2 w-2 rounded-full bg-fuchsia-500 shadow-sm shadow-fuchsia-500/50" />
-                        </span>
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-fuchsia-300 truncate">
-                          Highlights · Replay
-                        </span>
-                        {ev.statusSummary && (
-                          <span className="font-mono-tabular text-[11px] font-semibold text-slate-300 truncate">
-                            · {ev.statusSummary}
-                          </span>
-                        )}
-                      </>
                     ) : ev.status === 'upcoming' ? (
                       <>
                         <span className="h-2 w-2 rounded-full bg-[#3B82F6] shrink-0" />
@@ -954,15 +923,11 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                   >
                     <Play className="h-4 w-4 fill-current" />
                     <span>
-                      {ev.status === 'highlights'
-                        ? 'Watch Highlights'
-                        : isSingleEntity
-                        ? 'Watch Event'
-                        : 'Watch Match'}
+                      {isSingleEntity ? 'Watch Event' : 'Watch Match'}
                     </span>
                   </button>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
         </div>

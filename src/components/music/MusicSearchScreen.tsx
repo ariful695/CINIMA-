@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Search,
   X,
@@ -68,7 +68,7 @@ export const MusicSearchScreen: React.FC = () => {
 
   const popularArtistsList = [
     {
-      id: 'itunes-art-355651581',
+      id: 'itunes-art-390647681',
       name: 'Sabrina Carpenter',
       img: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a1/1c/ca/a11ccab6-7d4c-e041-d028-998bcebeb709/24UMGIM61704.rgb.jpg/600x600bb.jpg',
     },
@@ -230,28 +230,42 @@ export const MusicSearchScreen: React.FC = () => {
           {(['all', 'songs', 'albums', 'artists', 'playlists'] as const).map((tab) => {
             const active = filterType === tab;
             return (
-              <button
+              <motion.button
                 key={tab}
+                whileTap={{ scale: 0.94 }}
                 type="button"
                 onClick={() => {
                   setFilterType(tab);
                   if (query.trim()) performSearch(query, tab);
                 }}
-                className={`h-10 px-5 rounded-full text-xs font-semibold capitalize transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-[#5842B8] text-white shadow-md'
-                    : 'bg-[#1D1B22] text-slate-300 hover:text-white hover:bg-[#272430]'
+                className={`relative h-10 px-5 rounded-full text-xs font-semibold capitalize transition-colors whitespace-nowrap shrink-0 ${
+                  active ? 'text-white' : 'bg-[#1D1B22] text-slate-300 hover:text-white hover:bg-[#272430]'
                 }`}
               >
-                {tab}
-              </button>
+                {active && (
+                  <motion.span
+                    layoutId="searchFilterPill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                    className="absolute inset-0 rounded-full bg-[#5842B8] shadow-md"
+                  />
+                )}
+                <span className="relative z-10">{tab}</span>
+              </motion.button>
             );
           })}
         </div>
 
         {/* If No Query: Quick Picks, Popular Artists, Browse Genres */}
+        <AnimatePresence mode="wait">
         {!query.trim() && (
-          <div className="space-y-8 pt-2">
+          <motion.div
+            key="search-discover"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-8 pt-2"
+          >
             {/* Quick Searches */}
             <div className="space-y-3">
               <h2 className="font-display text-base font-semibold text-slate-200">
@@ -314,12 +328,17 @@ export const MusicSearchScreen: React.FC = () => {
                 ))}
               </div>
             </div>
-          </div>
+          </motion.div>
         )}
 
         {/* Error state */}
         {errorMsg && (
-          <div className="p-6 rounded-2xl bg-[#1D1B22] text-center space-y-3">
+          <motion.div
+            key="search-error"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="p-6 rounded-2xl bg-[#1D1B22] text-center space-y-3"
+          >
             <p className="text-sm text-rose-300 font-medium">{errorMsg}</p>
             <button
               type="button"
@@ -329,12 +348,19 @@ export const MusicSearchScreen: React.FC = () => {
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Retry Search</span>
             </button>
-          </div>
+          </motion.div>
         )}
 
         {/* Search Results */}
         {query.trim() && !errorMsg && (
-          <div className="space-y-8">
+          <motion.div
+            key={`search-results-${filterType}`}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-8"
+          >
             {/* Songs List */}
             {(filterType === 'all' || filterType === 'songs') && songs.length > 0 && (
               <section className="space-y-3">
@@ -347,15 +373,16 @@ export const MusicSearchScreen: React.FC = () => {
                     const isCurrent = currentTrack?.id === track.id;
 
                     return (
-                      <div
+                      <motion.div
                         key={track.id}
+                        whileTap={{ scale: 0.985 }}
                         onClick={() =>
                           playTrack(track, songs, {
                             type: 'playlist',
                             label: `Search: ${query}`,
                           })
                         }
-                        className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-colors ${
+                        className={`perf-row p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                           isCurrent
                             ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'
                             : 'bg-[#1D1B22] hover:bg-[#25222C]'
@@ -423,7 +450,7 @@ export const MusicSearchScreen: React.FC = () => {
                             {track.durationFormatted}
                           </span>
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>
@@ -547,8 +574,9 @@ export const MusicSearchScreen: React.FC = () => {
                 <p className="text-xs text-slate-400">Try searching a track title or artist name</p>
               </div>
             )}
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
       </div>
     </div>
   );

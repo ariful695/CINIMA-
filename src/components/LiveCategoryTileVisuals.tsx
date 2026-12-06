@@ -12,6 +12,7 @@ import {
   Trophy,
   Tv,
 } from 'lucide-react';
+import { resolveApiUrl } from '../utils/apiBase';
 
 interface OrbVisualProps {
   id: string;
@@ -141,7 +142,7 @@ export const LiveCategoryOrbBadge: React.FC<OrbVisualProps> = ({ id, label, logo
   const safeLogoUrl =
     logoUrl && /^https?:\/\//i.test(logoUrl)
       ? logoUrl.startsWith('http://') && typeof window !== 'undefined' && window.location.protocol === 'https:'
-        ? `/api/proxy?url=${encodeURIComponent(logoUrl)}`
+        ? resolveApiUrl(`/api/proxy?url=${encodeURIComponent(logoUrl)}`)
         : logoUrl
       : logoUrl && logoUrl.startsWith('/')
       ? logoUrl

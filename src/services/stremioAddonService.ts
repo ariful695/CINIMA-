@@ -103,6 +103,11 @@ export const POPULAR_STREMIO_PRESETS: Array<{
       'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json',
     description: 'Direct HTTPS HD Hindi, Multi-Audio & English movies, series and anime streams',
   },
+  {
+    name: 'Flix-Music (Charts, Audius & Last.fm)',
+    manifestUrl: '/api/flix-music/manifest.json',
+    description: 'Music discovery & direct audio streams (Global Charts, Trending, Audius MP3 & Last.fm sync)',
+  },
 ];
 
 export interface StremioResolveParams {

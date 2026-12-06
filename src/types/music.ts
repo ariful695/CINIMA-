@@ -16,7 +16,7 @@ export interface MusicTrack {
   hasLyrics?: boolean;
   plays?: string;
   isLiked?: boolean;
-  sourceType?: 'saavn' | 'itunes' | 'youtube';
+  sourceType?: 'saavn' | 'itunes' | 'youtube' | 'audius' | 'flix-music';
   youtubeId?: string;
   youtubeIds?: string[];
   score?: number;
@@ -60,6 +60,19 @@ export interface MusicPlaylist {
   tracks: MusicTrack[];
   isAlbum?: boolean;
   year?: string;
+}
+
+export interface FlixMusicDiscoverResponse {
+  providerName: string;
+  country: string;
+  lastfmUsername?: string;
+  lastfmConnected: boolean;
+  topTracks: MusicTrack[];
+  trendingTracks: MusicTrack[];
+  audiusTracks: MusicTrack[];
+  topAlbums: MusicAlbum[];
+  playlists: MusicPlaylist[];
+  lastfmTracks: MusicTrack[];
 }
 
 export type PlaybackContextType = 'single' | 'album' | 'playlist' | 'artist' | 'radio';

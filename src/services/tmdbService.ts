@@ -18,6 +18,7 @@ import {
   SeasonDetails,
 } from '../types/media';
 import { storageService } from './storageService';
+import { resolveApiUrl } from '../utils/apiBase';
 
 const getBaseUrl = () =>
   window.__KINO_API_CONFIG__?.tmdbBaseUrl || 'https://api.themoviedb.org/3';
@@ -128,7 +129,10 @@ async function tmdbFetch<T>(endpoint: string, params: Record<string, string | nu
   }
 
   // Server-side /api/tmdb proxy fallback
-  const proxyUrl = new URL(`/api/tmdb${endpoint}`, window.location.origin);
+  const proxyUrl = new URL(
+    resolveApiUrl(`/api/tmdb${endpoint}`),
+    window.location.origin
+  );
   proxyUrl.searchParams.set('language', 'en-US');
   for (const [key, value] of Object.entries(params)) {
     proxyUrl.searchParams.set(key, String(value));

@@ -28,6 +28,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { iptvParser } from '../services/iptvParser';
 import { liveTvAddonService } from '../services/liveTvAddonService';
 import { cricbuzzService } from '../services/cricbuzzService';
+import { resolveApiUrl } from '../utils/apiBase';
 import { useAppState } from '../state/AppContext';
 import { LiveChannel, SportsEvent } from '../types/media';
 import { getCategoryTileAccent, LiveCategoryOrbBadge } from './LiveCategoryTileVisuals';
@@ -139,12 +140,12 @@ function channelMatchesCategory(ch: LiveChannel, category: string, favoriteIds: 
   if (g === c) return true;
   const hay = `${g} ${n} ${p} ${country} ${d}`;
   if (c === 'cricket') {
-    return /\b(cricket|ipl|psl|bbl|wbbl|cpl|ilt20|sa20|bpl|t20|t10|odi|test match|ranji|ashes|hundred|willow|cric|pcb|bcci|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\s*sport\s*cricket|scorchers|hurricanes|warriorz|capitals)\b/i.test(
+    return /\b(cricket|ipl|psl|bbl|wbbl|cpl|ilt20|sa20|bpl|lpl|mlc|t20|t10|odi|test match|ranji|ashes|hundred|willow|cric|pcb|bcci|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\s*sport\s*cricket|scorchers|hurricanes|warriorz|capitals)\b/i.test(
       hay
     );
   }
   if (c === 'football') {
-    return /\b(football|soccer|futebol|epl|premier league|ucl|champions league|europa|la liga|serie a|bundesliga|ligue 1|mls|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|laliga|tnt sports|sky sports premier|sky sports football|bein sports|espnsoccer|dazn|premiere|sportv|copa)\b/i.test(
+    return /\b(football|soccer|futebol|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|liga mx|scottish|celtic|rangers|inter|milan|napoli|juventus|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|tnt sports|sky sports premier|sky sports football|bein sports|espnsoccer|dazn|premiere|sportv|copa)\b/i.test(
       hay
     );
   }
@@ -294,7 +295,7 @@ function cleanLogoUrl(raw?: string): string | undefined {
     typeof window !== 'undefined' &&
     window.location.protocol === 'https:'
   ) {
-    return `/api/proxy?url=${encodeURIComponent(trimmed)}`;
+    return resolveApiUrl(`/api/proxy?url=${encodeURIComponent(trimmed)}`);
   }
   return trimmed;
 }
@@ -459,7 +460,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
     mergeChannelHealth,
   } = useAppState();
 
-  const [liveSection, setLiveSection] = useState<'channels' | 'events' | 'highlights'>('events');
+  const [liveSection, setLiveSection] = useState<'channels' | 'events'>('events');
   const [liveBrowseView, setLiveBrowseView] = useState<'categories' | 'channels'>('categories');
   const [sportsLoading, setSportsLoading] = useState(false);
   const [sportsRefreshTick, setSportsRefreshTick] = useState(0);
@@ -894,7 +895,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
           <button
             type="button"
             onClick={() => {
-              if (liveSection === 'events' || liveSection === 'highlights') {
+              if (liveSection === 'events') {
                 setSportsRefreshTick((t) => t + 1);
               } else {
                 liveTvAddonService.clearLiveStreamCache();
@@ -903,7 +904,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
               }
             }}
             disabled={liveSection === 'channels' ? liveLoading : sportsLoading}
-            aria-label={liveSection === 'channels' ? 'Refresh channels' : 'Refresh events and highlights'}
+            aria-label={liveSection === 'channels' ? 'Refresh channels' : 'Refresh live events'}
             className="ui-tactile h-11 w-11 rounded-full bg-white/[0.06] border border-white/15 text-slate-200 hover:bg-white/[0.12] hover:border-white/25 flex items-center justify-center"
           >
             <RefreshCw
@@ -931,7 +932,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
           <button
             type="button"
             onClick={() => setLiveSection('events')}
-            className={`relative ui-tactile min-h-[40px] px-3.5 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+            className={`relative ui-tactile min-h-[40px] px-4 sm:px-5 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               liveSection === 'events' ? 'text-white' : 'text-slate-300 hover:text-white'
             }`}
           >
@@ -947,25 +948,8 @@ export const LiveTvScreen: React.FC = React.memo(() => {
           </button>
           <button
             type="button"
-            onClick={() => setLiveSection('highlights')}
-            className={`relative ui-tactile min-h-[40px] px-3.5 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-              liveSection === 'highlights' ? 'text-white' : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            {liveSection === 'highlights' && (
-              <motion.span
-                layoutId="livetv-mode-liquid"
-                transition={{ type: 'spring', stiffness: 340, damping: 25 }}
-                className="absolute inset-0 rounded-lg bg-gradient-to-r from-fuchsia-600 to-purple-600 shadow-sm shadow-fuchsia-600/30"
-              />
-            )}
-            <Film className={`relative z-10 h-4 w-4 ${liveSection === 'highlights' ? 'text-white' : 'text-slate-400'}`} />
-            <span className="relative z-10">Highlights</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setLiveSection('channels')}
-            className={`relative ui-tactile min-h-[40px] px-3.5 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+            className={`relative ui-tactile min-h-[40px] px-4 sm:px-5 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               liveSection === 'channels' ? 'text-white' : 'text-slate-300 hover:text-white'
             }`}
           >
@@ -1100,9 +1084,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
               value={channelFilter}
               onChange={(e) => setChannelFilter(e.target.value)}
               placeholder={
-                liveSection === 'highlights'
-                  ? 'Search football & cricket highlights, replays...'
-                  : liveSection === 'events'
+                liveSection === 'events'
                   ? 'Search match, team, series, or broadcast channel...'
                   : 'Search channels, Cricket, Football, News, or Add-on...'
               }
@@ -1130,14 +1112,6 @@ export const LiveTvScreen: React.FC = React.memo(() => {
           refreshTick={sportsRefreshTick}
           onLoadingChange={setSportsLoading}
           initialStatusFilter="all"
-        />
-      ) : liveSection === 'highlights' ? (
-        <SportsEventsScreen
-          favoritesOnly={favoritesOnly}
-          searchQuery={channelFilter}
-          refreshTick={sportsRefreshTick}
-          onLoadingChange={setSportsLoading}
-          initialStatusFilter="highlights"
         />
       ) : liveBrowseView === 'categories' && !channelFilter.trim() ? (
         <motion.div
@@ -1403,16 +1377,24 @@ export const LiveTvScreen: React.FC = React.memo(() => {
             </div>
           ) : pagedGroups.length > 0 ? (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 sm:gap-4 pt-1 ui-enter">
-                {pagedGroups.map((entry) => {
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 sm:gap-4 pt-1">
+                {pagedGroups.map((entry, idx) => {
                   const channel = entry.primary;
                   const isFav = entry.feeds.some((f) => favoriteChannelIds.includes(f.id));
                   const health = channelHealthMap[channel.id];
                   const isChecking = checkingIds.has(channel.id);
 
                   return (
-                    <div
+                    <motion.div
                       key={entry.key}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.2,
+                        delay: Math.min(idx * 0.015, 0.18),
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      whileTap={{ scale: 0.98 }}
                       onClick={() => handlePlayGroup(entry)}
                       onPointerEnter={() => liveTvAddonService.prefetchLiveChannelStreams(channel)}
                       onTouchStart={() => liveTvAddonService.prefetchLiveChannelStreams(channel)}
@@ -1489,7 +1471,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
                           )}
                         </div>
                       </div>
-                    </div>
+                    </motion.div>
                   );
                 })}
               </div>

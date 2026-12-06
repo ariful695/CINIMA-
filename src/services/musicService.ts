@@ -6,6 +6,7 @@ import {
   MusicGenre,
   LyricsData,
   MusicQuality,
+  FlixMusicDiscoverResponse,
 } from '../types/music';
 
 export interface TrendingResponse {
@@ -31,10 +32,24 @@ class MusicService {
   private followedArtistsKey = 'nocturne_followed_artists_v1';
   private downloadedTracksKey = 'nocturne_downloaded_tracks_v1';
   private qualityKey = 'nocturne_audio_quality_v1';
+  private lastfmKey = 'nocturne_lastfm_username_v1';
 
   async getTrending(): Promise<TrendingResponse> {
     const res = await fetch('/api/music/trending');
     if (!res.ok) throw new Error('Failed to fetch trending music');
+    return res.json();
+  }
+
+  async getFlixMusicDiscover(
+    username?: string,
+    country = 'us'
+  ): Promise<FlixMusicDiscoverResponse> {
+    const params = new URLSearchParams();
+    const targetUser = (username !== undefined ? username : this.getLastFmUsername()).trim();
+    if (targetUser) params.set('username', targetUser);
+    if (country) params.set('country', country);
+    const res = await fetch(`/api/music/flix-music/discover?${params.toString()}`);
+    if (!res.ok) throw new Error('Failed to fetch Flix-Music discovery catalog');
     return res.json();
   }
 
@@ -61,7 +76,7 @@ class MusicService {
     artist: string,
     duration?: number
   ): Promise<{
-    sourceType?: 'saavn' | 'youtube';
+    sourceType?: 'saavn' | 'youtube' | 'audius';
     directAudioUrl?: string;
     audioUrl160?: string;
     audioUrl96?: string;
@@ -102,8 +117,11 @@ class MusicService {
     return res.json();
   }
 
-  async getAlbumDetails(id: string): Promise<MusicAlbum> {
-    const res = await fetch(`/api/music/album?id=${encodeURIComponent(id)}`);
+  async getAlbumDetails(id: string, title?: string, artist?: string): Promise<MusicAlbum> {
+    const params = new URLSearchParams({ id });
+    if (title) params.set('title', title);
+    if (artist) params.set('artist', artist);
+    const res = await fetch(`/api/music/album?${params.toString()}`);
     if (!res.ok) throw new Error('Failed to fetch album details');
     return res.json();
   }
@@ -350,6 +368,27 @@ class MusicService {
   setAutoplayEnabled(enabled: boolean) {
     try {
       localStorage.setItem('nocturne_autoplay_radio_v1', String(enabled));
+    } catch {
+      // ignore
+    }
+  }
+
+  getLastFmUsername(): string {
+    try {
+      return localStorage.getItem(this.lastfmKey) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  setLastFmUsername(username: string) {
+    try {
+      const clean = username.trim();
+      if (clean) {
+        localStorage.setItem(this.lastfmKey, clean);
+      } else {
+        localStorage.removeItem(this.lastfmKey);
+      }
     } catch {
       // ignore
     }
