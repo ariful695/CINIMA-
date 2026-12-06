@@ -139,19 +139,30 @@ function channelMatchesCategory(ch: LiveChannel, category: string, favoriteIds: 
   const c = category.toLowerCase();
   if (g === c) return true;
   const hay = `${g} ${n} ${p} ${country} ${d}`;
-  if (c === 'cricket') {
-    return /\b(cricket|ipl|psl|bbl|wbbl|cpl|ilt20|sa20|bpl|lpl|mlc|t20|t10|odi|test match|ranji|ashes|hundred|willow|cric|pcb|bcci|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\s*sport\s*cricket|scorchers|hurricanes|warriorz|capitals)\b/i.test(
+
+  const isCricketMatch =
+    /\b(cricket|t20|t10|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|il\s*t20|international league|sa20|bpl|lpl|mlc|wpl|vitality blast|super smash|caribbean premier league|pakistan super league|bangladesh premier league|lanka premier league|major league cricket|abu dhabi t10|ashes|ranji|hundred|willow|cric|pcb|bcci|icc|asia cup|world cup|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\s*sport\s*cricket|scorchers|hurricanes|warriorz|giants|vipers|mi emirates|knight riders|super kings|sunrisers|royals|capitals)\b/i.test(
       hay
     );
+  const isFootballMatch =
+    /\b(football|soccer|futebol|premiere|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|scottish|celtic|rangers|juventus|inter milan|ac milan|napoli|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester united|tottenham|newcastle|aston villa|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|barcelona|sportv|tnt ?sports?|sky sports (?:premier|football)|bein sports|copa)\b/i.test(
+      hay
+    );
+
+  if (c === 'cricket') {
+    return isCricketMatch && !isFootballMatch;
   }
   if (c === 'football') {
-    return /\b(football|soccer|futebol|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|liga mx|scottish|celtic|rangers|inter|milan|napoli|juventus|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|tnt sports|sky sports premier|sky sports football|bein sports|espnsoccer|dazn|premiere|sportv|copa)\b/i.test(
-      hay
-    );
+    return isFootballMatch && !isCricketMatch;
   }
+  if (g === c) return true;
   if (c === 'sports') {
-    return /\b(sport|sports|esportes?|cricket|football|soccer|futebol|ten|sony|star|espn|fox sports|bein|f1|racing|wwe|ufc|nba|nfl|mlb|nhl|golf|tennis|dazn|tnt sports|sky sports|eurosport|red bull|fancode|crichd|tapmad|t sports)\b/i.test(
-      hay
+    return (
+      isCricketMatch ||
+      isFootballMatch ||
+      /\b(sport|sports|esportes?|ten|sony|star|espn|fox sports|bein|f1|racing|wwe|ufc|nba|nfl|mlb|nhl|golf|tennis|dazn|tnt sports|sky sports|eurosport|red bull|fancode|crichd|tapmad|t sports)\b/i.test(
+        hay
+      )
     );
   }
   if (c === 'news') {

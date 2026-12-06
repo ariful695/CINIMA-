@@ -702,7 +702,7 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
                 <div className="h-20 w-56 rounded-2xl liquid-skeleton" aria-hidden="true" />
               ) : (
                 <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance]">
-                  {details?.title || seedItem?.title || 'EUTHOPIAR'}
+                  {details?.title || seedItem?.title || 'AVOPLAY'}
                 </h1>
               )}
             </motion.div>

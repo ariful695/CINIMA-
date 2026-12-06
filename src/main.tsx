@@ -9,7 +9,7 @@ installApiBaseFetchInterceptor();
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
-    (window as unknown as { __EUTHOPIAR_DEFERRED_PROMPT__?: Event }).__EUTHOPIAR_DEFERRED_PROMPT__ = e;
+    (window as unknown as { __AVOPLAY_DEFERRED_PROMPT__?: Event }).__AVOPLAY_DEFERRED_PROMPT__ = e;
   });
 }
 

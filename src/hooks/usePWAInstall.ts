@@ -7,13 +7,13 @@ interface BeforeInstallPromptEvent extends Event {
 
 declare global {
   interface Window {
-    __EUTHOPIAR_DEFERRED_PROMPT__?: BeforeInstallPromptEvent | null;
+    __AVOPLAY_DEFERRED_PROMPT__?: BeforeInstallPromptEvent | null;
   }
 }
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
-    () => (typeof window !== 'undefined' ? window.__EUTHOPIAR_DEFERRED_PROMPT__ || null : null)
+    () => (typeof window !== 'undefined' ? window.__AVOPLAY_DEFERRED_PROMPT__ || null : null)
   );
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
@@ -34,13 +34,13 @@ export function usePWAInstall() {
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       const promptEvt = e as BeforeInstallPromptEvent;
-      window.__EUTHOPIAR_DEFERRED_PROMPT__ = promptEvt;
+      window.__AVOPLAY_DEFERRED_PROMPT__ = promptEvt;
       setDeferredPrompt(promptEvt);
     };
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
-      window.__EUTHOPIAR_DEFERRED_PROMPT__ = null;
+      window.__AVOPLAY_DEFERRED_PROMPT__ = null;
       setDeferredPrompt(null);
     };
 
@@ -63,13 +63,13 @@ export function usePWAInstall() {
   }, []);
 
   const install = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
-    const activePrompt = deferredPrompt || window.__EUTHOPIAR_DEFERRED_PROMPT__;
+    const activePrompt = deferredPrompt || window.__AVOPLAY_DEFERRED_PROMPT__;
     if (!activePrompt) return 'unavailable';
     await activePrompt.prompt();
     const { outcome } = await activePrompt.userChoice;
     if (outcome === 'accepted') {
       setIsInstalled(true);
-      window.__EUTHOPIAR_DEFERRED_PROMPT__ = null;
+      window.__AVOPLAY_DEFERRED_PROMPT__ = null;
       setDeferredPrompt(null);
       return 'accepted';
     }

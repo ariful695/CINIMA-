@@ -51,34 +51,82 @@ export function resolveApiUrl(url: string): string {
 let fetchPatched = false;
 
 export function installApiBaseFetchInterceptor(): void {
-  if (fetchPatched || typeof window === 'undefined' || typeof window.fetch !== 'function') {
+  if (fetchPatched || typeof window === 'undefined') {
     return;
   }
   fetchPatched = true;
 
-  const nativeFetch = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const base = getApiBase();
-    if (!base) {
+  try {
+    const nativeFetch =
+      typeof window.fetch === 'function'
+        ? window.fetch.bind(window)
+        : typeof globalThis.fetch === 'function'
+        ? globalThis.fetch.bind(globalThis)
+        : null;
+
+    if (!nativeFetch) return;
+
+    const patchedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const base = getApiBase();
+      if (!base) {
+        return nativeFetch(input, init);
+      }
+
+      if (typeof input === 'string') {
+        return nativeFetch(resolveApiUrl(input), init);
+      }
+
+      if (input instanceof URL) {
+        const rewritten = resolveApiUrl(input.toString());
+        return nativeFetch(rewritten, init);
+      }
+
+      if (typeof Request !== 'undefined' && input instanceof Request) {
+        const rewritten = resolveApiUrl(input.url);
+        if (rewritten !== input.url) {
+          return nativeFetch(new Request(rewritten, input), init);
+        }
+      }
+
       return nativeFetch(input, init);
+    };
+
+    // Use Object.defineProperty to shadow Window.prototype.fetch (which has only a getter in strict mode)
+    let defined = false;
+    try {
+      Object.defineProperty(window, 'fetch', {
+        value: patchedFetch,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+      defined = true;
+    } catch {
+      // Fall through to direct assignment or prototype define
     }
 
-    if (typeof input === 'string') {
-      return nativeFetch(resolveApiUrl(input), init);
-    }
-
-    if (input instanceof URL) {
-      const rewritten = resolveApiUrl(input.toString());
-      return nativeFetch(rewritten, init);
-    }
-
-    if (typeof Request !== 'undefined' && input instanceof Request) {
-      const rewritten = resolveApiUrl(input.url);
-      if (rewritten !== input.url) {
-        return nativeFetch(new Request(rewritten, input), init);
+    if (!defined) {
+      try {
+        (window as unknown as { fetch?: typeof window.fetch }).fetch = patchedFetch;
+        defined = true;
+      } catch {
+        // Window fetch is read-only in this iframe environment
       }
     }
 
-    return nativeFetch(input, init);
-  };
+    try {
+      if (typeof globalThis !== 'undefined' && globalThis !== (window as unknown as typeof globalThis)) {
+        Object.defineProperty(globalThis, 'fetch', {
+          value: patchedFetch,
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  } catch (err) {
+    console.warn('[apiBase] Global fetch interceptor could not be installed:', err);
+  }
 }

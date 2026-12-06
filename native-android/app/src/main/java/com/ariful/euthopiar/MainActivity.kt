@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -313,7 +312,7 @@ fun Hero(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "EUTHOPIAR · FEATURED",
+                text = "AVOPLAY · FEATURED",
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,

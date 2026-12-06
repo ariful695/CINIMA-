@@ -25,7 +25,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
                 Android App Mode Active
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                EUTHOPIAR is running as a standalone installed application with offline shell caching.
+                AVOPLAY is running as a standalone installed application with offline shell caching.
               </p>
             </div>
           </div>
@@ -69,19 +69,21 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
       {variant === 'card' ? (
         <section className="rounded-2xl liquid-glass p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-[#E50914]/15 border border-[#E50914]/35 flex items-center justify-center shrink-0">
-              <Smartphone className="h-5 w-5 text-[#FF3D47]" />
-            </div>
+            <img
+              src="/avoplay-logo.png"
+              alt="AVOPLAY"
+              className="h-11 w-11 rounded-xl object-contain shadow-md shrink-0 border border-white/10"
+            />
             <div>
               <h2 className="font-display text-lg font-semibold text-white">
                 Install as Android App
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
                 {isInstallable
-                  ? 'Install EUTHOPIAR directly onto your Android home screen & app drawer with fullscreen standalone playback and offline downloads.'
+                  ? 'Install AVOPLAY directly onto your Android home screen & app drawer with fullscreen standalone playback and offline downloads.'
                   : isIOS
-                  ? 'Add EUTHOPIAR to your iOS Home Screen for fullscreen standalone app playback.'
-                  : 'Open in Chrome / Edge on Android to install EUTHOPIAR as a native fullscreen standalone WebAPK app.'}
+                  ? 'Add AVOPLAY to your iOS Home Screen for fullscreen standalone app playback.'
+                  : 'Open in Chrome / Edge on Android to install AVOPLAY as a native fullscreen standalone WebAPK app.'}
               </p>
             </div>
           </div>
@@ -133,12 +135,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
           <div className="ui-pop w-full max-w-md rounded-2xl bg-[#101420] border border-white/15 p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-[#E50914]/20 border border-[#E50914]/40 flex items-center justify-center shrink-0">
-                  <Smartphone className="h-5 w-5 text-[#FF3D47]" />
-                </div>
+                <img
+                  src="/avoplay-logo.png"
+                  alt="AVOPLAY"
+                  className="h-11 w-11 rounded-xl object-contain shadow-md shrink-0 border border-white/10"
+                />
                 <div>
                   <h3 id="pwa-install-title" className="font-display text-lg font-bold text-white">
-                    {isIOS ? 'Install on iPhone / iPad' : 'Install EUTHOPIAR Android App'}
+                    {isIOS ? 'Install on iPhone / iPad' : 'Install AVOPLAY Android App'}
                   </h3>
                   <p className="text-xs text-slate-400">
                     Fullscreen standalone WebAPK · Offline shell ready
@@ -172,7 +176,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
                 <li className="flex items-start gap-2">
                   <span className="font-bold text-[#FF3D47]">3.</span>
                   <span>
-                    Tap <strong className="text-white">Add</strong> to launch EUTHOPIAR like a native app.
+                    Tap <strong className="text-white">Add</strong> to launch AVOPLAY like a native app.
                   </span>
                 </li>
               </ol>

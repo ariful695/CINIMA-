@@ -1,4 +1,4 @@
-# Native EUTHOPIAR Android
+# Native AVOPLAY Android
 
 Native Kotlin + Jetpack Compose application (`com.ariful.euthopiar`), independent of the Capacitor/WebView app. API base is configured as `https://cinima-1.onrender.com`.
 

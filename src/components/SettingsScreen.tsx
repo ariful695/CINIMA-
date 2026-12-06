@@ -14,12 +14,16 @@ import {
   Smartphone,
   Trash2,
   Wifi,
+  LogOut,
+  User as UserIcon,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { storageService } from '../services/storageService';
 import { streamProviderService } from '../services/streamProviderService';
 import { useAppState } from '../state/AppContext';
 import { resolveApiUrl } from '../utils/apiBase';
+import { auth, signOut, db, doc, getDoc } from '../lib/firebase';
+import { User } from 'firebase/auth';
 import {
   MediaItem,
   THEME_ACCENTS,
@@ -93,6 +97,47 @@ export const SettingsScreen: React.FC = React.memo(() => {
   };
 
   const accentHex = THEME_ACCENTS[themeColor]?.hex || '#E50914';
+
+  const [currentUser, setCurrentUser] = useState<User | null>(() => auth.currentUser);
+  const [userProfile, setUserProfile] = useState<{ displayName: string; photoURL: string; email: string } | null>(null);
+
+  React.useEffect(() => {
+    const user = auth.currentUser;
+    if (user) {
+      setCurrentUser(user);
+      const userRef = doc(db, 'users', user.uid);
+      getDoc(userRef).then((snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          setUserProfile({
+            displayName: d.displayName || user.displayName || user.email?.split('@')[0] || 'AVO User',
+            photoURL: d.photoURL || user.photoURL || '/avoplay-logo.png',
+            email: user.email || '',
+          });
+        } else {
+          setUserProfile({
+            displayName: user.displayName || user.email?.split('@')[0] || 'AVO User',
+            photoURL: user.photoURL || '/avoplay-logo.png',
+            email: user.email || '',
+          });
+        }
+      }).catch(() => {
+        setUserProfile({
+          displayName: user.displayName || user.email?.split('@')[0] || 'AVO User',
+          photoURL: user.photoURL || '/avoplay-logo.png',
+          email: user.email || '',
+        });
+      });
+    }
+  }, []);
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setCurrentUser(null);
+      setUserProfile(null);
+    } catch {}
+  };
 
   const handleCopyGradleCmd = () => {
     const cmd = 'npm run android:sync && cd android && ./gradlew assembleDebug';
@@ -250,6 +295,38 @@ export const SettingsScreen: React.FC = React.memo(() => {
       {/* Sub-tab 2: Clean Streamlined Settings */}
       {subTab === 'settings' && (
         <div className="space-y-5 ui-enter">
+          {currentUser && (
+            <section className="rounded-2xl liquid-glass p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="h-14 w-14 rounded-2xl overflow-hidden border-2 border-purple-500/40 bg-purple-600/20 flex items-center justify-center shrink-0 shadow-lg">
+                  {userProfile?.photoURL ? (
+                    <img src={userProfile.photoURL} alt={userProfile.displayName || 'Profile'} className="h-full w-full object-cover" />
+                  ) : (
+                    <UserIcon className="h-7 w-7 text-purple-300" />
+                  )}
+                </div>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                    <span>{userProfile?.displayName || currentUser.email?.split('@')[0] || 'AVO User'}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] font-semibold">Firebase Connected</span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {userProfile?.email || currentUser.email}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="min-h-[40px] px-4 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-xs font-bold text-red-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Sign Out</span>
+              </button>
+            </section>
+          )}
+
           {/* Install as Android / Mobile App */}
           <PWAInstallButton variant="card" />
 
@@ -614,7 +691,7 @@ export const SettingsScreen: React.FC = React.memo(() => {
 
               <a
                 href={resolveApiUrl('/api/android/archive')}
-                download="euthopiar-android-studio-project.tar.gz"
+                download="avoplay-android-studio-project.tar.gz"
                 className="min-h-[40px] px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
                 <Code2 className="h-4 w-4" />

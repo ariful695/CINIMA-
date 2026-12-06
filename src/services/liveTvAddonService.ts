@@ -148,22 +148,70 @@ function parseInlinePipeHeaders(rawUrl: string): {
 
 function extractClearKeyDrmConfig(
   streamObj?: RawStremioStream | null,
-  addonBaseUrl?: string
+  addonBaseUrl?: string,
+  rawUrl?: string
 ): LiveDrmConfig | undefined {
   const drm = streamObj?.behaviorHints?.drm;
-  if (!drm) return undefined;
-  const rawType = (drm.type || '').trim();
   const clearKeys: Record<string, string> = {};
-  if (drm.clearKeys && typeof drm.clearKeys === 'object') {
-    for (const [k, v] of Object.entries(drm.clearKeys)) {
-      const cleanKeyId = (k || '').trim();
-      const cleanKeyVal = typeof v === 'string' ? v.trim() : '';
-      if (cleanKeyId && cleanKeyVal) {
-        clearKeys[cleanKeyId] = cleanKeyVal;
+
+  const ingestPair = (k: unknown, v: unknown) => {
+    const kid = typeof k === 'string' ? k.trim().replace(/^0x/i, '') : '';
+    const key = typeof v === 'string' ? v.trim().replace(/^0x/i, '') : '';
+    if (kid && key) {
+      clearKeys[kid] = key;
+    }
+  };
+
+  if (drm?.clearKeys) {
+    if (Array.isArray(drm.clearKeys)) {
+      for (const item of drm.clearKeys) {
+        if (typeof item === 'string') {
+          const splitIdx = item.includes(':') ? item.indexOf(':') : item.indexOf('=');
+          if (splitIdx > 0) {
+            ingestPair(item.slice(0, splitIdx), item.slice(splitIdx + 1));
+          }
+        } else if (item && typeof item === 'object') {
+          const rawItem = item as Record<string, unknown>;
+          const kid = rawItem.keyId || rawItem.kid || rawItem.id;
+          const key = rawItem.key || rawItem.k || rawItem.value;
+          ingestPair(kid, key);
+        }
+      }
+    } else if (typeof drm.clearKeys === 'object') {
+      for (const [k, v] of Object.entries(drm.clearKeys)) {
+        ingestPair(k, v);
+      }
+    } else if (typeof drm.clearKeys === 'string') {
+      const parts = (drm.clearKeys as string).split(/[,;&]/);
+      for (const part of parts) {
+        const splitIdx = part.includes(':') ? part.indexOf(':') : part.indexOf('=');
+        if (splitIdx > 0) {
+          ingestPair(part.slice(0, splitIdx), part.slice(splitIdx + 1));
+        }
       }
     }
   }
-  const rawLic = (drm.licenseUrl || '').trim();
+
+  // Also check URL parameters or pipe headers for inline ClearKeys
+  const urlToCheck = rawUrl || streamObj?.url || '';
+  if (urlToCheck && Object.keys(clearKeys).length === 0) {
+    try {
+      const cleanTarget = urlToCheck.split('|')[0].trim();
+      const parsedUrl = new URL(cleanTarget);
+      const ckParam = parsedUrl.searchParams.get('clearkey') || parsedUrl.searchParams.get('ck');
+      const kidParam = parsedUrl.searchParams.get('key_id') || parsedUrl.searchParams.get('kid');
+      const keyParam = parsedUrl.searchParams.get('key') || parsedUrl.searchParams.get('k');
+      if (ckParam && (ckParam.includes(':') || ckParam.includes('='))) {
+        const splitIdx = ckParam.includes(':') ? ckParam.indexOf(':') : ckParam.indexOf('=');
+        ingestPair(ckParam.slice(0, splitIdx), ckParam.slice(splitIdx + 1));
+      } else if (kidParam && keyParam) {
+        ingestPair(kidParam, keyParam);
+      }
+    } catch {}
+  }
+
+  const rawType = (drm?.type || '').trim();
+  const rawLic = (drm?.licenseUrl || '').trim();
   const licenseUrl = rawLic ? resolveAddonAbsoluteUrl(rawLic, addonBaseUrl) || rawLic : undefined;
   const hasClearKeys = Object.keys(clearKeys).length > 0;
   const isUnsupportedDrm =
@@ -221,8 +269,8 @@ function classifyNonPlayableAddonStream(
     return 'premium';
   }
 
-  const drmCfg = streamObj.behaviorHints?.drm;
-  const drmTypeLower = (drmCfg?.type || '').trim().toLowerCase();
+  const drmCfg = extractClearKeyDrmConfig(streamObj, undefined, resolvedUrl);
+  const drmTypeLower = (drmCfg?.type || streamObj.behaviorHints?.drm?.type || '').trim().toLowerCase();
   const hasStaticClearKeys = Boolean(
     drmCfg?.clearKeys && Object.keys(drmCfg.clearKeys).length > 0
   );
@@ -236,7 +284,9 @@ function classifyNonPlayableAddonStream(
       !hasStaticClearKeys &&
       !hasClearKeyLicense
   );
-  const hasUnsupportedDrmObject = Boolean(drmCfg && !hasStaticClearKeys && !hasClearKeyLicense);
+  const hasUnsupportedDrmObject = Boolean(
+    streamObj.behaviorHints?.drm && !hasStaticClearKeys && !hasClearKeyLicense
+  );
   const isUnconfiguredCencDash =
     !hasStaticClearKeys &&
     !hasClearKeyLicense &&
@@ -244,10 +294,16 @@ function classifyNonPlayableAddonStream(
       urlLower
     ) ||
       /(widevine|playready|fairplay)/i.test(labelText));
+
   if (isHardwareDrm || hasUnsupportedDrmObject || isUnconfiguredCencDash) {
     return 'drm';
   }
-  if (/\[\s*drm\s*\]/i.test(labelText) && !hasStaticClearKeys && !hasClearKeyLicense && !isDashStreamUrl(resolvedUrl, streamObj)) {
+  // Reject any stream explicitly labeled with DRM, Widevine, or Protected when no ClearKeys or ClearKey license exist
+  if (
+    /\[\s*(?:drm|widevine|protected|token)\s*\]/i.test(labelText) &&
+    !hasStaticClearKeys &&
+    !hasClearKeyLicense
+  ) {
     return 'drm';
   }
 
@@ -324,11 +380,23 @@ function detectNeedsStreamRemux(
 function inferLiveCategoryGroup(rawGroup: string, channelName: string): string {
   const cleanRaw = (rawGroup || '').trim();
   const hay = `${cleanRaw} ${channelName}`.toLowerCase();
-  if (/\b(football|soccer|futebol|premiere|epl|efl|premier league|ucl|champions league|europa|conference league|la liga|laliga|serie a|bundesliga|ligue 1|mls|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|sportv|tnt ?sports?|sky sports (?:premier|football)|bein)\b/i.test(hay)) {
-    return 'Football';
-  }
-  if (/\b(cricket|ipl|psl|bbl|wbbl|cpl|ilt20|sa20|bpl|lpl|mlc|t20|odi|test match|willow|cric|pcb|bcci|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket)\b/i.test(hay)) {
+
+  // Strict Cricket Detection (checked first so cricket leagues like "International League T20" / "ILT20" are never miscategorized as Football)
+  if (
+    /\b(cricket|t20|t10|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|il\s*t20|international league|sa20|bpl|lpl|mlc|wpl|vitality blast|super smash|caribbean premier league|pakistan super league|bangladesh premier league|lanka premier league|major league cricket|abu dhabi t10|ashes|ranji|hundred|willow|cric|pcb|bcci|icc|asia cup|world cup|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\s*sport\s*cricket|scorchers|hurricanes|warriorz|giants|vipers|mi emirates|knight riders|super kings|sunrisers|royals)\b/i.test(
+      hay
+    )
+  ) {
     return 'Cricket';
+  }
+
+  // Strict Football Detection
+  if (
+    /\b(football|soccer|futebol|premiere|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|scottish|celtic|rangers|juventus|inter milan|ac milan|napoli|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester united|tottenham|newcastle|aston villa|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|barcelona|sportv|tnt ?sports?|sky sports (?:premier|football)|bein sports|copa)\b/i.test(
+      hay
+    )
+  ) {
+    return 'Football';
   }
   if (/\b(esportes?|sports?)\b/i.test(cleanRaw)) return 'Sports';
   if (/\b(not[ií]cias?|news)\b/i.test(cleanRaw)) return 'News';
@@ -483,7 +551,7 @@ function sanitizeLiveChannelMeta(params: {
   if (
     /^[\s☰═─•|*_~-]+$/u.test(name) ||
     name.includes('🔒') ||
-    /\[\s*(?:geo-?blocked|offline|dead)\s*\]/i.test(name) ||
+    /\[\s*(?:geo-?blocked|offline|dead|drm|widevine|protected|token-?required)\s*\]/i.test(name) ||
     /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|upgrade\s+to\s+premium|go\s+premium|donate|support\s+us|reinstall\s+addon|configure\s+addon|activare\s+obligatorie)\b/i.test(
       `${name} ${extractedGroup}`
     )
@@ -510,22 +578,22 @@ function inferCricfyGenreCategory(genre: string, channelName: string): string {
   const g = genre.trim().toUpperCase();
   const nameLower = (channelName || '').toLowerCase();
 
-  // If the channel name represents a football match/channel/tournament
+  // 1. Strict Cricket Detection First
   if (
-    /\b(football|soccer|laliga|la liga|serie a|serie b|bundesliga|ligue 1|premier league|epl|efl|championship|fa cup|carabao|europa|conference league|mls|saudi pro|scottish|celtic|rangers|hibernian|barcelona|deportivo|mallorca|castell[oó]n|madrid|toulouse|rennes|arsenal|chelsea|liverpool|man city|man utd|manchester|tottenham|newcastle|aston villa|juventus|inter|milan|napoli|bayern|dortmund|psg|uefa|champions league|golazo|fifa\+?|tnt ?sport|bein|sky sports (?:premier|football)|fc|sc|cf|afc)\b/i.test(
-      nameLower
-    )
-  ) {
-    return 'Football';
-  }
-
-  // If the channel name represents a cricket match/tournament
-  if (
-    /\b(cricket|t20|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|hundred|ashes|ranji|vipers|giants|shaheens|titans|sixers|scorchers|hurricanes|strikers|renegades|heat|knight riders|super kings|indians|royals|capitals|sunrisers|challengers|super giants|asia cup|sri lanka a|pakistan a|willow|cric)\b/i.test(
+    /\b(cricket|t20|t10|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|il\s*t20|international league|sa20|bpl|lpl|mlc|wpl|vitality blast|super smash|caribbean premier league|pakistan super league|bangladesh premier league|lanka premier league|major league cricket|abu dhabi t10|ashes|ranji|hundred|willow|cric|pcb|bcci|icc|asia cup|world cup|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\s*sport\s*cricket|scorchers|hurricanes|warriorz|giants|vipers|mi emirates|knight riders|super kings|sunrisers|royals)\b/i.test(
       nameLower
     )
   ) {
     return 'Cricket';
+  }
+
+  // 2. Strict Football Detection (avoid bare \b(fc|sc|cf)\b matching cricket team abbreviations)
+  if (
+    /\b(football|soccer|futebol|premiere|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|scottish|celtic|rangers|juventus|inter milan|ac milan|napoli|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester united|tottenham|newcastle|aston villa|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|barcelona|sportv|tnt ?sports?|sky sports (?:premier|football)|bein sports|copa)\b/i.test(
+      nameLower
+    )
+  ) {
+    return 'Football';
   }
 
   const inferred = inferLiveCategoryGroup(genre, channelName);

@@ -35,6 +35,9 @@ import { MusicLyricsModal } from './components/music/MusicLyricsModal';
 import { MusicQualityModal } from './components/music/MusicQualityModal';
 import { nativeAndroidBridge } from './services/nativeAndroidBridge';
 import { NavTab, THEME_ACCENTS } from './types/media';
+import { LoginScreen } from './components/LoginScreen';
+import { auth, onAuthStateChanged, User, db, doc, getDoc, setDoc, serverTimestamp } from './lib/firebase';
+import { User as UserIcon } from 'lucide-react';
 
 const DOCK_ITEMS: Array<{
   id: NavTab;
@@ -92,6 +95,58 @@ const AppShell: React.FC = () => {
   const [navVisible, setNavVisible] = React.useState(true);
   const [scrolledDown, setScrolledDown] = React.useState(false);
   const lastScrollYRef = React.useRef(0);
+  const [showLogin, setShowLogin] = React.useState(false);
+  const [currentUser, setCurrentUser] = React.useState<User | null>(null);
+  const [userProfile, setUserProfile] = React.useState<{
+    displayName: string;
+    photoURL: string;
+    email: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setCurrentUser(user);
+      if (user) {
+        try {
+          const userRef = doc(db, 'users', user.uid);
+          const userSnap = await getDoc(userRef);
+          if (userSnap.exists()) {
+            const data = userSnap.data();
+            setUserProfile({
+              displayName: data.displayName || user.displayName || user.email?.split('@')[0] || 'AVO User',
+              photoURL: data.photoURL || user.photoURL || '/avoplay-logo.png',
+              email: user.email || '',
+            });
+          } else {
+            const defaultName = user.displayName || (user.email ? user.email.split('@')[0] : 'AVO User');
+            const defaultLogo = user.photoURL || '/avoplay-logo.png';
+            await setDoc(userRef, {
+              uid: user.uid,
+              email: user.email || '',
+              displayName: defaultName,
+              photoURL: defaultLogo,
+              createdAt: serverTimestamp(),
+              lastLoginAt: serverTimestamp(),
+            });
+            setUserProfile({
+              displayName: defaultName,
+              photoURL: defaultLogo,
+              email: user.email || '',
+            });
+          }
+        } catch {
+          setUserProfile({
+            displayName: user.displayName || user.email?.split('@')[0] || 'AVO User',
+            photoURL: user.photoURL || '/avoplay-logo.png',
+            email: user.email || '',
+          });
+        }
+      } else {
+        setUserProfile(null);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   React.useEffect(() => {
     void nativeAndroidBridge.setupSystemBars();
@@ -216,9 +271,17 @@ const AppShell: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="px-2 text-left font-display text-xl font-extrabold tracking-widest text-white whitespace-nowrap shrink-0 uppercase"
+            className="px-2 text-left flex items-center gap-3 group transition-transform active:scale-95"
+            aria-label="AVOPLAY Home"
           >
-            EUTHOPIAR
+            <img
+              src="/avoplay-logo.png"
+              alt="AVOPLAY"
+              className="h-9 w-9 rounded-xl object-contain shadow-md shadow-cyan-500/20 group-hover:scale-105 transition-transform"
+            />
+            <span className="font-display text-xl font-extrabold tracking-[0.16em] text-white whitespace-nowrap uppercase">
+              AVOPLAY
+            </span>
           </button>
 
           <nav className="space-y-1.5" aria-label="Primary navigation">
@@ -353,10 +416,29 @@ const AppShell: React.FC = () => {
           </nav>
         </div>
 
-        <div className="pt-4 border-t border-white/[0.08]">
+        <div className="pt-4 border-t border-white/[0.08] space-y-2">
           <PWAInstallButton variant="sidebar" />
+          <button
+            type="button"
+            onClick={() => setShowLogin(true)}
+            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-xs font-bold text-purple-200 flex items-center gap-2.5 transition-colors whitespace-nowrap"
+          >
+            {userProfile?.photoURL ? (
+              <img src={userProfile.photoURL} alt={userProfile.displayName} className="h-6 w-6 rounded-full object-cover shrink-0 border border-white/20" />
+            ) : (
+              <UserIcon className="h-4 w-4 text-purple-400 shrink-0" />
+            )}
+            <span className="truncate">{userProfile ? userProfile.displayName : currentUser ? (currentUser.email || 'Account') : 'Sign In / Register'}</span>
+          </button>
         </div>
       </aside>
+
+      {showLogin && (
+        <LoginScreen
+          onSuccess={() => setShowLogin(false)}
+          onSkip={() => setShowLogin(false)}
+        />
+      )}
 
       {/* Mobile Compact Header (visible on Home & Anime tabs, hidden on movies, live tv, and settings) */}
       {(activeTab === 'home' || activeTab === 'anime') && (
@@ -370,9 +452,17 @@ const AppShell: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="font-display text-base sm:text-lg font-extrabold tracking-[0.22em] text-white whitespace-nowrap shrink-0 uppercase drop-shadow-sm"
+            className="flex items-center gap-2.5 shrink-0 group transition-transform active:scale-95"
+            aria-label="AVOPLAY Home"
           >
-            EUTHOPIAR
+            <img
+              src="/avoplay-logo.png"
+              alt="AVOPLAY"
+              className="h-8 w-8 rounded-lg object-contain shadow-sm group-hover:scale-105 transition-transform"
+            />
+            <span className="font-display text-base sm:text-lg font-extrabold tracking-[0.20em] text-white whitespace-nowrap uppercase drop-shadow-sm">
+              AVOPLAY
+            </span>
           </button>
 
           <div className="flex items-center gap-2.5">
@@ -390,20 +480,24 @@ const AppShell: React.FC = () => {
               aria-label="User Profile"
               className="h-10 w-10 rounded-full overflow-hidden border-2 border-white/40 bg-gradient-to-br from-indigo-300 via-sky-200 to-purple-300 flex items-center justify-center shadow-md shadow-indigo-500/10 active:scale-95 transition-transform"
             >
-              <svg
-                viewBox="0 0 36 36"
-                fill="none"
-                aria-hidden="true"
-                className="h-full w-full"
-              >
-                <circle cx="18" cy="18" r="18" fill="#C7D2FE" />
-                <circle cx="18" cy="14" r="6" fill="#7C3AED" opacity="0.8" />
-                <path
-                  d="M7 33C8.8 26.8 13 23.5 18 23.5C23 23.5 27.2 26.8 29 33"
-                  fill="#4F46E5"
-                  opacity="0.85"
-                />
-              </svg>
+              {userProfile?.photoURL ? (
+                <img src={userProfile.photoURL} alt={userProfile.displayName || 'Profile'} className="h-full w-full object-cover" />
+              ) : (
+                <svg
+                  viewBox="0 0 36 36"
+                  fill="none"
+                  aria-hidden="true"
+                  className="h-full w-full"
+                >
+                  <circle cx="18" cy="18" r="18" fill="#C7D2FE" />
+                  <circle cx="18" cy="14" r="6" fill="#7C3AED" opacity="0.8" />
+                  <path
+                    d="M7 33C8.8 26.8 13 23.5 18 23.5C23 23.5 27.2 26.8 29 33"
+                    fill="#4F46E5"
+                    opacity="0.85"
+                  />
+                </svg>
+              )}
             </button>
           </div>
         </header>
@@ -645,7 +739,7 @@ class AppErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error) {
-    console.error('[EUTHOPIAR] Recovered UI error:', error);
+    console.error('[AVOPLAY] Recovered UI error:', error);
   }
 
   render() {

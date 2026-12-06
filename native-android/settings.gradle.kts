@@ -14,5 +14,5 @@ pluginManagement {
     }
 }
 
-rootProject.name = "EUTHOPIAR"
+rootProject.name = "AVOPLAY"
 include(":app")

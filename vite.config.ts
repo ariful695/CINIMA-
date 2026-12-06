@@ -12,6 +12,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'avoplay-logo.png',
           'icon.svg',
           'apple-touch-icon.png',
           'pwa-192x192.png',
@@ -20,8 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'EUTHOPIAR',
-          short_name: 'EUTHOPIAR',
+          name: 'AVOPLAY',
+          short_name: 'AVOPLAY',
           description:
             'Unified Movie, TV Series, and Live TV streaming app with TMDB metadata, M3U playlists, and adaptive HLS playback.',
           theme_color: '#07090e',

@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.euthopiar.app',
-  appName: 'EUTHOPIAR',
+  appName: 'AVOPLAY',
   webDir: 'dist',
   backgroundColor: '#07090e',
   android: {
