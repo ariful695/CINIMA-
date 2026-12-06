@@ -60,6 +60,46 @@ export const DEFAULT_TORRENTIO_ADDON: StremioAddonConfig = {
 };
 
 export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
+  {
+    id: 'stremio-plaviohd',
+    name: 'PlavioHD (Hindi, Multi & HD Streams)',
+    manifestUrl:
+      'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json',
+    baseUrl:
+      'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D',
+    enabled: true,
+    description: 'Direct HTTPS HD Hindi, Multi-Audio & English movies, series and anime streams',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-hdhub',
+    name: 'HdHub (Hindi & Multi)',
+    manifestUrl:
+      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
+    baseUrl:
+      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9',
+    enabled: true,
+    description: 'Direct & multi-audio Hindi/English streams for movies and series',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-bollywood',
+    name: 'Bollywood Streams (Hindi)',
+    manifestUrl: 'https://bollywood-streams.onrender.com/manifest.json',
+    baseUrl: 'https://bollywood-streams.onrender.com',
+    enabled: true,
+    description: 'Hindi, Punjabi & South Indian dubbed movie and series P2P streams',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-cncverse-bridge',
+    name: 'CNCVerse Bridge (Requires Personal Profile)',
+    manifestUrl: 'https://cncverse.dpdns.org/manifest.json',
+    baseUrl: 'https://cncverse.dpdns.org',
+    enabled: false,
+    description: 'Requires personal profile configuration at https://cncverse.dpdns.org/configure (bare manifest returns 403 profile_required)',
+    version: '1.0.0',
+  },
   DEFAULT_TORRENTIO_ADDON,
   {
     id: 'stremio-meteor',
@@ -136,52 +176,12 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     version: '1.0.0',
   },
   {
-    id: 'stremio-bollywood',
-    name: 'Bollywood Streams (Hindi)',
-    manifestUrl: 'https://bollywood-streams.onrender.com/manifest.json',
-    baseUrl: 'https://bollywood-streams.onrender.com',
-    enabled: true,
-    description: 'Hindi, Punjabi & South Indian dubbed movie and series P2P streams',
-    version: '1.0.0',
-  },
-  {
     id: 'stremio-icv',
     name: 'IlCorsaroViola',
     manifestUrl: 'https://icv.stremio-italia.eu/manifest.json',
     baseUrl: 'https://icv.stremio-italia.eu',
     enabled: true,
     description: 'Multi-resolution European & English P2P stream index',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-cncverse-bridge',
-    name: 'CNCVerse Bridge (Hindi & Multi)',
-    manifestUrl: 'https://cncverse.dpdns.org/manifest.json',
-    baseUrl: 'https://cncverse.dpdns.org',
-    enabled: true,
-    description: 'High-availability Hindi, Bollywood & Dual-Audio direct streams',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-hdhub',
-    name: 'HdHub (Hindi & Multi)',
-    manifestUrl:
-      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json',
-    baseUrl:
-      'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9',
-    enabled: true,
-    description: 'Direct & multi-audio Hindi/English streams for movies and series',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-plaviohd',
-    name: 'PlavioHD (Hindi, Multi & HD Streams)',
-    manifestUrl:
-      'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json',
-    baseUrl:
-      'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D',
-    enabled: true,
-    description: 'Direct HTTPS HD Hindi, Multi-Audio & English movies, series and anime streams',
     version: '1.0.0',
   },
 ];
@@ -665,6 +665,40 @@ export const storageService = {
         }
       }
 
+      const hindiFirstMigrationV6 = 'kinostream_hindi_first_stremio_v6';
+      if (localStorage.getItem(hindiFirstMigrationV6) !== '1') {
+        localStorage.setItem(hindiFirstMigrationV6, '1');
+        // Disable bare unconfigured cncverse.dpdns.org/manifest.json (returns HTTP 403 profile_required) while keeping user-configured profile URLs enabled
+        nextList = nextList.map((addon) => {
+          const normM = normUrl(addon.manifestUrl);
+          if (normM === 'https://cncverse.dpdns.org/manifest.json' && addon.enabled) {
+            changed = true;
+            return {
+              ...addon,
+              name: 'CNCVerse Bridge (Requires Personal Profile)',
+              enabled: false,
+              description:
+                'Requires personal profile configuration at https://cncverse.dpdns.org/configure (bare manifest returns 403 profile_required)',
+            };
+          }
+          return addon;
+        });
+        // Ensure PlavioHD, HdHub, and Bollywood Streams sit ahead of English P2P addons
+        const isHindiAddonRank = (a: StremioAddonConfig): number => {
+          const hay = `${a.id || ''} ${a.manifestUrl || ''}`.toLowerCase();
+          if (hay.includes('plavio')) return 0;
+          if (hay.includes('hdhub')) return 1;
+          if (hay.includes('bollywood')) return 2;
+          if (hay.includes('cncverse')) return 3;
+          return 4;
+        };
+        const reordered = [...nextList].sort((a, b) => isHindiAddonRank(a) - isHindiAddonRank(b));
+        if (reordered.some((item, idx) => item.id !== nextList[idx]?.id)) {
+          nextList = reordered;
+          changed = true;
+        }
+      }
+
       if (changed) {
         this.saveStremioAddons(nextList);
       }
@@ -680,6 +714,7 @@ export const storageService = {
     localStorage.setItem('kinostream_plaviohd_migrated_v5', '1');
     localStorage.setItem(liveTvPackMigrationKeyV3, '1');
     localStorage.setItem(liveTvPlayfyMigrationKey, '1');
+    localStorage.setItem('kinostream_hindi_first_stremio_v6', '1');
     return window.__KINO_API_CONFIG__?.defaultStremioAddons || DEFAULT_STREMIO_ADDONS;
   },
 

@@ -1940,7 +1940,7 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
                   : 'Live Sports',
                 isVerifiedPlayable: true,
                 headers: srv.headers,
-                streamFormat: isDash ? 'dash' : /\.mp4(\b|\?|$)/i.test(sUrl) ? 'mp4' : undefined,
+                streamFormat: isDash ? 'dash' : /\.mp4(\b|\?|$)/i.test(sUrl) ? 'mp4' : 'hls',
                 drm: srv.drm,
               };
             })

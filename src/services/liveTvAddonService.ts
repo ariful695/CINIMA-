@@ -212,7 +212,14 @@ function extractClearKeyDrmConfig(
 
   const rawType = (drm?.type || '').trim();
   const rawLic = (drm?.licenseUrl || '').trim();
-  const licenseUrl = rawLic ? resolveAddonAbsoluteUrl(rawLic, addonBaseUrl) || rawLic : undefined;
+  const sanitizedRawLic =
+    rawLic &&
+    (/\/license[^/?#]*\?(?:[^&#=]+=?)$/i.test(rawLic) || /[?&](?:id|key|kid|token)=?$/i.test(rawLic))
+      ? ''
+      : rawLic;
+  const licenseUrl = sanitizedRawLic
+    ? resolveAddonAbsoluteUrl(sanitizedRawLic, addonBaseUrl) || sanitizedRawLic
+    : undefined;
   const hasClearKeys = Object.keys(clearKeys).length > 0;
   const isUnsupportedDrm =
     /\b(widevine|playready|fairplay|nagra|verimatrix)\b/i.test(rawType) && !hasClearKeys;
@@ -671,7 +678,10 @@ async function fetchLiveAddonJson<T>(url: string, timeoutMs = 8500): Promise<T |
     try {
       const res = await fetch(target, { signal: controller.signal });
       if (!res.ok) {
-        return { data: null, shouldFallback: res.status >= 500 || res.status === 403 };
+        return {
+          data: null,
+          shouldFallback: res.status >= 500 || [403, 451, 452, 475].includes(res.status),
+        };
       }
       const text = await res.text();
       return {
@@ -778,7 +788,7 @@ function normalizeResolvedStreams(
       playlistName: safePlaylistLabel,
       headers,
       needsRemux,
-      streamFormat: isDash ? 'dash' : /\.mp4(\?|$)/i.test(feedUrl) ? 'mp4' : undefined,
+      streamFormat: isDash ? 'dash' : /\.mp4(\?|$)/i.test(feedUrl) ? 'mp4' : 'hls',
       drm,
       stremioMeta: undefined,
     });

@@ -1,5 +1,37 @@
 {
   "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user profile metadata and last login timestamp",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "createdAt", "lastLoginAt"]
+    },
     "UserFavorite": {
       "title": "User Favorite",
       "description": "Channels or matches favorited by the user",
@@ -46,7 +78,8 @@
           "type": "integer"
         },
         "mediaType": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 32
         },
         "title": {
           "type": "string",
@@ -66,6 +99,12 @@
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Authenticated user account profile"
+    },
     "/users/{userId}/favorites/{favoriteId}": {
       "schema": {
         "$ref": "#/entities/UserFavorite"

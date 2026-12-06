@@ -22,8 +22,19 @@ import { storageService } from '../services/storageService';
 import { streamProviderService } from '../services/streamProviderService';
 import { useAppState } from '../state/AppContext';
 import { resolveApiUrl } from '../utils/apiBase';
-import { auth, signOut, db, doc, getDoc } from '../lib/firebase';
-import { User } from 'firebase/auth';
+import {
+  auth,
+  signOut,
+  onAuthStateChanged,
+  sendEmailVerification,
+  reload,
+  db,
+  doc,
+  getDoc,
+  OperationType,
+  handleFirestoreError,
+  User,
+} from '../lib/firebase';
 import {
   MediaItem,
   THEME_ACCENTS,
@@ -45,6 +56,7 @@ export const SettingsScreen: React.FC = React.memo(() => {
     setThemeColor,
     isUpdatingAddons,
     updateAllAddonsAndRepos,
+    openLogin,
   } = useAppState();
 
   const [preferredQuality, setPreferredQuality] = useState(() =>
@@ -100,36 +112,87 @@ export const SettingsScreen: React.FC = React.memo(() => {
 
   const [currentUser, setCurrentUser] = useState<User | null>(() => auth.currentUser);
   const [userProfile, setUserProfile] = useState<{ displayName: string; photoURL: string; email: string } | null>(null);
+  const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
+  const [verificationBusy, setVerificationBusy] = useState(false);
 
-  React.useEffect(() => {
-    const user = auth.currentUser;
-    if (user) {
-      setCurrentUser(user);
-      const userRef = doc(db, 'users', user.uid);
-      getDoc(userRef).then((snap) => {
+  const loadUserProfile = React.useCallback((user: User | null) => {
+    setCurrentUser(user);
+    if (!user) {
+      setUserProfile(null);
+      return;
+    }
+    const fallbackName = user.displayName?.trim() || user.email?.split('@')[0] || 'AVO User';
+    const fallbackPhoto = user.photoURL?.trim() || '/avoplay-logo.png';
+    setUserProfile({
+      displayName: fallbackName,
+      photoURL: fallbackPhoto,
+      email: user.email || '',
+    });
+
+    if (!user.emailVerified) return;
+
+    const userPath = `users/${user.uid}`;
+    const userRef = doc(db, 'users', user.uid);
+    void getDoc(userRef)
+      .then((snap) => {
         if (snap.exists()) {
           const d = snap.data();
           setUserProfile({
-            displayName: d.displayName || user.displayName || user.email?.split('@')[0] || 'AVO User',
-            photoURL: d.photoURL || user.photoURL || '/avoplay-logo.png',
-            email: user.email || '',
-          });
-        } else {
-          setUserProfile({
-            displayName: user.displayName || user.email?.split('@')[0] || 'AVO User',
-            photoURL: user.photoURL || '/avoplay-logo.png',
+            displayName: (user.displayName && user.displayName.trim()) || d.displayName || fallbackName,
+            photoURL: (user.photoURL && user.photoURL.trim()) || d.photoURL || fallbackPhoto,
             email: user.email || '',
           });
         }
-      }).catch(() => {
-        setUserProfile({
-          displayName: user.displayName || user.email?.split('@')[0] || 'AVO User',
-          photoURL: user.photoURL || '/avoplay-logo.png',
-          email: user.email || '',
-        });
+      })
+      .catch((err) => {
+        try {
+          handleFirestoreError(err, OperationType.GET, userPath);
+        } catch {
+          // Keep Firebase Auth fallback already loaded into state
+        }
       });
-    }
   }, []);
+
+  React.useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      loadUserProfile(user);
+    });
+    return () => unsubscribe();
+  }, [loadUserProfile]);
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    setVerificationBusy(true);
+    setVerificationNotice(null);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setVerificationNotice('Verification email sent. Check your inbox and spam folder.');
+    } catch {
+      setVerificationNotice('Could not send email right now. Please wait a minute and try again.');
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!auth.currentUser) return;
+    setVerificationBusy(true);
+    setVerificationNotice(null);
+    try {
+      await reload(auth.currentUser);
+      const refreshed = auth.currentUser;
+      loadUserProfile(refreshed);
+      setVerificationNotice(
+        refreshed?.emailVerified
+          ? 'Email verified! Your Firebase profile sync is active.'
+          : 'Not verified yet — click the link sent to your email first.'
+      );
+    } catch {
+      setVerificationNotice('Could not refresh account status right now.');
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
 
   const handleSignOut = async () => {
     try {
@@ -295,34 +358,106 @@ export const SettingsScreen: React.FC = React.memo(() => {
       {/* Sub-tab 2: Clean Streamlined Settings */}
       {subTab === 'settings' && (
         <div className="space-y-5 ui-enter">
-          {currentUser && (
+          {currentUser ? (
+            <section className="rounded-2xl liquid-glass p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="h-14 w-14 rounded-2xl overflow-hidden border-2 border-purple-500/40 bg-purple-600/20 flex items-center justify-center shrink-0 shadow-lg">
+                    {userProfile?.photoURL ? (
+                      <img
+                        src={userProfile.photoURL}
+                        alt={userProfile.displayName || 'Profile'}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.src = '/avoplay-logo.png';
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <UserIcon className="h-7 w-7 text-purple-300" />
+                    )}
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-white flex flex-wrap items-center gap-2">
+                      <span>{userProfile?.displayName || currentUser.email?.split('@')[0] || 'AVO User'}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          currentUser.emailVerified
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        }`}
+                      >
+                        {currentUser.emailVerified ? 'Firebase Verified' : 'Verify Email'}
+                      </span>
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {userProfile?.email || currentUser.email}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="min-h-[40px] px-4 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-xs font-bold text-red-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+
+              {!currentUser.emailVerified && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-amber-200">
+                      Verify your email to enable Firestore cloud profile sync
+                    </p>
+                    {verificationNotice && (
+                      <p className="text-[11px] text-amber-100/80">{verificationNotice}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={verificationBusy}
+                      onClick={() => void handleResendVerification()}
+                      className="min-h-[34px] px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-[11px] font-semibold text-amber-100 disabled:opacity-50"
+                    >
+                      Resend Link
+                    </button>
+                    <button
+                      type="button"
+                      disabled={verificationBusy}
+                      onClick={() => void handleRefreshVerification()}
+                      className="min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-white disabled:opacity-50"
+                    >
+                      I&apos;ve Verified
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          ) : (
             <section className="rounded-2xl liquid-glass p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="h-14 w-14 rounded-2xl overflow-hidden border-2 border-purple-500/40 bg-purple-600/20 flex items-center justify-center shrink-0 shadow-lg">
-                  {userProfile?.photoURL ? (
-                    <img src={userProfile.photoURL} alt={userProfile.displayName || 'Profile'} className="h-full w-full object-cover" />
-                  ) : (
-                    <UserIcon className="h-7 w-7 text-purple-300" />
-                  )}
+              <div className="flex items-center gap-3.5">
+                <div className="h-12 w-12 rounded-2xl bg-purple-600/20 border border-purple-500/40 flex items-center justify-center shrink-0">
+                  <UserIcon className="h-6 w-6 text-purple-300" />
                 </div>
                 <div>
-                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
-                    <span>{userProfile?.displayName || currentUser.email?.split('@')[0] || 'AVO User'}</span>
-                    <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] font-semibold">Firebase Connected</span>
+                  <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                    AVOPLAY Account
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {userProfile?.email || currentUser.email}
+                    Sign in with Google or Email to fetch your profile name &amp; avatar
                   </p>
                 </div>
               </div>
-
               <button
                 type="button"
-                onClick={handleSignOut}
-                className="min-h-[40px] px-4 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-xs font-bold text-red-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                onClick={openLogin}
+                className="ui-tactile min-h-[42px] px-5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-xs font-bold text-white shadow-lg shadow-purple-600/25 whitespace-nowrap shrink-0"
               >
-                <LogOut className="h-4 w-4" />
-                <span>Sign Out</span>
+                Sign In / Create Account
               </button>
             </section>
           )}

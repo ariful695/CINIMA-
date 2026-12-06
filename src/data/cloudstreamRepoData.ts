@@ -21,59 +21,6 @@ export interface RawCloudStreamRepo {
 
 export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
   {
-    "id": "cspr",
-    "name": "CloudStream Providers",
-    "icon": "☁️",
-    "iconBg": "rgba(108,99,255,0.15)",
-    "badge": "Official",
-    "tags": [
-      "official",
-      "english"
-    ],
-    "shortcodes": [
-      "cspr",
-      "0094"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/recloudstream/extensions/master/repo.json",
-    "webpage": "https://github.com/recloudstream/extensions",
-    "description": "The only official CloudStream repository maintained by the core team.",
-    "plugins": [
-      {
-        "name": "Dailymotion"
-      },
-      {
-        "name": "Invidious",
-        "featured": true
-      },
-      {
-        "name": "Twitch"
-      }
-    ]
-  },
-  {
-    "id": "mega",
-    "name": "Mega Repository",
-    "icon": "🔥",
-    "iconBg": "rgba(251,113,133,0.15)",
-    "badge": "Multi-lang",
-    "tags": [
-      "multilang",
-      "english"
-    ],
-    "shortcodes": [
-      "megarepo",
-      "3737"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/self-similarity/MegaRepo/builds/repo.json",
-    "webpage": "https://github.com/self-similarity/MegaRepo/",
-    "description": "The \"Mega\" plugin adds ALL repositories each time the app is opened. Uninstall after one run if you do not want all repositories.",
-    "plugins": [
-      {
-        "name": "Mega"
-      }
-    ]
-  },
-  {
     "id": "phisher",
     "name": "Phisher Repo",
     "icon": "🎬",
@@ -514,6 +461,383 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
     ]
   },
   {
+    "id": "cncverse",
+    "name": "CNC Verse Repository",
+    "icon": "🎵",
+    "iconBg": "rgba(139,92,246,0.14)",
+    "badge": "Multi-lang",
+    "tags": [
+      "multilang",
+      "hindi",
+      "english"
+    ],
+    "shortcodes": [
+      "cncv"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json",
+    "webpage": "https://github.com/NivinCNC/CNCVerse-Cloud-Stream-Extension",
+    "description": "A diverse repository covering Indian, Tamil, and global streaming content.",
+    "plugins": [
+      {
+        "name": "Bilibili"
+      },
+      {
+        "name": "CastleTv"
+      },
+      {
+        "name": "CineTv"
+      },
+      {
+        "name": "CNC Verse"
+      },
+      {
+        "name": "Cricify"
+      },
+      {
+        "name": "DesiSerials"
+      },
+      {
+        "name": "DoFlix"
+      },
+      {
+        "name": "Einthusan"
+      },
+      {
+        "name": "GoldenAudiobook"
+      },
+      {
+        "name": "HDO",
+        "disabled": true
+      },
+      {
+        "name": "HDrezka"
+      },
+      {
+        "name": "LibriVoxAudiobook"
+      },
+      {
+        "name": "MovieBox"
+      },
+      {
+        "name": "MovieBoxProviderIN"
+      },
+      {
+        "name": "Moviezwap"
+      },
+      {
+        "name": "Pikashow"
+      },
+      {
+        "name": "RadioIndia"
+      },
+      {
+        "name": "Rtally"
+      },
+      {
+        "name": "SKTech"
+      },
+      {
+        "name": "StreamFlix"
+      },
+      {
+        "name": "SunGo"
+      },
+      {
+        "name": "TamilDhool"
+      },
+      {
+        "name": "Tamilian"
+      },
+      {
+        "name": "TamilUltra"
+      },
+      {
+        "name": "Watch32"
+      },
+      {
+        "name": "Xon"
+      },
+      {
+        "name": "AniKoto"
+      },
+      {
+        "name": "AnimeSuge"
+      },
+      {
+        "name": "BilibiliProvider"
+      },
+      {
+        "name": "CastleTvProvider"
+      },
+      {
+        "name": "CineDozeProvider"
+      },
+      {
+        "name": "CineTvProvider"
+      },
+      {
+        "name": "CineVoodProvider"
+      },
+      {
+        "name": "ClownIPTVProvider"
+      },
+      {
+        "name": "CNC Verse Mobile"
+      },
+      {
+        "name": "CricifyProvider"
+      },
+      {
+        "name": "DaddyLiveProvider"
+      },
+      {
+        "name": "DesiSerialsProvider"
+      },
+      {
+        "name": "DoFlixProvider"
+      },
+      {
+        "name": "EasyPlayProvider"
+      },
+      {
+        "name": "EinthusanProvider"
+      },
+      {
+        "name": "HDOProvider"
+      },
+      {
+        "name": "HDrezkaProvider"
+      },
+      {
+        "name": "JioTVPlusProvider"
+      },
+      {
+        "name": "LivXowProvider"
+      },
+      {
+        "name": "M3UPlaylistPlayerProvider"
+      },
+      {
+        "name": "MLSBDProvider"
+      },
+      {
+        "name": "MovieBoxProvider"
+      },
+      {
+        "name": "MovieLinkBDProvider"
+      },
+      {
+        "name": "MoviePlusProvider"
+      },
+      {
+        "name": "MoviezwapProvider"
+      },
+      {
+        "name": "NTVProvider"
+      },
+      {
+        "name": "PikashowProvider"
+      },
+      {
+        "name": "PlayFyProvider"
+      },
+      {
+        "name": "PlayZTVProvider"
+      },
+      {
+        "name": "PPVProvider"
+      },
+      {
+        "name": "RadioIndiaProvider"
+      },
+      {
+        "name": "SKTechProvider"
+      },
+      {
+        "name": "SportzxProvider"
+      },
+      {
+        "name": "StreamFlixProvider"
+      },
+      {
+        "name": "SubscriptionManager"
+      },
+      {
+        "name": "TamilDhoolProvider"
+      },
+      {
+        "name": "TamilUltraProvider"
+      },
+      {
+        "name": "VegaMoviesProvider"
+      },
+      {
+        "name": "XonProvider"
+      }
+    ]
+  },
+  {
+    "id": "netmirror",
+    "name": "Netmirror Repo",
+    "icon": "🎥",
+    "iconBg": "rgba(229,9,20,0.14)",
+    "badge": "OTT Mirrors",
+    "tags": [
+      "hindi",
+      "english",
+      "multilang"
+    ],
+    "shortcodes": [
+      "Netmirror"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/Sushan64/NetMirror-Extension/refs/heads/builds/Netflix.json",
+    "webpage": "https://github.com/Sushan64/NetMirror-Extension/",
+    "description": "Provides Netflix, Disney Plus, Hotstar, and Prime Video mirror sources.",
+    "plugins": [
+      {
+        "name": "Netflix"
+      },
+      {
+        "name": "Disney+"
+      },
+      {
+        "name": "Hotstar"
+      },
+      {
+        "name": "Prime Video"
+      },
+      {
+        "name": "Netmirror"
+      }
+    ]
+  },
+  {
+    "id": "redowan",
+    "name": "Redowan's BDIX Repository",
+    "icon": "🇧🇩",
+    "iconBg": "rgba(0,106,78,0.14)",
+    "badge": "Bangladeshi",
+    "tags": [
+      "hindi",
+      "multilang"
+    ],
+    "shortcodes": [
+      "redowan"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/redowan99/Redowan-CloudStream/master/repo.json",
+    "webpage": "https://github.com/redowan99/Redowan-CloudStream/",
+    "description": "BDIX-focused Bangladeshi repository with local TV, movies and sports replay content.",
+    "plugins": [
+      {
+        "name": "9kMovies"
+      },
+      {
+        "name": "BdixBdipTV"
+      },
+      {
+        "name": "BdixCircleftp"
+      },
+      {
+        "name": "BdixCloudTV"
+      },
+      {
+        "name": "BdixDflix"
+      },
+      {
+        "name": "BdixDhakaFlix"
+      },
+      {
+        "name": "BdixICCFtp"
+      },
+      {
+        "name": "BdixMyMovieBazarTV"
+      },
+      {
+        "name": "BdixRoarZoneTV"
+      },
+      {
+        "name": "EmwBD"
+      },
+      {
+        "name": "FootReplays"
+      },
+      {
+        "name": "FullReplays"
+      },
+      {
+        "name": "FullyMaza"
+      },
+      {
+        "name": "MoviPK"
+      },
+      {
+        "name": "Mp4Moviez"
+      },
+      {
+        "name": "TheMoviesFlix"
+      },
+      {
+        "name": "WatchMoviesPk"
+      },
+      {
+        "name": "BanglaPlex"
+      }
+    ]
+  },
+  {
+    "id": "cspr",
+    "name": "CloudStream Providers",
+    "icon": "☁️",
+    "iconBg": "rgba(108,99,255,0.15)",
+    "badge": "Official",
+    "tags": [
+      "official",
+      "english"
+    ],
+    "shortcodes": [
+      "cspr",
+      "0094"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/recloudstream/extensions/master/repo.json",
+    "webpage": "https://github.com/recloudstream/extensions",
+    "description": "The only official CloudStream repository maintained by the core team.",
+    "plugins": [
+      {
+        "name": "Dailymotion"
+      },
+      {
+        "name": "Invidious",
+        "featured": true
+      },
+      {
+        "name": "Twitch"
+      }
+    ]
+  },
+  {
+    "id": "mega",
+    "name": "Mega Repository",
+    "icon": "🔥",
+    "iconBg": "rgba(251,113,133,0.15)",
+    "badge": "Multi-lang",
+    "tags": [
+      "multilang",
+      "english"
+    ],
+    "shortcodes": [
+      "megarepo",
+      "3737"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/self-similarity/MegaRepo/builds/repo.json",
+    "webpage": "https://github.com/self-similarity/MegaRepo/",
+    "description": "The \"Mega\" plugin adds ALL repositories each time the app is opened. Uninstall after one run if you do not want all repositories.",
+    "plugins": [
+      {
+        "name": "Mega"
+      }
+    ]
+  },
+  {
     "id": "3rabi",
     "name": "3rabi عربي",
     "icon": "🌙",
@@ -755,135 +1079,6 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
     ]
   },
   {
-    "id": "extcloud",
-    "name": "ExtCloud Repo",
-    "icon": "⚡",
-    "iconBg": "rgba(99,102,241,0.15)",
-    "badge": "Indonesian",
-    "tags": [
-      "indonesian"
-    ],
-    "shortcodes": [
-      "extcloud"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/duro92/ExtCloud/main/repo.json",
-    "webpage": "https://github.com/duro92/ExtCloud",
-    "description": "Indonesian repository with extensive anime and streaming plugin coverage.",
-    "plugins": [
-      {
-        "name": "AnichinMoe"
-      },
-      {
-        "name": "Animasu"
-      },
-      {
-        "name": "AnimeSail"
-      },
-      {
-        "name": "Anoboy"
-      },
-      {
-        "name": "AutoEmbed"
-      },
-      {
-        "name": "Azmovies"
-      },
-      {
-        "name": "Donghub"
-      },
-      {
-        "name": "Dramabox"
-      },
-      {
-        "name": "Dutamovie"
-      },
-      {
-        "name": "FilmApik"
-      },
-      {
-        "name": "Filmkita"
-      },
-      {
-        "name": "Fufafilm"
-      },
-      {
-        "name": "Funmovieslix"
-      },
-      {
-        "name": "Hidoristream"
-      },
-      {
-        "name": "Idlix"
-      },
-      {
-        "name": "Kawanfilm"
-      },
-      {
-        "name": "Kissasian"
-      },
-      {
-        "name": "Kisskh"
-      },
-      {
-        "name": "Klikxxi"
-      },
-      {
-        "name": "Layarasia"
-      },
-      {
-        "name": "LayarKaca"
-      },
-      {
-        "name": "Melongmovie"
-      },
-      {
-        "name": "Midasxxi"
-      },
-      {
-        "name": "MovieBox"
-      },
-      {
-        "name": "Ngefilm"
-      },
-      {
-        "name": "Nomat"
-      },
-      {
-        "name": "NontonAnimeID"
-      },
-      {
-        "name": "Oploverz"
-      },
-      {
-        "name": "Oppadrama"
-      },
-      {
-        "name": "Otakudesu"
-      },
-      {
-        "name": "Pencurimovie"
-      },
-      {
-        "name": "Pmsm"
-      },
-      {
-        "name": "Reelshort"
-      },
-      {
-        "name": "Samehadaku"
-      },
-      {
-        "name": "Sflix"
-      },
-      {
-        "name": "SoraStream"
-      },
-      {
-        "name": "Winbu"
-      }
-    ]
-  },
-  {
     "id": "cloudx",
     "name": "CloudX Repository",
     "icon": "🌐",
@@ -1041,222 +1236,6 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
       },
       {
         "name": "YouTube"
-      }
-    ]
-  },
-  {
-    "id": "cncverse",
-    "name": "CNC Verse Repository",
-    "icon": "🎵",
-    "iconBg": "rgba(139,92,246,0.14)",
-    "badge": "Multi-lang",
-    "tags": [
-      "multilang",
-      "hindi",
-      "english"
-    ],
-    "shortcodes": [
-      "cncv"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json",
-    "webpage": "https://github.com/NivinCNC/CNCVerse-Cloud-Stream-Extension",
-    "description": "A diverse repository covering Indian, Tamil, and global streaming content.",
-    "plugins": [
-      {
-        "name": "Bilibili"
-      },
-      {
-        "name": "CastleTv"
-      },
-      {
-        "name": "CineTv"
-      },
-      {
-        "name": "CNC Verse"
-      },
-      {
-        "name": "Cricify"
-      },
-      {
-        "name": "DesiSerials"
-      },
-      {
-        "name": "DoFlix"
-      },
-      {
-        "name": "Einthusan"
-      },
-      {
-        "name": "GoldenAudiobook"
-      },
-      {
-        "name": "HDO",
-        "disabled": true
-      },
-      {
-        "name": "HDrezka"
-      },
-      {
-        "name": "LibriVoxAudiobook"
-      },
-      {
-        "name": "MovieBox"
-      },
-      {
-        "name": "MovieBoxProviderIN"
-      },
-      {
-        "name": "Moviezwap"
-      },
-      {
-        "name": "Pikashow"
-      },
-      {
-        "name": "RadioIndia"
-      },
-      {
-        "name": "Rtally"
-      },
-      {
-        "name": "SKTech"
-      },
-      {
-        "name": "StreamFlix"
-      },
-      {
-        "name": "SunGo"
-      },
-      {
-        "name": "TamilDhool"
-      },
-      {
-        "name": "Tamilian"
-      },
-      {
-        "name": "TamilUltra"
-      },
-      {
-        "name": "Watch32"
-      },
-      {
-        "name": "Xon"
-      },
-      {
-        "name": "AniKoto"
-      },
-      {
-        "name": "AnimeSuge"
-      },
-      {
-        "name": "BilibiliProvider"
-      },
-      {
-        "name": "CastleTvProvider"
-      },
-      {
-        "name": "CineDozeProvider"
-      },
-      {
-        "name": "CineTvProvider"
-      },
-      {
-        "name": "CineVoodProvider"
-      },
-      {
-        "name": "ClownIPTVProvider"
-      },
-      {
-        "name": "CNC Verse Mobile"
-      },
-      {
-        "name": "CricifyProvider"
-      },
-      {
-        "name": "DaddyLiveProvider"
-      },
-      {
-        "name": "DesiSerialsProvider"
-      },
-      {
-        "name": "DoFlixProvider"
-      },
-      {
-        "name": "EasyPlayProvider"
-      },
-      {
-        "name": "EinthusanProvider"
-      },
-      {
-        "name": "HDOProvider"
-      },
-      {
-        "name": "HDrezkaProvider"
-      },
-      {
-        "name": "JioTVPlusProvider"
-      },
-      {
-        "name": "LivXowProvider"
-      },
-      {
-        "name": "M3UPlaylistPlayerProvider"
-      },
-      {
-        "name": "MLSBDProvider"
-      },
-      {
-        "name": "MovieBoxProvider"
-      },
-      {
-        "name": "MovieLinkBDProvider"
-      },
-      {
-        "name": "MoviePlusProvider"
-      },
-      {
-        "name": "MoviezwapProvider"
-      },
-      {
-        "name": "NTVProvider"
-      },
-      {
-        "name": "PikashowProvider"
-      },
-      {
-        "name": "PlayFyProvider"
-      },
-      {
-        "name": "PlayZTVProvider"
-      },
-      {
-        "name": "PPVProvider"
-      },
-      {
-        "name": "RadioIndiaProvider"
-      },
-      {
-        "name": "SKTechProvider"
-      },
-      {
-        "name": "SportzxProvider"
-      },
-      {
-        "name": "StreamFlixProvider"
-      },
-      {
-        "name": "SubscriptionManager"
-      },
-      {
-        "name": "TamilDhoolProvider"
-      },
-      {
-        "name": "TamilUltraProvider"
-      },
-      {
-        "name": "VegaMoviesProvider"
-      },
-      {
-        "name": "XonProvider"
       }
     ]
   },
@@ -1499,27 +1478,6 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
     "plugins": []
   },
   {
-    "id": "sarapcanagii",
-    "name": "DiziPal & TabiiSpor",
-    "icon": "🇹🇷",
-    "iconBg": "rgba(227,10,23,0.12)",
-    "badge": "Turkish",
-    "tags": [
-      "turkish"
-    ],
-    "shortcodes": [
-      "sarapcanagii"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/sarapcanagii/Pitipitii/master/repo.json",
-    "webpage": "https://github.com/sarapcanagii/Pitipitii",
-    "description": "Turkish repository for sports and TV series streaming.",
-    "plugins": [
-      {
-        "name": "NeonSpor"
-      }
-    ]
-  },
-  {
     "id": "lawlietrepo",
     "name": "lawlietrepo",
     "icon": "🇧🇷",
@@ -1560,27 +1518,6 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
     ]
   },
   {
-    "id": "king",
-    "name": "King",
-    "icon": "👑",
-    "iconBg": "rgba(251,191,36,0.14)",
-    "badge": "IPTV",
-    "tags": [
-      "multilang"
-    ],
-    "shortcodes": [
-      "kingl"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/KingLucius/cs-extensions/master/repo.json",
-    "webpage": "https://github.com/KingLucius/cs-extensions",
-    "description": "XtreamIPTV is the only plugin — requires an Xtream code and account to access live IPTV categories.",
-    "plugins": [
-      {
-        "name": "XtreamIPTV"
-      }
-    ]
-  },
-  {
     "id": "italianprovider",
     "name": "Italian Providers Repository",
     "icon": "🍕",
@@ -1601,112 +1538,6 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
       },
       {
         "name": "GuardaSerie"
-      }
-    ]
-  },
-  {
-    "id": "netmirror",
-    "name": "Netmirror Repo",
-    "icon": "🎥",
-    "iconBg": "rgba(229,9,20,0.14)",
-    "badge": "OTT Mirrors",
-    "tags": [
-      "english",
-      "multilang"
-    ],
-    "shortcodes": [
-      "Netmirror"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/Sushan64/NetMirror-Extension/refs/heads/builds/Netflix.json",
-    "webpage": "https://github.com/Sushan64/NetMirror-Extension/",
-    "description": "Provides Netflix, Disney Plus, Hotstar, and Prime Video mirror sources.",
-    "plugins": [
-      {
-        "name": "Netflix"
-      },
-      {
-        "name": "Disney+"
-      },
-      {
-        "name": "Hotstar"
-      },
-      {
-        "name": "Prime Video"
-      },
-      {
-        "name": "Netmirror"
-      }
-    ]
-  },
-  {
-    "id": "redowan",
-    "name": "Redowan's BDIX Repository",
-    "icon": "🇧🇩",
-    "iconBg": "rgba(0,106,78,0.14)",
-    "badge": "Bangladeshi",
-    "tags": [
-      "multilang"
-    ],
-    "shortcodes": [
-      "redowan"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/redowan99/Redowan-CloudStream/master/repo.json",
-    "webpage": "https://github.com/redowan99/Redowan-CloudStream/",
-    "description": "BDIX-focused Bangladeshi repository with local TV, movies and sports replay content.",
-    "plugins": [
-      {
-        "name": "9kMovies"
-      },
-      {
-        "name": "BdixBdipTV"
-      },
-      {
-        "name": "BdixCircleftp"
-      },
-      {
-        "name": "BdixCloudTV"
-      },
-      {
-        "name": "BdixDflix"
-      },
-      {
-        "name": "BdixDhakaFlix"
-      },
-      {
-        "name": "BdixICCFtp"
-      },
-      {
-        "name": "BdixMyMovieBazarTV"
-      },
-      {
-        "name": "BdixRoarZoneTV"
-      },
-      {
-        "name": "EmwBD"
-      },
-      {
-        "name": "FootReplays"
-      },
-      {
-        "name": "FullReplays"
-      },
-      {
-        "name": "FullyMaza"
-      },
-      {
-        "name": "MoviPK"
-      },
-      {
-        "name": "Mp4Moviez"
-      },
-      {
-        "name": "TheMoviesFlix"
-      },
-      {
-        "name": "WatchMoviesPk"
-      },
-      {
-        "name": "BanglaPlex"
       }
     ]
   },
@@ -1785,49 +1616,6 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
     ]
   },
   {
-    "id": "cuxplug",
-    "name": "CuxPlug",
-    "icon": "🌍",
-    "iconBg": "rgba(16,185,129,0.12)",
-    "badge": "International",
-    "tags": [
-      "multilang",
-      "english"
-    ],
-    "shortcodes": [
-      "CuxPlug"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/ycngmn/CuxPlug/refs/heads/main/repo.json",
-    "webpage": "https://github.com/ycngmn/CuxPlug",
-    "description": "International plugins developed from interest and fun — covering anime, French, German and Indian sources.",
-    "plugins": [
-      {
-        "name": "AnimeLuxe"
-      },
-      {
-        "name": "AnimeSama"
-      },
-      {
-        "name": "AniZone"
-      },
-      {
-        "name": "Flixmet"
-      },
-      {
-        "name": "FreeDriveMovie"
-      },
-      {
-        "name": "FrenchStream"
-      },
-      {
-        "name": "StreamCloud"
-      },
-      {
-        "name": "Watch32"
-      }
-    ]
-  },
-  {
     "id": "vietnamese",
     "name": "CloudStream Vietnamese",
     "icon": "🇻🇳",
@@ -1864,255 +1652,6 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
       },
       {
         "name": "Stremio"
-      }
-    ]
-  },
-  {
-    "id": "turkish",
-    "name": "Turkish Providers | @kraptor123",
-    "icon": "🇹🇷",
-    "iconBg": "rgba(227,10,23,0.14)",
-    "badge": "Turkish",
-    "tags": [
-      "turkish"
-    ],
-    "shortcodes": [
-      "kraptorcs"
-    ],
-    "directInstall": "https://raw.githubusercontent.com/Kraptor123/cs-kraptor/master/repo.json",
-    "webpage": "https://github.com/Kraptor123/cs-kraptor/",
-    "community": "https://t.me/",
-    "description": "The most comprehensive Turkish repository with hundreds of local TV, series, anime and film sources.",
-    "plugins": [
-      {
-        "name": "AnimeciX"
-      },
-      {
-        "name": "Animeler"
-      },
-      {
-        "name": "Animely"
-      },
-      {
-        "name": "Anizium"
-      },
-      {
-        "name": "AsyaAnimeleri"
-      },
-      {
-        "name": "AsyaFanatiklerim"
-      },
-      {
-        "name": "AsyaMinik"
-      },
-      {
-        "name": "AsyaWatch"
-      },
-      {
-        "name": "BelgeselX"
-      },
-      {
-        "name": "BirAsyaDizi",
-        "disabled": true
-      },
-      {
-        "name": "CizgiMax"
-      },
-      {
-        "name": "CizgiveDizi"
-      },
-      {
-        "name": "Ddizi"
-      },
-      {
-        "name": "DiziAsia"
-      },
-      {
-        "name": "DiziAsya"
-      },
-      {
-        "name": "DiziBox"
-      },
-      {
-        "name": "DiziFilmORG"
-      },
-      {
-        "name": "DiziGom"
-      },
-      {
-        "name": "DiziKorea"
-      },
-      {
-        "name": "DiziLife"
-      },
-      {
-        "name": "Dizilla"
-      },
-      {
-        "name": "DiziMag"
-      },
-      {
-        "name": "DiziMom"
-      },
-      {
-        "name": "DiziPal"
-      },
-      {
-        "name": "DiziPalOrijinal"
-      },
-      {
-        "name": "DiziWatch",
-        "disabled": true
-      },
-      {
-        "name": "DiziYo"
-      },
-      {
-        "name": "DiziYou"
-      },
-      {
-        "name": "FilmEkseni"
-      },
-      {
-        "name": "FilmHane"
-      },
-      {
-        "name": "FilmMakinesi"
-      },
-      {
-        "name": "FilmModu"
-      },
-      {
-        "name": "Filmzal"
-      },
-      {
-        "name": "FlixHQ"
-      },
-      {
-        "name": "FullHDFilmizlesene"
-      },
-      {
-        "name": "FullHDIzle",
-        "disabled": true
-      },
-      {
-        "name": "GinikoCanli"
-      },
-      {
-        "name": "HDFilmCehennemi"
-      },
-      {
-        "name": "HDFilmDelisi"
-      },
-      {
-        "name": "HDFilmizle"
-      },
-      {
-        "name": "HintDizi"
-      },
-      {
-        "name": "InatBox"
-      },
-      {
-        "name": "JetFilmizle"
-      },
-      {
-        "name": "KanalD",
-        "disabled": true
-      },
-      {
-        "name": "KickTR"
-      },
-      {
-        "name": "KoreanTurk"
-      },
-      {
-        "name": "KraptorPlus"
-      },
-      {
-        "name": "KultFilmler"
-      },
-      {
-        "name": "MirrorVerse"
-      },
-      {
-        "name": "OnePaceTr"
-      },
-      {
-        "name": "OpenAnime"
-      },
-      {
-        "name": "RareFilmm"
-      },
-      {
-        "name": "RecTV",
-        "disabled": true
-      },
-      {
-        "name": "SeiCode"
-      },
-      {
-        "name": "SelcukFlix"
-      },
-      {
-        "name": "SetFilmIzle"
-      },
-      {
-        "name": "SezonlukDizi"
-      },
-      {
-        "name": "SinemaCX"
-      },
-      {
-        "name": "SineWix"
-      },
-      {
-        "name": "Sinezy"
-      },
-      {
-        "name": "TrAnimeIzle"
-      },
-      {
-        "name": "TurkAnime"
-      },
-      {
-        "name": "Turkdizileri"
-      },
-      {
-        "name": "TvDiziler"
-      },
-      {
-        "name": "UgurFilm"
-      },
-      {
-        "name": "Watch2Movies"
-      },
-      {
-        "name": "WebDramaTurkey"
-      },
-      {
-        "name": "Webtelzale",
-        "disabled": true
-      },
-      {
-        "name": "YabanciDizi"
-      },
-      {
-        "name": "YeniKaynak"
-      },
-      {
-        "name": "YeniWatch",
-        "disabled": true
-      },
-      {
-        "name": "YesilCamTv"
-      },
-      {
-        "name": "Youtube",
-        "featured": true
-      },
-      {
-        "name": "YTS"
       }
     ]
   },

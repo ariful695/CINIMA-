@@ -128,9 +128,9 @@ function hexOrKeyToBase64Url(input: string): string {
   const trimmed = (input || '').trim();
   if (!trimmed) return '';
   const cleanHex = trimmed.replace(/-/g, '');
-  if (/^[0-9a-fA-F]+$/.test(cleanHex) && cleanHex.length % 2 === 0 && cleanHex.length >= 16) {
+  if (cleanHex.length === 32 && /^[0-9a-fA-F]{32}$/.test(cleanHex)) {
     let bin = '';
-    for (let i = 0; i < cleanHex.length; i += 2) {
+    for (let i = 0; i < 32; i += 2) {
       bin += String.fromCharCode(parseInt(cleanHex.slice(i, i + 2), 16));
     }
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -2929,13 +2929,30 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           const isManifestParseErr =
             isLive &&
             data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR &&
-            !/\.m3u8(\b|$)/i.test(activeSource.url);
+            retryCount >= 2;
+          const isGeoOrAuthBlocked =
+            isLive && !hasPlayedFramesRef.current && [401, 403, 451, 452, 475].includes(httpCode);
           const isHardHttpReject =
             isLive &&
             !hasPlayedFramesRef.current &&
-            [401, 403, 404, 410, 451].includes(httpCode);
+            [401, 403, 404, 410, 451, 452, 475].includes(httpCode);
+          const isUnsupportedHlsDrm =
+            isLive &&
+            (data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR ||
+              /sample-aes|skd:\/\/|edef8ba9|widevine|fairplay|keysystem|drm/i.test(
+                `${data.reason || ''} ${data.details || ''}`
+              ));
           const maxRetries = isLive ? 3 : hasPlayedFramesRef.current ? 4 : 2;
-          if (!isManifestParseErr && !isHardHttpReject && data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCount < maxRetries) {
+          if (data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR && retryCount < 2) {
+            retryCount += 1;
+            window.setTimeout(() => {
+              if (!cancelled) {
+                hls.loadSource(resolveApiUrl(activeSource.url));
+              }
+            }, 500);
+            return;
+          }
+          if (!isManifestParseErr && !isHardHttpReject && !isUnsupportedHlsDrm && data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCount < maxRetries) {
             retryCount += 1;
             const retryDelayMs = Math.min(1800, 450 * retryCount);
             window.setTimeout(() => {
@@ -2945,7 +2962,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             }, retryDelayMs);
             return;
           }
-          if (!isManifestParseErr && data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCount < maxRetries) {
+          if (!isManifestParseErr && !isUnsupportedHlsDrm && data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCount < maxRetries) {
             retryCount += 1;
             hls.recoverMediaError();
             return;
@@ -2955,7 +2972,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           }
 
           clearStallTimer();
-          const msg = isManifestParseErr
+          const msg = isGeoOrAuthBlocked
+            ? 'This broadcast feed is geo-restricted or blocked by the upstream CDN. Switching to an open feed...'
+            : isUnsupportedHlsDrm
+            ? 'This live feed uses hardware DRM encryption that is not open in browsers. Switching to an open feed...'
+            : isManifestParseErr
             ? 'Manifest parsing failed on non-HLS live feed.'
             : data.type === Hls.ErrorTypes.NETWORK_ERROR
             ? isLive
@@ -3016,8 +3037,20 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       const hasStaticClearKey = Boolean(
         activeSource.drm?.clearKeys && Object.keys(activeSource.drm.clearKeys).length > 0
       );
+      const hasClearKeyMode =
+        hasStaticClearKey ||
+        Boolean(
+          activeSource.drm?.licenseUrl &&
+            (!activeSource.drm?.type || /clearkey|clear_key/i.test(activeSource.drm.type))
+        );
       player.addRequestInterceptor(async (request) => {
         if (!activeSource.bypassProxy && request.url && /^https?:\/\//i.test(request.url)) {
+          if (
+            request.url.includes('/api/stream-proxy') ||
+            request.url.includes('/api/license-proxy')
+          ) {
+            return request;
+          }
           const isLicense =
             request.method?.toUpperCase() === 'POST' ||
             /\/license(\b|\?|\/|$)/i.test(request.url);
@@ -3029,7 +3062,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             const reqPathLower = request.url.split('?')[0].toLowerCase();
             const isManifestReq = reqPathLower.endsWith('.mpd') || /\.mpd(\b|\?|&|$)/i.test(request.url);
             const extraFlags = isManifestReq
-              ? hasStaticClearKey
+              ? hasClearKeyMode
                 ? '&ck=1'
                 : ''
               : '&seg=1';
@@ -3049,20 +3082,6 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           const b64Key = hexOrKeyToBase64Url(keyVal);
           if (b64Kid && b64Key) {
             mappedClearKeys[b64Kid] = b64Key;
-
-            const cleanHexKid = (kid || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
-            if (cleanHexKid.length >= 16 && cleanHexKid.length % 2 === 0) {
-              mappedClearKeys[cleanHexKid] = b64Key;
-              mappedClearKeys[cleanHexKid.toUpperCase()] = b64Key;
-              if (cleanHexKid.length === 32) {
-                const uuidKid = `${cleanHexKid.slice(0, 8)}-${cleanHexKid.slice(8, 12)}-${cleanHexKid.slice(12, 16)}-${cleanHexKid.slice(16, 20)}-${cleanHexKid.slice(20)}`;
-                mappedClearKeys[uuidKid] = b64Key;
-                mappedClearKeys[uuidKid.toUpperCase()] = b64Key;
-              }
-            }
-            if (kid && !mappedClearKeys[kid]) {
-              mappedClearKeys[kid] = b64Key;
-            }
           }
         }
         if (Object.keys(mappedClearKeys).length > 0) {
@@ -3194,7 +3213,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           0;
         const errType = typeof errPayload.error === 'string' ? errPayload.error : '';
 
-        if (httpStatus === 403 || httpStatus === 451 || httpStatus === 452) {
+        if ([401, 403, 451, 452, 475].includes(httpStatus)) {
           failDash(
             isLive
               ? 'This broadcast feed is geo-restricted or blocked by the upstream CDN. Switching to another channel...'
@@ -4860,34 +4879,50 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               )}
 
               {activeSource?.url && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(activeSource.url);
-                      setCopiedUrl(true);
-                      window.setTimeout(() => setCopiedUrl(false), 2000);
-                    } catch {
-                      // Clipboard blocked
-                    }
-                  }}
-                  className="min-h-[40px] px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-slate-100 text-xs font-medium inline-flex items-center gap-1.5"
-                >
-                  {copiedUrl ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Copied URL</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>Copy Stream URL</span>
-                    </>
-                  )}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      videoRef.current?.pause();
+                      void nativeAndroidBridge.openNativeExoPlayer({
+                        url: activeSource.url,
+                        title: session.title,
+                        subtitle: session.subtitle,
+                        isLive,
+                      });
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg shadow-emerald-950/40"
+                    aria-label="Open in ExoPlayer or external video player"
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    <span>Open in ExoPlayer / App</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(activeSource.url);
+                        setCopiedUrl(true);
+                        window.setTimeout(() => setCopiedUrl(false), 2000);
+                      } catch {}
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-100 text-xs font-medium inline-flex items-center gap-1.5"
+                  >
+                    {copiedUrl ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Copied URL</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy Stream URL</span>
+                      </>
+                    )}
+                  </button>
+                </>
               )}
-
-
 
               <button
                 type="button"

@@ -381,7 +381,7 @@ function rankSource(
   }
 
   const isStrictHindi =
-    /\b(hindi|hin)\b|🇮🇳|desiflix|desicinemas|hdhub|hindmoviez|bollywood|multimovies/i.test(meta);
+    /\b(hindi|hin)\b|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|cncverse|playimdb/i.test(meta);
   if (isStrictHindi) {
     score -= isP2P ? 6.0 : 15.0; // Strictly prioritize Hindi streams first within direct & P2P tiers
   } else if (preferredRegex && preferredRegex.test(meta)) {

@@ -882,7 +882,7 @@ function isStreamTitleRelevant(
       const expectedJoined = expectedTokens.join('');
       const tokenMatches = (et: string) =>
         meaningfulCandidate.some(
-          (ct) => ct === et || (et.length >= 5 && ct.length >= 5 && (ct.includes(et) || et.includes(ct)))
+          (ct) => ct === et || (et.length >= 6 && ct.length >= 6 && (ct.includes(et) || et.includes(ct)))
         );
       const matchedPrimary = primaryList.filter(tokenMatches).length;
       const matchedAny = expectedTokens.filter(tokenMatches).length;
@@ -893,6 +893,31 @@ function isStreamTitleRelevant(
       const minRequired = primaryList.length >= 2 ? 2 : 1;
       if (matchedPrimary < minRequired && matchedAny < minRequired && !joinedMatch) {
         return false;
+      }
+
+      // Guard 1-word titles (e.g. "Jawan") against unrelated multi-word titles ("Jawan of Vellimala", "Kuriyan Jawan Bapu Preshaan")
+      if (primaryList.length === 1) {
+        const expectedSetAll = new Set(expectedTokens);
+        const prefixRaw = (rawText || '')
+          .split(/\n|\(\s*(?:19\d{2}|20\d{2})\s*\)|\[\s*(?:19\d{2}|20\d{2}|\d{3,4}p)|\b(?:480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|hdtv)\b/i)[0] || '';
+        const encoderNoiseTokens = new Set([
+          ...genericPrefixes,
+          'moviehub4us', 'moviemad', 'bolly4u', 'hubcloud', 'gdflix', 'vcloud',
+          'extended', 'cut', 'uncut', 'official', 'hd', 'fhd', 'uhd', 'full',
+          'movie', 'film', 'series', 'season', 'episode', 'part', 'the', 'a', 'an',
+        ]);
+        const prefixTokens = tokenizeTitle(prefixRaw);
+        const extraPrefixTokens = prefixTokens.filter(
+          (t) =>
+            !expectedSetAll.has(t) &&
+            !encoderNoiseTokens.has(t) &&
+            !/^\d+$/.test(t) &&
+            !/^s\d{1,2}e\d{1,3}$/i.test(t)
+        );
+        const hasOfSubtitle = new RegExp(`\\b${primaryList[0]}\\s+of\\s+\\w+`, 'i').test(prefixRaw);
+        if (hasOfSubtitle || extraPrefixTokens.length >= 2) {
+          return false;
+        }
       }
     }
   }
@@ -981,6 +1006,7 @@ function isStrictScraperMatchedTitle(
 const manifestCache = new Map<string, { fetchedAt: number; data: NuvioManifest }>();
 const scriptCache = new Map<string, { fetchedAt: number; code: string }>();
 const deadScriptCache = new Map<string, { fetchedAt: number; status: number }>();
+const scraperCooldownCache = new Map<string, number>();
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -2638,7 +2664,7 @@ async function pipeStreamThroughFfmpegRemux(
       const args: string[] = [
         '-hide_banner',
         '-loglevel', 'info',
-        '-fflags', '+discardcorrupt',
+        '-fflags', isMpegTsInputUrl || isHlsInputUrl ? '+genpts+discardcorrupt+nobuffer' : '+discardcorrupt',
         '-avoid_negative_ts', 'make_zero',
         '-probesize', isLocalInputSource ? '262144' : '800000',
         '-analyzeduration', isLocalInputSource ? '250000' : '800000',
@@ -3782,6 +3808,12 @@ function parsePlayFyLicenseKeyValue(
   const trimmed = (rawVal || '').trim();
   if (!trimmed) return undefined;
   if (/^https?:\/\//i.test(trimmed)) {
+    if (
+      /\/license[^/?#]*\?(?:[^&#=]+=?)$/i.test(trimmed) ||
+      /[?&](?:id|key|kid|token)=?$/i.test(trimmed)
+    ) {
+      return undefined;
+    }
     return trimmed;
   }
   if (trimmed.startsWith('{')) {
@@ -4142,9 +4174,10 @@ async function fetchWithSafeRedirects(
 
 async function probePlayFyUrlReachable(
   targetUrl: string,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
+  hasClearKey = false
 ): Promise<'ok' | 'dead' | 'timeout'> {
-  const cacheKey = `${targetUrl}::${headers ? JSON.stringify(headers) : ''}`;
+  const cacheKey = `${targetUrl}::${hasClearKey ? 'ck' : 'nock'}::${headers ? JSON.stringify(headers) : ''}`;
   const cached = playFyUrlReachabilityCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
     return cached.status;
@@ -4155,10 +4188,11 @@ async function probePlayFyUrlReachable(
     return 'dead';
   }
 
+  const isManifestTarget = /\.(mpd|m3u8)(\b|\?|$)/i.test(targetUrl);
   const probeHeaders: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
     Accept: '*/*',
-    Range: 'bytes=0-1023',
+    Range: isManifestTarget ? 'bytes=0-8191' : 'bytes=0-1023',
     ...(headers || {}),
   };
 
@@ -4183,14 +4217,38 @@ async function probePlayFyUrlReachable(
       clearTimeout(timer);
     }
 
+    if (response.status === 416) {
+      void response.body?.cancel().catch(() => {});
+      const noRangeHeaders = { ...probeHeaders };
+      delete noRangeHeaders.Range;
+      try {
+        const fallbackRes = await fetchWithSafeRedirects(targetUrl, {
+          method: 'GET',
+          headers: noRangeHeaders,
+        });
+        if (!fallbackRes.blockedBySsrf) {
+          response = fallbackRes.response;
+        }
+      } catch {}
+    }
+
     const ct = (response.headers.get('content-type') || '').toLowerCase();
     let peekText = '';
     if (response.body && response.status < 400) {
+      const maxInspectBytes = isManifestTarget ? 8192 : 512;
       try {
         const reader = response.body.getReader();
-        const first = await reader.read();
-        if (first.value && first.value.length > 0) {
-          peekText = Buffer.from(first.value.subarray(0, 512))
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        while (totalBytes < maxInspectBytes) {
+          const next = await reader.read();
+          if (next.done || !next.value || next.value.length === 0) break;
+          chunks.push(next.value);
+          totalBytes += next.value.length;
+        }
+        if (chunks.length > 0) {
+          peekText = Buffer.concat(chunks)
+            .subarray(0, maxInspectBytes)
             .toString('utf8')
             .replace(/^\uFEFF/, '')
             .trimStart();
@@ -4203,7 +4261,9 @@ async function probePlayFyUrlReachable(
       void response.body?.cancel().catch(() => {});
     }
 
+    const isGeoOrAuthBlocked = [401, 403, 451, 452, 475].includes(response.status);
     const isHtmlOrError =
+      isGeoOrAuthBlocked ||
       response.status >= 400 ||
       ct.includes('text/html') ||
       ct.includes('application/json') ||
@@ -4211,8 +4271,30 @@ async function probePlayFyUrlReachable(
 
     if (isHtmlOrError) {
       status = 'dead';
-    } else if (/\.mpd(\b|\?|$)/i.test(targetUrl) && peekText && !peekText.includes('<MPD')) {
-      status = 'dead';
+    } else if (/\.mpd(\b|\?|$)/i.test(targetUrl)) {
+      const mpdLow = peekText.toLowerCase();
+      if (peekText && !peekText.includes('<MPD')) {
+        status = 'dead';
+      } else if (!hasClearKey && mpdLow) {
+        const hasHardwareDrm =
+          mpdLow.includes('edef8ba9-79d6-4ace-a3c8-27dcd51d21ed') ||
+          mpdLow.includes('9a04f079-9840-4286-ab92-e65be0885f95') ||
+          mpdLow.includes('94ce86fb-07ff-4f43-adb8-93d2fa968ca2') ||
+          mpdLow.includes('com.widevine.alpha') ||
+          mpdLow.includes('com.microsoft.playready');
+        const hasClearKeyUuid = mpdLow.includes('e2719d58-a985-b3c9-781a-b030af78d30e');
+        status = hasHardwareDrm && !hasClearKeyUuid ? 'dead' : 'ok';
+      } else {
+        status = 'ok';
+      }
+    } else if (/\.m3u8(\b|\?|$)/i.test(targetUrl) || peekText.includes('#EXTM3U')) {
+      const m3uLow = peekText.toLowerCase();
+      const hasUnsupportedHlsDrm =
+        m3uLow.includes('method=sample-aes') ||
+        m3uLow.includes('skd://') ||
+        m3uLow.includes('edef8ba9-79d6-4ace-a3c8-27dcd51d21ed') ||
+        m3uLow.includes('com.apple.streamingkeydelivery');
+      status = hasUnsupportedHlsDrm && !hasClearKey ? 'dead' : 'ok';
     } else {
       status = 'ok';
     }
@@ -4344,10 +4426,16 @@ async function resolvePlayFyEventStreams(
   let finalStreams: PlayFyNormalizedEventStream[];
   if (probeReachability) {
     const probed = await Promise.all(
-      realCandidates.map(async (st) => ({
-        stream: st,
-        status: await probePlayFyUrlReachable(st.url, st.headers),
-      }))
+      realCandidates.map(async (st) => {
+        const hasUsableCk = Boolean(
+          (st.drm?.clearKeys && Object.keys(st.drm.clearKeys).length > 0) ||
+            (st.drm?.type === 'clearKey' && st.drm?.licenseUrl)
+        );
+        return {
+          stream: st,
+          status: await probePlayFyUrlReachable(st.url, st.headers, hasUsableCk),
+        };
+      })
     );
     const alive = probed.filter((p) => p.status !== 'dead');
     alive.sort(
@@ -4780,6 +4868,25 @@ async function startServer() {
         setHeaderInsensitive(k.trim(), v.trim());
       }
     }
+    if (/aiv-cdn\.net/i.test(targetUrl)) {
+      if (!headerMap.has('referer')) {
+        try {
+          setHeaderInsensitive('Referer', new URL(targetUrl).origin + '/');
+        } catch {}
+      }
+      if (!headerMap.has('origin')) {
+        try {
+          setHeaderInsensitive('Origin', new URL(targetUrl).origin);
+        } catch {}
+      }
+    } else if (/windows-devs\.top/i.test(targetUrl) && !headerMap.has('referer')) {
+      try {
+        setHeaderInsensitive('Referer', new URL(targetUrl).origin + '/');
+      } catch {}
+    } else if (/hereisman\.net|halombarat|kzebrak|newvegan/i.test(targetUrl) && !headerMap.has('referer')) {
+      setHeaderInsensitive('Referer', 'https://gooz.aapmains.net');
+    }
+
     const forwardHeaders: Record<string, string> = {};
     for (const { name, value } of headerMap.values()) {
       forwardHeaders[name] = value;
@@ -5057,8 +5164,6 @@ async function startServer() {
         // When ClearKey is configured by the player (ck=1), strip hardware DRM blocks (Widevine/PlayReady/FairPlay)
         // and ensure W3C ClearKey ContentProtection is declared alongside mp4protection:2011 so dash.js selects ClearKey
         if (req.query.ck === '1') {
-          const CLEARKEY_CP_TAG =
-            '<ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e"/>';
           const stripDrmTagPattern = (uuid: string) =>
             new RegExp(
               `<ContentProtection\\b[^>]*${uuid}[^>]*(?:\\/>|>[\\s\\S]*?<\\/ContentProtection>)`,
@@ -5069,19 +5174,26 @@ async function startServer() {
             .replace(stripDrmTagPattern('9a04f079-9840-4286-ab92-e65be0885f95'), '')
             .replace(stripDrmTagPattern('94ce86fb-07ff-4f43-adb8-93d2fa968ca2'), '');
 
+          const kidMatch = outMpd.match(/cenc:default_KID="([^"]+)"/i);
+          const kidAttr = kidMatch ? ` cenc:default_KID="${kidMatch[1]}"` : '';
+          const clearKeyTags = [
+            `<ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013"/>`,
+            `<ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013"/>`,
+          ].join('\n        ');
+
           if (!/e2719d58-a985-b3c9-781a-b030af78d30e/i.test(outMpd)) {
             let injectedClearKey = false;
             outMpd = outMpd.replace(
               /(<ContentProtection\b[^>]*urn:mpeg:dash:mp4protection:2011[^>]*(?:\/>|>[\s\S]*?<\/ContentProtection>))/gi,
               (m) => {
                 injectedClearKey = true;
-                return `${m}\n        ${CLEARKEY_CP_TAG}`;
+                return `${m}\n        ${clearKeyTags}`;
               }
             );
             if (!injectedClearKey) {
               outMpd = outMpd.replace(
                 /(<AdaptationSet\b[^>]*>)/gi,
-                `$1\n      ${CLEARKEY_CP_TAG}`
+                `$1\n      ${clearKeyTags}`
               );
             }
           }
@@ -5790,6 +5902,7 @@ async function startServer() {
       manifestCache.clear();
       scriptCache.clear();
       deadScriptCache.clear();
+      scraperCooldownCache.clear();
       streamsResultCache.clear();
     }
     res.json({ ok: true });
@@ -6161,11 +6274,17 @@ async function startServer() {
         count: number;
       }> = [];
 
-      const scraperFetchTimeout = isFastLane ? 4500 : 5000;
-      const scraperExecTimeout = isFastLane ? 11500 : 16000;
+      const scraperFetchTimeout = isFastLane ? 3200 : 3800;
+      const scraperExecTimeout = isFastLane ? 6500 : 8800;
 
-      await Promise.allSettled(
+      const batchPromise = Promise.allSettled(
         scrapersToRun.map(async (scraper) => {
+          const cooldownKey = `${scraper._baseUrl || baseUrl}::${scraper.id}`;
+          const cooldownUntil = scraperCooldownCache.get(cooldownKey);
+          if (cooldownUntil && Date.now() < cooldownUntil) {
+            scraperResults.push({ id: scraper.id, name: scraper.name, status: 'empty', count: 0 });
+            return;
+          }
           try {
             const scriptUrl = `${scraper._baseUrl || baseUrl}/${scraper.filename}`;
             const code = await fetchScraperCode(scriptUrl, scraperFetchTimeout, 1);
@@ -6202,6 +6321,7 @@ async function startServer() {
                 setTimeout(() => reject(new Error('timeout')), scraperExecTimeout)
               ),
             ]);
+            scraperCooldownCache.delete(cooldownKey);
 
             if (!Array.isArray(rawStreams) || rawStreams.length === 0) {
               scraperResults.push({ id: scraper.id, name: scraper.name, status: 'empty', count: 0 });
@@ -6293,6 +6413,8 @@ async function startServer() {
               if (
                 /\b(live\s*tv|iptv|24\/7\s*live|cricfy|cricify|playfy|pikashow)\b/i.test(rawText) ||
                 /\.ts(\?|$)/i.test(streamUrl) ||
+                /\/tg\/go(?:\?|$|\/)|\/slowdown(?:\?|$|\/)|\/wp-login\.php|\/cdn-cgi\//i.test(streamUrl) ||
+                (/hdplay4u\.tv\/watch\//i.test(streamUrl) && !/\.(m3u8|mpd|mp4|mkv)(\?|$)/i.test(streamUrl)) ||
                 (/\b(mixdrop\.|streamtape\.|doodstream\.|dood\.|filemoon\.|voe\.sx|upstream\.to|dropload\.|vidhide\.|lulustream\.|streamwish\.)/i.test(streamUrl) &&
                   !/\.(mp4|mkv|webm|m3u8)(\?|$)/i.test(streamUrl))
               ) {
@@ -6402,10 +6524,38 @@ async function startServer() {
               count: playableCount,
             });
           } catch {
+            scraperCooldownCache.set(cooldownKey, Date.now() + 3 * 60 * 1000);
             scraperResults.push({ id: scraper.id, name: scraper.name, status: 'error', count: 0 });
           }
         })
       );
+
+      if (scrapersToRun.length > 0) {
+        const softDeadlineMs = isFastLane ? 5200 : 6800;
+        const hardDeadlineMs = isFastLane ? 7200 : 9200;
+        const minWaitMs = isFastLane ? 3000 : 4000;
+        const batchStart = Date.now();
+        await Promise.race([
+          batchPromise,
+          new Promise<void>((resolve) => {
+            const interval = setInterval(() => {
+              const elapsed = Date.now() - batchStart;
+              if (elapsed >= hardDeadlineMs || (elapsed >= softDeadlineMs && candidates.length > 0)) {
+                clearInterval(interval);
+                resolve();
+              } else if (elapsed >= minWaitMs && candidates.length >= 6) {
+                // Early exit once ample verified streams are already ready and soft floor reached
+                clearInterval(interval);
+                resolve();
+              }
+            }, 220);
+            batchPromise.finally(() => {
+              clearInterval(interval);
+              resolve();
+            });
+          }),
+        ]);
+      }
 
       const languagePriority = (lang: string): number => {
         const l = lang.toLowerCase();
@@ -6552,7 +6702,7 @@ async function startServer() {
           let probeRes = await fetch(cand._rawUrl, {
             headers,
             redirect: 'follow',
-            signal: AbortSignal.timeout(isFastLane ? 3200 : 4000),
+            signal: AbortSignal.timeout(isFastLane ? 2400 : 3200),
           });
 
           // Some CDNs reject Range headers with 416/405 — retry once with normal GET and cancel after 512 bytes
@@ -6767,10 +6917,10 @@ async function startServer() {
           } else if (
             !isFastLane &&
             (cand._isMkv || /\b(multi|dual[\s._-]?audio|multi[\s._-]?audio)\b/i.test(cand.label)) &&
-            Date.now() - probeStartTime < 2600
+            Date.now() - probeStartTime < 2200
           ) {
             // Probe actual MKV/MP4 audio tracks and duration with ffprobe only when needed on full lane
-            const probedInfo = await probeContainerInfoAsync(cand._rawUrl, cand._rawHeaders, 1400);
+            const probedInfo = await probeContainerInfoAsync(cand._rawUrl, cand._rawHeaders, 1200);
             if (probedInfo) {
               if (probedInfo.durationSeconds && isDurationMismatched(probedInfo.durationSeconds)) {
                 rejectedUrls.add(cand.id);
@@ -6815,7 +6965,7 @@ async function startServer() {
       };
 
       const PROBE_BATCH = 48;
-      const probeDeadlineMs = isFastLane ? 3800 : 4800;
+      const probeDeadlineMs = isFastLane ? 2600 : 3400;
       const attemptedProbeIds = new Set<string>();
       for (let i = 0; i < roundRobinPool.length; i += PROBE_BATCH) {
         if (Date.now() - probeStartTime > probeDeadlineMs) break;

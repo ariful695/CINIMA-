@@ -88,6 +88,10 @@ export const nativeAndroidBridge = {
     }
   },
 
+  supportsExternalOrExoPlayer(): boolean {
+    return true;
+  },
+
   async openNativeExoPlayer(options: {
     url: string;
     title: string;
@@ -97,14 +101,48 @@ export const nativeAndroidBridge = {
     bufferMb?: number;
     fallbackUrls?: string[];
   }): Promise<boolean> {
-    if (!this.isNativeAndroid()) return false;
+    const absUrl = toAbsoluteUrl(options.url);
+    if (this.isNativeAndroid()) {
+      try {
+        const res = await NativePlayer.openNativePlayer({
+          ...options,
+          url: absUrl,
+          fallbackUrls: options.fallbackUrls?.map((u) => toAbsoluteUrl(u)),
+        });
+        if (res?.launched) return true;
+      } catch {}
+    }
+
+    if (typeof window === 'undefined') return false;
+    const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+    if (isAndroid) {
+      try {
+        const cleanNoProto = absUrl.replace(/^https?:\/\//i, '');
+        const scheme = absUrl.startsWith('https://') ? 'https' : 'http';
+        const isM3u8 = /\.m3u8(\b|\?|$)/i.test(absUrl);
+        const isMpd = /\.mpd(\b|\?|$)/i.test(absUrl);
+        const mime = isMpd
+          ? 'application/dash+xml'
+          : isM3u8
+          ? 'application/vnd.apple.mpegurl'
+          : 'video/*';
+        const titlePart = options.title ? `S.title=${encodeURIComponent(options.title)};` : '';
+        const intentUrl = `intent://${cleanNoProto}#Intent;action=android.intent.action.VIEW;scheme=${scheme};type=${mime};${titlePart}end`;
+        window.location.href = intentUrl;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    // Desktop / iOS: Try VLC protocol or open in new tab
     try {
-      const res = await NativePlayer.openNativePlayer({
-        ...options,
-        url: toAbsoluteUrl(options.url),
-        fallbackUrls: options.fallbackUrls?.map((u) => toAbsoluteUrl(u)),
-      });
-      return Boolean(res?.launched);
+      const vlcUrl = `vlc://${absUrl}`;
+      const win = window.open(vlcUrl, '_blank');
+      if (!win) {
+        window.location.href = vlcUrl;
+      }
+      return true;
     } catch {
       return false;
     }

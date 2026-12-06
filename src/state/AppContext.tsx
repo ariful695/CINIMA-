@@ -80,6 +80,9 @@ interface AppContextValue {
   serverPickerTarget: ServerPickerTarget | null;
   openServerPicker: (target: ServerPickerTarget) => void;
   closeServerPicker: () => void;
+  showLogin: boolean;
+  openLogin: () => void;
+  closeLogin: () => void;
 
   tmdbApiKey: string;
   updateTmdbApiKey: (key: string) => void;
@@ -165,6 +168,10 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 const ESSENTIAL_STREMIO_SLUGS = [
+  'plaviohd',
+  'hdhub',
+  'bollywood-streams',
+  'bharat-binge',
   'torrentio',
   'meteor-midnightignite',
   'torrentsdb',
@@ -174,11 +181,7 @@ const ESSENTIAL_STREMIO_SLUGS = [
   'ytztvio',
   'torrentclaw-addon',
   'peerflix',
-  'bollywood-streams',
   'ilcorsaroviola',
-  'cncverse-bridge',
-  'hdhub',
-  'plaviohd',
 ];
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -252,6 +255,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const closeServerPicker = useCallback(() => {
     setServerPickerTarget(null);
   }, []);
+
+  const [showLogin, setShowLogin] = useState(false);
+  const openLogin = useCallback(() => setShowLogin(true), []);
+  const closeLogin = useCallback(() => setShowLogin(false), []);
 
   const [tmdbApiKey, setTmdbApiKey] = useState<string>(() => storageService.getTmdbApiKey());
   const [dejavuApiUrl, setDejavuApiUrl] = useState<string>(() =>
@@ -668,20 +675,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         name: string;
       }> = [];
 
-      // 1. Core built-in providers (Settings manager)
+      // 1. Core built-in providers (Hindi & Indian prioritized first)
       const coreProviders = [
+        { key: 'core:plaviohd', url: 'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json', name: 'PlavioHD (Hindi)' },
+        { key: 'core:hdhub', url: 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json', name: 'HdHub Multi-Audio (Hindi)' },
+        { key: 'core:bollywood', url: 'https://bollywood-streams.onrender.com/manifest.json', name: 'Bollywood Streams (Hindi)' },
+        { key: 'core:nuvio', url: 'https://raw.githubusercontent.com/SA7ANI/cb-providers/refs/heads/main/manifest.json', name: 'Nuvio Hindi & Direct Scraper' },
+        { key: 'core:cloudstream', url: 'https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json', name: 'CloudStream Plugins (Hindi)' },
+        { key: 'core:bengali_serials', url: '/api/bengali/catalog', name: 'Zee Bangla & Bengali Serials' },
         { key: 'core:torrentio', url: 'https://torrentio.strem.fun/manifest.json', name: 'Torrentio P2P Scraper' },
-        { key: 'core:nuvio', url: 'https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json', name: 'Nuvio Direct Scraper' },
         { key: 'core:meteor', url: 'https://meteorfortheweebs.midnightignite.me/stremio/manifest.json', name: 'Meteor P2P Add-on' },
         { key: 'core:torrentsdb', url: 'https://torrentsdb.com/manifest.json', name: 'TorrentsDB Indexer' },
-        { key: 'core:hdhub', url: 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json', name: 'HdHub Multi-Audio' },
         { key: 'core:pipe', url: 'https://pipe.boringways.workers.dev/manifest.json', name: 'Pipe Streams Add-on' },
         { key: 'core:peerflix', url: 'https://peerflix.mov/manifest.json', name: 'Peerflix Add-on' },
-        { key: 'core:cloudstream', url: 'https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json', name: 'CloudStream Plugins' },
         { key: 'core:cinemeta', url: 'https://v3-cinemeta.strem.io/manifest.json', name: 'Cinemeta Catalog' },
         { key: 'core:opensubtitles', url: 'https://opensubtitles-v3.strem.io/manifest.json', name: 'OpenSubtitles v3' },
-        { key: 'core:bengali_serials', url: '/api/bengali/catalog', name: 'Zee Bangla & Bengali Serials' },
-        { key: 'core:plaviohd', url: 'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json', name: 'PlavioHD' },
       ];
       for (const cp of coreProviders) {
         targets.push({ key: cp.key, kind: 'core', url: cp.url, name: cp.name });
@@ -1001,6 +1009,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       serverPickerTarget,
       openServerPicker,
       closeServerPicker,
+      showLogin,
+      openLogin,
+      closeLogin,
       tmdbApiKey,
       updateTmdbApiKey,
       dejavuApiUrl,
@@ -1072,6 +1083,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       serverPickerTarget,
       openServerPicker,
       closeServerPicker,
+      showLogin,
+      openLogin,
+      closeLogin,
       tmdbApiKey,
       updateTmdbApiKey,
       dejavuApiUrl,

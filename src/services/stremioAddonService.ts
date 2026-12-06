@@ -614,8 +614,20 @@ export const stremioAddonService = {
       });
     if (addons.length === 0) return [];
 
-    // Query newest user-added addons first
-    const orderedAddons = [...addons].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    // Query Hindi/Indian addons first, then newest user-added addons, then general P2P addons
+    const getAddonLanguagePriority = (addon: { id?: string; manifestUrl?: string; name?: string }) => {
+      const hay = `${addon.id || ''} ${addon.manifestUrl || ''} ${addon.name || ''}`.toLowerCase();
+      if (hay.includes('plavio')) return 0;
+      if (hay.includes('hdhub')) return 1;
+      if (hay.includes('bollywood')) return 2;
+      if (hay.includes('cncverse')) return 3;
+      return 4;
+    };
+    const orderedAddons = [...addons].sort((a, b) => {
+      const langDiff = getAddonLanguagePriority(a) - getAddonLanguagePriority(b);
+      if (langDiff !== 0) return langDiff;
+      return (b.addedAt || 0) - (a.addedAt || 0);
+    });
 
     let targetImdbId = params.imdbId;
     if (!targetImdbId && params.tmdbId) {

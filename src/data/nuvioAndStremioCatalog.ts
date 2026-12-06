@@ -31,11 +31,12 @@ export interface StremioNetDirectoryAddon {
 
 export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
   {
-    "id": "nuvio-yoruix-0",
-    "name": "Yoru",
-    "author": "yoruix",
-    "description": "The core multi-language provider for Nuvio.",
+    "id": "nuvio-cb-providers",
+    "name": "CB-Providers",
+    "author": "SA7ANI",
+    "description": "Verified Hindi & multi-audio OTT scrapers (NetMirror, Castle, MovieBox, DesiFlix, VegaMovies, MoviesDrive).",
     "tags": [
+      "Hindi",
       "Multi language"
     ],
     "types": [
@@ -43,344 +44,707 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
       "tv"
     ],
     "languages": [
+      "hi",
       "en"
     ],
-    "manifestUrl": "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
+    "manifestUrl": "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
     "plugins": [
       {
-        "id": "yoruix-0-4khdhub",
+        "id": "cb-moviesdrive",
+        "name": "MoviesDrive",
+        "description": "Direct Hindi & Dual-Audio high speed streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-4khdhub",
         "name": "4KHDHub",
-        "description": "4KHDHub direct links",
+        "description": "Direct 4K and 1080p Hindi mirrors.",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "en"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=4khdhub.fans&sz=128"
-      },
-      {
-        "id": "yoruix-1-animekai",
-        "name": "AnimeKai",
-        "description": "AnimeKai TV episodes via AnimeKai servers",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://animekai.to/assets/uploads/37585a39fe8c8d8fafaa2c7bfbf5374ecac859ea6a0288a6da2c61f5.png"
-      },
-      {
-        "id": "yoruix-2-animepahe",
-        "name": "AnimePahe",
-        "description": "AnimePahe (Sub/Dub)",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=animepahe.ru&sz=128"
-      },
-      {
-        "id": "yoruix-3-uhdmovies",
-        "name": "UHDMovies",
-        "description": "UHD Movies streaming with multiple resolution",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=uhdmovies.ink&sz=128"
-      },
-      {
-        "id": "yoruix-4-moviesmod",
-        "name": "MoviesMod",
-        "description": "Movie and TV show streams from MoviesMod with multiple quality options",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=moviesmod.day&sz=128"
-      },
-      {
-        "id": "yoruix-5-dahmermovies",
-        "name": "DahmerMovies",
-        "description": "Dahmer Movies streaming service. Use if needed.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://image.similarpng.com/file/similarpng/very-thumbnail/2021/05/Letter-D-logo-design-template-with-geometric-shape-style-on-transparent-background-PNG.png"
-      },
-      {
-        "id": "yoruix-6-netmirror",
-        "name": "NetMirror",
-        "description": "Streaming links from netmirror. (No iOS support)",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://net22.cc/favicon.ico"
-      },
-      {
-        "id": "yoruix-7-streamflix",
-        "name": "StreamFlix",
-        "description": "Direct links via StreamFlix API",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "hin"
-        ],
-        "icon": "https://streamflix.app/assets/images/logo-text-148x72.png"
-      },
-      {
-        "id": "yoruix-8-moviebox",
-        "name": "MovieBox",
-        "description": "MovieBox streaming with multiple language support",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "hin",
-          "tam",
-          "tel"
-        ],
-        "icon": "https://moviebox.ph/favicon.ico"
-      },
-      {
-        "id": "yoruix-9-vixsrc",
-        "name": "Vixsrc",
-        "description": "Vixsrc M3U8 streaming with auto quality",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://vixsrc.to/favicon.ico"
-      },
-      {
-        "id": "yoruix-10-dvdplay",
-        "name": "DVDPlay",
-        "description": "DVDPlay direct download links",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "mal",
-          "tam",
-          "hin"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=dvdplay.com&sz=128"
-      },
-      {
-        "id": "yoruix-11-yflix",
-        "name": "YFlix",
-        "description": "YFlix streaming",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://yflix.to/assets/uploads/2f505f3de3c99889c1a72557f3e3714fc0c457b0.png"
-      },
-      {
-        "id": "yoruix-12-videasy",
-        "name": "VIDEASY",
-        "description": "VideoEasy streaming with multiple servers",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "de",
-          "it",
-          "fr",
           "hi",
-          "es",
-          "pt"
-        ],
-        "icon": "https://www.videasy.net/logo.png"
-      },
-      {
-        "id": "yoruix-13-mallumv",
-        "name": "MalluMV",
-        "description": "MalluMV direct links for South Indian movies",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "te",
-          "hi",
-          "ml",
-          "kn"
-        ],
-        "icon": "https://mallumv.life/favicon.ico"
-      },
-      {
-        "id": "yoruix-14-vidlink",
-        "name": "Vidlink",
-        "description": "Vidlink streaming with encrypted TMDB ID",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
           "en"
-        ],
-        "icon": "https://vidlink.pro/favicon.ico"
+        ]
       },
       {
-        "id": "yoruix-15-vidnest",
-        "name": "Vidnest",
-        "description": "Vidnest streaming with encrypted AES-GCM",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://vidnest.fun/favicon.ico"
-      },
-      {
-        "id": "yoruix-16-vidnestanime",
-        "name": "VidnestAnime",
-        "description": "Vidnest anime streaming with mappings",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "hi",
-          "ja"
-        ],
-        "icon": "https://vidnest.fun/favicon.ico"
-      },
-      {
-        "id": "yoruix-17-cinevibe",
-        "name": "Cinevibe",
-        "description": "Cinevibe (Movies)",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=cinevibe.online&sz=128"
-      },
-      {
-        "id": "yoruix-18-cinemacity",
-        "name": "CinemaCity",
-        "description": "CinemaCity (Multi-Language)",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "hi",
-          "ta",
-          "te",
-          "id",
-          "pl",
-          "ar"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=cinema-city.pl&sz=128"
-      },
-      {
-        "id": "yoruix-19-castle",
-        "name": "Castle",
-        "description": "Multi Lang provider",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "hi",
-          "ta",
-          "te",
-          "ml",
-          "kn"
-        ],
-        "icon": "https://static.hbayy.com/simple-blog-13/prod/_nuxt/big-logo.DESZ4mBj.png"
-      },
-      {
-        "id": "yoruix-20-showbox",
-        "name": "ShowBox",
-        "description": "ShowBox streaming with multiple quality",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/Assets/Logo-2.png"
-      },
-      {
-        "id": "yoruix-21-hdhub4u",
+        "id": "cb-hdhub4u",
         "name": "HDHub4u",
-        "description": "Direct links from HDHub4u",
+        "description": "Hindi dubbed & Bollywood movies in 1080p/4K.",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "en",
-          "hin"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=hdhub4u.me.uk&sz=128"
+          "hi",
+          "en"
+        ]
       },
       {
-        "id": "yoruix-22-allmovieland",
-        "name": "AllMovieLand",
-        "description": "AllMovieLand with multi-language support",
+        "id": "cb-vegamovies",
+        "name": "VegaMovies",
+        "description": "Hindi & Dual-Audio direct cloud streams.",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "en",
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-castle",
+        "name": "Castle",
+        "description": "Hindi dubbed & English direct MP4/HLS streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-desiflix",
+        "name": "DesiFlix",
+        "description": "Dedicated Hindi & Bollywood movie and series scraper.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-moviebox",
+        "name": "MovieBox",
+        "description": "Hindi, Dual-Audio & HD direct mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-moviesmod",
+        "name": "MoviesMod",
+        "description": "Hindi movies and web series with multiple quality options.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-playimdb",
+        "name": "PlayIMDb",
+        "description": "Hindi & Indian regional streaming mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-netmirror",
+        "name": "NetMirror",
+        "description": "Fast Hindi & Multi-Audio OTT HLS streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-multimovies",
+        "name": "MultiMovies",
+        "description": "Hindi, Dual-Audio & South Indian Hindi dubbed streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-toonstream",
+        "name": "ToonStream",
+        "description": "Hindi cartoons, anime & animated series.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-puretoons",
+        "name": "PureToons",
+        "description": "Hindi dubbed classic & modern animated shows.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-einthusan",
+        "name": "Einthusan",
+        "description": "Premium South Indian & Hindi high quality cinema.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
           "hi",
           "ta",
           "te"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=allmovieland.cc&sz=128"
+        ]
       },
       {
-        "id": "yoruix-23-dooflix",
-        "name": "DooFlix",
-        "description": "Fast streaming with direct TMDB integration",
+        "id": "cb-animeworld",
+        "name": "AnimeWorld",
+        "description": "Hindi dubbed anime and animated features.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "ja"
+        ]
+      },
+      {
+        "id": "cb-animesalt",
+        "name": "AnimeSalt",
+        "description": "Hindi dub and sub anime streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "ja"
+        ]
+      },
+      {
+        "id": "cb-cinecity",
+        "name": "CineCity",
+        "description": "Latest Bollywood movies and regional content.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-movieblast",
+        "name": "MovieBlast",
+        "description": "Bollywood & Dual-Audio high speed releases.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-allmovieland",
+        "name": "AllMovieLand",
+        "description": "Hindi & Hollywood dubbed full HD streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-streamflix",
+        "name": "StreamFlix",
+        "description": "Direct Hindi streaming endpoints.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-hindmoviez",
+        "name": "HindMoviez",
+        "description": "Hindi dubbed films and series.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-topcartoons",
+        "name": "TopCartoons",
+        "description": "Hindi dubbed cartoon episodes and movies.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-uhdmovies",
+        "name": "UHDMovies",
+        "description": "Ultra HD Hindi & multi-audio streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-fibwatch",
+        "name": "FibWatch",
+        "description": "Hindi & Indian regional cinema mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-hdghartv",
+        "name": "HDGharTV",
+        "description": "Hindi television serials and movie streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-gramcinema",
+        "name": "GramCinema",
+        "description": "Hindi & desi movie releases.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "cb-ctgmovies",
+        "name": "CTGMovies",
+        "description": "Hindi dubbed Hollywood & Bollywood cinema.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "cb-peachify",
+        "name": "Peachify",
+        "description": "Fast multi-quality Hindi streaming mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "nuvio-hindi-d3adlyrocket",
+    "name": "Hindi-Nuvio",
+    "author": "D3adlyRocket",
+    "description": "Dedicated Hindi, Bollywood & Dual-Audio Nuvio plugin repository.",
+    "tags": [
+      "Hindi",
+      "Dual Audio"
+    ],
+    "types": [
+      "movie",
+      "tv"
+    ],
+    "languages": [
+      "hi",
+      "en"
+    ],
+    "manifestUrl": "https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json",
+    "plugins": [
+      {
+        "id": "hindi-nuvio-4khdhub",
+        "name": "4KHDHub",
+        "description": "Direct high-bitrate Hindi & Dual-Audio mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-allmovieland",
+        "name": "AllMovieLand",
+        "description": "Hindi & Multi-language Bollywood and Hollywood dubbed streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-cinemacity",
+        "name": "CinemaCity",
+        "description": "Fast Hindi web series and latest movie mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-cinestream",
+        "name": "CineStream",
+        "description": "Direct Hindi & Bollywood stream index.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-flixindia",
+        "name": "FlixIndia",
+        "description": "Indian OTT & Bollywood high speed streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-hindmoviez",
+        "name": "HindMoviez",
+        "description": "Direct Hindi movies and dual-audio collections.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-hdmovie2",
+        "name": "HDMovie2",
+        "description": "High resolution Hindi movies & web series.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-moviebox",
+        "name": "MovieBox",
+        "description": "Hindi, Dual-Audio & HD direct mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-movieblast",
+        "name": "MovieBlast",
+        "description": "High-bitrate Bollywood & Hindi dubbed releases.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-moviesdrive",
+        "name": "MoviesDrive",
+        "description": "Ultra fast Google Drive & Cloud Hindi links.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-movies4u",
+        "name": "Movies4U",
+        "description": "Hindi & multi-audio movies and series.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-netmirror",
+        "name": "NetMirror",
+        "description": "Fast Hindi & Multi-Audio OTT HLS streams.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-streamflix",
+        "name": "StreamFlix",
+        "description": "Direct Hindi API streams with high reliability.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      },
+      {
+        "id": "hindi-nuvio-vegamovies",
+        "name": "VegaMovies",
+        "description": "Top Hindi & Dual-Audio direct cloud mirrors.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "nuvio-abinanthankv-4",
+    "name": "Spidey",
+    "author": "Abinanthankv",
+    "description": "Tamil content manifest for Nuvio.",
+    "tags": [
+      "Hindi",
+      "Tamil"
+    ],
+    "types": [
+      "movie",
+      "tv"
+    ],
+    "languages": [
+      "hi",
+      "ta",
+      "en"
+    ],
+    "manifestUrl": "https://raw.githubusercontent.com/Abinanthankv/NuvioRepo/refs/heads/master/manifest.json",
+    "plugins": [
+      {
+        "id": "abinanthankv-0-tamilmv",
+        "name": "TamilMV",
+        "description": "TamilMV provider for Nuvio.",
+        "types": [
+          "movie"
+        ],
+        "languages": [
+          "ta",
+          "en"
+        ],
+        "icon": "https://www.1tamilmv.band/uploads/monthly_2025_02/logo.png.bcc33561bc1d7345f7c6237a80238992.png"
+      },
+      {
+        "id": "abinanthankv-1-tamilblasters",
+        "name": "Tamilblasters",
+        "description": "Tamilblasters provider for Nuvio.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "ta",
+          "en"
+        ],
+        "icon": "https://1tamilblasters.bz/uploads/monthly_2025_10/169356039_TBLwhitelogo.png.50e3c98229dab88b167074a68df15caf.png"
+      },
+      {
+        "id": "abinanthankv-2-tamilian",
+        "name": "Tamilian",
+        "description": "Tamilian provider for Nuvio.",
+        "types": [
+          "movie"
+        ],
+        "languages": [
+          "ta",
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "abinanthankv-3-moviesda",
+        "name": "Moviesda",
+        "description": "Moviesda provider for Nuvio.",
+        "types": [
+          "movie"
+        ],
+        "languages": [
+          "ta",
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "abinanthankv-4-movies4u",
+        "name": "Movies4u",
+        "description": "Movies4u provider for Nuvio.",
+        "types": [
+          "movie"
+        ],
+        "languages": [
+          "en",
+          "ta",
+          "hi"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "abinanthankv-5-isaidub",
+        "name": "Isaidub",
+        "description": "Isaidub provider for Nuvio",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "ta",
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "abinanthankv-6-toonhub",
+        "name": "ToonHub",
+        "description": "ToonHub provider for Nuvio (Animes & Cartoons)",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ],
+        "icon": "https://toonhub4u.co/wp-content/uploads/2024/02/Untitled.png"
+      },
+      {
+        "id": "abinanthankv-7-animelok",
+        "name": "Animelok",
+        "description": "Animelok provider for Nuvio (Anime in multiple languages)",
+        "types": [
+          "tv",
+          "movie"
+        ],
+        "languages": [
+          "hi",
+          "ta",
+          "te",
+          "ml",
+          "en",
+          "ja"
+        ],
+        "icon": "https://animelok.to/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Flogo.5c53cc50.png&w=384&q=75"
+      },
+      {
+        "id": "abinanthankv-8-xdmovies",
+        "name": "XDmovies",
+        "description": "XDmovies provider for Nuvio (Movies and TV Shows)",
         "types": [
           "movie",
           "tv"
@@ -389,35 +753,496 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "en",
           "hi"
         ],
-        "icon": "https://www.google.com/s2/favicons?domain=dooflix.org&sz=128"
+        "icon": "https://xdmovies.site/assets/logo1.png"
       },
       {
-        "id": "yoruix-24-movieblast",
-        "name": "MovieBlast",
-        "description": "Direct links via MovieBlast API with multi-language support",
+        "id": "abinanthankv-9-dramafull",
+        "name": "DramaFull",
+        "description": "DramaFull provider for Nuvio. Specializes in Asian dramas.",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "te",
-          "hi",
+          "en",
+          "ko",
+          "zh",
+          "ja"
+        ],
+        "icon": "https://dramafull.cc/favicon.ico"
+      }
+    ]
+  },
+  {
+    "id": "nuvio-michat88-3",
+    "name": "Michat88",
+    "author": "michat88",
+    "description": "Multi language manifest for various sources.",
+    "tags": [
+      "Hindi",
+      "Multi language"
+    ],
+    "types": [
+      "movie",
+      "tv"
+    ],
+    "languages": [
+      "hi",
+      "en",
+      "id"
+    ],
+    "manifestUrl": "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json",
+    "plugins": [
+      {
+        "id": "michat88-0-kisskh",
+        "name": "Kisskh",
+        "description": "Asian Drama & Anime streaming",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en",
+          "id"
+        ],
+        "icon": "https://kisskh.ovh/favicon.ico"
+      },
+      {
+        "id": "michat88-1-4khdhub",
+        "name": "4khdhub",
+        "description": "Auto-generated description for 4khdhub",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
           "en"
         ],
-        "icon": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/movieblast.png"
+        "icon": ""
       },
       {
-        "id": "yoruix-25-mycima",
-        "name": "MyCima",
-        "description": "Arabic streaming provider",
+        "id": "michat88-2-animekai",
+        "name": "Animekai",
+        "description": "Auto-generated description for Animekai",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "ar"
+          "en"
         ],
-        "icon": "https://www.google.com/s2/favicons?domain=wecima.show&sz=128"
+        "icon": ""
+      },
+      {
+        "id": "michat88-3-castle",
+        "name": "Castle",
+        "description": "Auto-generated description for Castle",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-4-cinevibe",
+        "name": "Cinevibe",
+        "description": "Auto-generated description for Cinevibe",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-5-dahmermovies",
+        "name": "Dahmermovies",
+        "description": "Auto-generated description for Dahmermovies",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-6-dvdplay",
+        "name": "Dvdplay",
+        "description": "Auto-generated description for Dvdplay",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-7-hdhub4u",
+        "name": "Hdhub4u",
+        "description": "Auto-generated description for Hdhub4u",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-8-hdrezka",
+        "name": "Hdrezka",
+        "description": "Auto-generated description for Hdrezka",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-9-idlix",
+        "name": "Idlix",
+        "description": "Auto-generated description for Idlix",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-10-mallumv",
+        "name": "Mallumv",
+        "description": "Auto-generated description for Mallumv",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-11-mapple",
+        "name": "Mapple",
+        "description": "Auto-generated description for Mapple",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-12-moviebox",
+        "name": "Moviebox",
+        "description": "Auto-generated description for Moviebox",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-13-moviesmod",
+        "name": "Moviesmod",
+        "description": "Auto-generated description for Moviesmod",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-14-myflixerextractor",
+        "name": "Myflixer-extractor",
+        "description": "Auto-generated description for Myflixer-extractor",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-15-netmirror",
+        "name": "Netmirror",
+        "description": "Auto-generated description for Netmirror",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-16-showbox",
+        "name": "Showbox",
+        "description": "Auto-generated description for Showbox",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-17-streamflix",
+        "name": "Streamflix",
+        "description": "Auto-generated description for Streamflix",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-18-uhdmovies",
+        "name": "Uhdmovies",
+        "description": "Auto-generated description for Uhdmovies",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-19-videasy",
+        "name": "Videasy",
+        "description": "Auto-generated description for Videasy",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-20-vidlink",
+        "name": "Vidlink",
+        "description": "Auto-generated description for Vidlink",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-21-vidnestanime",
+        "name": "Vidnest-anime",
+        "description": "Auto-generated description for Vidnest-anime",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-22-vidnest",
+        "name": "Vidnest",
+        "description": "Auto-generated description for Vidnest",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-23-vidrock",
+        "name": "Vidrock",
+        "description": "Auto-generated description for Vidrock",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-24-vidsrc",
+        "name": "Vidsrc",
+        "description": "Auto-generated description for Vidsrc",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-25-vixsrc",
+        "name": "Vixsrc",
+        "description": "Auto-generated description for Vixsrc",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-26-watch32",
+        "name": "Watch32",
+        "description": "Auto-generated description for Watch32",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-27-xprime",
+        "name": "Xprime",
+        "description": "Auto-generated description for Xprime",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-28-yflix",
+        "name": "Yflix",
+        "description": "Auto-generated description for Yflix",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      },
+      {
+        "id": "michat88-29-adimoviebox",
+        "name": "Adimoviebox",
+        "description": "Auto-generated description for Adimoviebox",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": ""
+      }
+    ]
+  },
+  {
+    "id": "nuvio-phisher98-2",
+    "name": "Phisher",
+    "author": "phisher98",
+    "description": "Multi language provider by Phisher.",
+    "tags": [
+      "Hindi",
+      "Multi language"
+    ],
+    "types": [
+      "movie",
+      "tv"
+    ],
+    "languages": [
+      "hi",
+      "en"
+    ],
+    "manifestUrl": "https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json",
+    "plugins": [
+      {
+        "id": "phisher98-0-moviesdrive",
+        "name": "MoviesDrive",
+        "description": "MoviesDrive streaming with multiple quality options and versions",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://i.imgur.com/9bGkGMi.png"
+      },
+      {
+        "id": "phisher98-1-hianime",
+        "name": "HiAnime",
+        "description": "HiAnime Anime Streaming",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/hianime.png"
+      },
+      {
+        "id": "phisher98-2-xdmovies",
+        "name": "XDMovies",
+        "description": "XDMovies Multi-Lang Movies/TVSeries Streaming",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi"
+        ],
+        "icon": "https://xdmovies.site/assets/logo1.png"
       }
     ]
   },
@@ -1065,10 +1890,10 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
     ]
   },
   {
-    "id": "nuvio-phisher98-2",
-    "name": "Phisher",
-    "author": "phisher98",
-    "description": "Multi language provider by Phisher.",
+    "id": "nuvio-yoruix-0",
+    "name": "Yoru",
+    "author": "yoruix",
+    "description": "The core multi-language provider for Nuvio.",
     "tags": [
       "Multi language"
     ],
@@ -1079,12 +1904,12 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
     "languages": [
       "en"
     ],
-    "manifestUrl": "https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json",
+    "manifestUrl": "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
     "plugins": [
       {
-        "id": "phisher98-0-moviesdrive",
-        "name": "MoviesDrive",
-        "description": "MoviesDrive streaming with multiple quality options and versions",
+        "id": "yoruix-0-4khdhub",
+        "name": "4KHDHub",
+        "description": "4KHDHub direct links",
         "types": [
           "movie",
           "tv"
@@ -1092,12 +1917,12 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "languages": [
           "en"
         ],
-        "icon": "https://i.imgur.com/9bGkGMi.png"
+        "icon": "https://www.google.com/s2/favicons?domain=4khdhub.fans&sz=128"
       },
       {
-        "id": "phisher98-1-hianime",
-        "name": "HiAnime",
-        "description": "HiAnime Anime Streaming",
+        "id": "yoruix-1-animekai",
+        "name": "AnimeKai",
+        "description": "AnimeKai TV episodes via AnimeKai servers",
         "types": [
           "movie",
           "tv"
@@ -1105,371 +1930,107 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "languages": [
           "en"
         ],
-        "icon": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/hianime.png"
+        "icon": "https://animekai.to/assets/uploads/37585a39fe8c8d8fafaa2c7bfbf5374ecac859ea6a0288a6da2c61f5.png"
       },
       {
-        "id": "phisher98-2-xdmovies",
-        "name": "XDMovies",
-        "description": "XDMovies Multi-Lang Movies/TVSeries Streaming",
+        "id": "yoruix-2-animepahe",
+        "name": "AnimePahe",
+        "description": "AnimePahe (Sub/Dub)",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "hi"
+          "en"
         ],
-        "icon": "https://xdmovies.site/assets/logo1.png"
-      }
-    ]
-  },
-  {
-    "id": "nuvio-michat88-3",
-    "name": "Michat88",
-    "author": "michat88",
-    "description": "Multi language manifest for various sources.",
-    "tags": [
-      "Multi language"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "en",
-      "id"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json",
-    "plugins": [
+        "icon": "https://www.google.com/s2/favicons?domain=animepahe.ru&sz=128"
+      },
       {
-        "id": "michat88-0-kisskh",
-        "name": "Kisskh",
-        "description": "Asian Drama & Anime streaming",
+        "id": "yoruix-3-uhdmovies",
+        "name": "UHDMovies",
+        "description": "UHD Movies streaming with multiple resolution",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=uhdmovies.ink&sz=128"
+      },
+      {
+        "id": "yoruix-4-moviesmod",
+        "name": "MoviesMod",
+        "description": "Movie and TV show streams from MoviesMod with multiple quality options",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=moviesmod.day&sz=128"
+      },
+      {
+        "id": "yoruix-5-dahmermovies",
+        "name": "DahmerMovies",
+        "description": "Dahmer Movies streaming service. Use if needed.",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://image.similarpng.com/file/similarpng/very-thumbnail/2021/05/Letter-D-logo-design-template-with-geometric-shape-style-on-transparent-background-PNG.png"
+      },
+      {
+        "id": "yoruix-6-netmirror",
+        "name": "NetMirror",
+        "description": "Streaming links from netmirror. (No iOS support)",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://net22.cc/favicon.ico"
+      },
+      {
+        "id": "yoruix-7-streamflix",
+        "name": "StreamFlix",
+        "description": "Direct links via StreamFlix API",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
           "en",
-          "id"
+          "hin"
         ],
-        "icon": "https://kisskh.ovh/favicon.ico"
+        "icon": "https://streamflix.app/assets/images/logo-text-148x72.png"
       },
       {
-        "id": "michat88-1-4khdhub",
-        "name": "4khdhub",
-        "description": "Auto-generated description for 4khdhub",
+        "id": "yoruix-8-moviebox",
+        "name": "MovieBox",
+        "description": "MovieBox streaming with multiple language support",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "en"
+          "en",
+          "hin",
+          "tam",
+          "tel"
         ],
-        "icon": ""
+        "icon": "https://moviebox.ph/favicon.ico"
       },
       {
-        "id": "michat88-2-animekai",
-        "name": "Animekai",
-        "description": "Auto-generated description for Animekai",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-3-castle",
-        "name": "Castle",
-        "description": "Auto-generated description for Castle",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-4-cinevibe",
-        "name": "Cinevibe",
-        "description": "Auto-generated description for Cinevibe",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-5-dahmermovies",
-        "name": "Dahmermovies",
-        "description": "Auto-generated description for Dahmermovies",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-6-dvdplay",
-        "name": "Dvdplay",
-        "description": "Auto-generated description for Dvdplay",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-7-hdhub4u",
-        "name": "Hdhub4u",
-        "description": "Auto-generated description for Hdhub4u",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-8-hdrezka",
-        "name": "Hdrezka",
-        "description": "Auto-generated description for Hdrezka",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-9-idlix",
-        "name": "Idlix",
-        "description": "Auto-generated description for Idlix",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-10-mallumv",
-        "name": "Mallumv",
-        "description": "Auto-generated description for Mallumv",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-11-mapple",
-        "name": "Mapple",
-        "description": "Auto-generated description for Mapple",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-12-moviebox",
-        "name": "Moviebox",
-        "description": "Auto-generated description for Moviebox",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-13-moviesmod",
-        "name": "Moviesmod",
-        "description": "Auto-generated description for Moviesmod",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-14-myflixerextractor",
-        "name": "Myflixer-extractor",
-        "description": "Auto-generated description for Myflixer-extractor",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-15-netmirror",
-        "name": "Netmirror",
-        "description": "Auto-generated description for Netmirror",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-16-showbox",
-        "name": "Showbox",
-        "description": "Auto-generated description for Showbox",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-17-streamflix",
-        "name": "Streamflix",
-        "description": "Auto-generated description for Streamflix",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-18-uhdmovies",
-        "name": "Uhdmovies",
-        "description": "Auto-generated description for Uhdmovies",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-19-videasy",
-        "name": "Videasy",
-        "description": "Auto-generated description for Videasy",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-20-vidlink",
-        "name": "Vidlink",
-        "description": "Auto-generated description for Vidlink",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-21-vidnestanime",
-        "name": "Vidnest-anime",
-        "description": "Auto-generated description for Vidnest-anime",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-22-vidnest",
-        "name": "Vidnest",
-        "description": "Auto-generated description for Vidnest",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-23-vidrock",
-        "name": "Vidrock",
-        "description": "Auto-generated description for Vidrock",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-24-vidsrc",
-        "name": "Vidsrc",
-        "description": "Auto-generated description for Vidsrc",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-25-vixsrc",
+        "id": "yoruix-9-vixsrc",
         "name": "Vixsrc",
-        "description": "Auto-generated description for Vixsrc",
+        "description": "Vixsrc M3U8 streaming with auto quality",
         "types": [
           "movie",
           "tv"
@@ -1477,12 +2038,27 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "languages": [
           "en"
         ],
-        "icon": ""
+        "icon": "https://vixsrc.to/favicon.ico"
       },
       {
-        "id": "michat88-26-watch32",
-        "name": "Watch32",
-        "description": "Auto-generated description for Watch32",
+        "id": "yoruix-10-dvdplay",
+        "name": "DVDPlay",
+        "description": "DVDPlay direct download links",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "mal",
+          "tam",
+          "hin"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=dvdplay.com&sz=128"
+      },
+      {
+        "id": "yoruix-11-yflix",
+        "name": "YFlix",
+        "description": "YFlix streaming",
         "types": [
           "movie",
           "tv"
@@ -1490,184 +2066,180 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "languages": [
           "en"
         ],
-        "icon": ""
+        "icon": "https://yflix.to/assets/uploads/2f505f3de3c99889c1a72557f3e3714fc0c457b0.png"
       },
       {
-        "id": "michat88-27-xprime",
-        "name": "Xprime",
-        "description": "Auto-generated description for Xprime",
+        "id": "yoruix-12-videasy",
+        "name": "VIDEASY",
+        "description": "VideoEasy streaming with multiple servers",
         "types": [
           "movie",
           "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-28-yflix",
-        "name": "Yflix",
-        "description": "Auto-generated description for Yflix",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-29-adimoviebox",
-        "name": "Adimoviebox",
-        "description": "Auto-generated description for Adimoviebox",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      }
-    ]
-  },
-  {
-    "id": "nuvio-abinanthankv-4",
-    "name": "Spidey",
-    "author": "Abinanthankv",
-    "description": "Tamil content manifest for Nuvio.",
-    "tags": [
-      "Tamil"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "ta",
-      "en"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/Abinanthankv/NuvioRepo/refs/heads/master/manifest.json",
-    "plugins": [
-      {
-        "id": "abinanthankv-0-tamilmv",
-        "name": "TamilMV",
-        "description": "TamilMV provider for Nuvio.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": "https://www.1tamilmv.band/uploads/monthly_2025_02/logo.png.bcc33561bc1d7345f7c6237a80238992.png"
-      },
-      {
-        "id": "abinanthankv-1-tamilblasters",
-        "name": "Tamilblasters",
-        "description": "Tamilblasters provider for Nuvio.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": "https://1tamilblasters.bz/uploads/monthly_2025_10/169356039_TBLwhitelogo.png.50e3c98229dab88b167074a68df15caf.png"
-      },
-      {
-        "id": "abinanthankv-2-tamilian",
-        "name": "Tamilian",
-        "description": "Tamilian provider for Nuvio.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-3-moviesda",
-        "name": "Moviesda",
-        "description": "Moviesda provider for Nuvio.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-4-movies4u",
-        "name": "Movies4u",
-        "description": "Movies4u provider for Nuvio.",
-        "types": [
-          "movie"
         ],
         "languages": [
           "en",
-          "ta",
-          "hi"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-5-isaidub",
-        "name": "Isaidub",
-        "description": "Isaidub provider for Nuvio",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-6-toonhub",
-        "name": "ToonHub",
-        "description": "ToonHub provider for Nuvio (Animes & Cartoons)",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
+          "de",
+          "it",
+          "fr",
           "hi",
-          "en"
+          "es",
+          "pt"
         ],
-        "icon": "https://toonhub4u.co/wp-content/uploads/2024/02/Untitled.png"
+        "icon": "https://www.videasy.net/logo.png"
       },
       {
-        "id": "abinanthankv-7-animelok",
-        "name": "Animelok",
-        "description": "Animelok provider for Nuvio (Anime in multiple languages)",
+        "id": "yoruix-13-mallumv",
+        "name": "MalluMV",
+        "description": "MalluMV direct links for South Indian movies",
         "types": [
-          "tv",
           "movie"
         ],
         "languages": [
+          "ta",
+          "te",
+          "hi",
+          "ml",
+          "kn"
+        ],
+        "icon": "https://mallumv.life/favicon.ico"
+      },
+      {
+        "id": "yoruix-14-vidlink",
+        "name": "Vidlink",
+        "description": "Vidlink streaming with encrypted TMDB ID",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://vidlink.pro/favicon.ico"
+      },
+      {
+        "id": "yoruix-15-vidnest",
+        "name": "Vidnest",
+        "description": "Vidnest streaming with encrypted AES-GCM",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://vidnest.fun/favicon.ico"
+      },
+      {
+        "id": "yoruix-16-vidnestanime",
+        "name": "VidnestAnime",
+        "description": "Vidnest anime streaming with mappings",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en",
+          "hi",
+          "ja"
+        ],
+        "icon": "https://vidnest.fun/favicon.ico"
+      },
+      {
+        "id": "yoruix-17-cinevibe",
+        "name": "Cinevibe",
+        "description": "Cinevibe (Movies)",
+        "types": [
+          "movie"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=cinevibe.online&sz=128"
+      },
+      {
+        "id": "yoruix-18-cinemacity",
+        "name": "CinemaCity",
+        "description": "CinemaCity (Multi-Language)",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en",
+          "hi",
+          "ta",
+          "te",
+          "id",
+          "pl",
+          "ar"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=cinema-city.pl&sz=128"
+      },
+      {
+        "id": "yoruix-19-castle",
+        "name": "Castle",
+        "description": "Multi Lang provider",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en",
           "hi",
           "ta",
           "te",
           "ml",
-          "en",
-          "ja"
+          "kn"
         ],
-        "icon": "https://animelok.to/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Flogo.5c53cc50.png&w=384&q=75"
+        "icon": "https://static.hbayy.com/simple-blog-13/prod/_nuxt/big-logo.DESZ4mBj.png"
       },
       {
-        "id": "abinanthankv-8-xdmovies",
-        "name": "XDmovies",
-        "description": "XDmovies provider for Nuvio (Movies and TV Shows)",
+        "id": "yoruix-20-showbox",
+        "name": "ShowBox",
+        "description": "ShowBox streaming with multiple quality",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en"
+        ],
+        "icon": "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/Assets/Logo-2.png"
+      },
+      {
+        "id": "yoruix-21-hdhub4u",
+        "name": "HDHub4u",
+        "description": "Direct links from HDHub4u",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en",
+          "hin"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=hdhub4u.me.uk&sz=128"
+      },
+      {
+        "id": "yoruix-22-allmovieland",
+        "name": "AllMovieLand",
+        "description": "AllMovieLand with multi-language support",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "en",
+          "hi",
+          "ta",
+          "te"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=allmovieland.cc&sz=128"
+      },
+      {
+        "id": "yoruix-23-dooflix",
+        "name": "DooFlix",
+        "description": "Fast streaming with direct TMDB integration",
         "types": [
           "movie",
           "tv"
@@ -1676,23 +2248,35 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "en",
           "hi"
         ],
-        "icon": "https://xdmovies.site/assets/logo1.png"
+        "icon": "https://www.google.com/s2/favicons?domain=dooflix.org&sz=128"
       },
       {
-        "id": "abinanthankv-9-dramafull",
-        "name": "DramaFull",
-        "description": "DramaFull provider for Nuvio. Specializes in Asian dramas.",
+        "id": "yoruix-24-movieblast",
+        "name": "MovieBlast",
+        "description": "Direct links via MovieBlast API with multi-language support",
         "types": [
           "movie",
           "tv"
         ],
         "languages": [
-          "en",
-          "ko",
-          "zh",
-          "ja"
+          "te",
+          "hi",
+          "en"
         ],
-        "icon": "https://dramafull.cc/favicon.ico"
+        "icon": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/movieblast.png"
+      },
+      {
+        "id": "yoruix-25-mycima",
+        "name": "MyCima",
+        "description": "Arabic streaming provider",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "ar"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=wecima.show&sz=128"
       }
     ]
   },
@@ -2218,353 +2802,26 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "icon": ""
       }
     ]
-  },
-  {
-    "id": "nuvio-hindi-d3adlyrocket",
-    "name": "Hindi-Nuvio",
-    "author": "D3adlyRocket",
-    "description": "Dedicated Hindi, Bollywood & Dual-Audio Nuvio plugin repository.",
-    "tags": [
-      "Hindi",
-      "Dual Audio"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "hi",
-      "en"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json",
-    "plugins": [
-      {
-        "id": "hindi-nuvio-4khdhub",
-        "name": "4KHDHub",
-        "description": "Direct high-bitrate Hindi & Dual-Audio mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-allmovieland",
-        "name": "AllMovieLand",
-        "description": "Hindi & Multi-language Bollywood and Hollywood dubbed streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-cinemacity",
-        "name": "CinemaCity",
-        "description": "Fast Hindi web series and latest movie mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-cinestream",
-        "name": "CineStream",
-        "description": "Direct Hindi & Bollywood stream index.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "hindi-nuvio-flixindia",
-        "name": "FlixIndia",
-        "description": "Indian OTT & Bollywood high speed streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "hindi-nuvio-hindmoviez",
-        "name": "HindMoviez",
-        "description": "Direct Hindi movies and dual-audio collections.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-hdmovie2",
-        "name": "HDMovie2",
-        "description": "High resolution Hindi movies & web series.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-moviebox",
-        "name": "MovieBox",
-        "description": "Hindi, Dual-Audio & HD direct mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-movieblast",
-        "name": "MovieBlast",
-        "description": "High-bitrate Bollywood & Hindi dubbed releases.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-moviesdrive",
-        "name": "MoviesDrive",
-        "description": "Ultra fast Google Drive & Cloud Hindi links.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-movies4u",
-        "name": "Movies4U",
-        "description": "Hindi & multi-audio movies and series.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-netmirror",
-        "name": "NetMirror",
-        "description": "Fast Hindi & Multi-Audio OTT HLS streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-streamflix",
-        "name": "StreamFlix",
-        "description": "Direct Hindi API streams with high reliability.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "hindi-nuvio-vegamovies",
-        "name": "VegaMovies",
-        "description": "Top Hindi & Dual-Audio direct cloud mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      }
-    ]
-  },
-  {
-    "id": "nuvio-cb-providers",
-    "name": "CB-Providers",
-    "author": "SA7ANI",
-    "description": "Verified Hindi & multi-audio OTT scrapers (NetMirror, Castle, MovieBox, DesiFlix, VegaMovies, MoviesDrive).",
-    "tags": [
-      "Hindi",
-      "Multi language"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "hi",
-      "en"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
-    "plugins": [
-      {
-        "id": "cb-moviesdrive",
-        "name": "MoviesDrive",
-        "description": "Direct Hindi & Dual-Audio high speed streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-4khdhub",
-        "name": "4KHDHub",
-        "description": "Direct 4K and 1080p Hindi mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-hdhub4u",
-        "name": "HDHub4u",
-        "description": "Hindi dubbed & Bollywood movies in 1080p/4K.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-vegamovies",
-        "name": "VegaMovies",
-        "description": "Hindi & Dual-Audio direct cloud streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-castle",
-        "name": "Castle",
-        "description": "Hindi dubbed & English direct MP4/HLS streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-desiflix",
-        "name": "DesiFlix",
-        "description": "Dedicated Hindi & Bollywood movie and series scraper.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-moviebox",
-        "name": "MovieBox",
-        "description": "Hindi, Dual-Audio & HD direct mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-moviesmod",
-        "name": "MoviesMod",
-        "description": "Hindi movies and web series with multiple quality options.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-playimdb",
-        "name": "PlayIMDb",
-        "description": "Hindi & Indian regional streaming mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-netmirror",
-        "name": "NetMirror",
-        "description": "Fast Hindi & Multi-Audio OTT HLS streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-multimovies",
-        "name": "MultiMovies",
-        "description": "Hindi, Dual-Audio & South Indian Hindi dubbed streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-toonstream",
-        "name": "ToonStream",
-        "description": "Hindi cartoons, anime & animated series.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-puretoons",
-        "name": "PureToons",
-        "description": "Hindi dubbed classic & modern animated shows.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-einthusan",
-        "name": "Einthusan",
-        "description": "Premium South Indian & Hindi high quality cinema.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "ta", "te"]
-      },
-      {
-        "id": "cb-animeworld",
-        "name": "AnimeWorld",
-        "description": "Hindi dubbed anime and animated features.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "ja"]
-      },
-      {
-        "id": "cb-animesalt",
-        "name": "AnimeSalt",
-        "description": "Hindi dub and sub anime streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "ja"]
-      },
-      {
-        "id": "cb-cinecity",
-        "name": "CineCity",
-        "description": "Latest Bollywood movies and regional content.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-movieblast",
-        "name": "MovieBlast",
-        "description": "Bollywood & Dual-Audio high speed releases.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-allmovieland",
-        "name": "AllMovieLand",
-        "description": "Hindi & Hollywood dubbed full HD streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-streamflix",
-        "name": "StreamFlix",
-        "description": "Direct Hindi streaming endpoints.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-hindmoviez",
-        "name": "HindMoviez",
-        "description": "Hindi dubbed films and series.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-topcartoons",
-        "name": "TopCartoons",
-        "description": "Hindi dubbed cartoon episodes and movies.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-uhdmovies",
-        "name": "UHDMovies",
-        "description": "Ultra HD Hindi & multi-audio streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-fibwatch",
-        "name": "FibWatch",
-        "description": "Hindi & Indian regional cinema mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-hdghartv",
-        "name": "HDGharTV",
-        "description": "Hindi television serials and movie streams.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-gramcinema",
-        "name": "GramCinema",
-        "description": "Hindi & desi movie releases.",
-        "types": ["movie", "tv"],
-        "languages": ["hi"]
-      },
-      {
-        "id": "cb-ctgmovies",
-        "name": "CTGMovies",
-        "description": "Hindi dubbed Hollywood & Bollywood cinema.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      },
-      {
-        "id": "cb-peachify",
-        "name": "Peachify",
-        "description": "Fast multi-quality Hindi streaming mirrors.",
-        "types": ["movie", "tv"],
-        "languages": ["hi", "en"]
-      }
-    ]
   }
 ];
 
 export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
   {
-    "id": "stremionet-cncverse-bridge",
-    "slug": "cncverse-bridge",
-    "name": "CNCVerse Bridge (Hindi & Multi)",
-    "manifestUrl": "https://cncverse.dpdns.org/manifest.json",
-    "description": "High-availability Hindi, Bollywood, Dual-Audio & Indian regional movie and series streams from CNCVerse.",
-    "logo": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png",
+    "id": "stremionet-plaviohd",
+    "slug": "plaviohd",
+    "name": "PlavioHD",
+    "manifestUrl": "https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json",
+    "description": "Built for Plavio Media — works with Plavio and any other app that supports Stremio addons. HD movies, series and live sports over direct HTTPS, no torrents.",
+    "logo": "https://hd.plavio.site/logo.svg",
+    "category": "Hindi & Regional"
+  },
+  {
+    "id": "stremionet-hdhub",
+    "slug": "hdhub",
+    "name": "HdHub",
+    "manifestUrl": "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json",
+    "description": "Watch Hindi, Dual-Audio & multi-language movies and series from HdHub.",
+    "logo": "http://hdhub.thevolecitor.qzz.io/logo.png",
     "category": "Hindi & Regional"
   },
   {
@@ -2574,6 +2831,33 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "manifestUrl": "https://bollywood-streams.onrender.com/manifest.json",
     "description": "Hindi, Punjabi & South Indian dubbed movie and series P2P torrent streams.",
     "logo": "https://raw.githubusercontent.com/inzamamraj-netizen/bollywood-streams/main/logo.png",
+    "category": "Hindi & Regional"
+  },
+  {
+    "id": "stremionet-bollywood-streams",
+    "slug": "bollywood-streams",
+    "name": "Bollywood Streams",
+    "manifestUrl": "https://bollywood-streams.onrender.com/manifest.json",
+    "description": "Browse Hindi, Punjabi & South Indian dubbed movies (popular, top rated, new, by genre) and stream them via public torrents.",
+    "logo": "https://raw.githubusercontent.com/inzamamraj-netizen/bollywood-streams/main/logo.png",
+    "category": "Hindi & Regional"
+  },
+  {
+    "id": "stremionet-bharat-binge",
+    "slug": "bharat-binge",
+    "name": "Bharat Binge",
+    "manifestUrl": "https://bharat-binge.semi-column.workers.dev/manifest.json",
+    "description": "Discover Indian content - Top 10 charts from Netflix, Prime Video, ZEE5, JioHotstar + Hindi, Tamil, Telugu & more regional catalogs",
+    "logo": "https://bharat-binge.semi-column.workers.dev/logo.png",
+    "category": "Hindi & Regional"
+  },
+  {
+    "id": "stremionet-cncverse-bridge",
+    "slug": "cncverse-bridge",
+    "name": "CNCVerse Bridge (Hindi & Multi)",
+    "manifestUrl": "https://cncverse.dpdns.org/manifest.json",
+    "description": "Requires personal profile configuration at https://cncverse.dpdns.org/configure (unconfigured bare manifest returns 403).",
+    "logo": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png",
     "category": "Hindi & Regional"
   },
   {
@@ -2757,15 +3041,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-bharat-binge",
-    "slug": "bharat-binge",
-    "name": "Bharat Binge",
-    "manifestUrl": "https://bharat-binge.semi-column.workers.dev/manifest.json",
-    "description": "Discover Indian content - Top 10 charts from Netflix, Prime Video, ZEE5, JioHotstar + Hindi, Tamil, Telugu & more regional catalogs",
-    "logo": "https://bharat-binge.semi-column.workers.dev/logo.png",
-    "category": "Hindi & Regional"
-  },
-  {
     "id": "stremionet-bingecat-ai-search-catalog-manager",
     "slug": "bingecat-ai-search-catalog-manager",
     "name": "Bingecat AI Assistant",
@@ -2773,15 +3048,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "AI-powered movie and series catalogs from Bingecat. Log in to configure your personal addon before installation.",
     "logo": "https://bingecat.com/static/logo.png",
     "category": "Streams"
-  },
-  {
-    "id": "stremionet-bollywood-streams",
-    "slug": "bollywood-streams",
-    "name": "Bollywood Streams",
-    "manifestUrl": "https://bollywood-streams.onrender.com/manifest.json",
-    "description": "Browse Hindi, Punjabi & South Indian dubbed movies (popular, top rated, new, by genre) and stream them via public torrents.",
-    "logo": "https://raw.githubusercontent.com/inzamamraj-netizen/bollywood-streams/main/logo.png",
-    "category": "Hindi & Regional"
   },
   {
     "id": "stremionet-brazuca-torrents",
@@ -2824,9 +3090,9 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "slug": "cncverse-bridge",
     "name": "CNCVerse Bridge",
     "manifestUrl": "https://cncverse.dpdns.org/manifest.json",
-    "description": "Cloudstream plugin bridge for Stremio — Developed by NivinCNC",
+    "description": "Requires personal profile configuration at https://cncverse.dpdns.org/configure (unconfigured bare manifest returns 403).",
     "logo": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png",
-    "category": "Streams"
+    "category": "Hindi & Regional"
   },
   {
     "id": "stremionet-comet",
@@ -2908,15 +3174,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Auto-translate subtitles using Google Translate",
     "logo": "https://raw.githubusercontent.com/nexusdiscord/tv-logo/master/gt.png",
     "category": "Subtitles"
-  },
-  {
-    "id": "stremionet-hdhub",
-    "slug": "hdhub",
-    "name": "HdHub",
-    "manifestUrl": "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json",
-    "description": "Watch Hindi, Dual-Audio & multi-language movies and series from HdHub.",
-    "logo": "http://hdhub.thevolecitor.qzz.io/logo.png",
-    "category": "Hindi & Regional"
   },
   {
     "id": "stremionet-hianime-streams",
@@ -3194,15 +3451,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "manifestUrl": "https://pipe.boringways.workers.dev/manifest.json",
     "description": "All your streams in one pipe.",
     "logo": "https://pipe.boringways.workers.dev/logo.png",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-plaviohd",
-    "slug": "plaviohd",
-    "name": "PlavioHD",
-    "manifestUrl": "https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json",
-    "description": "Built for Plavio Media — works with Plavio and any other app that supports Stremio addons. HD movies, series and live sports over direct HTTPS, no torrents.",
-    "logo": "https://hd.plavio.site/logo.svg",
     "category": "Streams"
   },
   {

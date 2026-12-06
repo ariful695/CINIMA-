@@ -17,6 +17,8 @@ import {
 } from '../services/audioOutputService';
 import { RhythmSvgDefs } from '../components/music/MusicArtwork';
 import { resolveApiUrl } from '../utils/apiBase';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 
 declare global {
   interface Window {
@@ -243,8 +245,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const proxyTriedRef = useRef(false);
   const consecutiveAutoSkipRef = useRef(0);
   const autoAdvancingRef = useRef(false);
+  const wantPlayingRef = useRef(false);
+  const explicitPauseRef = useRef(false);
+  const bgResumeAttemptsRef = useRef(0);
+  const lastPositionSyncRef = useRef(0);
   const playNextRef = useRef<(fromAutoSkip?: boolean) => void>(() => {});
   const togglePlayPauseRef = useRef<() => void>(() => {});
+  const pausePlaybackRef = useRef<() => void>(() => {});
+  const resumePlaybackRef = useRef<() => void>(() => {});
   const playPreviousRef = useRef<() => void>(() => {});
   const seekToRef = useRef<(sec: number) => void>(() => {});
   const playSessionIdRef = useRef(0);
@@ -302,12 +310,15 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     durationRef.current = duration;
   }, [duration]);
 
-  // Persistent single HTMLAudioElement for the lifetime of MusicProvider
+  // Persistent single DOM-mounted HTMLAudioElement for the lifetime of MusicProvider
   useEffect(() => {
-    const audio = new Audio();
+    const audio = audioRef.current;
+    if (!audio) return;
+
     audio.preload = 'auto';
     audio.volume = 0.85;
-    audioRef.current = audio;
+    audio.setAttribute('playsinline', 'true');
+    audio.setAttribute('webkit-playsinline', 'true');
 
     const onTimeUpdate = () => {
       if (!ytActiveRef.current) {
@@ -335,6 +346,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const onPlaying = () => {
       if (!ytActiveRef.current) {
         consecutiveAutoSkipRef.current = 0;
+        bgResumeAttemptsRef.current = 0;
+        explicitPauseRef.current = false;
         setIsPlaying(true);
         setIsBuffering(false);
       }
@@ -342,6 +355,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const onPlay = () => {
       if (!ytActiveRef.current) {
+        explicitPauseRef.current = false;
         setIsPlaying(true);
         if (audio.readyState >= 3) setIsBuffering(false);
       }
@@ -349,6 +363,28 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const onPause = () => {
       if (!ytActiveRef.current) {
+        const isBackgroundTransient =
+          !explicitPauseRef.current &&
+          wantPlayingRef.current &&
+          !audio.ended &&
+          (document.hidden || document.visibilityState === 'hidden');
+
+        if (isBackgroundTransient && bgResumeAttemptsRef.current < 2) {
+          bgResumeAttemptsRef.current += 1;
+          try {
+            if ('mediaSession' in navigator) {
+              navigator.mediaSession.playbackState = 'playing';
+            }
+          } catch {
+            // ignore
+          }
+          audio.play().catch(() => {
+            setIsPlaying(false);
+            setIsBuffering(false);
+          });
+          return;
+        }
+
         setIsPlaying(false);
         setIsBuffering(false);
       }
@@ -382,6 +418,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 if (playSessionIdRef.current === sid) playNextRef.current(true);
               }, 250);
             } else {
+              wantPlayingRef.current = false;
               setIsBuffering(false);
               setIsPlaying(false);
             }
@@ -399,6 +436,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }, 250);
         return;
       }
+      wantPlayingRef.current = false;
       setIsBuffering(false);
       setIsPlaying(false);
     };
@@ -611,7 +649,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         navigator.mediaSession.metadata = new MediaMetadata({
           title: currentTrack.title,
           artist: currentTrack.artist,
-          album: currentTrack.album || 'Rhythm',
+          album: currentTrack.album || 'AVOPLAY',
           artwork: currentTrack.coverUrl
             ? [
                 { src: currentTrack.coverUrl, sizes: '96x96', type: 'image/jpeg' },
@@ -635,10 +673,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     setAction('play', () => {
-      togglePlayPauseRef.current();
+      resumePlaybackRef.current();
     });
     setAction('pause', () => {
-      togglePlayPauseRef.current();
+      pausePlaybackRef.current();
     });
     setAction('previoustrack', () => {
       playPreviousRef.current();
@@ -660,7 +698,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       seekToRef.current(Math.min(durationRef.current || 300, currentTimeRef.current + skip));
     });
     setAction('stop', () => {
-      togglePlayPauseRef.current();
+      pausePlaybackRef.current();
     });
   }, [currentTrack]);
 
@@ -674,7 +712,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [isPlaying]);
 
-  // Keep position state synced periodically with lock screen
+  // Keep position state synced periodically (max ~1/sec) with lock screen
   useEffect(() => {
     if (
       typeof window === 'undefined' ||
@@ -682,6 +720,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       typeof navigator.mediaSession.setPositionState !== 'function'
     )
       return;
+    const now = Date.now();
+    if (isPlaying && now - lastPositionSyncRef.current < 950) return;
+    lastPositionSyncRef.current = now;
     const dur = durationRef.current;
     const cur = currentTimeRef.current;
     if (dur > 0 && cur >= 0 && cur <= dur) {
@@ -697,19 +738,64 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [currentTime, duration, isPlaying]);
 
-  // Keep background audio active when app/tab is minimized or screen is locked
+  // Keep background audio active across tab/app minimize, lock screen, and foreground restore
   useEffect(() => {
-    const handleVisibility = () => {
-      if (document.hidden) {
+    const ensureBackgroundAudioAlive = () => {
+      if (!wantPlayingRef.current || explicitPauseRef.current || !currentTrackRef.current) return;
+      if (!ytActiveRef.current) {
         const audio = audioRef.current;
-        if (audio && isPlaying && audio.paused && !ytActiveRef.current) {
+        if (audio && audio.paused && audio.src) {
           audio.play().catch(() => {});
+        }
+      } else if (!document.hidden && ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.playVideo?.();
+        } catch {
+          // ignore
         }
       }
     };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        bgResumeAttemptsRef.current = 0;
+        ensureBackgroundAudioAlive();
+      } else {
+        ensureBackgroundAudioAlive();
+      }
+    };
+
+    const handlePageShow = () => {
+      ensureBackgroundAudioAlive();
+    };
+
+    const handleFocus = () => {
+      ensureBackgroundAudioAlive();
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [isPlaying]);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('focus', handleFocus);
+
+    let capListenerRemoved = false;
+    let capHandlePromise: Promise<{ remove: () => Promise<void> }> | null = null;
+    if (Capacitor.isNativePlatform()) {
+      capHandlePromise = CapApp.addListener('appStateChange', () => {
+        bgResumeAttemptsRef.current = 0;
+        ensureBackgroundAudioAlive();
+      });
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('focus', handleFocus);
+      if (capHandlePromise && !capListenerRemoved) {
+        capListenerRemoved = true;
+        void capHandlePromise.then((h) => h.remove()).catch(() => {});
+      }
+    };
+  }, []);
 
   const toggleAutoplay = useCallback(() => {
     setAutoplayEnabledState((prev) => {
@@ -731,6 +817,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!fromAutoSkip) {
         consecutiveAutoSkipRef.current = 0;
       }
+      wantPlayingRef.current = true;
+      explicitPauseRef.current = false;
+      bgResumeAttemptsRef.current = 0;
       const audio = audioRef.current;
       proxyTriedRef.current = false;
 
@@ -1080,6 +1169,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
 
+      wantPlayingRef.current = false;
+      explicitPauseRef.current = true;
       setIsPlaying(false);
       setIsBuffering(false);
     },
@@ -1092,34 +1183,58 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [playNext]);
 
-  const togglePlayPause = useCallback(() => {
+  const pausePlayback = useCallback(() => {
     if (!currentTrack) return;
+    explicitPauseRef.current = true;
+    wantPlayingRef.current = false;
 
     if (ytActiveId && ytPlayerRef.current && ytReadyRef.current) {
-      if (isPlaying) {
-        ytPlayerRef.current.pauseVideo?.();
-        setIsPlaying(false);
-        setIsBuffering(false);
-      } else {
-        ytPlayerRef.current.playVideo?.();
-        setIsPlaying(true);
-      }
+      ytPlayerRef.current.pauseVideo?.();
+      setIsPlaying(false);
+      setIsBuffering(false);
       return;
     }
 
     const audio = audioRef.current;
-    if (!audio) return;
-
-    if (isPlaying) {
+    if (audio) {
       audio.pause();
-    } else {
+    }
+    setIsPlaying(false);
+    setIsBuffering(false);
+  }, [currentTrack, ytActiveId]);
+
+  const resumePlayback = useCallback(() => {
+    if (!currentTrack) return;
+    explicitPauseRef.current = false;
+    wantPlayingRef.current = true;
+    bgResumeAttemptsRef.current = 0;
+
+    if (ytActiveId && ytPlayerRef.current && ytReadyRef.current) {
+      ytPlayerRef.current.playVideo?.();
+      setIsPlaying(true);
+      return;
+    }
+
+    const audio = audioRef.current;
+    if (audio && audio.src) {
       audio.play().catch(() => {});
     }
-  }, [isPlaying, currentTrack, ytActiveId]);
+  }, [currentTrack, ytActiveId]);
+
+  const togglePlayPause = useCallback(() => {
+    if (!currentTrack) return;
+    if (isPlaying) {
+      pausePlayback();
+    } else {
+      resumePlayback();
+    }
+  }, [isPlaying, currentTrack, pausePlayback, resumePlayback]);
 
   useEffect(() => {
+    pausePlaybackRef.current = pausePlayback;
+    resumePlaybackRef.current = resumePlayback;
     togglePlayPauseRef.current = togglePlayPause;
-  }, [togglePlayPause]);
+  }, [pausePlayback, resumePlayback, togglePlayPause]);
 
   const seekTo = useCallback(
     (seconds: number) => {
@@ -1603,6 +1718,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       <MusicProgressContext.Provider value={progressValue}>
         <RhythmSvgDefs />
         {children}
+        {/* Persistent DOM-mounted audio element for uninterrupted mobile/background playback */}
+        <audio
+          ref={audioRef}
+          playsInline
+          preload="auto"
+          aria-hidden="true"
+          className="hidden"
+        />
         {/* Hidden YouTube IFrame API mount container */}
         <div
           aria-hidden="true"

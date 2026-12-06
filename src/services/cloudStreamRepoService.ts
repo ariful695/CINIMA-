@@ -138,7 +138,18 @@ function inferPluginLanguage(
     name.includes('desicinemas') ||
     name.includes('filmycab') ||
     name.includes('filmyfiy') ||
-    name.includes('fivemovierulz')
+    name.includes('fivemovierulz') ||
+    name.includes('playimdb') ||
+    name.includes('gramcinema') ||
+    name.includes('peachify') ||
+    name.includes('hdghartv') ||
+    name.includes('ctgmovies') ||
+    name.includes('moonflix') ||
+    name.includes('dahmermovies') ||
+    name.includes('dvdplay') ||
+    name.includes('mallumv') ||
+    name.includes('bollyflix') ||
+    name.includes('plavio')
   ) {
     return 'Hindi';
   }
@@ -378,7 +389,15 @@ export function getInitialDefaultRepositories(): CloudStreamRepository[] {
 
 export const cloudStreamRepoService = {
   getRepositories(): CloudStreamRepository[] {
-    const hindiMigrationKey = 'kinostream_cs_hindi_migrated_v3';
+    const hindiMigrationKey = 'kinostream_cs_hindi_migrated_v4';
+    const deadRepoIds = new Set(['extcloud', 'sarapcanagii', 'king', 'cuxplug', 'turkish']);
+    const deadRepoUrlSnippets = [
+      'duro92/extcloud',
+      'sarapcanagii/pitipitii',
+      'kinglucius/cs-extensions',
+      'ycngmn/cuxplug',
+      'kraptor123/cs-kraptor',
+    ];
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
@@ -386,36 +405,63 @@ export const cloudStreamRepoService = {
         if (Array.isArray(parsed) && parsed.length > 0) {
           let changed = false;
           const byId = new Map(CLOUDSTREAM_DIRECTORY_REPOS.map((r) => [r.id, r]));
-          let migratedRaw = parsed.map((repo) => {
-            const dirMatch = byId.get(repo.id);
-            let nextRepo = repo;
-            if (dirMatch && dirMatch.directInstall && repo.url !== dirMatch.directInstall) {
-              changed = true;
-              nextRepo = { ...nextRepo, url: dirMatch.directInstall };
-            }
-            const nextProviders = (nextRepo.providers || []).map((prov) => {
-              const inferred = inferPluginLanguage(prov.name, dirMatch?.tags);
-              if (inferred === 'Hindi') {
-                if (prov.lang !== 'Hindi' || !prov.downloaded) {
-                  changed = true;
-                  return { ...prov, lang: 'Hindi', downloaded: true };
-                }
+          let migratedRaw = parsed
+            .filter((repo) => {
+              const idLow = (repo.id || '').toLowerCase();
+              const urlLow = (repo.url || '').toLowerCase();
+              if (deadRepoIds.has(idLow) || deadRepoUrlSnippets.some((s) => urlLow.includes(s))) {
+                changed = true;
+                return false;
               }
-              return prov;
+              return true;
+            })
+            .map((repo) => {
+              const dirMatch = byId.get(repo.id);
+              let nextRepo = repo;
+              if (dirMatch && dirMatch.directInstall && repo.url !== dirMatch.directInstall) {
+                changed = true;
+                nextRepo = { ...nextRepo, url: dirMatch.directInstall };
+              }
+              const nextProviders = (nextRepo.providers || []).map((prov) => {
+                const inferred = inferPluginLanguage(prov.name, dirMatch?.tags);
+                if (inferred === 'Hindi') {
+                  if (prov.lang !== 'Hindi' || !prov.downloaded) {
+                    changed = true;
+                    return { ...prov, lang: 'Hindi', downloaded: true };
+                  }
+                }
+                return prov;
+              });
+              return { ...nextRepo, providers: nextProviders };
             });
-            return { ...nextRepo, providers: nextProviders };
-          });
 
           if (localStorage.getItem(hindiMigrationKey) !== '1') {
             localStorage.setItem(hindiMigrationKey, '1');
+            localStorage.setItem('kinostream_cs_hindi_migrated_v3', '1');
             const existingIds = new Set(migratedRaw.map((r) => r.id.toLowerCase()));
-            for (const reqId of ['redowan', 'cncverse', 'netmirror', 'megix', 'phisher']) {
+            for (const reqId of ['redowan', 'netmirror', 'cncverse', 'megix', 'phisher']) {
               const dirRepo = byId.get(reqId);
               if (dirRepo && !existingIds.has(dirRepo.id.toLowerCase())) {
                 migratedRaw = [convertRawToRepository(dirRepo, false), ...migratedRaw];
                 existingIds.add(dirRepo.id.toLowerCase());
                 changed = true;
               }
+            }
+            const hindiPriorityRank: Record<string, number> = {
+              phisher: 0,
+              megix: 1,
+              cncverse: 2,
+              netmirror: 3,
+              redowan: 4,
+            };
+            const reordered = [...migratedRaw].sort((a, b) => {
+              const ra = hindiPriorityRank[a.id.toLowerCase()] ?? 10;
+              const rb = hindiPriorityRank[b.id.toLowerCase()] ?? 10;
+              return ra - rb;
+            });
+            if (reordered.some((item, idx) => item.id !== migratedRaw[idx]?.id)) {
+              migratedRaw = reordered;
+              changed = true;
             }
           }
 
@@ -428,6 +474,7 @@ export const cloudStreamRepoService = {
         }
       }
     } catch {}
+    localStorage.setItem('kinostream_cs_hindi_migrated_v3', '1');
     localStorage.setItem(hindiMigrationKey, '1');
     const defaults = getInitialDefaultRepositories();
     this.saveRepositories(defaults);

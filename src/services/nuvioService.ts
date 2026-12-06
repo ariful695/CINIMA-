@@ -96,17 +96,19 @@ function mapManifestToPlugins(scrapers: NuvioScraperInfo[]): NuvioDirectoryRepo[
 }
 
 function getDefaultInstalledRepos(): InstalledNuvioRepo[] {
-  const d3adly = NUVIO_PLUGIN_REPOS.find((r) => r.manifestUrl === DEFAULT_NUVIO_REPO_URL) || NUVIO_PLUGIN_REPOS[1];
-  const yoru = NUVIO_PLUGIN_REPOS.find((r) => r.author.toLowerCase() === 'yoruix');
-  const hindiNuvio = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-hindi-d3adlyrocket');
   const cbProviders = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-cb-providers');
+  const hindiNuvio = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-hindi-d3adlyrocket');
   const spidey = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-abinanthankv-4');
+  const michat = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-michat88-3');
+  const d3adly = NUVIO_PLUGIN_REPOS.find((r) => r.manifestUrl === DEFAULT_NUVIO_REPO_URL) || NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-d3adlyrocket-1');
   const phisher = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-phisher98-2');
+  const yoru = NUVIO_PLUGIN_REPOS.find((r) => r.author.toLowerCase() === 'yoruix');
   const defaults: InstalledNuvioRepo[] = [];
-  if (d3adly) defaults.push(toInstalledRepo(d3adly, true));
-  if (hindiNuvio) defaults.push(toInstalledRepo(hindiNuvio, true));
   if (cbProviders) defaults.push(toInstalledRepo(cbProviders, true));
+  if (hindiNuvio) defaults.push(toInstalledRepo(hindiNuvio, true));
   if (spidey) defaults.push(toInstalledRepo(spidey, true));
+  if (michat) defaults.push(toInstalledRepo(michat, true));
+  if (d3adly) defaults.push(toInstalledRepo(d3adly, true));
   if (phisher) defaults.push(toInstalledRepo(phisher, true));
   if (yoru && yoru.manifestUrl !== d3adly?.manifestUrl) {
     defaults.push(toInstalledRepo(yoru, true));
@@ -145,7 +147,7 @@ export const nuvioService = {
   getInstalledRepos(): InstalledNuvioRepo[] {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.INSTALLED_REPOS);
-      const hindiMigrationKey = 'kinostream_nuvio_hindi_migrated_v3';
+      const hindiMigrationKey = 'kinostream_nuvio_hindi_migrated_v4';
       if (raw) {
         const parsed = JSON.parse(raw) as InstalledNuvioRepo[];
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -196,9 +198,10 @@ export const nuvioService = {
 
           if (localStorage.getItem(hindiMigrationKey) !== '1') {
             localStorage.setItem(hindiMigrationKey, '1');
+            localStorage.setItem('kinostream_nuvio_hindi_migrated_v3', '1');
             const existingIds = new Set(migrated.map((m) => m.id));
             const existingUrls = new Set(migrated.map((m) => normalizeRepoUrlKey(m.manifestUrl)));
-            for (const reqId of ['nuvio-cb-providers', 'nuvio-hindi-d3adlyrocket', 'nuvio-abinanthankv-4', 'nuvio-phisher98-2']) {
+            for (const reqId of ['nuvio-phisher98-2', 'nuvio-michat88-3', 'nuvio-abinanthankv-4', 'nuvio-hindi-d3adlyrocket', 'nuvio-cb-providers']) {
               const dirRepo = byId.get(reqId);
               if (dirRepo && !existingIds.has(dirRepo.id) && !existingUrls.has(normalizeRepoUrlKey(dirRepo.manifestUrl))) {
                 migrated = [toInstalledRepo(dirRepo, true), ...migrated];
@@ -213,6 +216,7 @@ export const nuvioService = {
       }
     } catch {}
     localStorage.setItem('kinostream_nuvio_hindi_migrated_v3', '1');
+    localStorage.setItem('kinostream_nuvio_hindi_migrated_v4', '1');
     const defaults = getDefaultInstalledRepos();
     this.saveInstalledRepos(defaults);
     return defaults;
@@ -509,25 +513,26 @@ export const nuvioService = {
         if (/cb-providers/i.test(url)) return 1;
         if (/hindi-nuvio/i.test(url)) return 2;
         if (/abinanthankv/i.test(url)) return 3;
-        if (/all-in-one-nuvio/i.test(url)) return 4;
-        if (/phisher98/i.test(url)) return 5;
-        if (/yoruix/i.test(url)) return 6;
+        if (/michat88/i.test(url)) return 4;
+        if (/all-in-one-nuvio/i.test(url)) return 5;
+        if (/phisher98/i.test(url)) return 6;
+        if (/yoruix/i.test(url)) return 7;
         return 0; // User-added custom repos run first
       };
       const prioritizedUrls = [...manifestUrls].sort((a, b) => repoPriority(a) - repoPriority(b));
 
       const isHindiPriorityRepo = (u: string) =>
-        repoPriority(u) <= 3;
+        repoPriority(u) <= 4;
 
       const hindiFastGroup = prioritizedUrls.filter(isHindiPriorityRepo);
       const generalFastGroup = prioritizedUrls.filter((u) => !isHindiPriorityRepo(u));
 
       const jobs: Promise<void>[] = [];
 
-      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Abinanthankv & custom repos first without waiting on slow 10s+ scrapers
+      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Abinanthankv, Michat88 & custom repos first
       if (hindiFastGroup.length > 0) {
         const ep1A = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(hindiFastGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1A, 1, 22000));
+        jobs.push(processEndpoint(ep1A, 1, 12000));
       }
 
       // Wave 1B (Remaining Fast-Lane): skips scrapers already claimed by Wave 1A so no scraper executes twice
@@ -537,13 +542,13 @@ export const nuvioService = {
             ? `&claimedRepos=${encodeURIComponent(hindiFastGroup.join(','))}`
             : '';
         const ep1B = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(generalFastGroup.join(','))}${claimedParam}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1B, 2, 22000));
+        jobs.push(processEndpoint(ep1B, 2, 12000));
       }
 
-      // Wave 2 (Deep / Multi-hop Scrapers): runs moviesdrive, moviebox, toonstream, moviesmod, uhdmovies, hianime, animekai, etc. once each with 12s budget
+      // Wave 2 (Deep / Multi-hop Scrapers): runs moviesdrive, moviebox, toonstream, moviesmod, uhdmovies, hianime, animekai, etc.
       if (prioritizedUrls.length > 0) {
         const ep2 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&excludeFast=1&manifestUrls=${encodeURIComponent(prioritizedUrls.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep2, 3, 26000));
+        jobs.push(processEndpoint(ep2, 3, 15000));
       }
 
       await Promise.allSettled(jobs);

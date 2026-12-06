@@ -18,11 +18,13 @@ export const cloudStreamProviderResolver = {
     }
 
     const repos = cloudStreamRepoService.getRepositories();
-    const defaultIds = new Set(['cspr', 'phisher', 'megix', 'mega', 'dogior', 'cskarma']);
-    // Prioritize newly added / custom CloudStream repositories before built-in defaults
+    const hindiRepoIds = new Set(['phisher', 'megix', 'cncverse', 'netmirror', 'redowan']);
+    const englishDefaultIds = new Set(['cspr', 'mega', 'dogior', 'cskarma']);
+    // Prioritize custom/user repos and Hindi/Indian repositories ahead of general English defaults
     const orderedRepos = [
-      ...repos.filter((r) => !defaultIds.has(r.id)),
-      ...repos.filter((r) => defaultIds.has(r.id)),
+      ...repos.filter((r) => !hindiRepoIds.has(r.id) && !englishDefaultIds.has(r.id)),
+      ...repos.filter((r) => hindiRepoIds.has(r.id)),
+      ...repos.filter((r) => englishDefaultIds.has(r.id)),
     ];
 
     const isAnimeMedia =
@@ -184,7 +186,18 @@ export const cloudStreamProviderResolver = {
       lower.includes('desicinemas') ||
       lower.includes('filmycab') ||
       lower.includes('filmyfiy') ||
-      lower.includes('fivemovierulz');
+      lower.includes('fivemovierulz') ||
+      lower.includes('playimdb') ||
+      lower.includes('gramcinema') ||
+      lower.includes('peachify') ||
+      lower.includes('hdghartv') ||
+      lower.includes('ctgmovies') ||
+      lower.includes('moonflix') ||
+      lower.includes('dahmermovies') ||
+      lower.includes('dvdplay') ||
+      lower.includes('mallumv') ||
+      lower.includes('bollyflix') ||
+      lower.includes('plavio');
 
     const hasHindiCandidates = allPlayable.some((s) => isHindi(s) || isDualHindi(s));
     const preferHindi = params.originalLanguage === 'hi' || hasHindiCandidates;

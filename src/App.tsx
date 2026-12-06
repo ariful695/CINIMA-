@@ -36,7 +36,19 @@ import { MusicQualityModal } from './components/music/MusicQualityModal';
 import { nativeAndroidBridge } from './services/nativeAndroidBridge';
 import { NavTab, THEME_ACCENTS } from './types/media';
 import { LoginScreen } from './components/LoginScreen';
-import { auth, onAuthStateChanged, User, db, doc, getDoc, setDoc, serverTimestamp } from './lib/firebase';
+import {
+  auth,
+  onAuthStateChanged,
+  User,
+  db,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  serverTimestamp,
+  OperationType,
+  handleFirestoreError,
+} from './lib/firebase';
 import { User as UserIcon } from 'lucide-react';
 
 const DOCK_ITEMS: Array<{
@@ -75,6 +87,9 @@ const AppShell: React.FC = () => {
     offlineDownloads,
     cinematicIntroTarget,
     cancelCinematicIntro,
+    showLogin,
+    openLogin,
+    closeLogin,
   } = useAppState();
 
   const {
@@ -82,6 +97,8 @@ const AppShell: React.FC = () => {
     isLyricsOpen,
     isQueueOpen,
     isQualityModalOpen,
+    activeMusicView,
+    setActiveMusicView,
     closePlayer,
     closeLyrics,
     closeQueue,
@@ -95,7 +112,6 @@ const AppShell: React.FC = () => {
   const [navVisible, setNavVisible] = React.useState(true);
   const [scrolledDown, setScrolledDown] = React.useState(false);
   const lastScrollYRef = React.useRef(0);
-  const [showLogin, setShowLogin] = React.useState(false);
   const [currentUser, setCurrentUser] = React.useState<User | null>(null);
   const [userProfile, setUserProfile] = React.useState<{
     displayName: string;
@@ -104,114 +120,217 @@ const AppShell: React.FC = () => {
   } | null>(null);
 
   React.useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
       setCurrentUser(user);
-      if (user) {
+      if (!user) {
+        setUserProfile(null);
+        return;
+      }
+
+      const authName = user.displayName?.trim() || (user.email ? user.email.split('@')[0] : 'AVO User');
+      const authPhoto = user.photoURL?.trim() || '/avoplay-logo.png';
+      const authEmail = user.email || '';
+
+      setUserProfile({
+        displayName: authName,
+        photoURL: authPhoto,
+        email: authEmail,
+      });
+
+      if (!user.emailVerified) {
+        return;
+      }
+
+      const userPath = `users/${user.uid}`;
+      const userRef = doc(db, 'users', user.uid);
+      void (async () => {
         try {
-          const userRef = doc(db, 'users', user.uid);
           const userSnap = await getDoc(userRef);
+          if (!active) return;
           if (userSnap.exists()) {
             const data = userSnap.data();
+            const syncedName =
+              (user.displayName && user.displayName.trim()) ||
+              (typeof data.displayName === 'string' && data.displayName.trim()) ||
+              authName;
+            const syncedPhoto =
+              (user.photoURL && user.photoURL.trim()) ||
+              (typeof data.photoURL === 'string' && data.photoURL.trim()) ||
+              authPhoto;
             setUserProfile({
-              displayName: data.displayName || user.displayName || user.email?.split('@')[0] || 'AVO User',
-              photoURL: data.photoURL || user.photoURL || '/avoplay-logo.png',
-              email: user.email || '',
+              displayName: syncedName,
+              photoURL: syncedPhoto,
+              email: authEmail,
             });
+            try {
+              await updateDoc(userRef, {
+                displayName: syncedName.slice(0, 120),
+                photoURL: syncedPhoto.slice(0, 1024),
+                lastLoginAt: serverTimestamp(),
+              });
+            } catch (writeErr) {
+              handleFirestoreError(writeErr, OperationType.UPDATE, userPath);
+            }
           } else {
-            const defaultName = user.displayName || (user.email ? user.email.split('@')[0] : 'AVO User');
-            const defaultLogo = user.photoURL || '/avoplay-logo.png';
-            await setDoc(userRef, {
-              uid: user.uid,
-              email: user.email || '',
-              displayName: defaultName,
-              photoURL: defaultLogo,
-              createdAt: serverTimestamp(),
-              lastLoginAt: serverTimestamp(),
-            });
-            setUserProfile({
-              displayName: defaultName,
-              photoURL: defaultLogo,
-              email: user.email || '',
-            });
+            try {
+              await setDoc(userRef, {
+                uid: user.uid,
+                email: authEmail.slice(0, 254),
+                displayName: authName.slice(0, 120),
+                photoURL: authPhoto.slice(0, 1024),
+                createdAt: serverTimestamp(),
+                lastLoginAt: serverTimestamp(),
+              });
+            } catch (createErr) {
+              handleFirestoreError(createErr, OperationType.CREATE, userPath);
+            }
           }
-        } catch {
-          setUserProfile({
-            displayName: user.displayName || user.email?.split('@')[0] || 'AVO User',
-            photoURL: user.photoURL || '/avoplay-logo.png',
-            email: user.email || '',
-          });
+        } catch (readErr) {
+          try {
+            handleFirestoreError(readErr, OperationType.GET, userPath);
+          } catch {
+            // Keep Firebase Auth fallback profile already set in state
+          }
         }
-      } else {
-        setUserProfile(null);
-      }
+      })();
     });
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   React.useEffect(() => {
     void nativeAndroidBridge.setupSystemBars();
   }, []);
 
-  React.useEffect(() => {
-    return nativeAndroidBridge.registerBackButtonHandler(() => {
-      if (isLyricsOpen) {
-        closeLyrics();
-        return true;
-      }
-      if (isQueueOpen) {
-        closeQueue();
-        return true;
-      }
-      if (isQualityModalOpen) {
-        closeQualityModal();
-        return true;
-      }
-      if (isPlayerOpen) {
-        closePlayer();
-        return true;
-      }
-      if (cinematicIntroTarget) {
-        cancelCinematicIntro();
-        return true;
-      }
-      if (playerSession) {
-        closePlayback();
-        return true;
-      }
-      if (serverPickerTarget) {
-        closeServerPicker();
-        return true;
-      }
-      if (selectedMedia) {
-        closeMediaDetails();
-        return true;
-      }
-      if (activeTab !== 'home') {
-        setActiveTab('home');
-        return true;
-      }
-      return false;
-    });
+  const handleLogicalBack = React.useCallback((): boolean => {
+    if (showLogin) {
+      closeLogin();
+      return true;
+    }
+    if (isLyricsOpen) {
+      closeLyrics();
+      return true;
+    }
+    if (isQueueOpen) {
+      closeQueue();
+      return true;
+    }
+    if (isQualityModalOpen) {
+      closeQualityModal();
+      return true;
+    }
+    if (isPlayerOpen) {
+      closePlayer();
+      return true;
+    }
+    if (cinematicIntroTarget) {
+      cancelCinematicIntro();
+      return true;
+    }
+    if (playerSession) {
+      closePlayback();
+      return true;
+    }
+    if (serverPickerTarget) {
+      closeServerPicker();
+      return true;
+    }
+    if (selectedMedia) {
+      closeMediaDetails();
+      return true;
+    }
+    if (activeTab === 'music' && activeMusicView !== 'home') {
+      setActiveMusicView('home');
+      return true;
+    }
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+      return true;
+    }
+    return false;
   }, [
-    activeTab,
-    cancelCinematicIntro,
-    cinematicIntroTarget,
-    closeLyrics,
-    closeMediaDetails,
-    closePlayback,
-    closePlayer,
-    closeQualityModal,
-    closeQueue,
-    closeServerPicker,
+    showLogin,
     isLyricsOpen,
-    isPlayerOpen,
-    isQualityModalOpen,
     isQueueOpen,
+    isQualityModalOpen,
+    isPlayerOpen,
+    cinematicIntroTarget,
     playerSession,
-    selectedMedia,
     serverPickerTarget,
+    selectedMedia,
+    activeTab,
+    activeMusicView,
+    closeLogin,
+    closeLyrics,
+    closeQueue,
+    closeQualityModal,
+    closePlayer,
+    cancelCinematicIntro,
+    closePlayback,
+    closeServerPicker,
+    closeMediaDetails,
+    setActiveMusicView,
     setActiveTab,
   ]);
+
+  const handleLogicalBackRef = React.useRef(handleLogicalBack);
+  React.useEffect(() => {
+    handleLogicalBackRef.current = handleLogicalBack;
+  }, [handleLogicalBack]);
+
+  const navDepth =
+    (activeTab !== 'home' ? 1 : 0) +
+    (activeTab === 'music' && activeMusicView !== 'home' ? 1 : 0) +
+    (selectedMedia ? 1 : 0) +
+    (serverPickerTarget ? 1 : 0) +
+    (playerSession ? 1 : 0) +
+    (cinematicIntroTarget ? 1 : 0) +
+    (isPlayerOpen ? 1 : 0) +
+    (isQualityModalOpen ? 1 : 0) +
+    (isQueueOpen ? 1 : 0) +
+    (isLyricsOpen ? 1 : 0) +
+    (showLogin ? 1 : 0);
+
+  const pushedDepthRef = React.useRef(0);
+  const ignorePopCountRef = React.useRef(0);
+
+  // Sync in-app navigation stack with Browser History so Chrome/Android Back stays inside AVOPLAY without killing audio
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !window.history) return;
+    if (navDepth > pushedDepthRef.current) {
+      while (pushedDepthRef.current < navDepth) {
+        pushedDepthRef.current += 1;
+        window.history.pushState({ avoDepth: pushedDepthRef.current }, '');
+      }
+    } else if (navDepth < pushedDepthRef.current) {
+      const diff = pushedDepthRef.current - navDepth;
+      pushedDepthRef.current = navDepth;
+      ignorePopCountRef.current += diff;
+      window.history.go(-diff);
+    }
+  }, [navDepth]);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      if (ignorePopCountRef.current > 0) {
+        ignorePopCountRef.current -= 1;
+        return;
+      }
+      pushedDepthRef.current = Math.max(0, pushedDepthRef.current - 1);
+      handleLogicalBackRef.current();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  React.useEffect(() => {
+    return nativeAndroidBridge.registerBackButtonHandler(() => handleLogicalBackRef.current());
+  }, []);
 
   React.useEffect(() => {
     let rafId: number | null = null;
@@ -420,11 +539,19 @@ const AppShell: React.FC = () => {
           <PWAInstallButton variant="sidebar" />
           <button
             type="button"
-            onClick={() => setShowLogin(true)}
+            onClick={openLogin}
             className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-xs font-bold text-purple-200 flex items-center gap-2.5 transition-colors whitespace-nowrap"
           >
             {userProfile?.photoURL ? (
-              <img src={userProfile.photoURL} alt={userProfile.displayName} className="h-6 w-6 rounded-full object-cover shrink-0 border border-white/20" />
+              <img
+                src={userProfile.photoURL}
+                alt={userProfile.displayName}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.src = '/avoplay-logo.png';
+                }}
+                className="h-6 w-6 rounded-full object-cover shrink-0 border border-white/20"
+              />
             ) : (
               <UserIcon className="h-4 w-4 text-purple-400 shrink-0" />
             )}
@@ -435,8 +562,8 @@ const AppShell: React.FC = () => {
 
       {showLogin && (
         <LoginScreen
-          onSuccess={() => setShowLogin(false)}
-          onSkip={() => setShowLogin(false)}
+          onSuccess={closeLogin}
+          onSkip={closeLogin}
         />
       )}
 
@@ -481,7 +608,15 @@ const AppShell: React.FC = () => {
               className="h-10 w-10 rounded-full overflow-hidden border-2 border-white/40 bg-gradient-to-br from-indigo-300 via-sky-200 to-purple-300 flex items-center justify-center shadow-md shadow-indigo-500/10 active:scale-95 transition-transform"
             >
               {userProfile?.photoURL ? (
-                <img src={userProfile.photoURL} alt={userProfile.displayName || 'Profile'} className="h-full w-full object-cover" />
+                <img
+                  src={userProfile.photoURL}
+                  alt={userProfile.displayName || 'Profile'}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    e.currentTarget.src = '/avoplay-logo.png';
+                  }}
+                  className="h-full w-full object-cover"
+                />
               ) : (
                 <svg
                   viewBox="0 0 36 36"

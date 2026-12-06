@@ -295,21 +295,52 @@ export function getAvailableProviders(sources: StreamSource[]): Array<{ name: st
 }
 
 export function getAvailableLanguages(sources: StreamSource[]): Array<{ lang: string; count: number }> {
-  const counts: Record<string, number> = { English: 0, Hindi: 0 };
+  const counts: Record<string, number> = {
+    Hindi: 0,
+    Bengali: 0,
+    Tamil: 0,
+    Telugu: 0,
+    Malayalam: 0,
+    Kannada: 0,
+    Punjabi: 0,
+    Marathi: 0,
+    English: 0,
+  };
   for (const s of sources) {
     const tags = extractLanguageTags(s.audioLanguage);
     for (const tag of tags) {
       const lower = tag.toLowerCase();
-      if (lower.includes('english') || lower.includes('eng')) {
-        counts['English'] = (counts['English'] || 0) + 1;
-      } else if (lower.includes('hindi') || lower.includes('hin') || lower.includes('bolly')) {
-        counts['Hindi'] = (counts['Hindi'] || 0) + 1;
+      if (lower.includes('hindi') || lower.includes('hin') || lower.includes('bolly')) {
+        counts['Hindi'] += 1;
+      } else if (lower.includes('bengali') || lower.includes('bangla')) {
+        counts['Bengali'] += 1;
+      } else if (lower.includes('tamil')) {
+        counts['Tamil'] += 1;
+      } else if (lower.includes('telugu')) {
+        counts['Telugu'] += 1;
+      } else if (lower.includes('malayalam')) {
+        counts['Malayalam'] += 1;
+      } else if (lower.includes('kannada')) {
+        counts['Kannada'] += 1;
+      } else if (lower.includes('punjabi')) {
+        counts['Punjabi'] += 1;
+      } else if (lower.includes('marathi')) {
+        counts['Marathi'] += 1;
+      } else if (lower.includes('english') || lower.includes('eng')) {
+        counts['English'] += 1;
       }
     }
   }
   return [
-    { lang: 'English', count: counts['English'] },
     { lang: 'Hindi', count: counts['Hindi'] },
+    { lang: 'Bengali', count: counts['Bengali'] },
+    { lang: 'Tamil', count: counts['Tamil'] },
+    { lang: 'Telugu', count: counts['Telugu'] },
+    { lang: 'Malayalam', count: counts['Malayalam'] },
+    { lang: 'Kannada', count: counts['Kannada'] },
+    { lang: 'Punjabi', count: counts['Punjabi'] },
+    { lang: 'Marathi', count: counts['Marathi'] },
+    { lang: 'English', count: counts['English'] },
   ].filter((item) => item.count > 0);
 }
 
