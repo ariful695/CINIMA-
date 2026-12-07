@@ -73,7 +73,9 @@ import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.ShimmerBox
+import com.ariful.euthopiar.ui.components.elasticLogoRubber
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
+import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import kotlinx.coroutines.delay
@@ -170,7 +172,8 @@ fun MediaDetailsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .rubberPageOverscroll(),
             contentPadding = PaddingValues(bottom = 84.dp)
         ) {
             // Hero Artwork + Gradient + Logo & Metadata
@@ -297,6 +300,7 @@ fun MediaDetailsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
+                        val detailLogoRubber = Modifier.elasticLogoRubber("${activeItem.mediaType.value}:${activeItem.id}")
                         if (!details.logoUrl.isNullOrBlank()) {
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
@@ -307,7 +311,7 @@ fun MediaDetailsScreen(
                                 contentDescription = activeItem.title,
                                 contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart,
-                                modifier = Modifier
+                                modifier = detailLogoRubber
                                     .height(74.dp)
                                     .widthIn(max = 260.dp)
                                     .padding(bottom = 10.dp)
@@ -321,7 +325,7 @@ fun MediaDetailsScreen(
                                 lineHeight = 32.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                modifier = detailLogoRubber.padding(bottom = 8.dp)
                             )
                         }
 

@@ -12,13 +12,33 @@ class AppPreferences(context: Context) {
 
     fun getServerBaseUrl(): String {
         val saved = prefs.getString("server_base_url", null)?.trim().orEmpty()
-        val raw = if (saved.isNotBlank()) saved else BuildConfig.API_BASE_URL
+        val isStalePreview = saved.contains("ais-pre-", ignoreCase = true) ||
+            saved.contains("ais-dev-", ignoreCase = true) ||
+            saved.contains("localhost", ignoreCase = true) ||
+            saved.contains("127.0.0.1", ignoreCase = true)
+        val raw = if (saved.isNotBlank() && !isStalePreview && saved.startsWith("http")) {
+            saved
+        } else {
+            if (isStalePreview) {
+                prefs.edit().remove("server_base_url").apply()
+            }
+            BuildConfig.API_BASE_URL
+        }
         return raw.trimEnd('/')
     }
 
     fun setServerBaseUrl(url: String) {
         val clean = url.trim().trimEnd('/').ifBlank { BuildConfig.API_BASE_URL }
         prefs.edit().putString("server_base_url", clean).apply()
+    }
+
+    fun getDisabledProviderIds(): Set<String> =
+        prefs.getStringSet("disabled_provider_ids", emptySet())?.toSet() ?: emptySet()
+
+    fun setProviderEnabled(providerId: String, enabled: Boolean) {
+        val next = getDisabledProviderIds().toMutableSet()
+        if (enabled) next.remove(providerId) else next.add(providerId)
+        prefs.edit().putStringSet("disabled_provider_ids", next).apply()
     }
 
     fun getThemeAccent(): ThemeAccent =
@@ -181,8 +201,8 @@ class AppPreferences(context: Context) {
         prefs.edit().remove("recent_searches_json").apply()
     }
 
-    fun getLikedTracks(): List<MusicTrack> {
-        val raw = prefs.getString("liked_tracks_json", null) ?: return emptyList()
+    private fun parseTrackJsonList(raw: String?): List<MusicTrack> {
+        if (raw.isNullOrBlank()) return emptyList()
         return try {
             val arr = JSONArray(raw)
             buildList {
@@ -210,9 +230,9 @@ class AppPreferences(context: Context) {
         }
     }
 
-    fun saveLikedTracks(tracks: List<MusicTrack>) {
+    private fun serializeTrackJsonList(tracks: List<MusicTrack>, limit: Int): String {
         val arr = JSONArray()
-        tracks.take(150).forEach { t ->
+        tracks.take(limit).forEach { t ->
             arr.put(JSONObject().apply {
                 put("id", t.id)
                 put("title", t.title)
@@ -227,6 +247,20 @@ class AppPreferences(context: Context) {
                 put("genre", t.genre)
             })
         }
-        prefs.edit().putString("liked_tracks_json", arr.toString()).apply()
+        return arr.toString()
+    }
+
+    fun getLikedTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString("liked_tracks_json", null))
+
+    fun saveLikedTracks(tracks: List<MusicTrack>) {
+        prefs.edit().putString("liked_tracks_json", serializeTrackJsonList(tracks, 150)).apply()
+    }
+
+    fun getRecentMusicTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString("recent_music_tracks_json", null))
+
+    fun addRecentMusicTrack(track: MusicTrack): List<MusicTrack> {
+        val next = (listOf(track) + getRecentMusicTracks().filterNot { it.id == track.id }).take(25)
+        prefs.edit().putString("recent_music_tracks_json", serializeTrackJsonList(next, 25)).apply()
+        return next
     }
 }

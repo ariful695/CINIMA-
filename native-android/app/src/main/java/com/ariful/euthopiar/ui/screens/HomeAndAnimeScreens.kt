@@ -38,6 +38,7 @@ import com.ariful.euthopiar.ui.components.HeroCarouselBanner
 import com.ariful.euthopiar.ui.components.LandscapeContinueCard
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.ShimmerBox
+import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -106,7 +107,8 @@ fun HomeScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(AvoColors.VoidBlack),
+            .background(AvoColors.VoidBlack)
+            .rubberPageOverscroll(),
         contentPadding = PaddingValues(bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp)
     ) {
@@ -287,7 +289,8 @@ fun AnimeScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(AvoColors.VoidBlack),
+            .background(AvoColors.VoidBlack)
+            .rubberPageOverscroll(),
         contentPadding = PaddingValues(bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp)
     ) {

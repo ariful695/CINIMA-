@@ -1,12 +1,22 @@
 package com.ariful.euthopiar.data
 
+import android.util.Base64
 import com.ariful.euthopiar.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channelFlow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -23,6 +33,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         .build()
 
     private val logoCache = mutableMapOf<String, String?>()
+    private val imdbCache = mutableMapOf<String, String?>()
 
     fun baseUrl(): String = prefs.getServerBaseUrl()
 
@@ -72,6 +83,30 @@ class AvoRepository(private val prefs: AppPreferences) {
             null
         }
     }
+
+    private suspend fun postJson(url: String, jsonBody: String, timeoutReadSec: Long = 24): String? =
+        withContext(Dispatchers.IO) {
+            try {
+                val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
+                val req = Request.Builder()
+                    .url(url)
+                    .post(body)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "AVOPLAY-Android/1.2 (Linux; Android)")
+                    .build()
+                val customClient = if (timeoutReadSec != 28L) {
+                    client.newBuilder().readTimeout(timeoutReadSec, TimeUnit.SECONDS).build()
+                } else {
+                    client
+                }
+                customClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@withContext null
+                    res.body?.string()
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     private suspend fun getTmdbJson(endpoint: String, params: Map<String, String> = emptyMap()): JSONObject? {
         val cleanEndpoint = if (endpoint.startsWith("/")) endpoint else "/$endpoint"
@@ -282,6 +317,9 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val imdbId = json.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
             ?: seed?.imdbId
+        if (!imdbId.isNullOrBlank()) {
+            imdbCache["${mediaType.value}:$id"] = imdbId
+        }
 
         val cast = mutableListOf<CastMember>()
         json.optJSONObject("credits")?.optJSONArray("cast")?.let { cArr ->
@@ -434,23 +472,241 @@ class AvoRepository(private val prefs: AppPreferences) {
         )
     }
 
-    // ==================== STREAM RESOLUTION ====================
+    // ==================== STREAM RESOLUTION (ALL 7 NUVIO REPOS + STREMIO + ARCHIVE) ====================
 
-    suspend fun resolveStreams(
+    private suspend fun resolveImdbId(item: MediaItem): String? {
+        item.imdbId?.takeIf { it.startsWith("tt") }?.let { return it }
+        val cacheKey = "${item.mediaType.value}:${item.id}"
+        imdbCache[cacheKey]?.let { return it }
+
+        val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
+        val tmdbImdb = extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
+        if (tmdbImdb != null) {
+            imdbCache[cacheKey] = tmdbImdb
+            return tmdbImdb
+        }
+
+        val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
+        val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
+        getText(srvUrl, 8)?.let { body ->
+            try {
+                val found = JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
+                if (found != null) {
+                    imdbCache[cacheKey] = found
+                    return found
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val cineType = if (item.mediaType == MediaType.TV) "series" else "movie"
+        getText("https://v3-cinemeta.strem.io/catalog/$cineType/top/search=${encode(item.title)}.json", 8)?.let { body ->
+            try {
+                val metas = JSONObject(body).optJSONArray("metas")
+                val candidate = metas?.optJSONObject(0)
+                val id = candidate?.optString("imdb_id")?.ifBlank { candidate.optString("id") }
+                if (!id.isNullOrBlank() && id.startsWith("tt")) {
+                    imdbCache[cacheKey] = id
+                    return id
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun parseNuvioResponse(rawBody: String?): StreamResolutionResult {
+        if (rawBody.isNullOrBlank()) return StreamResolutionResult(emptyList(), emptyList())
+        val parsedSources = mutableListOf<StreamSource>()
+        val parsedSubs = mutableListOf<SubtitleTrack>()
+        try {
+            val json = JSONObject(rawBody)
+            val sArr = json.optJSONArray("sources")
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    val s = sArr.optJSONObject(i) ?: continue
+                    val rawStreamUrl = s.optString("url")
+                    if (rawStreamUrl.isBlank()) continue
+                    val fullUrl = resolveServerUrl(rawStreamUrl)
+                    val headersMap = mutableMapOf<String, String>()
+                    s.optJSONObject("headers")?.let { hObj ->
+                        val keys = hObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            headersMap[k] = hObj.optString(k)
+                        }
+                    }
+                    parsedSources.add(
+                        StreamSource(
+                            id = s.optString("id").ifBlank { "src-$i" },
+                            providerName = s.optString("providerName").ifBlank { "Nuvio Server" },
+                            label = s.optString("label").ifBlank { "HD Server ${i + 1}" },
+                            quality = s.optString("quality").ifBlank { "HD" },
+                            url = fullUrl,
+                            format = s.optString("format").ifBlank {
+                                if (fullUrl.contains(".m3u8", ignoreCase = true)) "hls" else "mp4"
+                            },
+                            audioLanguage = s.optString("audioLanguage").ifBlank { "Original" },
+                            sizeLabel = s.optString("sizeLabel").takeIf { it.isNotBlank() },
+                            isDirectPlayable = s.optBoolean("isDirectPlayable", true),
+                            isVerified = s.optBoolean("isVerified", false),
+                            headers = headersMap,
+                            note = s.optString("note").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+            val subArr = json.optJSONArray("subtitles")
+            if (subArr != null) {
+                for (i in 0 until subArr.length()) {
+                    val sub = subArr.optJSONObject(i) ?: continue
+                    val subUrl = resolveServerUrl(sub.optString("url"))
+                    if (subUrl.isBlank()) continue
+                    parsedSubs.add(
+                        SubtitleTrack(
+                            id = sub.optString("id").ifBlank { "sub-$i" },
+                            label = sub.optString("label").ifBlank { sub.optString("language", "English") },
+                            language = sub.optString("language", "en"),
+                            url = subUrl
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return StreamResolutionResult(parsedSources, parsedSubs)
+    }
+
+    private suspend fun queryStremioAddon(
+        addon: ProviderConfig,
         target: ServerPickerTarget,
-        laneFastOnly: Boolean = false
-    ): StreamResolutionResult = coroutineScope {
+        imdbId: String?
+    ): List<StreamSource> {
+        val baseId = imdbId?.takeIf { it.startsWith("tt") } ?: "tmdb:${target.item.id}"
+        val stremioType = if (target.item.mediaType == MediaType.TV) "series" else "movie"
+        val seg = if (target.item.mediaType == MediaType.TV) {
+            "$baseId:${target.seasonNumber ?: 1}:${target.episodeNumber ?: 1}"
+        } else {
+            baseId
+        }
+        val parts = addon.manifestUrl.split("?", limit = 2)
+        val cleanBase = parts[0].replace(Regex("/manifest\\.json$", RegexOption.IGNORE_CASE), "").trimEnd('/')
+        val querySuffix = if (parts.size > 1 && parts[1].isNotBlank()) "?${parts[1]}" else ""
+        val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
+
+        val body = getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 12)
+            ?: getText(endpointUrl, 8)
+            ?: return emptyList()
+
+        return try {
+            val json = JSONObject(body)
+            val arr = json.optJSONArray("streams") ?: return emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    var rawUrl = s.optString("url").trim()
+                    if (rawUrl.isBlank() || !rawUrl.startsWith("http", ignoreCase = true)) continue
+
+                    // Skip HTML donation/landing pages and unplayable file-locker landing pages
+                    if (Regex("/redirect\\?p=|donation\\.html|discord\\.gg|hubdrive\\.|gdflix\\.|vcloud\\.|filepress\\.|mixdrop\\.|streamtape\\.|doodstream\\.", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
+                        continue
+                    }
+
+                    // Convert pixeldrain web page URL to direct file download URL
+                    Regex("^https?://pixeldrain\\.(?:com|dev|net)/u/([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE)
+                        .find(rawUrl)?.groupValues?.getOrNull(1)?.let { pdId ->
+                            rawUrl = "https://pixeldrain.com/api/file/$pdId?download"
+                        }
+
+                    val name = s.optString("name")
+                    val title = s.optString("title").ifBlank { s.optString("description") }
+                    val combined = "$name $title"
+                    val quality = when {
+                        Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "4K"
+                        Regex("1080p|fhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "1080p"
+                        Regex("720p|hd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "720p"
+                        else -> "HD"
+                    }
+                    val lang = when {
+                        Regex("\\bhindi\\b|\\bhin\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined) &&
+                            Regex("\\benglish\\b|\\beng\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Hindi / English"
+                        Regex("\\bhindi\\b|\\bhin\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Hindi"
+                        Regex("\\bbengali\\b|\\bbangla\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Bengali"
+                        Regex("\\bmulti|dual", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Dual Audio"
+                        else -> "Original"
+                    }
+
+                    val headersMap = mutableMapOf<String, String>()
+                    s.optJSONObject("behaviorHints")
+                        ?.optJSONObject("proxyHeaders")
+                        ?.optJSONObject("request")
+                        ?.let { hObj ->
+                            val keys = hObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                headersMap[k] = hObj.optString(k)
+                            }
+                        }
+
+                    val isHls = rawUrl.contains(".m3u8", ignoreCase = true)
+                    val isMkv = rawUrl.contains(".mkv", ignoreCase = true) ||
+                        rawUrl.contains("pixeldrain", ignoreCase = true) ||
+                        rawUrl.contains("googleusercontent.com", ignoreCase = true)
+                    val finalUrl = if (isMkv || headersMap.isNotEmpty()) {
+                        // Use direct URL if ExoPlayer can read it cleanly OR proxy when custom headers are present
+                        val headerJson = if (headersMap.isNotEmpty()) JSONObject(headersMap as Map<*, *>).toString() else ""
+                        if (headerJson.isNotBlank()) {
+                            val b64 = Base64.encodeToString(
+                                headerJson.toByteArray(Charsets.UTF_8),
+                                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+                            )
+                            "${baseUrl()}/api/stream-proxy?url=${encode(rawUrl)}&h=${encode(b64)}"
+                        } else {
+                            rawUrl
+                        }
+                    } else {
+                        rawUrl
+                    }
+
+                    val labelLine = (title.ifBlank { name }.ifBlank { "${addon.name} Stream" })
+                        .replace("\n", " · ")
+                        .take(72)
+
+                    add(
+                        StreamSource(
+                            id = "stremio-${addon.id}-$i",
+                            providerName = addon.name,
+                            label = labelLine,
+                            quality = quality,
+                            url = finalUrl,
+                            format = if (isHls) "hls" else "mp4",
+                            audioLanguage = lang,
+                            isDirectPlayable = true,
+                            isVerified = true,
+                            headers = headersMap,
+                            note = "Stremio · ${addon.name}"
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun resolveStreamsProgressive(target: ServerPickerTarget): Flow<StreamResolutionResult> = channelFlow {
         val item = target.item
         val season = target.seasonNumber ?: 1
         val episode = target.episodeNumber ?: 1
         val year = item.releaseDate.take(4)
+        val disabledIds = prefs.getDisabledProviderIds()
 
-        val manifests = listOf(
-            "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
-            "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json"
-        ).joinToString(",")
+        val enabledNuvio = DefaultProviders.NUVIO_REPOS.filter { !disabledIds.contains(it.id) }
+        val hindiPriorityUrls = enabledNuvio.take(4).map { it.manifestUrl }
+        val generalUrls = enabledNuvio.drop(4).map { it.manifestUrl }
+        val allNuvioUrls = enabledNuvio.map { it.manifestUrl }
 
-        val url = buildString {
+        fun buildNuvioUrl(manifests: List<String>, extra: String): String = buildString {
             append("${baseUrl()}/api/nuvio/streams")
             append("?tmdbId=${item.id}")
             append("&mediaType=${item.mediaType.value}")
@@ -459,84 +715,92 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (item.mediaType == MediaType.TV) {
                 append("&season=$season&episode=$episode")
             }
-            append("&manifestUrls=${encode(manifests)}")
-            if (laneFastOnly) append("&lane=fast")
+            append("&manifestUrls=${encode(manifests.joinToString(","))}")
+            append(extra)
         }
 
-        val rawBody = getText(url, if (laneFastOnly) 18 else 32)
-        val parsedSources = mutableListOf<StreamSource>()
-        val parsedSubs = mutableListOf<SubtitleTrack>()
+        val mutex = Mutex()
+        val accumulatedSources = mutableListOf<StreamSource>()
+        val accumulatedSubs = mutableListOf<SubtitleTrack>()
 
-        if (!rawBody.isNullOrBlank()) {
-            try {
-                val json = JSONObject(rawBody)
-                val sArr = json.optJSONArray("sources")
-                if (sArr != null) {
-                    for (i in 0 until sArr.length()) {
-                        val s = sArr.optJSONObject(i) ?: continue
-                        val rawStreamUrl = s.optString("url")
-                        if (rawStreamUrl.isBlank()) continue
-                        val fullUrl = resolveServerUrl(rawStreamUrl)
-                        val headersMap = mutableMapOf<String, String>()
-                        s.optJSONObject("headers")?.let { hObj ->
-                            val keys = hObj.keys()
-                            while (keys.hasNext()) {
-                                val k = keys.next()
-                                headersMap[k] = hObj.optString(k)
+        suspend fun emitBatch(newSources: List<StreamSource>, newSubs: List<SubtitleTrack>) {
+            if (newSources.isEmpty() && newSubs.isEmpty()) return
+            val snapshot = mutex.withLock {
+                val existingUrls = accumulatedSources.map { "${it.url}::${it.audioLanguage}" }.toSet()
+                newSources.forEach { src ->
+                    if (!existingUrls.contains("${src.url}::${src.audioLanguage}")) {
+                        accumulatedSources.add(src)
+                    }
+                }
+                val existingSubUrls = accumulatedSubs.map { it.url }.toSet()
+                newSubs.forEach { sub ->
+                    if (!existingSubUrls.contains(sub.url)) {
+                        accumulatedSubs.add(sub)
+                    }
+                }
+                StreamResolutionResult(
+                    sources = accumulatedSources.distinctBy { "${it.url}::${it.audioLanguage}" },
+                    subtitles = accumulatedSubs.distinctBy { it.url }
+                )
+            }
+            send(snapshot)
+        }
+
+        coroutineScope {
+            // Wave 1A: Hindi-priority Nuvio fast-lane
+            if (hindiPriorityUrls.isNotEmpty()) {
+                launch {
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 16))
+                    emitBatch(res.sources, res.subtitles)
+                }
+            }
+
+            // Wave 1B: Remaining Nuvio fast-lane with claimedRepos dedupe
+            if (generalUrls.isNotEmpty()) {
+                launch {
+                    val claimed = if (hindiPriorityUrls.isNotEmpty()) {
+                        "&claimedRepos=${encode(hindiPriorityUrls.joinToString(","))}"
+                    } else ""
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(generalUrls, "&lane=fast$claimed"), 16))
+                    emitBatch(res.sources, res.subtitles)
+                }
+            }
+
+            // Wave 2: Deep / Multi-hop Nuvio scrapers across all enabled repos
+            if (allNuvioUrls.isNotEmpty()) {
+                launch {
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(allNuvioUrls, "&excludeFast=1"), 24))
+                    emitBatch(res.sources, res.subtitles)
+                }
+            }
+
+            // Wave 3: Stremio Direct HTTP Addons (PlavioHD, HdHub, Bollywood, Peerflix, Pipe)
+            val enabledStremio = DefaultProviders.STREMIO_ADDONS.filter {
+                it.kind == ProviderKind.STREMIO && !disabledIds.contains(it.id)
+            }
+            if (enabledStremio.isNotEmpty()) {
+                launch {
+                    val resolvedImdb = resolveImdbId(item)
+                    enabledStremio.map { addon ->
+                        async {
+                            val list = queryStremioAddon(addon, target, resolvedImdb)
+                            if (list.isNotEmpty()) {
+                                emitBatch(list, emptyList())
                             }
                         }
-                        parsedSources.add(
-                            StreamSource(
-                                id = s.optString("id").ifBlank { "src-$i" },
-                                providerName = s.optString("providerName").ifBlank { "Stream Server" },
-                                label = s.optString("label").ifBlank { "HD Server ${i + 1}" },
-                                quality = s.optString("quality").ifBlank { "HD" },
-                                url = fullUrl,
-                                format = s.optString("format").ifBlank {
-                                    if (fullUrl.contains(".m3u8", ignoreCase = true)) "hls" else "mp4"
-                                },
-                                audioLanguage = s.optString("audioLanguage").ifBlank { "Original" },
-                                sizeLabel = s.optString("sizeLabel").takeIf { it.isNotBlank() },
-                                isDirectPlayable = s.optBoolean("isDirectPlayable", true),
-                                isVerified = s.optBoolean("isVerified", false),
-                                headers = headersMap,
-                                note = s.optString("note").takeIf { it.isNotBlank() }
-                            )
-                        )
-                    }
+                    }.awaitAll()
                 }
+            }
 
-                val subArr = json.optJSONArray("subtitles")
-                if (subArr != null) {
-                    for (i in 0 until subArr.length()) {
-                        val sub = subArr.optJSONObject(i) ?: continue
-                        val subUrl = resolveServerUrl(sub.optString("url"))
-                        if (subUrl.isBlank()) continue
-                        parsedSubs.add(
-                            SubtitleTrack(
-                                id = sub.optString("id").ifBlank { "sub-$i" },
-                                label = sub.optString("label").ifBlank { sub.optString("language", "English") },
-                                language = sub.optString("language", "en"),
-                                url = subUrl
-                            )
-                        )
-                    }
+            // Archive.org direct MP4s when available
+            if (!item.archiveIdentifier.isNullOrBlank()) {
+                launch {
+                    val arch = resolveArchiveStreams(item.archiveIdentifier)
+                    emitBatch(arch, emptyList())
                 }
-            } catch (_: Exception) {
             }
         }
-
-        // Also check Archive.org when archiveIdentifier exists
-        if (!item.archiveIdentifier.isNullOrBlank()) {
-            val archDeferred = async { resolveArchiveStreams(item.archiveIdentifier) }
-            parsedSources.addAll(archDeferred.await())
-        }
-
-        StreamResolutionResult(
-            sources = parsedSources.distinctBy { it.url },
-            subtitles = parsedSubs.distinctBy { it.url }
-        )
-    }
+    }.flowOn(Dispatchers.IO)
 
     private suspend fun resolveArchiveStreams(identifier: String): List<StreamSource> {
         val body = getText("https://archive.org/metadata/${encode(identifier)}", 10) ?: return emptyList()
@@ -656,12 +920,13 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun resolveLiveStream(metaId: String): Pair<String?, Map<String, String>> {
-        val body = getText("${baseUrl()}/api/playfy/stream/tv/${encode(metaId)}.json", 15) ?: return null to emptyMap()
+        val cleanId = metaId.removePrefix("event:")
+        val body = getText("${baseUrl()}/api/playfy/stream/tv/${encode(cleanId)}.json", 15) ?: return null to emptyMap()
         return try {
             val json = JSONObject(body)
             val streams = json.optJSONArray("streams") ?: return null to emptyMap()
             val first = streams.optJSONObject(0) ?: return null to emptyMap()
-            val url = resolveServerUrl(first.optString("url")).takeIf { it.isNotBlank() }
+            var rawUrl = resolveServerUrl(first.optString("url")).takeIf { it.isNotBlank() } ?: first.optString("url")
             val headers = mutableMapOf<String, String>()
             first.optJSONObject("behaviorHints")
                 ?.optJSONObject("proxyHeaders")
@@ -673,7 +938,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                         headers[k] = hObj.optString(k)
                     }
                 }
-            url to headers
+            val headerJson = if (headers.isNotEmpty()) JSONObject(headers as Map<*, *>).toString() else ""
+            val finalUrl = if (headerJson.isNotBlank()) {
+                val b64 = Base64.encodeToString(
+                    headerJson.toByteArray(Charsets.UTF_8),
+                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+                )
+                "${baseUrl()}/api/stream-proxy?url=${encode(rawUrl)}&h=${encode(b64)}"
+            } else {
+                rawUrl
+            }
+            finalUrl to headers
         } catch (_: Exception) {
             null to emptyMap()
         }
@@ -684,7 +959,8 @@ class AvoRepository(private val prefs: AppPreferences) {
     data class MusicTrendingPayload(
         val songs: List<MusicTrack>,
         val albums: List<MusicAlbum>,
-        val artists: List<MusicArtist>
+        val artists: List<MusicArtist>,
+        val recentlyPlayed: List<MusicTrack>
     )
 
     private fun parseMusicTracks(arr: JSONArray?): List<MusicTrack> {
@@ -712,10 +988,12 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun getMusicTrending(): MusicTrendingPayload {
-        val body = getText("${baseUrl()}/api/music/trending", 16) ?: return MusicTrendingPayload(emptyList(), emptyList(), emptyList())
+        val body = getText("${baseUrl()}/api/music/trending", 16)
+            ?: return MusicTrendingPayload(emptyList(), emptyList(), emptyList(), emptyList())
         return try {
             val json = JSONObject(body)
             val songs = parseMusicTracks(json.optJSONArray("trendingSongs"))
+            val recent = parseMusicTracks(json.optJSONArray("recentlyPlayed"))
             val albums = buildList {
                 json.optJSONArray("featuredAlbums")?.let { arr ->
                     for (i in 0 until arr.length()) {
@@ -746,9 +1024,38 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
             }
-            MusicTrendingPayload(songs, albums, artists)
+            MusicTrendingPayload(songs, albums, artists, recent)
         } catch (_: Exception) {
-            MusicTrendingPayload(emptyList(), emptyList(), emptyList())
+            MusicTrendingPayload(emptyList(), emptyList(), emptyList(), emptyList())
+        }
+    }
+
+    suspend fun getMusicFlixDiscover(): FlixMusicDiscover {
+        val body = getText("${baseUrl()}/api/music/flix-music/discover", 16) ?: return FlixMusicDiscover()
+        return try {
+            val json = JSONObject(body)
+            val top = parseMusicTracks(json.optJSONArray("topTracks"))
+            val trending = parseMusicTracks(json.optJSONArray("trendingTracks"))
+            val audius = parseMusicTracks(json.optJSONArray("audiusTracks"))
+            val playlists = buildList {
+                json.optJSONArray("playlists")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optJSONObject(i) ?: continue
+                        add(
+                            MusicPlaylist(
+                                id = p.optString("id").ifBlank { "pl-$i" },
+                                title = p.optString("title"),
+                                creator = p.optString("creator", "Flix-Music"),
+                                coverUrl = p.optString("coverUrl"),
+                                trackCount = p.optInt("trackCount")
+                            )
+                        )
+                    }
+                }
+            }
+            FlixMusicDiscover(top, trending, audius, playlists)
+        } catch (_: Exception) {
+            FlixMusicDiscover()
         }
     }
 
@@ -778,13 +1085,55 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun getMusicLyrics(track: MusicTrack): String? {
-        val url = "${baseUrl()}/api/music/lyrics?title=${encode(track.title)}&artist=${encode(track.artist)}"
+        val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}"
         val body = getText(url, 10) ?: return null
         return try {
             val json = JSONObject(body)
-            json.optString("lyrics").takeIf { it.isNotBlank() }
+            json.optString("plainLyrics").ifBlank { json.optString("lyrics") }.takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    // ==================== PROVIDER HEALTH & SERVER STATUS ====================
+
+    suspend fun checkProvidersHealth(providers: List<ProviderConfig>): Map<String, ProviderHealthEntry> {
+        if (providers.isEmpty()) return emptyMap()
+        val arr = JSONArray()
+        providers.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("key", p.id)
+                put("kind", when (p.kind) {
+                    ProviderKind.NUVIO -> "nuvio"
+                    ProviderKind.STREMIO, ProviderKind.LIVE -> "stremio"
+                })
+                put("url", resolveServerUrl(p.manifestUrl))
+                put("name", p.name)
+            })
+        }
+        val payload = JSONObject().put("targets", arr).toString()
+        val resBody = postJson("${baseUrl()}/api/providers/health", payload, 25) ?: return emptyMap()
+        return try {
+            val root = JSONObject(resBody)
+            val resultsObj = root.optJSONObject("results") ?: return emptyMap()
+            buildMap {
+                val keys = resultsObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val entry = resultsObj.optJSONObject(k) ?: continue
+                    put(
+                        k,
+                        ProviderHealthEntry(
+                            key = k,
+                            status = entry.optString("status", "offline"),
+                            latencyMs = entry.optLong("latency", 0L),
+                            detail = entry.optString("detail")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
         }
     }
 

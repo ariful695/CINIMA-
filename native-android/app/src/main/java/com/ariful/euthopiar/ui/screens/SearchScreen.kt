@@ -50,6 +50,7 @@ import com.ariful.euthopiar.data.CuratedCatalog
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.ShimmerBox
+import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import kotlinx.coroutines.delay
@@ -104,7 +105,8 @@ fun SearchScreen(
         columns = GridCells.Adaptive(minSize = 112.dp),
         modifier = Modifier
             .fillMaxSize()
-            .background(AvoColors.BgDark),
+            .background(AvoColors.BgDark)
+            .rubberPageOverscroll(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

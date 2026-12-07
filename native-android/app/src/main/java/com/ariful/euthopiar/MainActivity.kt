@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
 
         prefs = AppPreferences(this)
         repository = AvoRepository(prefs)
-        musicController = MusicPlayerController(this, repository)
+        musicController = MusicPlayerController(this, repository, prefs)
 
         setContent {
             var currentAccent by remember { mutableStateOf(prefs.getThemeAccent()) }
@@ -142,6 +142,7 @@ private fun AvoPlayNativeApp(
     var favoriteChannelIds by remember { mutableStateOf(prefs.getFavoriteChannelIds()) }
     var recentSearches by remember { mutableStateOf(prefs.getRecentSearches()) }
     var likedTracks by remember { mutableStateOf(prefs.getLikedTracks()) }
+    var disabledProviderIds by remember { mutableStateOf(prefs.getDisabledProviderIds()) }
 
     val detailStack = remember { mutableStateListOf<MediaItem>() }
     var serverPickerTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
@@ -422,6 +423,11 @@ private fun AvoPlayNativeApp(
                     onSelectBufferMb = { mb ->
                         bufferMb = mb
                         prefs.setPlayerBufferMb(mb)
+                    },
+                    disabledProviderIds = disabledProviderIds,
+                    onToggleProvider = { id, enabled ->
+                        prefs.setProviderEnabled(id, enabled)
+                        disabledProviderIds = prefs.getDisabledProviderIds()
                     },
                     watchlist = watchlist,
                     continueWatching = continueWatching,

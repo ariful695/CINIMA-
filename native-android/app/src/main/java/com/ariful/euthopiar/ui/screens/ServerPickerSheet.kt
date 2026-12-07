@@ -57,8 +57,6 @@ import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,28 +83,29 @@ fun ServerPickerSheet(
         sources = emptyList()
         subtitles = emptyList()
 
-        coroutineScope {
-            val fastDef = async { repository.resolveStreams(target, laneFastOnly = true) }
-            val fullDef = async { repository.resolveStreams(target, laneFastOnly = false) }
-
-            val fastRes = fastDef.await()
-            if (fastRes.sources.isNotEmpty() || fastRes.subtitles.isNotEmpty()) {
-                sources = sortSourcesByPreference(fastRes.sources, preferredQuality)
-                subtitles = fastRes.subtitles
+        try {
+            repository.resolveStreamsProgressive(target).collect { batch ->
+                if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
+                    sources = sortSourcesByPreference(batch.sources, preferredQuality)
+                    subtitles = batch.subtitles
+                    isFastLoading = false
+                }
             }
-            isFastLoading = false
-
-            val fullRes = fullDef.await()
-            val mergedSources = (sources + fullRes.sources).distinctBy { it.url }
-            val mergedSubs = (subtitles + fullRes.subtitles).distinctBy { it.url }
-            sources = sortSourcesByPreference(mergedSources, preferredQuality)
-            subtitles = mergedSubs
-            isFullScanning = false
+        } catch (_: Exception) {
         }
+        isFastLoading = false
+        isFullScanning = false
     }
 
     val filteredSources = remember(sources, activeFilter) {
         when (activeFilter) {
+            "Hindi / Multi" -> sources.filter {
+                it.audioLanguage.contains("Hindi", true) ||
+                    it.audioLanguage.contains("Dual", true) ||
+                    it.audioLanguage.contains("Multi", true) ||
+                    it.label.contains("Hindi", true) ||
+                    it.providerName.contains("Hindi", true)
+            }
             "HLS Direct" -> sources.filter { it.format.equals("hls", true) || it.url.contains(".m3u8", true) }
             "1080p / 4K" -> sources.filter {
                 it.quality.contains("1080", true) || it.quality.contains("4K", true) || it.quality.contains("2160", true)
@@ -189,7 +188,7 @@ fun ServerPickerSheet(
 
             // Filter Pills
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("All", "HLS Direct", "1080p / 4K", "Verified")) { filter ->
+                items(listOf("All", "Hindi / Multi", "HLS Direct", "1080p / 4K", "Verified")) { filter ->
                     val active = activeFilter == filter
                     Box(
                         modifier = Modifier
@@ -301,7 +300,7 @@ fun ServerPickerSheet(
                         }
                     }
                 } else {
-                    items(filteredSources, key = { "${it.id}-${it.url}" }) { src ->
+                    items(filteredSources, key = { "${it.id}-${it.url}-${it.audioLanguage}" }) { src ->
                         ServerSourceCard(
                             source = src,
                             onClick = { onSelectStream(src, sources, subtitles) }

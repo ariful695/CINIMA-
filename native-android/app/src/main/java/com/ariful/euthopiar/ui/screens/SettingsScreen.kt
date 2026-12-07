@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -27,15 +28,21 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,14 +54,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.DefaultProviders
 import com.ariful.euthopiar.data.MediaItem
+import com.ariful.euthopiar.data.ProviderConfig
+import com.ariful.euthopiar.data.ProviderHealthEntry
+import com.ariful.euthopiar.data.ProviderKind
 import com.ariful.euthopiar.data.ThemeAccent
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.LandscapeContinueCard
 import com.ariful.euthopiar.ui.components.PosterMediaCard
+import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
+import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import kotlinx.coroutines.launch
@@ -71,6 +85,8 @@ fun SettingsScreen(
     onSelectQuality: (String) -> Unit,
     bufferMb: Int,
     onSelectBufferMb: (Int) -> Unit,
+    disabledProviderIds: Set<String>,
+    onToggleProvider: (String, Boolean) -> Unit,
     watchlist: List<MediaItem>,
     continueWatching: List<WatchProgressItem>,
     onOpenDetails: (MediaItem) -> Unit,
@@ -82,15 +98,44 @@ fun SettingsScreen(
 ) {
     val accent = LocalAccentColor.current
     val scope = rememberCoroutineScope()
-    var subTab by remember { mutableStateOf("settings") } // mylist | history | settings
+    var subTab by remember { mutableStateOf("settings") } // settings | providers | mylist | history
     var serverInput by remember(serverUrl) { mutableStateOf(serverUrl) }
     var healthStatus by remember { mutableStateOf<String?>(null) }
+
+    val allProviders = remember { DefaultProviders.NUVIO_REPOS + DefaultProviders.STREMIO_ADDONS }
+    val providerHealth = remember { mutableStateMapOf<String, ProviderHealthEntry>() }
+    var isCheckingProviders by remember { mutableStateOf(false) }
+
+    fun runProvidersHealthCheck() {
+        if (isCheckingProviders) return
+        scope.launch {
+            isCheckingProviders = true
+            allProviders.forEach { p ->
+                providerHealth[p.id] = ProviderHealthEntry(key = p.id, status = "checking")
+            }
+            val res = repository.checkProvidersHealth(allProviders)
+            res.forEach { (k, v) -> providerHealth[k] = v }
+            allProviders.forEach { p ->
+                if (providerHealth[p.id]?.status == "checking") {
+                    providerHealth[p.id] = ProviderHealthEntry(key = p.id, status = "offline", detail = "No response")
+                }
+            }
+            isCheckingProviders = false
+        }
+    }
+
+    LaunchedEffect(subTab) {
+        if (subTab == "providers" && providerHealth.isEmpty()) {
+            runProvidersHealthCheck()
+        }
+    }
 
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(AvoColors.BgDark),
+            .background(AvoColors.BgDark)
+            .rubberPageOverscroll(),
         contentPadding = PaddingValues(bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -99,30 +144,38 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(top = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
                     text = "Library & Settings",
                     color = Color.White,
                     fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        Triple("settings", "Settings", Icons.Rounded.Settings),
-                        Triple("mylist", "My List (${watchlist.size})", Icons.Rounded.Bookmark),
-                        Triple("history", "History (${continueWatching.size})", Icons.Rounded.History)
-                    ).forEach { (id, label, icon) ->
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(
+                        listOf(
+                            Triple("settings", "Settings", Icons.Rounded.Settings),
+                            Triple("providers", "Providers (${allProviders.size - disabledProviderIds.size})", Icons.Rounded.Extension),
+                            Triple("mylist", "My List (${watchlist.size})", Icons.Rounded.Bookmark),
+                            Triple("history", "History (${continueWatching.size})", Icons.Rounded.History)
+                        )
+                    ) { (id, label, icon) ->
                         val active = subTab == id
+                        val tapMod = rememberSpringTapModifier(onClick = { subTab = id }, scaleDown = 0.94f)
                         Row(
                             modifier = Modifier
                                 .height(40.dp)
+                                .then(tapMod)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (active) Color.White else AvoColors.TileDark)
                                 .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(12.dp))
-                                .clickable { subTab = id }
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -145,7 +198,99 @@ fun SettingsScreen(
             }
         }
 
-        if (subTab == "mylist") {
+        if (subTab == "providers") {
+            item(key = "providersHealthBanner") {
+                val onlineCount = providerHealth.values.count { it.status == "online" }
+                val degradedCount = providerHealth.values.count { it.status == "degraded" }
+                val offlineCount = providerHealth.values.count { it.status == "offline" }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(AvoColors.TileDark)
+                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Stream Providers & Health", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                "${allProviders.size - disabledProviderIds.size} of ${allProviders.size} active",
+                                color = AvoColors.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent)
+                                .clickable { runProvidersHealthCheck() }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isCheckingProviders) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                            } else {
+                                Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            }
+                            Text(if (isCheckingProviders) "Checking..." else "Check Health", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HealthCountChip("Online: $onlineCount", AvoColors.Emerald, Modifier.weight(1f))
+                        HealthCountChip("Slow: $degradedCount", Color(0xFFF59E0B), Modifier.weight(1f))
+                        HealthCountChip("Offline: $offlineCount", Color(0xFFF87171), Modifier.weight(1f))
+                    }
+                }
+            }
+
+            item(key = "nuvioGroupLabel") {
+                Text(
+                    text = "Nuvio Scraper Repositories (${DefaultProviders.NUVIO_REPOS.size})",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+
+            items(DefaultProviders.NUVIO_REPOS, key = { it.id }) { p ->
+                ProviderCard(
+                    provider = p,
+                    enabled = !disabledProviderIds.contains(p.id),
+                    health = providerHealth[p.id],
+                    onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                )
+            }
+
+            item(key = "stremioGroupLabel") {
+                Text(
+                    text = "Stremio & Live Addons (${DefaultProviders.STREMIO_ADDONS.size})",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+
+            items(DefaultProviders.STREMIO_ADDONS, key = { it.id }) { p ->
+                ProviderCard(
+                    provider = p,
+                    enabled = !disabledProviderIds.contains(p.id),
+                    health = providerHealth[p.id],
+                    onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                )
+            }
+        } else if (subTab == "mylist") {
             if (watchlist.isEmpty()) {
                 item(key = "emptyWl") {
                     Text(
@@ -399,6 +544,138 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthCountChip(label: String, color: Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = 0.14f))
+            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = color, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ProviderCard(
+    provider: ProviderConfig,
+    enabled: Boolean,
+    health: ProviderHealthEntry?,
+    onToggle: (Boolean) -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val kindColor = when (provider.kind) {
+        ProviderKind.NUVIO -> Color(0xFF818CF8)
+        ProviderKind.STREMIO -> Color(0xFF34D399)
+        ProviderKind.LIVE -> Color(0xFFFB7185)
+    }
+    val statusColor = when (health?.status) {
+        "online" -> AvoColors.Emerald
+        "degraded" -> Color(0xFFF59E0B)
+        "checking" -> Color(0xFF38BDF8)
+        "offline" -> Color(0xFFF87171)
+        else -> AvoColors.TextMuted
+    }
+    val statusText = when (health?.status) {
+        "online" -> buildString {
+            append("Online")
+            if (health.latencyMs > 0) append(" · ${health.latencyMs}ms")
+            if (health.detail.isNotBlank()) append(" · ${health.detail}")
+        }
+        "degraded" -> if (health.detail.isNotBlank()) "Slow · ${health.detail}" else "Degraded"
+        "checking" -> "Checking..."
+        "offline" -> if (health.detail.isNotBlank()) "Offline · ${health.detail}" else "Offline"
+        else -> "Ready"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(AvoColors.TileDark)
+            .border(1.dp, if (enabled) AvoColors.GlassBorderStrong else AvoColors.GlassBorder, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = provider.name,
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(kindColor.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(provider.kind.label, color = kindColor, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text("by ${provider.author}", color = AvoColors.TextMuted, fontSize = 11.sp)
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = accent,
+                    uncheckedThumbColor = Color(0xFF94A3B8),
+                    uncheckedTrackColor = Color(0xFF1E293B)
+                )
+            )
+        }
+
+        Text(
+            text = provider.description,
+            color = AvoColors.TextSecondary,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
+                Text(statusText, color = statusColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (provider.pluginCount > 1) {
+                Text("${provider.pluginCount} plugins", color = AvoColors.TextMuted, fontSize = 11.sp)
             }
         }
     }

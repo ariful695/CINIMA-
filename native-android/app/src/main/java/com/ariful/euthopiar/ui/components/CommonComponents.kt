@@ -2,6 +2,7 @@ package com.ariful.euthopiar.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -19,6 +20,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -60,22 +63,38 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -88,14 +107,198 @@ import com.ariful.euthopiar.data.NavTab
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+
+private fun computeRubberOffset(raw: Float, maxLimit: Float = 135f): Float {
+    if (raw == 0f) return 0f
+    val sign = if (raw > 0f) 1f else -1f
+    return sign * minOf(maxLimit, abs(raw).pow(0.78f) * 1.15f)
+}
+
+/**
+ * Matches web `usePageRubber.ts`: whole-page vertical overscroll rubber stretch
+ * with overshoot spring snap-back (`dampingRatio = 0.52f, stiffness = 320f`).
+ */
+@Composable
+fun Modifier.rubberPageOverscroll(): Modifier {
+    val scope = rememberCoroutineScope()
+    val rawOverscroll = remember { mutableFloatStateOf(0f) }
+    val visualOffset = remember { Animatable(0f) }
+
+    val connection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val raw = rawOverscroll.floatValue
+                if (raw != 0f && ((raw > 0f && available.y < 0f) || (raw < 0f && available.y > 0f))) {
+                    val delta = available.y
+                    val nextRaw = raw + delta
+                    val crossedZero = (raw > 0f && nextRaw <= 0f) || (raw < 0f && nextRaw >= 0f)
+                    val consumedY = if (crossedZero) -raw else delta
+                    rawOverscroll.floatValue = if (crossedZero) 0f else nextRaw
+                    scope.launch {
+                        visualOffset.snapTo(computeRubberOffset(rawOverscroll.floatValue))
+                    }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.4f) {
+                    rawOverscroll.floatValue += available.y * 0.55f
+                    scope.launch {
+                        visualOffset.snapTo(computeRubberOffset(rawOverscroll.floatValue))
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (rawOverscroll.floatValue != 0f || abs(visualOffset.value) > 0.5f) {
+                    rawOverscroll.floatValue = 0f
+                    scope.launch {
+                        visualOffset.animateTo(
+                            0f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 320f)
+                        )
+                    }
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (rawOverscroll.floatValue != 0f || abs(visualOffset.value) > 0.5f) {
+                    rawOverscroll.floatValue = 0f
+                    scope.launch {
+                        visualOffset.animateTo(
+                            0f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 320f)
+                        )
+                    }
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    return this
+        .nestedScroll(connection)
+        .graphicsLayer {
+            val v = visualOffset.value
+            translationY = v
+            if (abs(v) > 0.5f) {
+                transformOrigin = TransformOrigin(0.5f, if (v >= 0f) 0f else 1f)
+                scaleY = 1f + (abs(v) / 2600f).coerceAtMost(0.032f)
+            }
+        }
+}
+
+/**
+ * Matches web `useLogoRubber.ts`: pullable elastic logo/title with volume-preserving
+ * squash & stretch, ±3.2° dynamic tilt, and playful tap-squash overshoot rebound.
+ */
+@Composable
+fun Modifier.elasticLogoRubber(
+    activeKey: Any?,
+    onPauseAutoRotate: (Boolean) -> Unit = {}
+): Modifier {
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
+    val scaleXAnim = remember { Animatable(1f) }
+    val scaleYAnim = remember { Animatable(1f) }
+    val rotZAnim = remember { Animatable(0f) }
+    val bounceSpring = remember {
+        spring<Float>(dampingRatio = 0.42f, stiffness = 280f)
+    }
+
+    suspend fun springReset() {
+        coroutineScope {
+            launch { offsetX.animateTo(0f, bounceSpring) }
+            launch { offsetY.animateTo(0f, bounceSpring) }
+            launch { scaleXAnim.animateTo(1f, bounceSpring) }
+            launch { scaleYAnim.animateTo(1f, bounceSpring) }
+            launch { rotZAnim.animateTo(0f, bounceSpring) }
+        }
+    }
+
+    return this
+        .pointerInput(activeKey) {
+            detectTapGestures(
+                onTap = {
+                    scope.launch {
+                        scaleXAnim.snapTo(1.07f)
+                        scaleYAnim.snapTo(0.92f)
+                        springReset()
+                    }
+                }
+            )
+        }
+        .pointerInput("${activeKey}_drag") {
+            var rawDx = 0f
+            var rawDy = 0f
+            detectDragGestures(
+                onDragStart = {
+                    rawDx = 0f
+                    rawDy = 0f
+                    onPauseAutoRotate(true)
+                },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    rawDx += dragAmount.x
+                    rawDy += dragAmount.y
+                    val rx = (if (rawDx >= 0f) 1f else -1f) * minOf(96f, abs(rawDx).pow(0.76f) * 1.12f)
+                    val ry = (if (rawDy >= 0f) 1f else -1f) * minOf(116f, abs(rawDy).pow(0.76f) * 1.12f)
+                    val nx = minOf(1f, abs(rx) / 96f)
+                    val ny = minOf(1f, abs(ry) / 116f)
+                    val sx = (1f + nx * 0.16f - ny * 0.065f).coerceIn(0.90f, 1.18f)
+                    val sy = (1f + ny * 0.18f - nx * 0.055f).coerceIn(0.90f, 1.20f)
+                    val rot = (rx * 0.04f * (if (ry >= 0f) 1f else -1f)).coerceIn(-3.2f, 3.2f)
+                    scope.launch {
+                        offsetX.snapTo(rx)
+                        offsetY.snapTo(ry)
+                        scaleXAnim.snapTo(sx)
+                        scaleYAnim.snapTo(sy)
+                        rotZAnim.snapTo(rot)
+                    }
+                },
+                onDragEnd = {
+                    onPauseAutoRotate(false)
+                    scope.launch { springReset() }
+                },
+                onDragCancel = {
+                    onPauseAutoRotate(false)
+                    scope.launch { springReset() }
+                }
+            )
+        }
+        .graphicsLayer {
+            translationX = offsetX.value
+            translationY = offsetY.value
+            scaleX = scaleXAnim.value
+            scaleY = scaleYAnim.value
+            rotationZ = rotZAnim.value
+        }
+}
 
 @Composable
-fun rememberSpringTapModifier(onClick: () -> Unit, scaleDown: Float = 0.95f): Modifier {
+fun rememberSpringTapModifier(onClick: () -> Unit, scaleDown: Float = 0.94f): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) scaleDown else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
         label = "tapScale"
     )
     return Modifier
@@ -108,6 +311,177 @@ fun rememberSpringTapModifier(onClick: () -> Unit, scaleDown: Float = 0.95f): Mo
             indication = null,
             onClick = onClick
         )
+}
+
+/**
+ * 10-lobe or 12-lobe cookie/scallop silhouette matching `MusicArtwork.tsx` ScallopArtwork.
+ */
+class ScallopCookieShape(
+    private val lobes: Int = 10,
+    private val outerRatio: Float = 0.495f,
+    private val innerRatio: Float = 0.422f
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val minDim = minOf(w, h)
+        val rOuter = minDim * outerRatio
+        val rInner = minDim * innerRatio
+        val ctrlR = rOuter + (rOuter - rInner) * 0.48f
+        val step = (PI * 2.0) / lobes
+        val path = Path()
+        for (i in 0 until lobes) {
+            val a0 = i * step - PI / 2.0
+            val aMid = a0 + step / 2.0
+            val a1 = a0 + step
+            val x0 = cx + (cos(a0) * rInner).toFloat()
+            val y0 = cy + (sin(a0) * rInner).toFloat()
+            val xc = cx + (cos(aMid) * ctrlR).toFloat()
+            val yc = cy + (sin(aMid) * ctrlR).toFloat()
+            val x1 = cx + (cos(a1) * rInner).toFloat()
+            val y1 = cy + (sin(a1) * rInner).toFloat()
+            if (i == 0) path.moveTo(x0, y0)
+            // Promote quadratic Bezier (p0, ctrl, p1) to cubic Bezier
+            val c1x = x0 + (2f / 3f) * (xc - x0)
+            val c1y = y0 + (2f / 3f) * (yc - y0)
+            val c2x = x1 + (2f / 3f) * (xc - x1)
+            val c2y = y1 + (2f / 3f) * (yc - y1)
+            path.cubicTo(c1x, c1y, c2x, c2y, x1, y1)
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * Smooth organic Peanut / Double-Stadium shape matching `MusicArtwork.tsx` PeanutArtwork.
+ */
+object PeanutDoubleShape : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(0.24f * w, 0.08f * h)
+            cubicTo(0.38f * w, 0.03f * h, 0.45f * w, 0.14f * h, 0.50f * w, 0.14f * h)
+            cubicTo(0.55f * w, 0.14f * h, 0.62f * w, 0.03f * h, 0.76f * w, 0.08f * h)
+            cubicTo(0.92f * w, 0.14f * h, 0.96f * w, 0.34f * h, 0.90f * w, 0.46f * h)
+            cubicTo(0.87f * w, 0.50f * h, 0.87f * w, 0.50f * h, 0.90f * w, 0.54f * h)
+            cubicTo(0.96f * w, 0.66f * h, 0.92f * w, 0.86f * h, 0.76f * w, 0.92f * h)
+            cubicTo(0.62f * w, 0.97f * h, 0.55f * w, 0.86f * h, 0.50f * w, 0.86f * h)
+            cubicTo(0.45f * w, 0.86f * h, 0.38f * w, 0.97f * h, 0.24f * w, 0.92f * h)
+            cubicTo(0.08f * w, 0.86f * h, 0.04f * w, 0.66f * h, 0.10f * w, 0.54f * h)
+            cubicTo(0.13f * w, 0.50f * h, 0.13f * w, 0.50f * h, 0.10f * w, 0.46f * h)
+            cubicTo(0.04f * w, 0.34f * h, 0.08f * w, 0.14f * h, 0.24f * w, 0.08f * h)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * Animated 3-bar equalizer (`EqualizerBars` from `MusicArtwork.tsx`).
+ */
+@Composable
+fun EqualizerBars(
+    color: Color = Color(0xFFC9BEFF),
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "eqBars")
+    val bar1 by infinite.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.96f,
+        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+        label = "eq1"
+    )
+    val bar2 by infinite.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 0.32f,
+        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+        label = "eq2"
+    )
+    val bar3 by infinite.animateFloat(
+        initialValue = 0.42f,
+        targetValue = 0.98f,
+        animationSpec = infiniteRepeatable(tween(370), RepeatMode.Reverse),
+        label = "eq3"
+    )
+    Row(
+        modifier = modifier.height(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        listOf(bar1, bar2, bar3).forEach { fraction ->
+            Box(
+                modifier = Modifier
+                    .width(2.6.dp)
+                    .fillMaxHeight(fraction)
+                    .clip(RoundedCornerShape(50))
+                    .background(color)
+            )
+        }
+    }
+}
+
+/**
+ * Scallop skip/action button rotating cleanly on tap (`ScallopActionButton`).
+ */
+@Composable
+fun ScallopActionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    rotateDirection: Float = 1f,
+    onClick: () -> Unit,
+    size: Dp = 54.dp,
+    containerColor: Color = Color(0xFF282238),
+    iconTint: Color = Color(0xFFDFD7FF)
+) {
+    val scope = rememberCoroutineScope()
+    val rotation = remember { Animatable(0f) }
+    val scale = remember { Animatable(1f) }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer {
+                rotationZ = rotation.value
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clip(ScallopCookieShape(lobes = 10))
+            .background(containerColor)
+            .clickable {
+                onClick()
+                scope.launch {
+                    launch {
+                        scale.snapTo(0.88f)
+                        scale.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 340f))
+                    }
+                    rotation.animateTo(
+                        rotation.value + (36f * rotateDirection),
+                        spring(dampingRatio = 0.52f, stiffness = 280f)
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier
+                .size(size * 0.48f)
+                .graphicsLayer { rotationZ = -rotation.value }
+        )
+    }
 }
 
 @Composable

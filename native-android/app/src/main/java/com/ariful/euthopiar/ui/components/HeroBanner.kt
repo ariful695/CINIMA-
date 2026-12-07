@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -27,12 +28,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,13 +41,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +64,7 @@ import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.ui.theme.AvoColors
+import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -73,12 +78,7 @@ fun HeroCarouselBanner(
     onToggleWatchlist: (MediaItem) -> Unit
 ) {
     if (slides.isEmpty()) {
-        ShimmerBox(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(460.dp),
-            shape = RoundedCornerShape(0.dp)
-        )
+        HeroBannerLoadingSkeleton()
         return
     }
 
@@ -86,10 +86,11 @@ fun HeroCarouselBanner(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val heroLogos = remember { mutableStateMapOf<String, String?>() }
+    var pauseAutoRotate by remember { mutableStateOf(false) }
 
-    // Auto-rotate slides every 7 seconds like web HomeScreen.tsx
-    LaunchedEffect(slides.size, pagerState.currentPage) {
-        if (slides.size <= 1) return@LaunchedEffect
+    // Auto-rotate slides every 7 seconds unless user is interacting with the banner or dragging the logo
+    LaunchedEffect(slides.size, pagerState.currentPage, pauseAutoRotate, pagerState.isScrollInProgress) {
+        if (slides.size <= 1 || pauseAutoRotate || pagerState.isScrollInProgress) return@LaunchedEffect
         delay(7000L)
         val next = (pagerState.currentPage + 1) % slides.size
         pagerState.animateScrollToPage(next)
@@ -120,13 +121,22 @@ fun HeroCarouselBanner(
         ) { page ->
             val slide = slides[page]
             val artUrl = AvoRepository.tmdbImageUrl(slide.posterPath ?: slide.backdropPath, "w780")
+            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
             Box(modifier = Modifier.fillMaxSize()) {
                 if (artUrl != null) {
                     AsyncImage(
                         model = ImageRequest.Builder(context).data(artUrl).crossfade(320).build(),
                         contentDescription = slide.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val absOff = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
+                                val sc = 1f + absOff * 0.04f
+                                scaleX = sc
+                                scaleY = sc
+                                alpha = (1f - absOff * 0.35f).coerceIn(0.4f, 1f)
+                            }
                     )
                 }
             }
@@ -140,7 +150,7 @@ fun HeroCarouselBanner(
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)
+                        listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
                     )
                 )
         )
@@ -148,34 +158,47 @@ fun HeroCarouselBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(270.dp)
+                .height(280.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
-                            AvoColors.VoidBlack.copy(alpha = 0.65f),
+                            AvoColors.VoidBlack.copy(alpha = 0.68f),
                             AvoColors.VoidBlack
                         )
                     )
                 )
         )
 
-        // Hero Overlay Content
+        // Hero Overlay Content with damped horizontal parallax following swipe
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp)
+                .graphicsLayer {
+                    val damped = (-pagerState.currentPageOffsetFraction * 44f).coerceIn(-44f, 44f)
+                    translationX = damped
+                }
         ) {
             AnimatedContent(
                 targetState = currentItem,
                 transitionSpec = {
-                    (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 12 }) togetherWith fadeOut(tween(180))
+                    (fadeIn(tween(280)) +
+                        slideInHorizontally(tween(280)) { it / 10 } +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(280))) togetherWith
+                        fadeOut(tween(180))
                 },
                 label = "heroInfo"
             ) { item ->
-                val logoUrl = heroLogos["${item.mediaType.value}:${item.id}"]
+                val itemHeroKey = "${item.mediaType.value}:${item.id}"
+                val logoUrl = heroLogos[itemHeroKey]
+                val logoRubberModifier = Modifier.elasticLogoRubber(
+                    activeKey = itemHeroKey,
+                    onPauseAutoRotate = { pauseAutoRotate = it }
+                )
+
                 Column {
                     if (!logoUrl.isNullOrBlank()) {
                         AsyncImage(
@@ -187,9 +210,9 @@ fun HeroCarouselBanner(
                             contentDescription = item.title,
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.CenterStart,
-                            modifier = Modifier
-                                .height(72.dp)
-                                .widthIn(max = 240.dp)
+                            modifier = logoRubberModifier
+                                .height(74.dp)
+                                .widthIn(max = 246.dp)
                                 .padding(bottom = 10.dp)
                         )
                     } else {
@@ -201,7 +224,7 @@ fun HeroCarouselBanner(
                             lineHeight = 32.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(bottom = 10.dp)
+                            modifier = logoRubberModifier.padding(bottom = 10.dp)
                         )
                     }
 
@@ -400,3 +423,130 @@ private fun MetaChip(
         )
     }
 }
+
+@Composable
+private fun HeroBannerLoadingSkeleton() {
+    val accent = LocalAccentColor.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(470.dp)
+            .background(Color(0xFF0A0D16))
+    ) {
+        // Subtle ambient cinema backdrop glow matching active accent
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.14f),
+                            Color(0xFF0B101D).copy(alpha = 0.6f),
+                            AvoColors.VoidBlack
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(270.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            AvoColors.VoidBlack.copy(alpha = 0.72f),
+                            AvoColors.VoidBlack
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            // Shimmering Movie/Series Logo Block
+            ShimmerBox(
+                modifier = Modifier
+                    .width(210.dp)
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 3 Metadata Chip Skeletons (Year · Type · IMDb)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .width(66.dp)
+                        .height(26.dp),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                ShimmerBox(
+                    modifier = Modifier
+                        .width(76.dp)
+                        .height(26.dp),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                ShimmerBox(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(26.dp),
+                    shape = RoundedCornerShape(10.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // CTA Row Skeletons (Play · Details · +)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(50)
+                )
+                ShimmerBox(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(50)
+                )
+                ShimmerBox(
+                    modifier = Modifier.size(46.dp),
+                    shape = CircleShape
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 5 Centered Dash Skeletons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(5) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .width(if (idx == 0) 28.dp else 18.dp)
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = if (idx == 0) 0.25f else 0.12f))
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -198,6 +198,194 @@ data class MusicArtist(
     val imageUrl: String
 )
 
+data class MusicPlaylist(
+    val id: String,
+    val title: String,
+    val creator: String = "Rhythm",
+    val coverUrl: String = "",
+    val trackCount: Int = 0
+)
+
+data class FlixMusicDiscover(
+    val topTracks: List<MusicTrack> = emptyList(),
+    val trendingTracks: List<MusicTrack> = emptyList(),
+    val audiusTracks: List<MusicTrack> = emptyList(),
+    val playlists: List<MusicPlaylist> = emptyList()
+)
+
+enum class ProviderKind(val label: String) {
+    NUVIO("Nuvio"),
+    STREMIO("Stremio"),
+    LIVE("Live TV")
+}
+
+data class ProviderConfig(
+    val id: String,
+    val name: String,
+    val author: String,
+    val description: String,
+    val manifestUrl: String,
+    val kind: ProviderKind,
+    val enabled: Boolean = true,
+    val tags: List<String> = emptyList(),
+    val pluginCount: Int = 0
+)
+
+data class ProviderHealthEntry(
+    val key: String,
+    val status: String, // "checking" | "online" | "degraded" | "offline"
+    val latencyMs: Long = 0L,
+    val detail: String = ""
+)
+
+object DefaultProviders {
+    val NUVIO_REPOS = listOf(
+        ProviderConfig(
+            id = "nuvio-cb-providers",
+            name = "CB-Providers",
+            author = "SA7ANI",
+            description = "Hindi & multi-audio OTT scrapers (MoviesDrive, 4KHDHub, Castle, DesiFlix, NetMirror)",
+            manifestUrl = "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "Multi"),
+            pluginCount = 29
+        ),
+        ProviderConfig(
+            id = "nuvio-hindi-d3adlyrocket",
+            name = "Hindi Nuvio",
+            author = "NuvioPlugin",
+            description = "Dedicated Hindi, Bollywood & dubbed HD movie/series scrapers",
+            manifestUrl = "https://raw.githubusercontent.com/NuvioPlugin/hindi-nuvio/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "Bollywood"),
+            pluginCount = 12
+        ),
+        ProviderConfig(
+            id = "nuvio-abinanthankv-4",
+            name = "Spidey / Abinanthankv",
+            author = "abinanthankv",
+            description = "Fast Indian & English direct HLS/MP4 scrapers",
+            manifestUrl = "https://raw.githubusercontent.com/abinanthankv/nuvio-providers/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "Fast"),
+            pluginCount = 14
+        ),
+        ProviderConfig(
+            id = "nuvio-michat88-3",
+            name = "Michat88 Nuvio",
+            author = "michat88",
+            description = "Multi-host HD direct scrapers for movies and TV series",
+            manifestUrl = "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Multi", "HD"),
+            pluginCount = 16
+        ),
+        ProviderConfig(
+            id = "nuvio-d3adlyrocket-1",
+            name = "All-in-One Nuvio",
+            author = "NuvioPlugin",
+            description = "Full community collection (VidLink, VixSrc, UHDMovies, HiAnime, AnimeKai)",
+            manifestUrl = "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("All", "Anime"),
+            pluginCount = 42
+        ),
+        ProviderConfig(
+            id = "nuvio-phisher98-2",
+            name = "Phisher98 Nuvio",
+            author = "phisher98",
+            description = "High-availability DesiFlix, PlayIMDb, AnimeWorld & VideoCDN scrapers",
+            manifestUrl = "https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "Anime"),
+            pluginCount = 24
+        ),
+        ProviderConfig(
+            id = "nuvio-yoruix",
+            name = "Yoruix Nuvio",
+            author = "yoruix",
+            description = "Multi-source backup scrapers for English & international titles",
+            manifestUrl = "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("English", "Backup"),
+            pluginCount = 18
+        )
+    )
+
+    val STREMIO_ADDONS = listOf(
+        ProviderConfig(
+            id = "stremio-plaviohd",
+            name = "PlavioHD (Hindi, Multi & HD)",
+            author = "Plavio",
+            description = "Direct HTTPS HD Hindi, Multi-Audio & English movies, series and anime",
+            manifestUrl = "https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Direct HTTPS", "Hindi"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-hdhub",
+            name = "HdHub (Hindi & Multi)",
+            author = "Volecitor",
+            description = "Hindi/English high-bitrate streams for movies & series",
+            manifestUrl = "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Multi"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-bollywood",
+            name = "Bollywood Streams",
+            author = "Community",
+            description = "Hindi, Punjabi & South dubbed cinema streams",
+            manifestUrl = "https://bollywood-streams.onrender.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Regional"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-torrentio",
+            name = "Torrentio",
+            author = "TheBeastLT",
+            description = "Multi-resolution P2P stream provider via BitTorrent",
+            manifestUrl = "https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|sort=seeders/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("P2P", "Index"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-peerflix",
+            name = "Peerflix",
+            author = "Peerflix",
+            description = "Fast multi-language community streams for movies & series",
+            manifestUrl = "https://peerflix.mov/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Multi", "Streams"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-pipe",
+            name = "Pipe Streams",
+            author = "BoringWays",
+            description = "Workers-backed stream index for series & movies",
+            manifestUrl = "https://pipe.boringways.workers.dev/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Fast", "Workers"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-playfy",
+            name = "PlayFy Live TV & Sports",
+            author = "AVOPLAY",
+            description = "Built-in Live TV channels, Cricket, Football, News & Entertainment",
+            manifestUrl = "/api/playfy/manifest.json",
+            kind = ProviderKind.LIVE,
+            tags = listOf("Live TV", "Sports"),
+            pluginCount = 1
+        )
+    )
+}
+
 object CuratedCatalog {
     val TMDB_GENRES = listOf(
         Genre(28, "Action"),
