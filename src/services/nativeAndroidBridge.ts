@@ -80,6 +80,15 @@ export const nativeAndroidBridge = {
 
   async setPlayerFullscreen(enabled: boolean, landscape = false): Promise<void> {
     if (!this.isNativeAndroid()) return;
+    if (typeof window !== 'undefined') {
+      const bridge = (window as any).NativePlayer || (window as any).AndroidBridge;
+      if (bridge && typeof bridge.setImmersiveFullscreen === 'function') {
+        try {
+          bridge.setImmersiveFullscreen(JSON.stringify({ enabled, landscape }));
+          return;
+        } catch {}
+      }
+    }
     try {
       await NativePlayer.setImmersiveFullscreen({ enabled, landscape });
     } catch {
@@ -165,6 +174,14 @@ export const nativeAndroidBridge = {
 
   async enterPictureInPicture(): Promise<boolean> {
     if (!this.isNativeAndroid()) return false;
+    if (typeof window !== 'undefined') {
+      const bridge = (window as any).NativePlayer || (window as any).AndroidBridge;
+      if (bridge && typeof bridge.enterPictureInPicture === 'function') {
+        try {
+          if (bridge.enterPictureInPicture()) return true;
+        } catch {}
+      }
+    }
     try {
       const res = await NativePlayer.enterPictureInPicture();
       return Boolean(res?.ok);

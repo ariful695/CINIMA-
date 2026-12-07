@@ -23,6 +23,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -72,7 +73,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         val APP_URL: String = BuildConfig.API_BASE_URL.ifBlank {
-            "https://ais-pre-cnufzr6kisnvduc2qzcrnu-868448564139.asia-east1.run.app"
+            "https://cinima-1.onrender.com"
         }
     }
 
@@ -331,6 +332,20 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame == true) {
+                    swipeRefresh.isRefreshing = false
+                    progressBar.visibility = View.GONE
+                    errorOverlay.visibility = View.VISIBLE
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                val code = errorResponse?.statusCode ?: 0
+                if (request?.isForMainFrame == true && (code == 404 || code >= 500)) {
                     swipeRefresh.isRefreshing = false
                     progressBar.visibility = View.GONE
                     errorOverlay.visibility = View.VISIBLE

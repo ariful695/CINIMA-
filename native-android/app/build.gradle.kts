@@ -13,7 +13,7 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "1.1.0"
-        buildConfigField("String", "API_BASE_URL", "\"https://ais-pre-cnufzr6kisnvduc2qzcrnu-868448564139.asia-east1.run.app\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://cinima-1.onrender.com\"")
     }
 
     buildFeatures {
