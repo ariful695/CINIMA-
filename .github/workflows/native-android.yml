@@ -38,7 +38,12 @@ jobs:
 
       - name: Build debug APK
         working-directory: native-android
-        run: gradle assembleDebug --no-daemon --stacktrace --info
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace || {
+            echo "::error::Compilation failed, extracting compiler errors:"
+            gradle assembleDebug --no-daemon --info 2>&1 | grep -B 2 -A 5 -E "(^e: |Unresolved reference|Compilation error)" || true
+            exit 1
+          }
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
