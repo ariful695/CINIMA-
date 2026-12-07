@@ -38,7 +38,7 @@ jobs:
 
       - name: Build debug APK
         working-directory: native-android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon --stacktrace --info
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

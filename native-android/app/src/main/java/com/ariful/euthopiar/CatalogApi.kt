@@ -8,9 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-private val API_BASE: String = BuildConfig.API_BASE_URL.ifBlank {
-    "https://ais-pre-cnufzr6kisnvduc2qzcrnu-868448564139.asia-east1.run.app"
-}
+private const val API_BASE = "https://ais-pre-cnufzr6kisnvduc2qzcrnu-868448564139.asia-east1.run.app"
 private const val IMAGE_BASE = "https://image.tmdb.org/t/p"
 
 internal data class Film(
