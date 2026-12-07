@@ -244,37 +244,6 @@ fun HeroCarouselBanner(
                             icon = if (item.mediaType == MediaType.TV) Icons.Rounded.Tv else Icons.Rounded.Movie,
                             text = if (item.mediaType == MediaType.TV) "Series" else "Movie"
                         )
-                        if (item.voteAverage > 0.0) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.Black.copy(alpha = 0.68f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(AvoColors.ImdbYellow)
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = "IMDb",
-                                        color = Color(0xFF020617),
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Black
-                                    )
-                                }
-                                Text(
-                                    text = "${String.format("%.1f", item.voteAverage)}/10",
-                                    color = Color.White,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
                     }
                 }
             }

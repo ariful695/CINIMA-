@@ -345,25 +345,6 @@ fun MediaDetailsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (activeItem.voteAverage > 0.0) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.Black.copy(alpha = 0.7f))
-                                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Star, null, tint = AvoColors.ImdbYellow, modifier = Modifier.size(13.dp))
-                                    Text(
-                                        text = String.format("%.1f", activeItem.voteAverage),
-                                        color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
 
                             val year = activeItem.releaseDate.take(4)
                             if (year.isNotBlank()) {

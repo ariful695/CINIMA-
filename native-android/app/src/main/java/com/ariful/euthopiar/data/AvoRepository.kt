@@ -1071,16 +1071,30 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun resolveMusicAudioUrl(track: MusicTrack): String? {
-        if (track.audioUrl.startsWith("http", ignoreCase = true)) return track.audioUrl
         val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}"
-        val body = getText(url, 15) ?: return null
-        return try {
-            val json = JSONObject(body)
-            val direct = json.optString("directAudioUrl").ifBlank { json.optString("audioUrl160") }
-            resolveServerUrl(direct).takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
+        val body = getText(url, 15)
+        if (!body.isNullOrBlank()) {
+            try {
+                val json = JSONObject(body)
+                val direct = json.optString("audioUrl320").ifBlank {
+                    json.optString("directAudioUrl").ifBlank {
+                        json.optString("mediaUrl").ifBlank {
+                            json.optString("audioUrl160").ifBlank {
+                                json.optString("audioUrl")
+                            }
+                        }
+                    }
+                }
+                val resolved = resolveServerUrl(direct)
+                if (resolved.isNotBlank() && !resolved.contains("preview", ignoreCase = true)) {
+                    return resolved
+                }
+            } catch (_: Exception) {}
         }
+        if (track.audioUrl.startsWith("http", ignoreCase = true) && !track.audioUrl.contains("preview", ignoreCase = true)) {
+            return track.audioUrl
+        }
+        return track.audioUrl.takeIf { it.isNotBlank() }
     }
 
     suspend fun getMusicLyrics(track: MusicTrack): String? {
