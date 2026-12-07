@@ -7,24 +7,29 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.annotation.OptIn
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -36,6 +41,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
     private lateinit var loadingIndicator: ProgressBar
+    private lateinit var topBar: FrameLayout
     private lateinit var titleView: TextView
     private lateinit var errorOverlay: View
     private lateinit var errorText: TextView
@@ -43,6 +49,8 @@ class NativePlayerActivity : AppCompatActivity() {
     private var streamUrl: String = ""
     private var streamTitle: String = "AVOPLAY Player"
     private var isLive: Boolean = false
+    private var fallbackUrls: List<String> = emptyList()
+    private var currentFallbackIdx: Int = -1
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +66,7 @@ class NativePlayerActivity : AppCompatActivity() {
         streamUrl = intent.getStringExtra("EXTRA_URL") ?: intent.dataString.orEmpty()
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
         isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
+        fallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS")?.filter { it.isNotBlank() } ?: emptyList()
 
         intent.getBundleExtra("EXTRA_HEADERS")?.let { bundle ->
             for (key in bundle.keySet()) {
@@ -94,13 +103,13 @@ class NativePlayerActivity : AppCompatActivity() {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER
+                Gravity.CENTER
             )
             visibility = View.VISIBLE
         }
         root.addView(loadingIndicator)
 
-        val topBar = FrameLayout(this).apply {
+        topBar = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
@@ -113,7 +122,7 @@ class NativePlayerActivity : AppCompatActivity() {
             setColorFilter(Color.WHITE)
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { finish() }
-            layoutParams = FrameLayout.LayoutParams(96, 96, android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL)
+            layoutParams = FrameLayout.LayoutParams(96, 96, Gravity.START or Gravity.CENTER_VERTICAL)
         }
         topBar.addView(backBtn)
 
@@ -125,11 +134,17 @@ class NativePlayerActivity : AppCompatActivity() {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER
+                Gravity.CENTER
             )
         }
         topBar.addView(titleView)
         root.addView(topBar)
+
+        playerView.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                topBar.visibility = visibility
+            }
+        )
 
         errorOverlay = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#E607090E"))
@@ -140,13 +155,13 @@ class NativePlayerActivity : AppCompatActivity() {
             )
         }
 
-        val errorContent = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
+        val errorContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER
+                Gravity.CENTER
             )
         }
 
@@ -158,13 +173,15 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         errorContent.addView(errorText)
 
-        val retryBtn = android.widget.Button(this).apply {
+        val retryBtn = Button(this).apply {
             text = "Retry"
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#E50914"))
             setOnClickListener {
                 errorOverlay.visibility = View.GONE
                 loadingIndicator.visibility = View.VISIBLE
+                currentFallbackIdx = -1
+                player?.setMediaItem(buildMediaItem(streamUrl))
                 player?.prepare()
                 player?.play()
             }
@@ -176,10 +193,43 @@ class NativePlayerActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    private fun buildMediaItem(url: String): MediaItem {
+        val uri = Uri.parse(url)
+        val decodedInnerUrl = try {
+            Uri.decode(uri.getQueryParameter("url").orEmpty())
+        } catch (_: Exception) {
+            ""
+        }
+        val probe = "$url $decodedInnerUrl"
+
+        val builder = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaId(url)
+
+        when {
+            probe.contains(".m3u8", ignoreCase = true) -> {
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
+            probe.contains(".mpd", ignoreCase = true) -> {
+                builder.setMimeType(MimeTypes.APPLICATION_MPD)
+            }
+        }
+
+        if (isLive) {
+            builder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(2_500L)
+                    .build()
+            )
+        }
+        return builder.build()
+    }
+
     private fun initPlayer() {
         if (streamUrl.isBlank()) {
             errorText.text = "No stream URL provided"
             errorOverlay.visibility = View.VISIBLE
+            loadingIndicator.visibility = View.GONE
             return
         }
 
@@ -193,23 +243,25 @@ class NativePlayerActivity : AppCompatActivity() {
             httpSourceFactory.setDefaultRequestProperties(customHeaders)
         }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpSourceFactory)
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
 
-        val exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 50_000, 1_200, 2_500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
+        val exo = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpSourceFactory))
+            .setLoadControl(loadControl)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
 
         player = exo
         playerView.player = exo
-
-        val mediaItem = MediaItem.Builder()
-            .setUri(Uri.parse(streamUrl))
-            .setMediaId(streamUrl)
-            .build()
-
-        exo.setMediaItem(mediaItem)
+        exo.setMediaItem(buildMediaItem(streamUrl))
 
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -230,8 +282,19 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val nextIdx = currentFallbackIdx + 1
+                if (nextIdx < fallbackUrls.size) {
+                    currentFallbackIdx = nextIdx
+                    val nextUrl = fallbackUrls[nextIdx]
+                    errorOverlay.visibility = View.GONE
+                    loadingIndicator.visibility = View.VISIBLE
+                    exo.setMediaItem(buildMediaItem(nextUrl))
+                    exo.prepare()
+                    exo.playWhenReady = true
+                    return
+                }
                 loadingIndicator.visibility = View.GONE
-                errorText.text = error.message ?: "Unable to stream source"
+                errorText.text = error.message ?: "Unable to stream source (${error.errorCodeName})"
                 errorOverlay.visibility = View.VISIBLE
             }
         })
@@ -254,6 +317,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        topBar.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         playerView.useController = !isInPictureInPictureMode
     }
 

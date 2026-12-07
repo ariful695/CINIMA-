@@ -5,8 +5,10 @@
 
     <application
         android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="AVOPLAY"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.AVOPLAY"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true">
 
@@ -15,6 +17,7 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:hardwareAccelerated="true"
+            android:theme="@style/Theme.AVOPLAY"
             android:windowSoftInputMode="adjustResize"
             android:screenOrientation="unspecified">
             <intent-filter>
@@ -28,6 +31,7 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:hardwareAccelerated="true"
+            android:theme="@style/Theme.AVOPLAY.Player"
             android:supportsPictureInPicture="true"
             android:screenOrientation="sensorLandscape" />
 

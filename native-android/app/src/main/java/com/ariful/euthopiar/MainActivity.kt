@@ -1,34 +1,42 @@
 package com.ariful.euthopiar
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONObject
 
@@ -42,25 +50,51 @@ class MainActivity : AppCompatActivity() {
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var backPressedTime: Long = 0L
 
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = fileUploadCallback
+            fileUploadCallback = null
+            if (callback == null) return@registerForActivityResult
+
+            val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            val fallbackUri = result.data?.data
+            if (uris != null) {
+                callback.onReceiveValue(uris)
+            } else if (result.resultCode == Activity.RESULT_OK && fallbackUri != null) {
+                callback.onReceiveValue(arrayOf(fallbackUri))
+            } else {
+                callback.onReceiveValue(null)
+            }
+        }
+
     companion object {
-        const val APP_URL = "https://ais-pre-cnufzr6kisnvduc2qzcrnu-868448564139.asia-east1.run.app"
+        val APP_URL: String = BuildConfig.API_BASE_URL.ifBlank {
+            "https://ais-pre-cnufzr6kisnvduc2qzcrnu-868448564139.asia-east1.run.app"
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = Color.parseColor("#07090E")
-        window.navigationBarColor = Color.parseColor("#07090E")
         WindowCompat.setDecorFitsSystemWindows(window, true)
-
         buildLayout()
         configureWebView()
         setupBackHandler()
 
-        webView.loadUrl(APP_URL)
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState)
+        } else {
+            webView.loadUrl(APP_URL)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        webView.saveState(outState)
     }
 
     private fun buildLayout() {
@@ -87,11 +121,17 @@ class MainActivity : AppCompatActivity() {
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#07090E"))
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
+
+        swipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            webView.scrollY > 0 || customView != null
+        }
+
         swipeRefresh.addView(webView)
         root.addView(swipeRefresh)
 
@@ -99,10 +139,11 @@ class MainActivity : AppCompatActivity() {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 8,
-                android.view.Gravity.TOP
+                Gravity.TOP
             )
             max = 100
-            progressDrawable.setColorFilter(Color.parseColor("#E50914"), android.graphics.PorterDuff.Mode.SRC_IN)
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#E50914"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
             visibility = View.VISIBLE
         }
         root.addView(progressBar)
@@ -133,37 +174,37 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        val card = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             setPadding(48, 48, 48, 48)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER
+                Gravity.CENTER
             )
         }
 
-        val logoText = android.widget.TextView(this).apply {
+        val logoText = TextView(this).apply {
             text = "AVOPLAY"
             setTextColor(Color.WHITE)
             textSize = 24f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            gravity = android.view.Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
             setPadding(0, 0, 0, 16)
         }
         card.addView(logoText)
 
-        val descText = android.widget.TextView(this).apply {
+        val descText = TextView(this).apply {
             text = "Could not connect to streaming service.\nPlease check your Internet connection."
             setTextColor(Color.parseColor("#9AA3B2"))
             textSize = 13f
-            gravity = android.view.Gravity.CENTER
+            gravity = Gravity.CENTER
             setPadding(0, 0, 0, 36)
         }
         card.addView(descText)
 
-        val retryBtn = android.widget.Button(this).apply {
+        val retryBtn = Button(this).apply {
             text = "Retry Connection"
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#E50914"))
@@ -182,6 +223,10 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
+
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -212,11 +257,33 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.grant(request.resources)
+                if (request != null) {
+                    request.grant(request.resources)
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                fileUploadCallback?.onReceiveValue(null)
+                fileUploadCallback = filePathCallback
+                return try {
+                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    fileChooserLauncher.launch(intent)
+                    true
+                } catch (_: Exception) {
+                    fileUploadCallback = null
+                    false
+                }
             }
 
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (customView != null) {
+                if (view == null || customView != null) {
                     callback?.onCustomViewHidden()
                     return
                 }
@@ -233,9 +300,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onHideCustomView() {
-                if (customView == null) return
+                val activeCustomView = customView ?: return
 
-                fullScreenContainer.removeView(customView)
+                fullScreenContainer.removeView(activeCustomView)
                 fullScreenContainer.visibility = View.GONE
                 swipeRefresh.visibility = View.VISIBLE
 
@@ -259,6 +326,7 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 swipeRefresh.isRefreshing = false
                 progressBar.visibility = View.GONE
+                CookieManager.getInstance().flush()
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -334,7 +402,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openNativePlayer(payload: String): Boolean {
-            try {
+            return try {
                 val json = JSONObject(payload)
                 val url = json.optString("url")
                 if (url.isBlank()) return false
@@ -342,11 +410,21 @@ class MainActivity : AppCompatActivity() {
                 val title = json.optString("title", "AVOPLAY Stream")
                 val isLive = json.optBoolean("isLive", false)
                 val headersJson = json.optJSONObject("headers")
+                val fallbackArray = json.optJSONArray("fallbackUrls")
+
+                val fallbackList = ArrayList<String>()
+                if (fallbackArray != null) {
+                    for (i in 0 until fallbackArray.length()) {
+                        val item = fallbackArray.optString(i)
+                        if (item.isNotBlank()) fallbackList.add(item)
+                    }
+                }
 
                 val intent = Intent(this@MainActivity, NativePlayerActivity::class.java).apply {
                     putExtra("EXTRA_URL", url)
                     putExtra("EXTRA_TITLE", title)
                     putExtra("EXTRA_IS_LIVE", isLive)
+                    putStringArrayListExtra("EXTRA_FALLBACK_URLS", fallbackList)
 
                     if (headersJson != null) {
                         val headersBundle = Bundle()
@@ -359,9 +437,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 startActivity(intent)
-                return true
-            } catch (e: Exception) {
-                return false
+                true
+            } catch (_: Exception) {
+                false
             }
         }
 
@@ -391,7 +469,10 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runOnUiThread {
                     try {
-                        enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build())
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(16, 9))
+                            .build()
+                        enterPictureInPictureMode(params)
                     } catch (_: Exception) {}
                 }
                 return true
