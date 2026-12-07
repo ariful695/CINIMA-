@@ -38,6 +38,9 @@ function toAbsoluteUrl(rawUrl: string): string {
 export const nativeAndroidBridge = {
   isNativeAndroid(): boolean {
     try {
+      if (typeof window !== 'undefined' && ((window as any).NativePlayer || (window as any).AndroidBridge)) {
+        return true;
+      }
       return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
     } catch {
       return false;
@@ -102,6 +105,18 @@ export const nativeAndroidBridge = {
     fallbackUrls?: string[];
   }): Promise<boolean> {
     const absUrl = toAbsoluteUrl(options.url);
+    if (typeof window !== 'undefined') {
+      const bridge = (window as any).NativePlayer || (window as any).AndroidBridge;
+      if (bridge && typeof bridge.openNativePlayer === 'function') {
+        try {
+          const res = bridge.openNativePlayer(JSON.stringify({
+            ...options,
+            url: absUrl,
+          }));
+          if (res) return true;
+        } catch {}
+      }
+    }
     if (this.isNativeAndroid()) {
       try {
         const res = await NativePlayer.openNativePlayer({
