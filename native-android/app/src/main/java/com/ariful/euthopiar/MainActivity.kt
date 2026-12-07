@@ -18,11 +18,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -142,8 +140,7 @@ fun EuthopiarApp() {
         } else {
             Scaffold(
                 containerColor = Night,
-                contentWindowInsets =
-                    WindowInsets.statusBars.union(WindowInsets.navigationBars),
+                contentWindowInsets = WindowInsets.systemBars,
                 bottomBar = {
                     NavigationBar(
                         containerColor = Color(0xFF0D1220),
@@ -595,6 +592,9 @@ fun SearchScreen(
                 fontSize = 13.sp,
             )
             else -> LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(results) { film ->
