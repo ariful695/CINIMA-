@@ -1,513 +1,531 @@
 package com.ariful.euthopiar
 
-import android.annotation.SuppressLint
-import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Typeface
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.util.Rational
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
-import android.webkit.PermissionRequest
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import org.json.JSONObject
+import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.LiveChannel
+import com.ariful.euthopiar.data.MediaItem
+import com.ariful.euthopiar.data.MediaType
+import com.ariful.euthopiar.data.MusicTrack
+import com.ariful.euthopiar.data.NavTab
+import com.ariful.euthopiar.data.ServerPickerTarget
+import com.ariful.euthopiar.data.StreamSource
+import com.ariful.euthopiar.data.SubtitleTrack
+import com.ariful.euthopiar.data.ThemeAccent
+import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.ui.components.FloatingBottomDock
+import com.ariful.euthopiar.ui.components.FloatingMobileTopBar
+import com.ariful.euthopiar.ui.screens.AnimeScreen
+import com.ariful.euthopiar.ui.screens.HomeScreen
+import com.ariful.euthopiar.ui.screens.LiveTvScreen
+import com.ariful.euthopiar.ui.screens.MediaDetailsScreen
+import com.ariful.euthopiar.ui.screens.MusicMiniPlayerBar
+import com.ariful.euthopiar.ui.screens.MusicNowPlayingSheet
+import com.ariful.euthopiar.ui.screens.MusicPlayerController
+import com.ariful.euthopiar.ui.screens.MusicScreen
+import com.ariful.euthopiar.ui.screens.SearchScreen
+import com.ariful.euthopiar.ui.screens.ServerPickerSheet
+import com.ariful.euthopiar.ui.screens.SettingsScreen
+import com.ariful.euthopiar.ui.theme.AvoColors
+import com.ariful.euthopiar.ui.theme.AvoPlayTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ComponentActivity() {
 
-    private lateinit var swipeRefresh: SwipeRefreshLayout
-    private lateinit var webView: WebView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var errorOverlay: FrameLayout
-    private lateinit var fullScreenContainer: FrameLayout
+    private lateinit var prefs: AppPreferences
+    private lateinit var repository: AvoRepository
+    private lateinit var musicController: MusicPlayerController
 
-    private var customView: View? = null
-    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
-    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
-    private var backPressedTime: Long = 0L
+    private var resumeTick by mutableIntStateOf(0)
 
-    private val fileChooserLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val callback = fileUploadCallback
-            fileUploadCallback = null
-            if (callback == null) return@registerForActivityResult
-
-            val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-            val fallbackUri = result.data?.data
-            if (uris != null) {
-                callback.onReceiveValue(uris)
-            } else if (result.resultCode == Activity.RESULT_OK && fallbackUri != null) {
-                callback.onReceiveValue(arrayOf(fallbackUri))
-            } else {
-                callback.onReceiveValue(null)
-            }
-        }
-
-    companion object {
-        val APP_URL: String = BuildConfig.API_BASE_URL.ifBlank {
-            "https://cinima-1.onrender.com"
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        WindowCompat.setDecorFitsSystemWindows(window, true)
-        buildLayout()
-        configureWebView()
-        setupBackHandler()
-
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
-        } else {
-            webView.loadUrl(APP_URL)
-        }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        webView.saveState(outState)
-    }
-
-    private fun buildLayout() {
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#07090E"))
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+        enableEdgeToEdge()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
 
-        swipeRefresh = SwipeRefreshLayout(this).apply {
-            setColorSchemeColors(Color.parseColor("#E50914"))
-            setProgressBackgroundColorSchemeColor(Color.parseColor("#101422"))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setOnRefreshListener {
-                webView.reload()
+        prefs = AppPreferences(this)
+        repository = AvoRepository(prefs)
+        musicController = MusicPlayerController(this, repository)
+
+        setContent {
+            var currentAccent by remember { mutableStateOf(prefs.getThemeAccent()) }
+
+            AvoPlayTheme(accent = currentAccent) {
+                AvoPlayNativeApp(
+                    prefs = prefs,
+                    repository = repository,
+                    musicController = musicController,
+                    resumeTick = resumeTick,
+                    currentAccent = currentAccent,
+                    onAccentChange = { next ->
+                        currentAccent = next
+                        prefs.setThemeAccent(next)
+                    },
+                    onExitApp = { finish() }
+                )
             }
-        }
-
-        webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#07090E"))
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-
-        swipeRefresh.setOnChildScrollUpCallback { _, _ ->
-            webView.scrollY > 0 || customView != null
-        }
-
-        swipeRefresh.addView(webView)
-        root.addView(swipeRefresh)
-
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                8,
-                Gravity.TOP
-            )
-            max = 100
-            progressTintList = ColorStateList.valueOf(Color.parseColor("#E50914"))
-            progressBackgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-            visibility = View.VISIBLE
-        }
-        root.addView(progressBar)
-
-        fullScreenContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        root.addView(fullScreenContainer)
-
-        errorOverlay = buildErrorOverlay()
-        root.addView(errorOverlay)
-
-        setContentView(root)
-    }
-
-    private fun buildErrorOverlay(): FrameLayout {
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#07090E"))
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        }
-
-        val logoText = TextView(this).apply {
-            text = "AVOPLAY"
-            setTextColor(Color.WHITE)
-            textSize = 24f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 16)
-        }
-        card.addView(logoText)
-
-        val descText = TextView(this).apply {
-            text = "Could not connect to streaming service.\nPlease check your Internet connection."
-            setTextColor(Color.parseColor("#9AA3B2"))
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 36)
-        }
-        card.addView(descText)
-
-        val retryBtn = Button(this).apply {
-            text = "Retry Connection"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#E50914"))
-            setPadding(48, 16, 48, 16)
-            setOnClickListener {
-                errorOverlay.visibility = View.GONE
-                progressBar.visibility = View.VISIBLE
-                webView.loadUrl(APP_URL)
-            }
-        }
-        card.addView(retryBtn)
-        overlay.addView(card)
-
-        return overlay
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebView() {
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(webView, true)
-
-        val settings = webView.settings
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.databaseEnabled = true
-        settings.allowFileAccess = true
-        settings.allowContentAccess = true
-        settings.loadWithOverviewMode = true
-        settings.useWideViewPort = true
-        settings.mediaPlaybackRequiresUserGesture = false
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
-
-        val defaultUa = settings.userAgentString
-        settings.userAgentString = "$defaultUa AVOPLAY-Android-App/1.1 (Linux; Android ${Build.VERSION.RELEASE})"
-
-        webView.addJavascriptInterface(AndroidJsBridge(), "NativePlayer")
-        webView.addJavascriptInterface(AndroidJsBridge(), "AndroidBridge")
-
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                if (newProgress in 1..99) {
-                    progressBar.visibility = View.VISIBLE
-                    progressBar.progress = newProgress
-                } else {
-                    progressBar.visibility = View.GONE
-                    swipeRefresh.isRefreshing = false
-                }
-            }
-
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                if (request != null) {
-                    request.grant(request.resources)
-                }
-            }
-
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
-            ): Boolean {
-                fileUploadCallback?.onReceiveValue(null)
-                fileUploadCallback = filePathCallback
-                return try {
-                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
-                    fileChooserLauncher.launch(intent)
-                    true
-                } catch (_: Exception) {
-                    fileUploadCallback = null
-                    false
-                }
-            }
-
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (view == null || customView != null) {
-                    callback?.onCustomViewHidden()
-                    return
-                }
-                customView = view
-                customViewCallback = callback
-
-                swipeRefresh.visibility = View.GONE
-                fullScreenContainer.visibility = View.VISIBLE
-                fullScreenContainer.addView(view)
-
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            }
-
-            override fun onHideCustomView() {
-                val activeCustomView = customView ?: return
-
-                fullScreenContainer.removeView(activeCustomView)
-                fullScreenContainer.visibility = View.GONE
-                swipeRefresh.visibility = View.VISIBLE
-
-                customView = null
-                customViewCallback?.onCustomViewHidden()
-                customViewCallback = null
-
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-
-        webView.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                errorOverlay.visibility = View.GONE
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                swipeRefresh.isRefreshing = false
-                progressBar.visibility = View.GONE
-                CookieManager.getInstance().flush()
-            }
-
-            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                if (request?.isForMainFrame == true) {
-                    swipeRefresh.isRefreshing = false
-                    progressBar.visibility = View.GONE
-                    errorOverlay.visibility = View.VISIBLE
-                }
-            }
-
-            override fun onReceivedHttpError(
-                view: WebView?,
-                request: WebResourceRequest?,
-                errorResponse: WebResourceResponse?
-            ) {
-                super.onReceivedHttpError(view, request, errorResponse)
-                val code = errorResponse?.statusCode ?: 0
-                if (request?.isForMainFrame == true && (code == 404 || code >= 500)) {
-                    swipeRefresh.isRefreshing = false
-                    progressBar.visibility = View.GONE
-                    errorOverlay.visibility = View.VISIBLE
-                }
-            }
-
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val uri = request?.url ?: return false
-                val urlString = uri.toString()
-
-                if (urlString.startsWith("intent://") || urlString.startsWith("vlc://") || urlString.startsWith("market://")) {
-                    try {
-                        val intent = Intent.parseUri(urlString, Intent.URI_INTENT_SCHEME)
-                        if (intent != null) {
-                            if (packageManager.resolveActivity(intent, 0) != null) {
-                                startActivity(intent)
-                                return true
-                            }
-                            val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                            if (!fallbackUrl.isNullOrBlank()) {
-                                view?.loadUrl(fallbackUrl)
-                                return true
-                            }
-                        }
-                    } catch (_: Exception) {}
-                    return true
-                }
-
-                if (!urlString.startsWith("http://") && !urlString.startsWith("https://")) {
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, uri)
-                        startActivity(intent)
-                        return true
-                    } catch (_: Exception) {}
-                }
-
-                return false
-            }
-        }
-    }
-
-    private fun setupBackHandler() {
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (customView != null) {
-                    webView.webChromeClient?.onHideCustomView()
-                    return
-                }
-
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                    return
-                }
-
-                val now = System.currentTimeMillis()
-                if (now - backPressedTime < 2000L) {
-                    finish()
-                } else {
-                    backPressedTime = now
-                    Toast.makeText(this@MainActivity, "Press back again to exit AVOPLAY", Toast.LENGTH_SHORT).show()
-                }
-            }
-        })
-    }
-
-    inner class AndroidJsBridge {
-        @JavascriptInterface
-        fun isNativeAndroid(): Boolean = true
-
-        @JavascriptInterface
-        fun openNativePlayer(payload: String): Boolean {
-            return try {
-                val json = JSONObject(payload)
-                val url = json.optString("url")
-                if (url.isBlank()) return false
-
-                val title = json.optString("title", "AVOPLAY Stream")
-                val isLive = json.optBoolean("isLive", false)
-                val headersJson = json.optJSONObject("headers")
-                val fallbackArray = json.optJSONArray("fallbackUrls")
-
-                val fallbackList = ArrayList<String>()
-                if (fallbackArray != null) {
-                    for (i in 0 until fallbackArray.length()) {
-                        val item = fallbackArray.optString(i)
-                        if (item.isNotBlank()) fallbackList.add(item)
-                    }
-                }
-
-                val intent = Intent(this@MainActivity, NativePlayerActivity::class.java).apply {
-                    putExtra("EXTRA_URL", url)
-                    putExtra("EXTRA_TITLE", title)
-                    putExtra("EXTRA_IS_LIVE", isLive)
-                    putStringArrayListExtra("EXTRA_FALLBACK_URLS", fallbackList)
-
-                    if (headersJson != null) {
-                        val headersBundle = Bundle()
-                        val keys = headersJson.keys()
-                        while (keys.hasNext()) {
-                            val k = keys.next()
-                            headersBundle.putString(k, headersJson.optString(k))
-                        }
-                        putExtra("EXTRA_HEADERS", headersBundle)
-                    }
-                }
-                startActivity(intent)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        @JavascriptInterface
-        fun setImmersiveFullscreen(payload: String): Boolean {
-            runOnUiThread {
-                try {
-                    val json = JSONObject(payload)
-                    val enabled = json.optBoolean("enabled", false)
-                    val landscape = json.optBoolean("landscape", false)
-
-                    val controller = WindowCompat.getInsetsController(window, window.decorView)
-                    if (enabled) {
-                        controller.hide(WindowInsetsCompat.Type.systemBars())
-                        if (landscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    } else {
-                        controller.show(WindowInsetsCompat.Type.systemBars())
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }
-                } catch (_: Exception) {}
-            }
-            return true
-        }
-
-        @JavascriptInterface
-        fun enterPictureInPicture(): Boolean {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runOnUiThread {
-                    try {
-                        val params = PictureInPictureParams.Builder()
-                            .setAspectRatio(Rational(16, 9))
-                            .build()
-                        enterPictureInPictureMode(params)
-                    } catch (_: Exception) {}
-                }
-                return true
-            }
-            return false
         }
     }
 
     override fun onResume() {
         super.onResume()
-        webView.onResume()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        webView.onPause()
+        resumeTick++
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        webView.destroy()
+        musicController.release()
+    }
+}
+
+@Composable
+private fun AvoPlayNativeApp(
+    prefs: AppPreferences,
+    repository: AvoRepository,
+    musicController: MusicPlayerController,
+    resumeTick: Int,
+    currentAccent: ThemeAccent,
+    onAccentChange: (ThemeAccent) -> Unit,
+    onExitApp: () -> Unit
+) {
+    val context = LocalContext.current
+
+    var activeTab by remember { mutableStateOf(NavTab.HOME) }
+    var serverUrl by remember { mutableStateOf(prefs.getServerBaseUrl()) }
+    var preferredQuality by remember { mutableStateOf(prefs.getPreferredQuality()) }
+    var bufferMb by remember { mutableStateOf(prefs.getPlayerBufferMb()) }
+
+    var watchlist by remember { mutableStateOf(prefs.getWatchlist()) }
+    var continueWatching by remember { mutableStateOf(prefs.getContinueWatching()) }
+    var favoriteChannelIds by remember { mutableStateOf(prefs.getFavoriteChannelIds()) }
+    var recentSearches by remember { mutableStateOf(prefs.getRecentSearches()) }
+    var likedTracks by remember { mutableStateOf(prefs.getLikedTracks()) }
+
+    val detailStack = remember { mutableStateListOf<MediaItem>() }
+    var serverPickerTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
+    var showNowPlayingSheet by remember { mutableStateOf(false) }
+    var lastBackTapMs by remember { mutableLongStateOf(0L) }
+
+    // Refresh watch progress whenever user returns from NativePlayerActivity
+    LaunchedEffect(resumeTick) {
+        continueWatching = prefs.getContinueWatching()
+    }
+
+    // Per-tab scroll states so scrolling & positions feel smooth and natural
+    val homeListState = rememberLazyListState()
+    val animeListState = rememberLazyListState()
+    val musicListState = rememberLazyListState()
+    val liveListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
+
+    val currentListState: LazyListState? = when (activeTab) {
+        NavTab.HOME -> homeListState
+        NavTab.ANIME -> animeListState
+        NavTab.MUSIC -> musicListState
+        NavTab.LIVE -> liveListState
+        NavTab.SETTINGS -> settingsListState
+        NavTab.SEARCH -> null
+    }
+
+    var isTopBarScrolled by remember { mutableStateOf(false) }
+    var dockVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(activeTab, currentListState) {
+        dockVisible = true
+        if (currentListState == null) {
+            isTopBarScrolled = true
+            return@LaunchedEffect
+        }
+        var prevIdx = currentListState.firstVisibleItemIndex
+        var prevOffset = currentListState.firstVisibleItemScrollOffset
+        snapshotFlow {
+            currentListState.firstVisibleItemIndex to currentListState.firstVisibleItemScrollOffset
+        }
+            .distinctUntilChanged()
+            .collect { (idx, offset) ->
+                isTopBarScrolled = idx > 0 || offset > 40
+                if (idx == 0 && offset < 25) {
+                    dockVisible = true
+                } else if (idx > prevIdx || (idx == prevIdx && offset > prevOffset + 18)) {
+                    dockVisible = false
+                } else if (idx < prevIdx || (idx == prevIdx && offset < prevOffset - 18)) {
+                    dockVisible = true
+                }
+                prevIdx = idx
+                prevOffset = offset
+            }
+    }
+
+    fun isInWatchlist(item: MediaItem): Boolean =
+        watchlist.any { it.id == item.id && it.mediaType == item.mediaType }
+
+    fun toggleWatchlist(item: MediaItem) {
+        val next = if (isInWatchlist(item)) {
+            watchlist.filterNot { it.id == item.id && it.mediaType == item.mediaType }
+        } else {
+            listOf(item) + watchlist
+        }
+        watchlist = next
+        prefs.saveWatchlist(next)
+    }
+
+    fun toggleFavoriteChannel(id: String) {
+        val next = if (favoriteChannelIds.contains(id)) {
+            favoriteChannelIds - id
+        } else {
+            favoriteChannelIds + id
+        }
+        favoriteChannelIds = next
+        prefs.saveFavoriteChannelIds(next)
+    }
+
+    fun toggleLikeTrack(track: MusicTrack) {
+        val exists = likedTracks.any { it.id == track.id }
+        val next = if (exists) likedTracks.filterNot { it.id == track.id } else listOf(track) + likedTracks
+        likedTracks = next
+        prefs.saveLikedTracks(next)
+    }
+
+    fun launchStreamPlayer(
+        target: ServerPickerTarget,
+        selected: StreamSource,
+        allSources: List<StreamSource>,
+        subtitles: List<SubtitleTrack>
+    ) {
+        musicController.pauseForVideoPlayback()
+        val fallbacks = ArrayList(allSources.map { it.url }.filter { it != selected.url && it.isNotBlank() })
+        val subUrls = ArrayList(subtitles.map { it.url })
+        val subLabels = ArrayList(subtitles.map { it.label })
+        val subLangs = ArrayList(subtitles.map { it.language })
+
+        val title = if (target.item.mediaType == MediaType.TV) {
+            "${target.item.title} · S${target.seasonNumber ?: 1} E${target.episodeNumber ?: 1}"
+        } else {
+            target.item.title
+        }
+
+        val intent = Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra("EXTRA_URL", selected.url)
+            putExtra("EXTRA_TITLE", title)
+            putExtra("EXTRA_IS_LIVE", false)
+            putExtra("EXTRA_START_POS_MS", target.initialTimeSec * 1000L)
+            putStringArrayListExtra("EXTRA_FALLBACK_URLS", fallbacks)
+            putStringArrayListExtra("EXTRA_SUBTITLE_URLS", subUrls)
+            putStringArrayListExtra("EXTRA_SUBTITLE_LABELS", subLabels)
+            putStringArrayListExtra("EXTRA_SUBTITLE_LANGS", subLangs)
+            putExtra("EXTRA_MEDIA_ID", target.item.id)
+            putExtra("EXTRA_MEDIA_TYPE", target.item.mediaType.value)
+            putExtra("EXTRA_MEDIA_TITLE", target.item.title)
+            putExtra("EXTRA_POSTER_PATH", target.item.posterPath)
+            putExtra("EXTRA_BACKDROP_PATH", target.item.backdropPath)
+            putExtra("EXTRA_SEASON_NUM", target.seasonNumber ?: 0)
+            putExtra("EXTRA_EPISODE_NUM", target.episodeNumber ?: 0)
+            putExtra("EXTRA_EPISODE_TITLE", target.episodeTitle)
+            if (selected.headers.isNotEmpty()) {
+                val bundle = Bundle()
+                selected.headers.forEach { (k, v) -> bundle.putString(k, v) }
+                putExtra("EXTRA_HEADERS", bundle)
+            }
+        }
+        context.startActivity(intent)
+    }
+
+    fun launchLivePlayer(channel: LiveChannel) {
+        if (channel.streamUrl.isBlank()) {
+            Toast.makeText(context, "Live stream link unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        musicController.pauseForVideoPlayback()
+        val intent = Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra("EXTRA_URL", channel.streamUrl)
+            putExtra("EXTRA_TITLE", "${channel.name} · LIVE")
+            putExtra("EXTRA_IS_LIVE", true)
+            putStringArrayListExtra("EXTRA_FALLBACK_URLS", ArrayList(channel.fallbackUrls))
+            if (channel.headers.isNotEmpty()) {
+                val bundle = Bundle()
+                channel.headers.forEach { (k, v) -> bundle.putString(k, v) }
+                putExtra("EXTRA_HEADERS", bundle)
+            }
+        }
+        context.startActivity(intent)
+    }
+
+    fun resumeWatchProgress(progress: WatchProgressItem) {
+        val item = MediaItem(
+            id = progress.mediaId,
+            mediaType = progress.mediaType,
+            title = progress.title,
+            posterPath = progress.posterPath,
+            backdropPath = progress.backdropPath
+        )
+        serverPickerTarget = ServerPickerTarget(
+            item = item,
+            seasonNumber = progress.seasonNumber,
+            episodeNumber = progress.episodeNumber,
+            episodeTitle = progress.episodeTitle,
+            initialTimeSec = progress.currentTimeSec
+        )
+    }
+
+    // Native Android Back Navigation
+    BackHandler {
+        when {
+            showNowPlayingSheet -> showNowPlayingSheet = false
+            serverPickerTarget != null -> serverPickerTarget = null
+            detailStack.isNotEmpty() -> detailStack.removeAt(detailStack.lastIndex)
+            activeTab != NavTab.HOME -> activeTab = NavTab.HOME
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackTapMs < 2000L) {
+                    onExitApp()
+                } else {
+                    lastBackTapMs = now
+                    Toast.makeText(context, "Press back again to exit AVOPLAY", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AvoColors.VoidBlack)
+    ) {
+        // Primary Tab Content with smooth crossfade
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+            label = "mainTabContent"
+        ) { tab ->
+            when (tab) {
+                NavTab.HOME -> HomeScreen(
+                    repository = repository,
+                    listState = homeListState,
+                    continueWatching = continueWatching,
+                    isInWatchlist = ::isInWatchlist,
+                    onOpenDetails = { detailStack.add(it) },
+                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onResumeProgress = ::resumeWatchProgress,
+                    onRemoveProgress = { key ->
+                        val next = continueWatching.filterNot { it.key == key }
+                        continueWatching = next
+                        prefs.saveContinueWatching(next)
+                    },
+                    onClearHistory = {
+                        continueWatching = emptyList()
+                        prefs.saveContinueWatching(emptyList())
+                    },
+                    onToggleWatchlist = ::toggleWatchlist
+                )
+
+                NavTab.ANIME -> AnimeScreen(
+                    repository = repository,
+                    listState = animeListState,
+                    isInWatchlist = ::isInWatchlist,
+                    onOpenDetails = { detailStack.add(it) },
+                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onToggleWatchlist = ::toggleWatchlist
+                )
+
+                NavTab.MUSIC -> MusicScreen(
+                    repository = repository,
+                    controller = musicController,
+                    listState = musicListState,
+                    likedTracks = likedTracks,
+                    onToggleLike = ::toggleLikeTrack,
+                    onOpenNowPlaying = { showNowPlayingSheet = true }
+                )
+
+                NavTab.LIVE -> LiveTvScreen(
+                    repository = repository,
+                    listState = liveListState,
+                    favoriteChannelIds = favoriteChannelIds,
+                    onToggleFavoriteChannel = ::toggleFavoriteChannel,
+                    onPlayLiveChannel = ::launchLivePlayer
+                )
+
+                NavTab.SEARCH -> SearchScreen(
+                    repository = repository,
+                    recentSearches = recentSearches,
+                    onAddRecentSearch = { q ->
+                        prefs.addRecentSearch(q)
+                        recentSearches = prefs.getRecentSearches()
+                    },
+                    onClearRecentSearches = {
+                        prefs.clearRecentSearches()
+                        recentSearches = emptyList()
+                    },
+                    isInWatchlist = ::isInWatchlist,
+                    onOpenDetails = { detailStack.add(it) },
+                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onToggleWatchlist = ::toggleWatchlist
+                )
+
+                NavTab.SETTINGS -> SettingsScreen(
+                    repository = repository,
+                    listState = settingsListState,
+                    currentAccent = currentAccent,
+                    onSelectAccent = onAccentChange,
+                    serverUrl = serverUrl,
+                    onSaveServerUrl = { next ->
+                        prefs.setServerBaseUrl(next)
+                        serverUrl = prefs.getServerBaseUrl()
+                    },
+                    preferredQuality = preferredQuality,
+                    onSelectQuality = { q ->
+                        preferredQuality = q
+                        prefs.setPreferredQuality(q)
+                    },
+                    bufferMb = bufferMb,
+                    onSelectBufferMb = { mb ->
+                        bufferMb = mb
+                        prefs.setPlayerBufferMb(mb)
+                    },
+                    watchlist = watchlist,
+                    continueWatching = continueWatching,
+                    onOpenDetails = { detailStack.add(it) },
+                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onToggleWatchlist = ::toggleWatchlist,
+                    onResumeProgress = ::resumeWatchProgress,
+                    onRemoveProgress = { key ->
+                        val next = continueWatching.filterNot { it.key == key }
+                        continueWatching = next
+                        prefs.saveContinueWatching(next)
+                    },
+                    onClearHistory = {
+                        continueWatching = emptyList()
+                        prefs.saveContinueWatching(emptyList())
+                    }
+                )
+            }
+        }
+
+        // Top Floating Header on Home & Anime
+        if (detailStack.isEmpty() && (activeTab == NavTab.HOME || activeTab == NavTab.ANIME)) {
+            FloatingMobileTopBar(
+                scrolled = isTopBarScrolled,
+                onLogoClick = { activeTab = NavTab.HOME },
+                onSearchClick = { activeTab = NavTab.SEARCH },
+                onProfileClick = { activeTab = NavTab.SETTINGS }
+            )
+        }
+
+        // Fullscreen Media Details Overlay
+        AnimatedVisibility(
+            visible = detailStack.isNotEmpty(),
+            enter = slideInVertically(tween(260)) { it / 8 } + fadeIn(tween(220)),
+            exit = slideOutVertically(tween(220)) { it / 8 } + fadeOut(tween(180))
+        ) {
+            val activeDetailItem = detailStack.lastOrNull()
+            if (activeDetailItem != null) {
+                val matchingProgress = continueWatching.firstOrNull {
+                    it.mediaId == activeDetailItem.id && it.mediaType == activeDetailItem.mediaType
+                }
+                MediaDetailsScreen(
+                    seedItem = activeDetailItem,
+                    repository = repository,
+                    isInWatchlist = ::isInWatchlist,
+                    resumeProgress = matchingProgress,
+                    onBack = {
+                        if (detailStack.isNotEmpty()) detailStack.removeAt(detailStack.lastIndex)
+                    },
+                    onToggleWatchlist = ::toggleWatchlist,
+                    onSelectTargetToPlay = { target -> serverPickerTarget = target },
+                    onOpenSimilar = { sim -> detailStack.add(sim) }
+                )
+            }
+        }
+
+        // Bottom Floating Chrome: Music Mini Bar + Floating Bottom Dock
+        if (detailStack.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                if (musicController.currentTrack != null && (activeTab == NavTab.MUSIC || dockVisible)) {
+                    MusicMiniPlayerBar(
+                        controller = musicController,
+                        onOpenSheet = { showNowPlayingSheet = true },
+                        modifier = Modifier
+                            .padding(bottom = if (dockVisible) 2.dp else 12.dp)
+                            .then(if (!dockVisible) Modifier.navigationBarsPadding() else Modifier)
+                    )
+                }
+
+                FloatingBottomDock(
+                    visible = dockVisible,
+                    activeTab = activeTab,
+                    onSelectTab = { activeTab = it }
+                )
+            }
+        }
+
+        // Stream Server Picker Modal
+        val activeTarget = serverPickerTarget
+        if (activeTarget != null) {
+            ServerPickerSheet(
+                target = activeTarget,
+                repository = repository,
+                preferredQuality = preferredQuality,
+                onSelectStream = { selected, allSources, subtitles ->
+                    serverPickerTarget = null
+                    launchStreamPlayer(activeTarget, selected, allSources, subtitles)
+                },
+                onDismiss = { serverPickerTarget = null }
+            )
+        }
+
+        // Music Now Playing Modal
+        if (showNowPlayingSheet) {
+            MusicNowPlayingSheet(
+                controller = musicController,
+                likedTracks = likedTracks,
+                onToggleLike = ::toggleLikeTrack,
+                onDismiss = { showNowPlayingSheet = false }
+            )
+        }
     }
 }

@@ -3,6 +3,7 @@ package com.ariful.euthopiar
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,9 +23,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -34,6 +37,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.MediaType
+import com.ariful.euthopiar.data.WatchProgressItem
 
 @OptIn(UnstableApi::class)
 class NativePlayerActivity : AppCompatActivity() {
@@ -43,8 +49,12 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var loadingIndicator: ProgressBar
     private lateinit var topBar: FrameLayout
     private lateinit var titleView: TextView
+    private lateinit var speedBtn: TextView
+    private lateinit var aspectBtn: TextView
     private lateinit var errorOverlay: FrameLayout
     private lateinit var errorText: TextView
+
+    private lateinit var prefs: AppPreferences
 
     private var streamUrl: String = ""
     private var streamTitle: String = "AVOPLAY Player"
@@ -52,10 +62,33 @@ class NativePlayerActivity : AppCompatActivity() {
     private var fallbackUrls: List<String> = emptyList()
     private var currentFallbackIdx: Int = -1
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
+    private var subtitleConfigs: List<MediaItem.SubtitleConfiguration> = emptyList()
+    private var startPosMs: Long = 0L
+
+    // Progress metadata for Continue Watching
+    private var mediaId: Int = 0
+    private var mediaTypeRaw: String = "movie"
+    private var mediaTitle: String = ""
+    private var posterPath: String? = null
+    private var backdropPath: String? = null
+    private var seasonNumber: Int = 0
+    private var episodeNumber: Int = 0
+    private var episodeTitle: String? = null
+
+    private val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
+    private var speedIdx = 0
+
+    private val resizeModes = listOf(
+        AspectRatioFrameLayout.RESIZE_MODE_FIT to "FIT",
+        AspectRatioFrameLayout.RESIZE_MODE_FILL to "FILL",
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "ZOOM"
+    )
+    private var resizeIdx = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        prefs = AppPreferences(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -66,7 +99,17 @@ class NativePlayerActivity : AppCompatActivity() {
         streamUrl = intent.getStringExtra("EXTRA_URL") ?: intent.dataString.orEmpty()
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
         isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
+        startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
         fallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS")?.filter { it.isNotBlank() } ?: emptyList()
+
+        mediaId = intent.getIntExtra("EXTRA_MEDIA_ID", 0)
+        mediaTypeRaw = intent.getStringExtra("EXTRA_MEDIA_TYPE") ?: "movie"
+        mediaTitle = intent.getStringExtra("EXTRA_MEDIA_TITLE") ?: streamTitle
+        posterPath = intent.getStringExtra("EXTRA_POSTER_PATH")
+        backdropPath = intent.getStringExtra("EXTRA_BACKDROP_PATH")
+        seasonNumber = intent.getIntExtra("EXTRA_SEASON_NUM", 0)
+        episodeNumber = intent.getIntExtra("EXTRA_EPISODE_NUM", 0)
+        episodeTitle = intent.getStringExtra("EXTRA_EPISODE_TITLE")
 
         intent.getBundleExtra("EXTRA_HEADERS")?.let { bundle ->
             for (key in bundle.keySet()) {
@@ -74,14 +117,42 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         }
 
+        val subUrls = intent.getStringArrayListExtra("EXTRA_SUBTITLE_URLS") ?: emptyList()
+        val subLabels = intent.getStringArrayListExtra("EXTRA_SUBTITLE_LABELS") ?: emptyList()
+        val subLangs = intent.getStringArrayListExtra("EXTRA_SUBTITLE_LANGS") ?: emptyList()
+        subtitleConfigs = subUrls.mapIndexedNotNull { idx, subUrl ->
+            if (subUrl.isBlank()) return@mapIndexedNotNull null
+            val mime = when {
+                subUrl.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                subUrl.contains(".ass", ignoreCase = true) || subUrl.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.TEXT_VTT
+            }
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
+                .setMimeType(mime)
+                .setLabel(subLabels.getOrNull(idx) ?: "Subtitle ${idx + 1}")
+                .setLanguage(subLangs.getOrNull(idx) ?: "en")
+                .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                .build()
+        }
+
         buildLayout()
         initPlayer()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                saveCurrentProgress()
                 finish()
             }
         })
+    }
+
+    private fun makePillBg(fillHex: String = "#990D1220"): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 36f
+            setColor(Color.parseColor(fillHex))
+            setStroke(2, Color.parseColor("#33FFFFFF"))
+        }
     }
 
     private fun buildLayout() {
@@ -92,6 +163,7 @@ class NativePlayerActivity : AppCompatActivity() {
         playerView = PlayerView(this).apply {
             useController = true
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShowSubtitleButton(subtitleConfigs.isNotEmpty())
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -114,15 +186,18 @@ class NativePlayerActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
             )
-            setPadding(32, 48, 32, 16)
+            setPadding(32, 40, 32, 16)
         }
 
         val backBtn = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_revert)
             setColorFilter(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener { finish() }
-            layoutParams = FrameLayout.LayoutParams(96, 96, Gravity.START or Gravity.CENTER_VERTICAL)
+            background = makePillBg()
+            setOnClickListener {
+                saveCurrentProgress()
+                finish()
+            }
+            layoutParams = FrameLayout.LayoutParams(92, 92, Gravity.START or Gravity.CENTER_VERTICAL)
         }
         topBar.addView(backBtn)
 
@@ -131,6 +206,7 @@ class NativePlayerActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             textSize = 15f
             setSingleLine(true)
+            setPadding(120, 0, 230, 0)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -138,6 +214,54 @@ class NativePlayerActivity : AppCompatActivity() {
             )
         }
         topBar.addView(titleView)
+
+        val rightControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.CENTER_VERTICAL
+            )
+        }
+
+        speedBtn = TextView(this).apply {
+            text = "1.0x"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            background = makePillBg()
+            setPadding(24, 12, 24, 12)
+            visibility = if (isLive) View.GONE else View.VISIBLE
+            setOnClickListener {
+                speedIdx = (speedIdx + 1) % speeds.size
+                val nextSpeed = speeds[speedIdx]
+                player?.setPlaybackParameters(PlaybackParameters(nextSpeed))
+                text = "${nextSpeed}x"
+            }
+        }
+        rightControls.addView(speedBtn)
+
+        val spacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(16, 1)
+        }
+        rightControls.addView(spacer)
+
+        aspectBtn = TextView(this).apply {
+            text = "FIT"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            background = makePillBg()
+            setPadding(24, 12, 24, 12)
+            setOnClickListener {
+                resizeIdx = (resizeIdx + 1) % resizeModes.size
+                val (mode, label) = resizeModes[resizeIdx]
+                playerView.resizeMode = mode
+                text = label
+            }
+        }
+        rightControls.addView(aspectBtn)
+
+        topBar.addView(rightControls)
         root.addView(topBar)
 
         playerView.setControllerVisibilityListener(
@@ -169,14 +293,15 @@ class NativePlayerActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#FFB4AB"))
             textSize = 14f
             text = "Playback Error"
-            setPadding(0, 0, 0, 32)
+            setPadding(32, 0, 32, 32)
         }
         errorContent.addView(errorText)
 
         val retryBtn = Button(this).apply {
-            text = "Retry"
+            text = "Retry Stream"
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#E50914"))
+            setPadding(48, 16, 48, 16)
             setOnClickListener {
                 errorOverlay.visibility = View.GONE
                 loadingIndicator.visibility = View.VISIBLE
@@ -205,6 +330,10 @@ class NativePlayerActivity : AppCompatActivity() {
         val builder = MediaItem.Builder()
             .setUri(uri)
             .setMediaId(url)
+
+        if (subtitleConfigs.isNotEmpty() && !isLive) {
+            builder.setSubtitleConfigurations(subtitleConfigs)
+        }
 
         when {
             probe.contains(".m3u8", ignoreCase = true) -> {
@@ -237,7 +366,7 @@ class NativePlayerActivity : AppCompatActivity() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(25_000)
-            .setUserAgent("AVOPLAY-Android/1.1 (Linux; Android)")
+            .setUserAgent("AVOPLAY-Android/1.2 (Linux; Android)")
 
         if (customHeaders.isNotEmpty()) {
             httpSourceFactory.setDefaultRequestProperties(customHeaders)
@@ -247,8 +376,10 @@ class NativePlayerActivity : AppCompatActivity() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
+        val bufferMb = prefs.getPlayerBufferMb()
+        val maxBufferMs = (bufferMb * 1_000).coerceIn(25_000, 100_000)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 1_200, 2_500)
+            .setBufferDurationsMs(15_000, maxBufferMs, 1_200, 2_500)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -262,6 +393,9 @@ class NativePlayerActivity : AppCompatActivity() {
         player = exo
         playerView.player = exo
         exo.setMediaItem(buildMediaItem(streamUrl))
+        if (startPosMs > 0L && !isLive) {
+            exo.seekTo(startPosMs)
+        }
 
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -276,6 +410,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     Player.STATE_ENDED -> {
                         loadingIndicator.visibility = View.GONE
+                        saveCurrentProgress()
                     }
                     Player.STATE_IDLE -> {}
                 }
@@ -303,6 +438,38 @@ class NativePlayerActivity : AppCompatActivity() {
         exo.playWhenReady = true
     }
 
+    private fun saveCurrentProgress() {
+        if (isLive || mediaId <= 0) return
+        val exo = player ?: return
+        val posSec = (exo.currentPosition / 1000L).coerceAtLeast(0L)
+        val durSec = (exo.duration / 1000L).coerceAtLeast(0L)
+        if (posSec < 5L) return
+
+        val mType = MediaType.from(mediaTypeRaw)
+        val key = if (mType == MediaType.TV) {
+            "tv:$mediaId:s${seasonNumber.coerceAtLeast(1)}e${episodeNumber.coerceAtLeast(1)}"
+        } else {
+            "movie:$mediaId"
+        }
+
+        prefs.upsertWatchProgress(
+            WatchProgressItem(
+                key = key,
+                mediaId = mediaId,
+                mediaType = mType,
+                title = mediaTitle.ifBlank { streamTitle },
+                posterPath = posterPath,
+                backdropPath = backdropPath,
+                seasonNumber = if (mType == MediaType.TV) seasonNumber.coerceAtLeast(1) else null,
+                episodeNumber = if (mType == MediaType.TV) episodeNumber.coerceAtLeast(1) else null,
+                episodeTitle = episodeTitle,
+                currentTimeSec = posSec,
+                durationSec = durSec,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && player?.isPlaying == true) {
@@ -328,6 +495,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        saveCurrentProgress()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) {
             // Keep playing in PiP
         } else {
@@ -336,6 +504,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        saveCurrentProgress()
         super.onDestroy()
         player?.release()
         player = null
