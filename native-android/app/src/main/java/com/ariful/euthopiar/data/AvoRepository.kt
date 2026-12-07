@@ -8,7 +8,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channelFlow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -800,7 +799,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     private suspend fun resolveArchiveStreams(identifier: String): List<StreamSource> {
         val body = getText("https://archive.org/metadata/${encode(identifier)}", 10) ?: return emptyList()

@@ -363,7 +363,7 @@ fun LiveTvScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(vertical = 12.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -408,7 +408,7 @@ fun LiveTvScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(vertical = 12.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(events, key = { "high-${it.id}" }) { ev ->
