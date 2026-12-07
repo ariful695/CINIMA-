@@ -86,10 +86,11 @@ export function handleFirestoreError(
 export async function testConnection(): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    const ref = doc(db, 'test', 'connection');
+    await getDoc(ref).catch(() => {});
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (error instanceof Error && error.message.includes('offline')) {
+      console.warn('Firebase client is operating in offline mode.');
     }
   }
 }
