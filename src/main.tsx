@@ -13,6 +13,8 @@ if (typeof window !== 'undefined') {
   });
 }
 
-registerSW({ immediate: true });
+if (typeof window !== 'undefined' && window.self === window.top) {
+  registerSW({ immediate: true });
+}
 
 createRoot(document.getElementById('root')!).render(<App />);

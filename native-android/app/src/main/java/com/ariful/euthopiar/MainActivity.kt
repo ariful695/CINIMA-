@@ -45,7 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
-    private lateinit var errorOverlay: View
+    private lateinit var errorOverlay: FrameLayout
     private lateinit var fullScreenContainer: FrameLayout
 
     private var customView: View? = null
@@ -164,7 +164,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    private fun buildErrorOverlay(): View {
+    private fun buildErrorOverlay(): FrameLayout {
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#07090E"))
             visibility = View.GONE

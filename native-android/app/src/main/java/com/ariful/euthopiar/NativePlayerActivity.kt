@@ -43,7 +43,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var loadingIndicator: ProgressBar
     private lateinit var topBar: FrameLayout
     private lateinit var titleView: TextView
-    private lateinit var errorOverlay: View
+    private lateinit var errorOverlay: FrameLayout
     private lateinit var errorText: TextView
 
     private var streamUrl: String = ""

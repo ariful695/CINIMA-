@@ -162,67 +162,77 @@ export const HomeScreen: React.FC = React.memo(() => {
 
   useEffect(() => {
     let active = true;
+    let secondaryTimer: number | null = null;
+
     const loadHomeData = async () => {
       setIsLoading(true);
-      const [
-        moviesRes,
-        todayRes,
-        tvRes,
-        topRes,
-        genreList,
-        dvMovies,
-        dvTv,
-        dvLatestMovies,
-        archiveMovies,
-        archiveSeries,
-        bnArchive,
-        hiArchive,
-        bnTmdb,
-        hiTmdb,
-        bengaliCatalog,
-      ] = await Promise.all([
+      const [moviesRes, todayRes, tvRes, topRes, genreList] = await Promise.all([
         tmdbService.getTrendingMovies(),
         tmdbService.getTrendingToday(),
         tmdbService.getPopularTvSeries(),
         tmdbService.getTopRated(),
         tmdbService.getGenres(),
-        dejavuApiService.isConfigured() ? dejavuApiService.getTrendingMovies() : Promise.resolve([]),
-        dejavuApiService.isConfigured() ? dejavuApiService.getTrendingTvShows() : Promise.resolve([]),
-        dejavuApiService.isConfigured() ? dejavuApiService.getLatestMovies() : Promise.resolve([]),
-        archiveMovieService.fetchLivePublicDomainMovies(),
-        archiveMovieService.fetchLivePublicDomainSeries(),
-        archiveMovieService.fetchLiveArchiveByLanguage('bengali', 10),
-        archiveMovieService.fetchLiveArchiveByLanguage('hindi', 10),
-        tmdbService.getMoviesByLanguage('bn'),
-        tmdbService.getMoviesByLanguage('hi'),
-        bengaliSerialService.getCatalog(),
       ]);
 
       if (!active) return;
-      setTrendingMovies(dvMovies.length > 0 ? dvMovies : moviesRes.items);
+      setTrendingMovies(moviesRes.items);
       setTrendingToday(todayRes.length > 0 ? todayRes : moviesRes.items);
-      setPopularSeries(dvTv.length > 0 ? dvTv : tvRes.items);
-      setTopRated(
-        dvLatestMovies.length > 0
-          ? [...dvLatestMovies, ...(moviesRes.isLive ? topRes.items : [])]
-          : topRes.items
-      );
-      if (archiveMovies.length > 0) setPublicDomainMovies(archiveMovies);
-      if (archiveSeries.length > 0) setPublicDomainSeries(archiveSeries);
-      setBengaliMovies([...bnArchive, ...bnTmdb]);
-      setHindiMovies([...hiArchive, ...hiTmdb]);
-      setZeeBanglaDaily(bengaliCatalog.zeeBanglaDaily);
-      setBengaliCartoons(bengaliCatalog.bengaliCartoons);
+      setPopularSeries(tvRes.items);
+      setTopRated(topRes.items);
       setGenres(genreList);
       if (genreList.length > 0 && !genreList.some((g) => g.id === selectedGenreId)) {
         setSelectedGenreId(genreList[0].id);
       }
       setIsLoading(false);
+
+      // Stagger secondary catalogs slightly after first paint to prevent renderer OOM spikes on mobile
+      secondaryTimer = window.setTimeout(async () => {
+        if (!active) return;
+        const [
+          dvMovies,
+          dvTv,
+          dvLatestMovies,
+          archiveMovies,
+          archiveSeries,
+          bnArchive,
+          hiArchive,
+          bnTmdb,
+          hiTmdb,
+          bengaliCatalog,
+        ] = await Promise.all([
+          dejavuApiService.isConfigured() ? dejavuApiService.getTrendingMovies() : Promise.resolve([]),
+          dejavuApiService.isConfigured() ? dejavuApiService.getTrendingTvShows() : Promise.resolve([]),
+          dejavuApiService.isConfigured() ? dejavuApiService.getLatestMovies() : Promise.resolve([]),
+          archiveMovieService.fetchLivePublicDomainMovies(),
+          archiveMovieService.fetchLivePublicDomainSeries(),
+          archiveMovieService.fetchLiveArchiveByLanguage('bengali', 10),
+          archiveMovieService.fetchLiveArchiveByLanguage('hindi', 10),
+          tmdbService.getMoviesByLanguage('bn'),
+          tmdbService.getMoviesByLanguage('hi'),
+          bengaliSerialService.getCatalog(),
+        ]);
+
+        if (!active) return;
+        if (dvMovies.length > 0) setTrendingMovies(dvMovies);
+        if (dvTv.length > 0) setPopularSeries(dvTv);
+        if (dvLatestMovies.length > 0) {
+          setTopRated([...dvLatestMovies, ...(moviesRes.isLive ? topRes.items : [])]);
+        }
+        if (archiveMovies.length > 0) setPublicDomainMovies(archiveMovies);
+        if (archiveSeries.length > 0) setPublicDomainSeries(archiveSeries);
+        setBengaliMovies([...bnArchive, ...bnTmdb]);
+        setHindiMovies([...hiArchive, ...hiTmdb]);
+        setZeeBanglaDaily(bengaliCatalog.zeeBanglaDaily);
+        setBengaliCartoons(bengaliCatalog.bengaliCartoons);
+      }, 450);
     };
 
     void loadHomeData();
     return () => {
       active = false;
+      if (secondaryTimer !== null) {
+        window.clearTimeout(secondaryTimer);
+      }
     };
   }, [catalogRefreshTick]);
 

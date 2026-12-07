@@ -12,30 +12,63 @@ import {
   Music2,
   Flame,
 } from 'lucide-react';
-import { AnimeCatalogScreen } from './components/AnimeCatalogScreen';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { CatalogGridScreen } from './components/CatalogGridScreen';
-import { ExtensionsScreen } from './components/ExtensionsScreen';
 import { HomeScreen } from './components/HomeScreen';
-import { LiveTvScreen } from './components/LiveTvScreen';
-import { MediaDetailsScreen } from './components/MediaDetailsScreen';
-import { SearchScreen } from './components/SearchScreen';
-import { ServerPickerModal } from './components/ServerPickerModal';
-import { SettingsScreen } from './components/SettingsScreen';
-import { VideoPlayerScreen } from './components/VideoPlayerScreen';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AppProvider, useAppState } from './state/AppContext';
 import { MusicProvider, useMusic } from './state/MusicContext';
-import { MusicScreen } from './components/music/MusicScreen';
-import { MusicMiniPlayer } from './components/music/MusicMiniPlayer';
-import { MusicPlayerModal } from './components/music/MusicPlayerModal';
-import { MusicQueueModal } from './components/music/MusicQueueModal';
-import { MusicLyricsModal } from './components/music/MusicLyricsModal';
-import { MusicQualityModal } from './components/music/MusicQualityModal';
 import { nativeAndroidBridge } from './services/nativeAndroidBridge';
 import { NavTab, THEME_ACCENTS } from './types/media';
-import { LoginScreen } from './components/LoginScreen';
+
+const AnimeCatalogScreen = React.lazy(() =>
+  import('./components/AnimeCatalogScreen').then((m) => ({ default: m.AnimeCatalogScreen }))
+);
+const CatalogGridScreen = React.lazy(() =>
+  import('./components/CatalogGridScreen').then((m) => ({ default: m.CatalogGridScreen }))
+);
+const ExtensionsScreen = React.lazy(() =>
+  import('./components/ExtensionsScreen').then((m) => ({ default: m.ExtensionsScreen }))
+);
+const LiveTvScreen = React.lazy(() =>
+  import('./components/LiveTvScreen').then((m) => ({ default: m.LiveTvScreen }))
+);
+const MediaDetailsScreen = React.lazy(() =>
+  import('./components/MediaDetailsScreen').then((m) => ({ default: m.MediaDetailsScreen }))
+);
+const SearchScreen = React.lazy(() =>
+  import('./components/SearchScreen').then((m) => ({ default: m.SearchScreen }))
+);
+const ServerPickerModal = React.lazy(() =>
+  import('./components/ServerPickerModal').then((m) => ({ default: m.ServerPickerModal }))
+);
+const SettingsScreen = React.lazy(() =>
+  import('./components/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
+);
+const VideoPlayerScreen = React.lazy(() =>
+  import('./components/VideoPlayerScreen').then((m) => ({ default: m.VideoPlayerScreen }))
+);
+const LoginScreen = React.lazy(() =>
+  import('./components/LoginScreen').then((m) => ({ default: m.LoginScreen }))
+);
+const MusicScreen = React.lazy(() =>
+  import('./components/music/MusicScreen').then((m) => ({ default: m.MusicScreen }))
+);
+const MusicMiniPlayer = React.lazy(() =>
+  import('./components/music/MusicMiniPlayer').then((m) => ({ default: m.MusicMiniPlayer }))
+);
+const MusicPlayerModal = React.lazy(() =>
+  import('./components/music/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal }))
+);
+const MusicQueueModal = React.lazy(() =>
+  import('./components/music/MusicQueueModal').then((m) => ({ default: m.MusicQueueModal }))
+);
+const MusicLyricsModal = React.lazy(() =>
+  import('./components/music/MusicLyricsModal').then((m) => ({ default: m.MusicLyricsModal }))
+);
+const MusicQualityModal = React.lazy(() =>
+  import('./components/music/MusicQualityModal').then((m) => ({ default: m.MusicQualityModal }))
+);
 import {
   auth,
   onAuthStateChanged,
@@ -93,6 +126,7 @@ const AppShell: React.FC = () => {
   } = useAppState();
 
   const {
+    currentTrack,
     isPlayerOpen,
     isLyricsOpen,
     isQueueOpen,
@@ -561,10 +595,12 @@ const AppShell: React.FC = () => {
       </aside>
 
       {showLogin && (
-        <LoginScreen
-          onSuccess={closeLogin}
-          onSkip={closeLogin}
-        />
+        <React.Suspense fallback={null}>
+          <LoginScreen
+            onSuccess={closeLogin}
+            onSkip={closeLogin}
+          />
+        </React.Suspense>
       )}
 
       {/* Mobile Compact Header (visible on Home & Anime tabs, hidden on movies, live tv, and settings) */}
@@ -640,34 +676,38 @@ const AppShell: React.FC = () => {
 
       {/* Main Content Area — fast GPU-only screen switch */}
       <main className="relative z-10 flex-1 min-w-0 pb-24 lg:pb-6">
-        <motion.div
-          key={activeTab + (activeTab === 'library' ? librarySubTab : '')}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {activeTab === 'home' && <HomeScreen />}
-          {activeTab === 'movies' && <CatalogGridScreen mediaType="movie" />}
-          {activeTab === 'anime' && <AnimeCatalogScreen />}
-          {activeTab === 'music' && <MusicScreen />}
-          {activeTab === 'live' && <LiveTvScreen />}
-          {activeTab === 'search' && <SearchScreen />}
-          {activeTab === 'library' &&
-            (librarySubTab === 'settings' ||
-              librarySubTab === 'mylist' ||
-              librarySubTab === 'downloads') && <SettingsScreen />}
-          {activeTab === 'library' && librarySubTab === 'extensions' && <ExtensionsScreen />}
-        </motion.div>
+        <React.Suspense fallback={<div className="min-h-[60vh] bg-[#07090E]" />}>
+          <motion.div
+            key={activeTab + (activeTab === 'library' ? librarySubTab : '')}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {activeTab === 'home' && <HomeScreen />}
+            {activeTab === 'movies' && <CatalogGridScreen mediaType="movie" />}
+            {activeTab === 'anime' && <AnimeCatalogScreen />}
+            {activeTab === 'music' && <MusicScreen />}
+            {activeTab === 'live' && <LiveTvScreen />}
+            {activeTab === 'search' && <SearchScreen />}
+            {activeTab === 'library' &&
+              (librarySubTab === 'settings' ||
+                librarySubTab === 'mylist' ||
+                librarySubTab === 'downloads') && <SettingsScreen />}
+            {activeTab === 'library' && librarySubTab === 'extensions' && <ExtensionsScreen />}
+          </motion.div>
+        </React.Suspense>
       </main>
 
-      {/* Global persistent mini player when browsing any non-fullscreen view */}
-      {!isMusicModalOpen && <MusicMiniPlayer />}
-
-      {/* Fullscreen Music Modals mounted at root level above mobile dock (no z-index stacking trap) */}
-      <MusicPlayerModal />
-      <MusicQueueModal />
-      <MusicLyricsModal />
-      <MusicQualityModal />
+      {/* Global persistent mini player & modals mounted only when a track or music modal is active */}
+      {(currentTrack || isMusicModalOpen) && (
+        <React.Suspense fallback={null}>
+          {!isMusicModalOpen && <MusicMiniPlayer />}
+          {isPlayerOpen && <MusicPlayerModal />}
+          {isQueueOpen && <MusicQueueModal />}
+          {isLyricsOpen && <MusicLyricsModal />}
+          {isQualityModalOpen && <MusicQualityModal />}
+        </React.Suspense>
+      )}
 
       {/* Floating Smooth Animated Mobile Navigation Dock (hidden when fullscreen music modal is open) */}
       {!isMusicModalOpen && (
@@ -742,11 +782,13 @@ const AppShell: React.FC = () => {
             transition={{ duration: 0.16, ease: 'easeOut' }}
             className="fixed inset-0 z-40"
           >
-            <MediaDetailsScreen
-              mediaId={selectedMedia.id}
-              mediaType={selectedMedia.mediaType}
-              seedItem={selectedMedia.seedItem}
-            />
+            <React.Suspense fallback={<div className="fixed inset-0 bg-[#07090E]" />}>
+              <MediaDetailsScreen
+                mediaId={selectedMedia.id}
+                mediaType={selectedMedia.mediaType}
+                seedItem={selectedMedia.seedItem}
+              />
+            </React.Suspense>
           </motion.div>
         )}
       </AnimatePresence>
@@ -754,9 +796,11 @@ const AppShell: React.FC = () => {
       {/* Server / Provider Picker Modal */}
       <AnimatePresence>
         {serverPickerTarget && (
-          <ServerPickerModal
-            key={`picker-${serverPickerTarget.mediaType}-${serverPickerTarget.mediaId}-${serverPickerTarget.seasonNumber || 0}-${serverPickerTarget.episodeNumber || 0}`}
-          />
+          <React.Suspense fallback={null}>
+            <ServerPickerModal
+              key={`picker-${serverPickerTarget.mediaType}-${serverPickerTarget.mediaId}-${serverPickerTarget.seasonNumber || 0}-${serverPickerTarget.episodeNumber || 0}`}
+            />
+          </React.Suspense>
         )}
       </AnimatePresence>
 
@@ -771,7 +815,9 @@ const AppShell: React.FC = () => {
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className="fixed inset-0 z-50"
           >
-            <VideoPlayerScreen session={playerSession} />
+            <React.Suspense fallback={<div className="fixed inset-0 bg-black" />}>
+              <VideoPlayerScreen session={playerSession} />
+            </React.Suspense>
           </motion.div>
         )}
       </AnimatePresence>
