@@ -68,7 +68,7 @@ import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.ProviderConfig
 import com.ariful.euthopiar.data.ProviderHealthEntry
 import com.ariful.euthopiar.data.ProviderKind
-import com.ariful.euthopiar.data.ThemeAccent
+import com.ariful.euthopiar.data.ThemeAccent\nimport com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.LandscapeContinueCard
 import com.ariful.euthopiar.ui.components.PosterMediaCard
@@ -83,7 +83,7 @@ fun SettingsScreen(
     repository: AvoRepository,
     listState: LazyListState,
     currentAccent: ThemeAccent,
-    onSelectAccent: (ThemeAccent) -> Unit,
+    onSelectAccent: (ThemeAccent) -> Unit,\n    currentThemeStyle: ThemeStyle,\n    onSelectThemeStyle: (ThemeStyle) -> Unit,
     serverUrl: String,
     onSaveServerUrl: (String) -> Unit,
     preferredQuality: String,
@@ -579,6 +579,61 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // App-wide UI theme styles: shape, typography and surface hierarchy.
+            item(key = "themeStyleCard") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(AvoColors.TileDark)
+                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(20.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.DashboardCustomize, null, tint = accent, modifier = Modifier.size(19.dp))
+                        Text("App Theme Style", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("Changes component shapes, typography, surface depth and overall layout feel — not only the accent colour.",
+                        color = AvoColors.TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                    ThemeStyle.entries.forEach { style ->
+                        val selected = currentThemeStyle == style
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(if (style == ThemeStyle.GLASS) 18.dp else 12.dp))
+                                .background(if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.035f))
+                                .border(1.dp, if (selected) accent else AvoColors.GlassBorder,
+                                    RoundedCornerShape(if (style == ThemeStyle.GLASS) 18.dp else 12.dp))
+                                .clickable { onSelectThemeStyle(style) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(if (style == ThemeStyle.GLASS) 12.dp else 7.dp))
+                                    .background(when (style) {
+                                        ThemeStyle.MATERIAL3 -> Color(0xFF5865A8)
+                                        ThemeStyle.AMOLED -> Color.Black
+                                        ThemeStyle.GLASS -> Color(0xFF6973A8)
+                                        ThemeStyle.CINEMATIC -> Color(0xFF272B38)
+                                    })
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f),
+                                        RoundedCornerShape(if (style == ThemeStyle.GLASS) 12.dp else 7.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(style.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(style.description, color = AvoColors.TextSecondary, fontSize = 11.sp, lineHeight = 14.sp)
+                            }
+                            if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = accent, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
