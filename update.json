@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.0",
-  "latestVersionCode": 3,
+  "latestVersion": "1.2.41",
+  "latestVersionCode": 41,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "",
-  "sha256": "",
-  "fileSizeBytes": 0,
-  "releaseNotes": "Initial AVOPLAY native Android release with Media3 playback, Live TV, Music player, and automatic in-app updates.",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.41-41/AVOPLAY.apk",
+  "sha256": "92195348646ca8861377c410466016d208d3c1a467f64028ed90d1705626262f",
+  "fileSizeBytes": 18052735,
+  "releaseNotes": "• Fix album and artist detail navigation in music screen\n• feat: improve live stream reliability and filtering\n• build: improve CI logs and update UI shimmer component\n• refactor: update build logs, UI modifiers, and audio logic\n• feat(ui): add press interaction effect to LiveTvScreen",
   "forceUpdate": false,
-  "updatedAt": "2026-12-08T00:00:00Z"
+  "updatedAt": "2026-12-08T15:22:17.783Z"
 }
