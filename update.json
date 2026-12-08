@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.41",
-  "latestVersionCode": 41,
+  "latestVersion": "1.2.44",
+  "latestVersionCode": 44,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.41-41/AVOPLAY.apk",
-  "sha256": "92195348646ca8861377c410466016d208d3c1a467f64028ed90d1705626262f",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.44-44/AVOPLAY.apk",
+  "sha256": "553d5f89f2f41bb5edb1aa53e3a0570db23b3b39382b399c5d045404a9651bf6",
   "fileSizeBytes": 18052735,
-  "releaseNotes": "• Fix album and artist detail navigation in music screen\n• feat: improve live stream reliability and filtering\n• build: improve CI logs and update UI shimmer component\n• refactor: update build logs, UI modifiers, and audio logic\n• feat(ui): add press interaction effect to LiveTvScreen",
+  "releaseNotes": "• Add selectable app theme styles\n• Fix published AVOPLAY update manifest\n• Fix update manifest metadata sync in release workflow\n• Fix stale update manifest detection and validate update metadata\n• Fix album and artist detail navigation in music screen",
   "forceUpdate": false,
-  "updatedAt": "2026-12-08T15:22:17.783Z"
+  "updatedAt": "2026-12-08T16:03:09.393Z"
 }
