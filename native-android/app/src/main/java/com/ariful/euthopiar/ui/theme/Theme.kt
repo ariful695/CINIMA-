@@ -1,6 +1,8 @@
 package com.ariful.euthopiar.ui.theme
 
-import androidx.compose.foundation.shape.RoundedCornerShape\nimport androidx.compose.material3.MaterialTheme\nimport androidx.compose.material3.Shapes
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -10,8 +12,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp\nimport androidx.compose.ui.unit.dp
-import com.ariful.euthopiar.data.ThemeAccent\nimport com.ariful.euthopiar.data.ThemeStyle
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import com.ariful.euthopiar.data.ThemeAccent
+import com.ariful.euthopiar.data.ThemeStyle
 
 object AvoColors {
     val VoidBlack = Color(0xFF050609)
@@ -89,7 +93,6 @@ fun AvoPlayTheme(
     style: ThemeStyle = ThemeStyle.MATERIAL3,
     content: @Composable () -> Unit
 ) {
-    val isAmoled = style == ThemeStyle.AMOLED
     val background = when (style) {
         ThemeStyle.AMOLED -> Color.Black
         ThemeStyle.GLASS -> Color(0xFF10131D)
