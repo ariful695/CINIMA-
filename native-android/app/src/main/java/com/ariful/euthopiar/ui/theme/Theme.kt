@@ -1,6 +1,6 @@
 package com.ariful.euthopiar.ui.theme
 
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape\nimport androidx.compose.material3.MaterialTheme\nimport androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -10,8 +10,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import com.ariful.euthopiar.data.ThemeAccent
+import androidx.compose.ui.unit.sp\nimport androidx.compose.ui.unit.dp
+import com.ariful.euthopiar.data.ThemeAccent\nimport com.ariful.euthopiar.data.ThemeStyle
 
 object AvoColors {
     val VoidBlack = Color(0xFF050609)
@@ -86,25 +86,74 @@ private val AvoTypography = Typography(
 @Composable
 fun AvoPlayTheme(
     accent: ThemeAccent = ThemeAccent.RED,
+    style: ThemeStyle = ThemeStyle.MATERIAL3,
     content: @Composable () -> Unit
 ) {
+    val isAmoled = style == ThemeStyle.AMOLED
+    val background = when (style) {
+        ThemeStyle.AMOLED -> Color.Black
+        ThemeStyle.GLASS -> Color(0xFF10131D)
+        ThemeStyle.CINEMATIC -> Color(0xFF080A10)
+        ThemeStyle.MATERIAL3 -> AvoColors.BgDark
+    }
+    val surface = when (style) {
+        ThemeStyle.AMOLED -> Color(0xFF080808)
+        ThemeStyle.GLASS -> Color(0xFF191D2A)
+        ThemeStyle.CINEMATIC -> Color(0xFF10131A)
+        ThemeStyle.MATERIAL3 -> AvoColors.CardDark
+    }
+    val variant = when (style) {
+        ThemeStyle.AMOLED -> Color(0xFF111111)
+        ThemeStyle.GLASS -> Color(0xFF242A3A)
+        ThemeStyle.CINEMATIC -> Color(0xFF191D27)
+        ThemeStyle.MATERIAL3 -> AvoColors.TileDark
+    }
     val scheme = darkColorScheme(
         primary = accent.color,
         onPrimary = Color.White,
-        secondary = AvoColors.BlueAccent,
-        background = AvoColors.BgDark,
+        secondary = if (style == ThemeStyle.GLASS) Color(0xFFB8A7FF) else AvoColors.BlueAccent,
+        background = background,
         onBackground = AvoColors.TextPrimary,
-        surface = AvoColors.CardDark,
+        surface = surface,
         onSurface = AvoColors.TextPrimary,
-        surfaceVariant = AvoColors.TileDark,
+        surfaceVariant = variant,
         onSurfaceVariant = AvoColors.TextSecondary,
-        outline = AvoColors.GlassBorder
+        outline = if (style == ThemeStyle.GLASS) Color(0x55FFFFFF) else AvoColors.GlassBorder
     )
+    val shapes = when (style) {
+        ThemeStyle.MATERIAL3 -> Shapes(
+            small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp)
+        )
+        ThemeStyle.AMOLED -> Shapes(
+            small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp)
+        )
+        ThemeStyle.GLASS -> Shapes(
+            small = RoundedCornerShape(16.dp), medium = RoundedCornerShape(24.dp), large = RoundedCornerShape(32.dp)
+        )
+        ThemeStyle.CINEMATIC -> Shapes(
+            small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(20.dp)
+        )
+    }
+    val typography = when (style) {
+        ThemeStyle.GLASS -> AvoTypography.copy(
+            headlineLarge = AvoTypography.headlineLarge.copy(fontSize = 30.sp, lineHeight = 36.sp),
+            titleMedium = AvoTypography.titleMedium.copy(fontSize = 16.sp, lineHeight = 22.sp)
+        )
+        ThemeStyle.CINEMATIC -> AvoTypography.copy(
+            headlineLarge = AvoTypography.headlineLarge.copy(fontSize = 30.sp, letterSpacing = (-0.8).sp),
+            headlineMedium = AvoTypography.headlineMedium.copy(fontSize = 22.sp)
+        )
+        ThemeStyle.AMOLED -> AvoTypography.copy(
+            bodyMedium = AvoTypography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp)
+        )
+        ThemeStyle.MATERIAL3 -> AvoTypography
+    }
 
     CompositionLocalProvider(LocalAccentColor provides accent.color) {
         MaterialTheme(
             colorScheme = scheme,
-            typography = AvoTypography,
+            typography = typography,
+            shapes = shapes,
             content = content
         )
     }
