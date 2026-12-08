@@ -22,6 +22,18 @@ enum class ThemeAccent(val key: String, val label: String, val color: Color) {
     }
 }
 
+enum class ThemeStyle(val key: String, val label: String, val description: String) {
+    MATERIAL3("material3", "Material 3", "Balanced surfaces, rounded components and clear hierarchy"),
+    AMOLED("amoled", "AMOLED Black", "True-black surfaces with compact, high-contrast UI"),
+    GLASS("glass", "Glass Studio", "Layered translucent-style cards with softer, larger shapes"),
+    CINEMATIC("cinematic", "Cinematic", "Deep theatre surfaces, bold titles and tighter geometry");
+
+    companion object {
+        fun fromKey(key: String?): ThemeStyle =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: MATERIAL3
+    }
+}
+
 enum class MediaType(val value: String) {
     MOVIE("movie"),
     TV("tv");
