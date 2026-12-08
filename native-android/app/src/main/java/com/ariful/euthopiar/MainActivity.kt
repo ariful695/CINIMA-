@@ -55,7 +55,8 @@ import com.ariful.euthopiar.data.NavTab
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
-import com.ariful.euthopiar.data.ThemeAccent\nimport com.ariful.euthopiar.data.ThemeStyle
+import com.ariful.euthopiar.data.ThemeAccent
+import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.FloatingBottomDock
 import com.ariful.euthopiar.ui.components.FloatingMobileTopBar
@@ -112,8 +113,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var currentAccent by remember { mutableStateOf(prefs.getThemeAccent()) }
+            var currentThemeStyle by remember { mutableStateOf(prefs.getThemeStyle()) }
 
-            AvoPlayTheme(accent = currentAccent) {
+            AvoPlayTheme(accent = currentAccent, style = currentThemeStyle) {
                 AvoPlayNativeApp(
                     prefs = prefs,
                     repository = repository,
@@ -121,6 +123,11 @@ class MainActivity : ComponentActivity() {
                     updateManager = updateManager,
                     resumeTick = resumeTick,
                     currentAccent = currentAccent,
+                    currentThemeStyle = currentThemeStyle,
+                    onThemeStyleChange = { next ->
+                        currentThemeStyle = next
+                        prefs.setThemeStyle(next)
+                    },
                     onAccentChange = { next ->
                         currentAccent = next
                         prefs.setThemeAccent(next)
@@ -156,6 +163,8 @@ private fun AvoPlayNativeApp(
     updateManager: UpdateManager,
     resumeTick: Int,
     currentAccent: ThemeAccent,
+    currentThemeStyle: ThemeStyle,
+    onThemeStyleChange: (ThemeStyle) -> Unit,
     onAccentChange: (ThemeAccent) -> Unit,
     onExitApp: () -> Unit
 ) {
@@ -449,6 +458,8 @@ private fun AvoPlayNativeApp(
                     listState = settingsListState,
                     currentAccent = currentAccent,
                     onSelectAccent = onAccentChange,
+                    currentThemeStyle = currentThemeStyle,
+                    onSelectThemeStyle = onThemeStyleChange,
                     serverUrl = serverUrl,
                     onSaveServerUrl = { next ->
                         prefs.setServerBaseUrl(next)
