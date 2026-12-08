@@ -55,7 +55,7 @@ import com.ariful.euthopiar.data.NavTab
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
-import com.ariful.euthopiar.data.ThemeAccent
+import com.ariful.euthopiar.data.ThemeAccent\nimport com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.FloatingBottomDock
 import com.ariful.euthopiar.ui.components.FloatingMobileTopBar
