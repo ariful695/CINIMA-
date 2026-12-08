@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.44",
-  "latestVersionCode": 44,
+  "latestVersion": "1.2.54",
+  "latestVersionCode": 54,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.44-44/AVOPLAY.apk",
-  "sha256": "553d5f89f2f41bb5edb1aa53e3a0570db23b3b39382b399c5d045404a9651bf6",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.54-54/AVOPLAY.apk",
+  "sha256": "7de3cf6c46b8998885e83870b643d7b7cdb30ae50fd7c1347a6fa7d225fc0e12",
   "fileSizeBytes": 18052735,
-  "releaseNotes": "• Add selectable app theme styles\n• Fix published AVOPLAY update manifest\n• Fix update manifest metadata sync in release workflow\n• Fix stale update manifest detection and validate update metadata\n• Fix album and artist detail navigation in music screen",
+  "releaseNotes": "• Remove ratings from every poster card and use theme shapes\n• Use existing Material icon for theme style selector\n• Connect saved theme style across app and settings\n• Fix theme selector source formatting",
   "forceUpdate": false,
-  "updatedAt": "2026-12-08T16:03:09.393Z"
+  "updatedAt": "2026-12-08T16:14:37.092Z"
 }
