@@ -600,7 +600,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.DashboardCustomize, null, tint = accent, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.Palette, null, tint = accent, modifier = Modifier.size(19.dp))
                         Text("App Theme Style", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                     Text("Changes component shapes, typography, surface depth and overall layout feel — not only the accent colour.",
