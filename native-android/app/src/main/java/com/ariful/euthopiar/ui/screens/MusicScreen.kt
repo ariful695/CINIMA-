@@ -2074,149 +2074,96 @@ fun MusicNowPlayingSheet(
                         )
                     }
                 } else {
-                    // Organic portrait artwork with animated audio visualizers on both sides.
-                    val sideMotion = rememberInfiniteTransition(label = "artSideVisualizer")
+                    // Premium circular vinyl artwork with animated orbit and side visualizers.
+                    val sideMotion = rememberInfiniteTransition(label = "vinylArtworkMotion")
                     val sidePhase by sideMotion.animateFloat(
                         initialValue = 0f,
                         targetValue = (Math.PI * 2).toFloat(),
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1800, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart
-                        ),
-                        label = "sideWavePhase"
+                        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
+                        label = "vinylRotation"
                     )
-                    Box(
-                        modifier = Modifier.size(width = 274.dp, height = 274.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(Modifier.size(width = 274.dp, height = 274.dp), contentAlignment = Alignment.Center) {
                         Box(
-                            modifier = Modifier
-                                .size(270.dp)
+                            Modifier.size(268.dp)
                                 .graphicsLayer {
-                                    val s = if (controller.isPlaying) glowPulseScale else 0.97f
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = if (controller.isPlaying) glowPulseAlpha * 0.72f else 0.18f
+                                    val pulse = if (controller.isPlaying) glowPulseScale else 0.98f
+                                    scaleX = pulse; scaleY = pulse
+                                    alpha = if (controller.isPlaying) glowPulseAlpha * 0.8f else 0.22f
                                 }
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(Color(0x668B5CF6), Color(0x333B82F6), Color.Transparent)
-                                    ),
-                                    CircleShape
-                                )
+                                .background(Brush.radialGradient(listOf(Color(0x668B5CF6), Color(0x333B82F6), Color.Transparent)), CircleShape)
                         )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Canvas(modifier = Modifier.width(18.dp).height(166.dp)) {
-                                val barCount = 4
-                                val barWidth = size.width / 8f
-                                for (i in 0 until barCount) {
-                                    val wave = kotlin.math.abs(kotlin.math.sin(sidePhase + i * 0.82f))
-                                    val level = if (controller.isPlaying) wave else 0.16f
-                                    val barHeight = size.height * (0.18f + level * 0.62f)
-                                    val x = i * size.width / 4.2f
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Canvas(Modifier.width(20.dp).height(166.dp)) {
+                                val count = 5; val bw = size.width / 9f
+                                for (i in 0 until count) {
+                                    val wave = kotlin.math.abs(kotlin.math.sin(sidePhase * 1.25f + i * 0.72f))
+                                    val h = size.height * (0.16f + (if (controller.isPlaying) wave else 0.12f) * 0.66f)
                                     drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            listOf(Color(0xFFBCA8FF), Color(0xFF6E8BFF), Color(0x338B5CF6))
-                                        ),
-                                        topLeft = Offset(x, (size.height - barHeight) / 2f),
-                                        size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth, barWidth)
+                                        Brush.verticalGradient(listOf(Color(0xFFE2D9FF), Color(0xFF9B7BFF), Color(0x336E8BFF))),
+                                        Offset(i * size.width / 5.2f, (size.height - h) / 2f),
+                                        androidx.compose.ui.geometry.Size(bw, h),
+                                        androidx.compose.ui.geometry.CornerRadius(bw, bw)
                                     )
                                 }
                             }
-
-                            Spacer(modifier = Modifier.width(7.dp))
-
+                            Spacer(Modifier.width(6.dp))
                             AnimatedContent(
                                 targetState = track,
                                 transitionSpec = {
-                                    val enter = slideInHorizontally(tween(300)) { it * trackNavDir / 2 } +
-                                        scaleIn(tween(300), initialScale = 0.92f) + fadeIn(tween(240))
-                                    val exit = slideOutHorizontally(tween(220)) { -it * trackNavDir / 2 } +
-                                        scaleOut(tween(220), targetScale = 0.92f) + fadeOut(tween(180))
-                                    enter togetherWith exit
+                                    (slideInHorizontally(tween(300)) { it * trackNavDir / 2 } + scaleIn(tween(300), initialScale = 0.92f) + fadeIn(tween(240))) togetherWith
+                                        (slideOutHorizontally(tween(220)) { -it * trackNavDir / 2 } + scaleOut(tween(220), targetScale = 0.92f) + fadeOut(tween(180)))
                                 },
                                 label = "albumArtworkTransition"
                             ) { t ->
-                                val artShape = RoundedCornerShape(
-                                    topStart = 82.dp,
-                                    topEnd = 30.dp,
-                                    bottomStart = 30.dp,
-                                    bottomEnd = 82.dp
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(204.dp)
-                                        .height(250.dp)
-                                        .graphicsLayer {
-                                            scaleX = artScale
-                                            scaleY = artScale
-                                        }
-                                        .shadow(26.dp, artShape, spotColor = Color(0x778B5CF6))
-                                        .clip(artShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(Color(0xFFB9A5FF), Color(0xFF6550C8), Color(0xFF354A8A))
+                                Box(Modifier.size(222.dp).graphicsLayer { scaleX = artScale; scaleY = artScale }, contentAlignment = Alignment.Center) {
+                                    Box(
+                                        Modifier.size(222.dp)
+                                            .graphicsLayer { rotationZ = if (controller.isPlaying) sidePhase * 57.29578f else 0f }
+                                            .shadow(24.dp, CircleShape, spotColor = Color(0x887C5CFF))
+                                            .background(
+                                                Brush.sweepGradient(listOf(Color(0xFFE6DFFF), Color(0xFF7355D9), Color(0xFF29365F), Color(0xFFB8A5FF), Color(0xFFE6DFFF))),
+                                                CircleShape
                                             )
-                                        )
-                                        .border(
-                                            1.5.dp,
-                                            Brush.linearGradient(
-                                                listOf(Color(0xCCDFD7FF), Color(0x668B5CF6), Color(0x663B82F6))
-                                            ),
-                                            artShape
-                                        )
-                                        .padding(4.dp)
-                                ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
-                                        contentDescription = t.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(
-                                                topStart = 78.dp,
-                                                topEnd = 27.dp,
-                                                bottomStart = 27.dp,
-                                                bottomEnd = 78.dp
-                                            ))
-                                            .background(Color(0xFF171522))
+                                            .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
                                     )
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(artShape)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(Color.White.copy(alpha = 0.12f), Color.Transparent, Color.Black.copy(alpha = 0.16f))
-                                                )
+                                        Modifier.size(210.dp)
+                                            .background(Brush.radialGradient(listOf(Color(0xFF343044), Color(0xFF11111C), Color(0xFF080910))), CircleShape)
+                                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                            .padding(8.dp)
+                                            .border(1.dp, Color(0x667F6CCB), CircleShape)
+                                            .padding(5.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
+                                            contentDescription = t.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape).background(Color(0xFF171522))
+                                        )
+                                        Box(
+                                            Modifier.fillMaxSize().clip(CircleShape).background(
+                                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.13f), Color.Transparent, Color.Black.copy(alpha = 0.20f)))
                                             )
+                                        )
+                                    }
+                                    Box(
+                                        Modifier.size(18.dp).align(Alignment.BottomCenter).offset(y = (-7).dp)
+                                            .background(Brush.linearGradient(listOf(Color(0xFFE1D8FF), Color(0xFF7154D6))), CircleShape)
+                                            .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape)
                                     )
                                 }
                             }
-
-                            Spacer(modifier = Modifier.width(7.dp))
-
-                            Canvas(modifier = Modifier.width(18.dp).height(166.dp)) {
-                                val barCount = 4
-                                val barWidth = size.width / 8f
-                                for (i in 0 until barCount) {
-                                    val wave = kotlin.math.abs(kotlin.math.sin(sidePhase + (barCount - i) * 0.82f))
-                                    val level = if (controller.isPlaying) wave else 0.16f
-                                    val barHeight = size.height * (0.18f + level * 0.62f)
-                                    val x = i * size.width / 4.2f
+                            Spacer(Modifier.width(6.dp))
+                            Canvas(Modifier.width(20.dp).height(166.dp)) {
+                                val count = 5; val bw = size.width / 9f
+                                for (i in 0 until count) {
+                                    val wave = kotlin.math.abs(kotlin.math.sin(sidePhase * 1.25f + (count - i) * 0.72f))
+                                    val h = size.height * (0.16f + (if (controller.isPlaying) wave else 0.12f) * 0.66f)
                                     drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            listOf(Color(0xFFBCA8FF), Color(0xFF6E8BFF), Color(0x338B5CF6))
-                                        ),
-                                        topLeft = Offset(x, (size.height - barHeight) / 2f),
-                                        size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth, barWidth)
+                                        Brush.verticalGradient(listOf(Color(0xFFE2D9FF), Color(0xFF9B7BFF), Color(0x336E8BFF))),
+                                        Offset(i * size.width / 5.2f, (size.height - h) / 2f),
+                                        androidx.compose.ui.geometry.Size(bw, h),
+                                        androidx.compose.ui.geometry.CornerRadius(bw, bw)
                                     )
                                 }
                             }
