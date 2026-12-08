@@ -2073,25 +2073,30 @@ fun MusicNowPlayingSheet(
                         )
                     }
                 } else {
-                    // SAME EXACT LAYOUT — Beautified with breathing ambient radial aura + directional Peanut slide+scale
+                    // Redesigned album-art banner — same footprint and position, refined square artwork frame.
                     Box(
                         modifier = Modifier.size(274.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        // Ambient breathing aura behind Peanut artwork
+                        // Soft violet/indigo ambient halo, replacing the old gold peanut glow.
                         Box(
                             modifier = Modifier
-                                .size(264.dp)
+                                .size(270.dp)
                                 .graphicsLayer {
-                                    val s = if (controller.isPlaying) glowPulseScale else 0.94f
+                                    val s = if (controller.isPlaying) glowPulseScale else 0.97f
                                     scaleX = s
                                     scaleY = s
-                                    alpha = if (controller.isPlaying) glowPulseAlpha else 0.25f
+                                    alpha = if (controller.isPlaying) glowPulseAlpha * 0.72f else 0.22f
                                 }
                                 .background(
                                     Brush.radialGradient(
-                                        colors = listOf(Color(0x709C7F52), Color(0x455842B8), Color.Transparent)
-                                    )
+                                        colors = listOf(
+                                            Color(0x668B5CF6),
+                                            Color(0x333B82F6),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    shape = CircleShape
                                 )
                         )
 
@@ -2099,49 +2104,73 @@ fun MusicNowPlayingSheet(
                             targetState = track,
                             transitionSpec = {
                                 val enter = slideInHorizontally(tween(300)) { it * trackNavDir / 2 } +
-                                    scaleIn(tween(300), initialScale = 0.88f) +
+                                    scaleIn(tween(300), initialScale = 0.92f) +
                                     fadeIn(tween(240))
                                 val exit = slideOutHorizontally(tween(220)) { -it * trackNavDir / 2 } +
-                                    scaleOut(tween(220), targetScale = 0.88f) +
+                                    scaleOut(tween(220), targetScale = 0.92f) +
                                     fadeOut(tween(180))
                                 enter togetherWith exit
                             },
-                            label = "peanutTrackSlide"
+                            label = "albumArtworkTransition"
                         ) { t ->
                             Box(
                                 modifier = Modifier
-                                    .size(264.dp)
+                                    .size(258.dp)
                                     .graphicsLayer {
                                         scaleX = artScale
                                         scaleY = artScale
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(PeanutDoubleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(Color(0xFFB5925B), Color(0xFF8C7148), Color(0xFF5A472B))
+                                    }
+                                    .shadow(
+                                        elevation = 24.dp,
+                                        shape = RoundedCornerShape(30.dp),
+                                        spotColor = Color(0x668B5CF6)
+                                    )
+                                    .clip(RoundedCornerShape(30.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color(0xFFB9A5FF),
+                                                Color(0xFF6550C8),
+                                                Color(0xFF354A8A)
                                             )
                                         )
-                                        .border(
-                                            width = 1.5.dp,
-                                            brush = Brush.linearGradient(
-                                                listOf(Color(0x88FFE6B3), Color(0x22FFFFFF), Color(0x55C9BEFF))
-                                            ),
-                                            shape = PeanutDoubleShape
-                                        )
-                                )
+                                    )
+                                    .border(
+                                        width = 1.5.dp,
+                                        brush = Brush.linearGradient(
+                                            listOf(
+                                                Color(0xCCDFD7FF),
+                                                Color(0x668B5CF6),
+                                                Color(0x663B82F6)
+                                            )
+                                        ),
+                                        shape = RoundedCornerShape(30.dp)
+                                    )
+                                    .padding(5.dp)
+                            ) {
                                 AsyncImage(
                                     model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
                                     contentDescription = t.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .fillMaxSize(0.91f)
-                                        .clip(PeanutDoubleShape)
-                                        .background(Color(0xFF1E1A27))
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(25.dp))
+                                        .background(Color(0xFF171522))
+                                )
+                                // Very subtle top sheen gives the artwork a polished, framed finish.
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(25.dp))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.White.copy(alpha = 0.10f),
+                                                    Color.Transparent,
+                                                    Color.Black.copy(alpha = 0.12f)
+                                                )
+                                            )
+                                        )
                                 )
                             }
                         }
