@@ -38,8 +38,10 @@ class UpdateRepository(context: Context) {
             }
         }
 
-        addIfHttps(BuildConfig.UPDATE_MANIFEST_URL)
+        // The release-hosted manifest is authoritative and is updated on every successful build.
+        // The raw main-branch file can lag behind when the workflow cannot push its metadata commit.
         addIfHttps(BuildConfig.UPDATE_RELEASE_URL)
+        addIfHttps(BuildConfig.UPDATE_MANIFEST_URL)
         val cleanBase = serverBaseUrl.trim().trimEnd('/')
         if (cleanBase.startsWith("https://", ignoreCase = true)) {
             addIfHttps("$cleanBase/update.json")
@@ -58,11 +60,17 @@ class UpdateRepository(context: Context) {
         }
 
         var lastError = "Unable to reach update server."
+        var bestConfig: UpdateConfig? = null
+        var bestConfigJson: String? = null
+
+        // Check every configured source and select the highest valid versionCode.
+        // This prevents a stale raw-GitHub manifest from hiding a newer release manifest.
         for (url in urls) {
             try {
                 val request = Request.Builder()
                     .url(url)
                     .header("Cache-Control", "no-cache, no-store, max-age=0")
+                    .header("Pragma", "no-cache")
                     .header("Accept", "application/json")
                     .header("User-Agent", "AVOPLAY-Android/${BuildConfig.VERSION_NAME}")
                     .get()
@@ -84,15 +92,23 @@ class UpdateRepository(context: Context) {
                     }
                     val parsed = parseUpdateConfig(body)
                     if (parsed != null) {
-                        saveCachedConfig(body)
-                        return@withContext FetchConfigResult.Success(parsed, fromCache = false)
+                        if (bestConfig == null || parsed.latestVersionCode > bestConfig!!.latestVersionCode) {
+                            bestConfig = parsed
+                            bestConfigJson = body
+                        }
                     } else {
-                        lastError = "Invalid update.json format"
+                        lastError = "Invalid or incomplete update.json format"
                     }
                 }
             } catch (e: Exception) {
                 lastError = e.localizedMessage ?: "Network error while checking for updates"
             }
+        }
+
+        val selectedConfig = bestConfig
+        if (selectedConfig != null) {
+            bestConfigJson?.let(::saveCachedConfig)
+            return@withContext FetchConfigResult.Success(selectedConfig, fromCache = false)
         }
 
         FetchConfigResult.Failure(
@@ -120,7 +136,13 @@ class UpdateRepository(context: Context) {
             val latestVersionCode = json.optInt("latestVersionCode", 0)
             val latestVersion = json.optString("latestVersion", "").trim()
             val downloadUrl = json.optString("downloadUrl", "").trim()
-            if (latestVersionCode <= 0 || latestVersion.isEmpty()) {
+            val sha256 = json.optString("sha256", "").trim().lowercase()
+            if (
+                latestVersionCode <= 0 ||
+                latestVersion.isEmpty() ||
+                !downloadUrl.startsWith("https://", ignoreCase = true) ||
+                !Regex("^[a-f0-9]{64}$").matches(sha256)
+            ) {
                 return null
             }
             UpdateConfig(
@@ -129,7 +151,7 @@ class UpdateRepository(context: Context) {
                 latestVersionCode = latestVersionCode,
                 minimumSupportedVersionCode = json.optInt("minimumSupportedVersionCode", 1).coerceAtLeast(1),
                 downloadUrl = downloadUrl,
-                sha256 = json.optString("sha256", "").trim().lowercase(),
+                sha256 = sha256,
                 fileSizeBytes = json.optLong("fileSizeBytes", 0L).coerceAtLeast(0L),
                 releaseNotes = json.optString("releaseNotes", "").trim(),
                 forceUpdate = json.optBoolean("forceUpdate", false),
