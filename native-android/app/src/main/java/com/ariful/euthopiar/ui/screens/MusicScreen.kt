@@ -181,6 +181,12 @@ fun MusicScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var detailTitle by remember { mutableStateOf("") }
+    var detailSubtitle by remember { mutableStateOf("") }
+    var detailImageUrl by remember { mutableStateOf("") }
+    var detailQuery by remember { mutableStateOf("") }
+    var detailTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var detailLoading by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
@@ -211,6 +217,18 @@ fun MusicScreen(
         loading = true
         searchResults = repository.searchMusic(q)
         loading = false
+    }
+
+    LaunchedEffect(detailQuery, musicSubView) {
+        if (musicSubView != "detail") return@LaunchedEffect
+        val query = detailQuery.trim()
+        if (query.isBlank()) {
+            detailTracks = emptyList()
+            return@LaunchedEffect
+        }
+        detailLoading = true
+        detailTracks = runCatching { repository.searchMusic(query) }.getOrDefault(emptyList())
+        detailLoading = false
     }
 
     val heroTracks = remember(songs, flixDiscover) {
@@ -349,7 +367,126 @@ fun MusicScreen(
             contentPadding = PaddingValues(bottom = 175.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            if (musicSubView == "search") {
+            if (musicSubView == "detail") {
+                item(key = "musicDetailHeader") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to music",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clickable { musicSubView = "home" }
+                            )
+                            Text(
+                                text = "Music details",
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(RhythmCardBg)
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context).data(detailImageUrl).crossfade(true).build(),
+                                contentDescription = detailTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(112.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(AvoColors.MusicCapsule)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = detailTitle,
+                                    color = Color.White,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = detailSubtitle,
+                                    color = RhythmSubText,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (detailLoading) "Loading tracks..." else "${detailTracks.size} tracks",
+                                    color = RhythmLavenderSoft,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (detailTracks.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(AvoColors.MusicPurple)
+                                            .clickable { controller.playTrack(detailTracks.first(), detailTracks) }
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                        Text("Play all", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (detailLoading && detailTracks.isEmpty()) {
+                    items(5, key = { "detail-loading-$it" }) {
+                        ShimmerBox(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .height(64.dp)
+                        )
+                    }
+                } else if (detailTracks.isEmpty()) {
+                    item(key = "musicDetailEmpty") {
+                        Text(
+                            text = "No tracks found for this selection.",
+                            color = RhythmSubText,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                        )
+                    }
+                } else {
+                    items(detailTracks, key = { "detail-${it.id}" }) { track ->
+                        MusicTrackRow(
+                            track = track,
+                            isCurrent = controller.currentTrack?.id == track.id,
+                            isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                            isLiked = likedTracks.any { it.id == track.id },
+                            onClick = { controller.playTrack(track, detailTracks) },
+                            onToggleLike = { onToggleLike(track) }
+                        )
+                    }
+                }
+            } else if (musicSubView == "search") {
                 item(key = "musicSearchBar") {
                     Row(
                         modifier = Modifier
@@ -687,8 +824,12 @@ fun MusicScreen(
                             pair.forEach { album ->
                                 val albumTap = rememberSpringTapModifier(
                                     onClick = {
-                                        musicSubView = "search"
-                                        searchQuery = "${album.title} ${album.artist}"
+                                        detailTitle = album.title
+                                        detailSubtitle = album.artist
+                                        detailImageUrl = album.coverUrl
+                                        detailQuery = "${album.title} ${album.artist}"
+                                        detailTracks = emptyList()
+                                        musicSubView = "detail"
                                     },
                                     scaleDown = 0.96f
                                 )
@@ -754,8 +895,12 @@ fun MusicScreen(
                                 items(artists, key = { it.id }) { artist ->
                                     val artistTap = rememberSpringTapModifier(
                                         onClick = {
-                                            musicSubView = "search"
-                                            searchQuery = artist.name
+                                            detailTitle = artist.name
+                                            detailSubtitle = "Artist"
+                                            detailImageUrl = artist.imageUrl
+                                            detailQuery = artist.name
+                                            detailTracks = emptyList()
+                                            musicSubView = "detail"
                                         },
                                         scaleDown = 0.94f
                                     )
