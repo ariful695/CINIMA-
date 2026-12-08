@@ -1,5 +1,7 @@
 package com.ariful.euthopiar.ui.screens
 
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -44,15 +46,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,8 +71,12 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -1390,6 +1402,8 @@ private fun MusicTrackRow(
 fun MusicMiniPlayerBar(
     controller: MusicPlayerController,
     onOpenSheet: () -> Unit,
+    onOpenLyrics: () -> Unit = onOpenSheet,
+    onOpenQueue: () -> Unit = onOpenSheet,
     modifier: Modifier = Modifier
 ) {
     val track = controller.currentTrack ?: return
@@ -1398,7 +1412,7 @@ fun MusicMiniPlayerBar(
         (controller.currentPosMs.toFloat() / controller.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val btnRadius by animateDpAsState(
-        targetValue = if (controller.isPlaying) 10.dp else 18.dp,
+        targetValue = if (controller.isPlaying) 12.dp else 20.dp,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 360f),
         label = "miniRadius"
     )
@@ -1408,8 +1422,8 @@ fun MusicMiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF7211D2D))
-            .border(1.dp, Color(0x45DFD7FF), RoundedCornerShape(18.dp))
+            .background(Color(0xF51D1B22))
+            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
             .clickable { onOpenSheet() }
     ) {
         // Progress strip at top edge matching MusicMiniPlayer.tsx
@@ -1417,27 +1431,27 @@ fun MusicMiniPlayerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.5.dp)
-                .background(Color.White.copy(alpha = 0.08f))
+                .background(Color.White.copy(alpha = 0.1f))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(progress)
-                    .background(Brush.horizontalGradient(listOf(AvoColors.MusicPurple, AvoColors.MusicLavender)))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF5842B8), Color(0xFFC9BEFF), Color(0xFFDFD7FF))))
             )
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp)
-                .padding(horizontal = 12.dp),
+                .height(60.dp)
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(ScallopCookieShape(lobes = 10))
                     .background(AvoColors.MusicCanvas),
                 contentAlignment = Alignment.Center
@@ -1448,7 +1462,18 @@ fun MusicMiniPlayerBar(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (controller.isPlaying) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EqualizerBars(color = Color.White)
+                    }
+                }
             }
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
@@ -1460,20 +1485,48 @@ fun MusicMiniPlayerBar(
                 )
                 Text(
                     text = track.artist,
-                    color = AvoColors.MusicLavender,
-                    fontSize = 11.5.sp,
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (controller.isPlaying) {
-                EqualizerBars(color = RhythmLavenderSoft, modifier = Modifier.padding(end = 2.dp))
-            }
+
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { onOpenLyrics() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Subtitles,
+                    contentDescription = "Lyrics",
+                    tint = Color(0xFFCBD5E1),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { onOpenQueue() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlaylistPlay,
+                    contentDescription = "Queue",
+                    tint = Color(0xFFCBD5E1),
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
                     .clip(RoundedCornerShape(btnRadius))
-                    .background(AvoColors.MusicPurple)
+                    .background(Color(0xFF5842B8))
                     .clickable { controller.togglePlayPause() },
                 contentAlignment = Alignment.Center
             ) {
@@ -1492,14 +1545,21 @@ fun MusicMiniPlayerBar(
                     )
                 }
             }
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = "Next",
-                tint = Color.White,
+
+            Box(
                 modifier = Modifier
-                    .size(26.dp)
-                    .clickable { controller.playNext() }
-            )
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { controller.playNext() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "Next",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 }
@@ -1509,6 +1569,7 @@ fun MusicMiniPlayerBar(
 fun MusicNowPlayingSheet(
     controller: MusicPlayerController,
     likedTracks: List<MusicTrack>,
+    initialView: String = "player",
     onToggleLike: (MusicTrack) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1517,291 +1578,592 @@ fun MusicNowPlayingSheet(
     val context = LocalContext.current
     val liked = likedTracks.any { it.id == track.id }
     val scroll = rememberScrollState()
-    var activeModalView by remember { mutableStateOf("player") } // player | lyrics | queue
+    var activeModalView by remember(initialView) { mutableStateOf(initialView) } // player | lyrics | queue | quality
+    var showMoreMenu by remember { mutableStateOf(false) }
+
+    val audioOutput = remember(controller.isPlaying, activeModalView) {
+        try {
+            val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager
+            val devices = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+            val bt = devices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+            val wired = devices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+            when {
+                bt != null -> Triple("bt", bt.productName?.toString()?.ifBlank { "Bluetooth Audio" } ?: "Bluetooth Audio", true)
+                wired != null -> Triple("wired", "Wired Headphones", true)
+                else -> Triple("speaker", "Phone Speaker · ${controller.audioQuality}", false)
+            }
+        } catch (_: Exception) {
+            Triple("speaker", "Phone Speaker · ${controller.audioQuality}", false)
+        }
+    }
 
     val artScale by animateFloatAsState(
-        targetValue = if (controller.isPlaying) 1f else 0.93f,
+        targetValue = if (controller.isPlaying) 1f else 0.94f,
         animationSpec = spring(dampingRatio = 0.56f, stiffness = 260f),
         label = "peanutScale"
     )
     val playShapeRadius by animateDpAsState(
-        targetValue = if (controller.isPlaying) 20.dp else 34.dp,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 320f),
+        targetValue = if (controller.isPlaying) 22.dp else 44.dp,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 340f),
         label = "playCornerMorph"
     )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF14111D),
-        contentColor = Color.White
+        containerColor = Color(0xFF100E14),
+        contentColor = Color.White,
+        dragHandle = null
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(scroll)
-                .padding(horizontal = 22.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Close",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clickable { onDismiss() }
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x338C7148), Color(0x225842B8), Color(0xFF100E14)),
+                        radius = 900f
+                    )
                 )
-
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Top Header matching MusicPlayerModal.tsx
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AvoColors.MusicCapsule)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("player" to "Player", "lyrics" to "Lyrics", "queue" to "Queue").forEach { (id, lbl) ->
-                        val active = activeModalView == id
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF24212B))
+                            .clickable {
+                                if (activeModalView != "player") {
+                                    activeModalView = "player"
+                                } else {
+                                    onDismiss()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (activeModalView != "player") Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (active) AvoColors.MusicPurple else Color.Transparent)
-                                .clickable { activeModalView = id }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = lbl,
-                                color = if (active) Color.White else RhythmSubText,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold
+                                text = when (activeModalView) {
+                                    "lyrics" -> "LYRICS STUDIO"
+                                    "queue" -> "PLAYBACK QUEUE"
+                                    "quality" -> "AUDIO OUTPUT & QUALITY"
+                                    else -> "RHYTHM STUDIO"
+                                },
+                                color = Color(0xFFC9BEFF),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
                             )
                         }
+                        Text(
+                            text = track.album.ifBlank { track.title },
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
                     }
-                }
 
-                Icon(
-                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "Like",
-                    tint = if (liked) Color(0xFFF43F5E) else Color.White,
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clickable { onToggleLike(track) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            if (activeModalView == "lyrics") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(track.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(track.artist, color = RhythmLavenderSoft, fontSize = 12.5.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = controller.lyrics ?: "No synced lyrics found for this track yet.",
-                        color = if (controller.lyrics != null) Color(0xFFE2E8F0) else RhythmSubText,
-                        fontSize = 14.sp,
-                        lineHeight = 22.sp
-                    )
-                }
-            } else if (activeModalView == "queue") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    controller.queue.forEach { t ->
-                        val active = controller.currentTrack?.id == t.id
-                        Row(
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (active) Color(0xFF28213B) else RhythmCardBg)
-                                .clickable { controller.playTrack(t, controller.queue) }
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .background(Color(0xFF24212B))
+                                .clickable {
+                                    activeModalView = if (activeModalView == "quality") "player" else "quality"
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
-                                contentDescription = t.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(42.dp).clip(ScallopCookieShape(10))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(t.title, color = if (active) RhythmLavenderSoft else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(t.artist, color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (active && controller.isPlaying) {
-                                EqualizerBars(color = RhythmLavenderSoft)
-                            }
+                            Icon(Icons.Rounded.Info, "Audio Info", tint = Color.White.copy(alpha = 0.86f), modifier = Modifier.size(20.dp))
                         }
-                    }
-                }
-            } else {
-                // Peanut Double-Stadium Cover Art with glow
-                Box(
-                    modifier = Modifier
-                        .size(256.dp)
-                        .graphicsLayer {
-                            scaleX = artScale
-                            scaleY = artScale
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(240.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(AvoColors.MusicPurple.copy(alpha = 0.42f), Color.Transparent)
+
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF24212B))
+                                    .clickable { showMoreMenu = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.MoreVert, "More", tint = Color.White.copy(alpha = 0.86f), modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                                modifier = Modifier.background(Color(0xFF221F2A))
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Shuffle: ${if (controller.isShuffled) "On" else "Off"}", color = Color.White, fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = Color(0xFFC9BEFF)) },
+                                    onClick = {
+                                        controller.toggleShuffle()
+                                        showMoreMenu = false
+                                    }
                                 )
-                            )
-                    )
-                    AsyncImage(
-                        model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(244.dp)
-                            .clip(PeanutDoubleShape)
-                            .background(AvoColors.MusicCapsule)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = track.title,
-                    color = Color.White,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 2,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = track.artist,
-                    color = AvoColors.MusicLavender,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-
-                if (!controller.errorMessage.isNullOrBlank()) {
-                    Text(controller.errorMessage!!, color = Color(0xFFFCA5A5), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-                }
-
-                val total = controller.durationMs.coerceAtLeast(1L).toFloat()
-                val pos = controller.currentPosMs.coerceIn(0L, controller.durationMs.coerceAtLeast(1L)).toFloat()
-                Slider(
-                    value = pos,
-                    onValueChange = { controller.seekTo(it.toLong()) },
-                    valueRange = 0f..total,
-                    colors = SliderDefaults.colors(
-                        thumbColor = AvoColors.MusicLavender,
-                        activeTrackColor = AvoColors.MusicPurple,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                    ),
-                    modifier = Modifier.padding(top = 14.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(formatAudioMs(controller.currentPosMs), color = RhythmSubText, fontSize = 11.5.sp)
-                    Text(formatAudioMs(controller.durationMs), color = RhythmSubText, fontSize = 11.5.sp)
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Scallop Action Controls Row: Shuffle · Scallop Prev · Morphing Play/Pause · Scallop Next · Repeat
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (controller.isShuffled) AvoColors.MusicLavender else RhythmSubText,
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clickable { controller.toggleShuffle() }
-                    )
-
-                    ScallopActionButton(
-                        icon = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous",
-                        rotateDirection = -1f,
-                        onClick = { controller.playPrevious() }
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(70.dp)
-                            .clip(RoundedCornerShape(playShapeRadius))
-                            .background(AvoColors.MusicLavender)
-                            .clickable { controller.togglePlayPause() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (controller.isBuffering) {
-                            CircularProgressIndicator(
-                                color = AvoColors.MusicLavenderText,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = AvoColors.MusicLavenderText,
-                                modifier = Modifier.size(34.dp)
-                            )
+                                DropdownMenuItem(
+                                    text = { Text("Repeat: ${controller.repeatMode.replaceFirstChar { it.uppercase() }}", color = Color.White, fontSize = 13.sp) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (controller.repeatMode == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                            null,
+                                            tint = Color(0xFFC9BEFF)
+                                        )
+                                    },
+                                    onClick = {
+                                        controller.toggleRepeat()
+                                        showMoreMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Lyrics", color = Color.White, fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Subtitles, null, tint = Color(0xFFC9BEFF)) },
+                                    onClick = {
+                                        activeModalView = "lyrics"
+                                        showMoreMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Queue (${controller.queue.size})", color = Color.White, fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = Color(0xFFC9BEFF)) },
+                                    onClick = {
+                                        activeModalView = "queue"
+                                        showMoreMenu = false
+                                    }
+                                )
+                            }
                         }
                     }
-
-                    ScallopActionButton(
-                        icon = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        rotateDirection = 1f,
-                        onClick = { controller.playNext() }
-                    )
-
-                    Icon(
-                        imageVector = if (controller.repeatMode == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = "Repeat",
-                        tint = if (controller.repeatMode != "off") AvoColors.MusicLavender else RhythmSubText,
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clickable { controller.toggleRepeat() }
-                    )
                 }
 
-                if (!controller.lyrics.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(18.dp))
+
+                if (activeModalView == "lyrics") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .clickable { activeModalView = "lyrics" }
-                            .padding(16.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFF1D1B22))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Lyrics", color = AvoColors.MusicLavender, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(controller.lyrics!!, color = Color(0xFFE2E8F0), fontSize = 13.sp, lineHeight = 20.sp, maxLines = 10, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(track.artist, color = Color(0xFFC9BEFF), fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = controller.lyrics ?: "No lyrics available for this track yet.",
+                            color = if (controller.lyrics != null) Color(0xFFE2E8F0) else RhythmSubText,
+                            fontSize = 14.5.sp,
+                            lineHeight = 23.sp
+                        )
+                    }
+                } else if (activeModalView == "queue") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val queueIdx = controller.queue.indexOfFirst { it.id == track.id }
+                        Text(
+                            text = "Up Next · ${if (controller.queue.isNotEmpty()) "${queueIdx + 1}/${controller.queue.size}" else "0/0"}",
+                            color = Color(0xFFC9BEFF),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        controller.queue.forEach { t ->
+                            val active = controller.currentTrack?.id == t.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (active) Color(0xFF28213B) else Color(0xFF1D1B22))
+                                    .clickable { controller.playTrack(t, controller.queue) }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
+                                    contentDescription = t.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(44.dp).clip(ScallopCookieShape(10))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(t.title, color = if (active) Color(0xFFDFD7FF) else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(t.artist, color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (active && controller.isPlaying) {
+                                    EqualizerBars(color = Color(0xFFC9BEFF))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove",
+                                        tint = RhythmSubText,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clickable { controller.removeFromQueue(t.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (activeModalView == "quality") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFF1D1B22))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Streaming Audio Bitrate", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Select preferred Rhythm audio bitrate & output", color = RhythmSubText, fontSize = 12.5.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("LOW", "MED", "HIGH", "MAX").forEach { q ->
+                                val selected = controller.audioQuality == q
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) Color(0xFF5842B8) else Color(0xFF2B2734))
+                                        .clickable { controller.updateAudioQuality(q) }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(q, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Active Output: ${audioOutput.second}",
+                            color = if (audioOutput.third) Color(0xFF8DE084) else Color(0xFFC9BEFF),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    // Bronze-Gold Outer Frame + 91% Peanut Artwork matching MusicPlayerModal.tsx
+                    Box(
+                        modifier = Modifier
+                            .size(264.dp)
+                            .graphicsLayer {
+                                scaleX = artScale
+                                scaleY = artScale
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(PeanutDoubleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF9C7F52), Color(0xFF7A613D), Color(0xFF57452B))
+                                    )
+                                )
+                        )
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize(0.91f)
+                                .clip(PeanutDoubleShape)
+                                .background(Color(0xFF1E1A27))
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    // Title + Artist Left, Lyrics & Like Rounded Square Buttons Right
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = track.title,
+                                color = Color.White,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track.artist,
+                                color = Color.White.copy(alpha = 0.75f),
+                                fontSize = 14.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                            Row(
+                                modifier = Modifier.padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (track.language.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color(0xFF2A243D))
+                                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(track.language, color = Color(0xFFC9BEFF), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (track.releaseYear.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(track.releaseYear, color = Color.White.copy(alpha = 0.78f), fontSize = 10.5.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF23202A))
+                                    .clickable { activeModalView = "lyrics" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Subtitles, "Lyrics", tint = Color(0xFFDFD7FF), modifier = Modifier.size(20.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF23202A))
+                                    .clickable { onToggleLike(track) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (liked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!controller.errorMessage.isNullOrBlank()) {
+                        Text(controller.errorMessage!!, color = Color(0xFFFCA5A5), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Elevated Control Deck Card (#1D1B22) matching MusicPlayerModal.tsx
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(Color(0xFF1D1B22))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Top Deck Row: Wide Morphing Purple Play/Pause Pill/RoundedRect + Scallop Next Button
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(66.dp)
+                                    .clip(RoundedCornerShape(playShapeRadius))
+                                    .background(Color(0xFF5842B8))
+                                    .clickable { controller.togglePlayPause() },
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (controller.isBuffering) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFDFD7FF),
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("Loading", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(
+                                        imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play/Pause",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (controller.isPlaying) "Pause" else "Play",
+                                        color = Color.White,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            ScallopActionButton(
+                                icon = Icons.Rounded.SkipNext,
+                                contentDescription = "Next Track",
+                                rotateDirection = 1f,
+                                onClick = { controller.playNext() },
+                                size = 66.dp,
+                                containerColor = Color(0xFF34303D),
+                                iconTint = Color.White
+                            )
+                        }
+
+                        // Bottom Deck Row: Scallop Prev Button + Progress Scrubber
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ScallopActionButton(
+                                icon = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous Track",
+                                rotateDirection = -1f,
+                                onClick = { controller.playPrevious() },
+                                size = 66.dp,
+                                containerColor = Color(0xFF34303D),
+                                iconTint = Color.White
+                            )
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                val total = controller.durationMs.coerceAtLeast(1L).toFloat()
+                                val pos = controller.currentPosMs.coerceIn(0L, controller.durationMs.coerceAtLeast(1L)).toFloat()
+                                Slider(
+                                    value = pos,
+                                    onValueChange = { controller.seekTo(it.toLong()) },
+                                    valueRange = 0f..total,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color(0xFFC9BEFF),
+                                        activeTrackColor = Color(0xFFC9BEFF),
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                    )
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(formatAudioMs(controller.currentPosMs), color = RhythmSubText, fontSize = 11.sp)
+                                    Text(formatAudioMs(controller.durationMs), color = RhythmSubText, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Bottom Auxiliary Bar: Audio Output Pill + Queue Counter Pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (audioOutput.third) Color(0xFF233320) else Color(0xFF1D1B22))
+                                .clickable { activeModalView = "quality" }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = when (audioOutput.first) {
+                                    "bt" -> Icons.Rounded.Bluetooth
+                                    "wired" -> Icons.Rounded.Headphones
+                                    else -> Icons.Rounded.Speaker
+                                },
+                                contentDescription = null,
+                                tint = if (audioOutput.third) Color(0xFF8DE084) else Color(0xFFC9BEFF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = audioOutput.second,
+                                color = if (audioOutput.third) Color(0xFFCFF8C9) else Color.White.copy(alpha = 0.88f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        val qIdx = controller.queue.indexOfFirst { it.id == track.id }
+                        Row(
+                            modifier = Modifier
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xFF1D1B22))
+                                .clickable { activeModalView = "queue" }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlaylistPlay, null, tint = Color(0xFFC9BEFF), modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Queue ${if (controller.queue.isNotEmpty()) "${qIdx + 1}/${controller.queue.size}" else "0/0"}",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(26.dp))
             }
-            Spacer(modifier = Modifier.height(30.dp))
         }
     }
 }

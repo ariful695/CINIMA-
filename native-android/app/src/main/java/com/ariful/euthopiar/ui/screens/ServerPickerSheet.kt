@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,8 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -44,10 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ServerPickerTarget
@@ -68,13 +75,15 @@ fun ServerPickerSheet(
     onDismiss: () -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var sources by remember(target) { mutableStateOf<List<StreamSource>>(emptyList()) }
     var subtitles by remember(target) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var isFastLoading by remember(target) { mutableStateOf(true) }
     var isFullScanning by remember(target) { mutableStateOf(true) }
-    var activeFilter by remember(target) { mutableStateOf("All") }
+    var selectedLanguage by remember(target) { mutableStateOf("All") }
+    var activeTypeFilter by remember(target) { mutableStateOf("All") } // All | Instant | P2P | 1080p / 4K | Verified
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
 
     LaunchedEffect(target, refreshSeed) {
@@ -97,28 +106,43 @@ fun ServerPickerSheet(
         isFullScanning = false
     }
 
-    val filteredSources = remember(sources, activeFilter) {
-        when (activeFilter) {
-            "Hindi / Multi" -> sources.filter {
-                it.audioLanguage.contains("Hindi", true) ||
-                    it.audioLanguage.contains("Dual", true) ||
-                    it.audioLanguage.contains("Multi", true) ||
-                    it.label.contains("Hindi", true) ||
-                    it.providerName.contains("Hindi", true)
+    val languageCounts = remember(sources) {
+        val counts = linkedMapOf<String, Int>()
+        val tags = listOf("Hindi", "English", "Dual Audio", "Tamil", "Telugu", "Bengali", "Japanese", "Korean", "Original")
+        tags.forEach { tag ->
+            val count = sources.count { s ->
+                s.audioLanguage.contains(tag, true) ||
+                    (tag == "Hindi" && (s.label.contains("Hindi", true) || s.providerName.contains("Hindi", true)))
             }
-            "HLS Direct" -> sources.filter { it.format.equals("hls", true) || it.url.contains(".m3u8", true) }
-            "1080p / 4K" -> sources.filter {
-                it.quality.contains("1080", true) || it.quality.contains("4K", true) || it.quality.contains("2160", true)
+            if (count > 0) counts[tag] = count
+        }
+        counts
+    }
+
+    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter) {
+        sources.filter { src ->
+            val langOk = if (selectedLanguage == "All") {
+                true
+            } else {
+                src.audioLanguage.contains(selectedLanguage, true) ||
+                    (selectedLanguage == "Hindi" && (src.label.contains("Hindi", true) || src.providerName.contains("Hindi", true)))
             }
-            "Verified" -> sources.filter { it.isVerified }
-            else -> sources
+            val isP2P = src.isP2P || src.url.contains("/api/torrent/stream", true)
+            val typeOk = when (activeTypeFilter) {
+                "Instant" -> !isP2P
+                "P2P" -> isP2P
+                "1080p / 4K" -> src.quality.contains("1080", true) || src.quality.contains("4K", true) || src.quality.contains("2160", true)
+                "Verified" -> src.isVerified
+                else -> true
+            }
+            langOk && typeOk
         }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0B0E16),
+        containerColor = Color(0xFF0A0D16),
         contentColor = Color.White
     ) {
         Column(
@@ -128,17 +152,43 @@ fun ServerPickerSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Sheet Title & Controls
+            // Website-Style Header with Poster + SELECT AUDIO & QUALITY Badge + Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                val posterUrl = AvoRepository.tmdbImageUrl(target.item.posterPath, "w185")
+                Box(
+                    modifier = Modifier
+                        .width(50.dp)
+                        .height(72.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF151B2B))
+                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp))
+                ) {
+                    if (!posterUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(posterUrl).crossfade(true).build(),
+                            contentDescription = target.item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "SELECT AUDIO & QUALITY",
+                        color = AvoColors.Emerald,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp
+                    )
                     Text(
                         text = target.item.title,
                         color = Color.White,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -149,7 +199,7 @@ fun ServerPickerSheet(
                             if (!target.episodeTitle.isNullOrBlank()) append(" — ${target.episodeTitle}")
                         }
                     } else {
-                        "${target.item.releaseDate.take(4).ifBlank { "Feature Film" }} · Select Stream Server"
+                        "${target.item.releaseDate.take(4).ifBlank { "Movie" }} · Tap any server to play"
                     }
                     Text(
                         text = subLabel,
@@ -160,55 +210,87 @@ fun ServerPickerSheet(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(AvoColors.TileDark)
-                            .border(1.dp, AvoColors.GlassBorder, CircleShape)
-                            .clickable { refreshSeed++ },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(AvoColors.TileDark)
                             .border(1.dp, AvoColors.GlassBorder, CircleShape)
                             .clickable { onDismiss() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(17.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(AvoColors.TileDark)
+                            .border(1.dp, AvoColors.GlassBorder, CircleShape)
+                            .clickable { refreshSeed++ },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(17.dp))
                     }
                 }
             }
 
-            // Filter Pills
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("All", "Hindi / Multi", "HLS Direct", "1080p / 4K", "Verified")) { filter ->
-                    val active = activeFilter == filter
+            // Dynamic Audio Language Filter Pills
+            if (languageCounts.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    item(key = "lang-all") {
+                        val active = selectedLanguage == "All"
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) Color(0xFF2563EB) else AvoColors.TileDark)
+                                .border(1.dp, if (active) Color(0xFF60A5FA) else AvoColors.GlassBorder, RoundedCornerShape(50))
+                                .clickable { selectedLanguage = "All" }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("All Audio (${sources.size})", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    items(languageCounts.entries.toList(), key = { "lang-${it.key}" }) { (lang, count) ->
+                        val active = selectedLanguage == lang
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) Color(0xFF2563EB) else AvoColors.TileDark)
+                                .border(1.dp, if (active) Color(0xFF60A5FA) else AvoColors.GlassBorder, RoundedCornerShape(50))
+                                .clickable { selectedLanguage = lang }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("$lang ($count)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // Stream Type & Quality Pills
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                items(listOf("All", "Instant", "P2P", "1080p / 4K", "Verified")) { filter ->
+                    val active = activeTypeFilter == filter
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(if (active) Color.White else AvoColors.TileDark)
-                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(50))
-                            .clickable { activeFilter = filter }
-                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp))
+                            .clickable { activeTypeFilter = filter }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = filter,
-                            color = if (active) Color(0xFF020617) else Color.White,
-                            fontSize = 11.5.sp,
+                            color = if (active) Color(0xFF020617) else Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
 
-            // Status / Subtitle Count Row
+            // Scan Progress & Subtitles Indicator
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -222,13 +304,13 @@ fun ServerPickerSheet(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (sources.isEmpty()) "Resolving fastest servers..." else "Scanning extra providers...",
+                            text = if (sources.isEmpty()) "Searching Hindi, Nuvio & Stremio servers..." else "Scanning extra & P2P indexers...",
                             color = AvoColors.TextSecondary,
                             fontSize = 11.5.sp
                         )
                     } else {
                         Text(
-                            text = "${filteredSources.size} stream${if (filteredSources.size == 1) "" else "s"} ready",
+                            text = "${filteredSources.size} server${if (filteredSources.size == 1) "" else "s"} ready",
                             color = AvoColors.Emerald,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -255,17 +337,13 @@ fun ServerPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 420.dp),
+                    .heightIn(min = 180.dp, max = 430.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
                 contentPadding = PaddingValues(bottom = 12.dp)
             ) {
                 if (isFastLoading && sources.isEmpty()) {
                     items(4) {
-                        ShimmerBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(70.dp)
-                        )
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp))
                     }
                 } else if (filteredSources.isEmpty() && !isFullScanning) {
                     item(key = "noServers") {
@@ -285,17 +363,23 @@ fun ServerPickerSheet(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
+                            Text(
+                                text = "Check Settings -> Providers to ensure Hindi & P2P providers are enabled.",
+                                color = AvoColors.TextSecondary,
+                                fontSize = 12.sp
+                            )
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(accent)
                                     .clickable {
-                                        activeFilter = "All"
+                                        selectedLanguage = "All"
+                                        activeTypeFilter = "All"
                                         refreshSeed++
                                     }
                                     .padding(horizontal = 18.dp, vertical = 9.dp)
                             ) {
-                                Text("Retry Providers", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Retry All Providers", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -303,7 +387,7 @@ fun ServerPickerSheet(
                     items(filteredSources, key = { "${it.id}-${it.url}-${it.audioLanguage}" }) { src ->
                         ServerSourceCard(
                             source = src,
-                            onClick = { onSelectStream(src, sources, subtitles) }
+                            onClick = { onSelectStream(src, filteredSources.ifEmpty { sources }, subtitles) }
                         )
                     }
                 }
@@ -319,6 +403,7 @@ private fun ServerSourceCard(
 ) {
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.98f)
+    val isP2P = source.isP2P || source.url.contains("/api/torrent/stream", true)
     val qColor = when {
         source.quality.contains("4K", true) || source.quality.contains("2160", true) -> Color(0xFFF59E0B)
         source.quality.contains("1080", true) -> AvoColors.Emerald
@@ -331,7 +416,11 @@ private fun ServerSourceCard(
             .then(tapMod)
             .clip(RoundedCornerShape(15.dp))
             .background(AvoColors.TileDark)
-            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(15.dp))
+            .border(
+                1.dp,
+                if (isP2P) Color(0x458B5CF6) else AvoColors.GlassBorder,
+                RoundedCornerShape(15.dp)
+            )
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -352,12 +441,12 @@ private fun ServerSourceCard(
             )
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = source.label,
                     color = Color.White,
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -372,31 +461,55 @@ private fun ServerSourceCard(
                     )
                 }
             }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
+                // Instant Direct vs P2P Torrent Pill
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (isP2P) Color(0x288B5CF6) else Color(0x2210B981))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isP2P) Icons.Rounded.CloudDownload else Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = if (isP2P) Color(0xFFC4B5FD) else AvoColors.Emerald,
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = if (isP2P) "P2P" else source.format.uppercase(),
+                        color = if (isP2P) Color(0xFFC4B5FD) else AvoColors.Emerald,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+
                 Text(
                     text = source.providerName,
                     color = AvoColors.TextSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                Text(
-                    text = source.format.uppercase(),
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+
                 if (source.audioLanguage.isNotBlank() && source.audioLanguage != "Original") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Icon(Icons.Rounded.Language, null, tint = AvoColors.TextMuted, modifier = Modifier.size(11.dp))
-                        Text(source.audioLanguage, color = Color(0xFF93C5FD), fontSize = 10.5.sp)
+                        Icon(Icons.Rounded.Language, null, tint = Color(0xFF93C5FD), modifier = Modifier.size(11.dp))
+                        Text(source.audioLanguage, color = Color(0xFF93C5FD), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+
+                if ((source.seeders ?: 0) > 0) {
+                    Text("${source.seeders} seeds", color = Color(0xFF86EFAC), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
                 if (!source.sizeLabel.isNullOrBlank()) {
-                    Text(source.sizeLabel, color = AvoColors.TextMuted, fontSize = 10.5.sp)
+                    Text(source.sizeLabel, color = AvoColors.TextMuted, fontSize = 10.sp)
                 }
             }
         }
@@ -417,21 +530,26 @@ private fun sortSourcesByPreference(
     sources: List<StreamSource>,
     preferredQuality: String
 ): List<StreamSource> {
-    if (preferredQuality.equals("Auto", ignoreCase = true)) {
-        return sources.sortedByDescending {
-            (if (it.isVerified) 20 else 0) +
-                (if (it.format.equals("hls", true) || it.url.contains(".m3u8", true)) 10 else 0) +
-                when {
-                    it.quality.contains("1080", true) -> 6
-                    it.quality.contains("4K", true) || it.quality.contains("2160", true) -> 5
-                    it.quality.contains("720", true) -> 4
-                    else -> 1
-                }
-        }
-    }
-    return sources.sortedByDescending {
-        val matchesPref = it.quality.contains(preferredQuality, ignoreCase = true) ||
-            (preferredQuality == "4K" && it.quality.contains("2160", ignoreCase = true))
-        (if (matchesPref) 100 else 0) + (if (it.isVerified) 20 else 0)
+    return sources.sortedByDescending { src ->
+        val isP2P = src.isP2P || src.url.contains("/api/torrent/stream", true)
+        val isHls = src.format.equals("hls", true) || src.url.contains(".m3u8", true)
+        val isRemux = src.url.contains("remux=1", true)
+        val matchesPref = !preferredQuality.equals("Auto", true) && (
+            src.quality.contains(preferredQuality, true) ||
+                (preferredQuality == "4K" && src.quality.contains("2160", true))
+            )
+        (if (matchesPref) 300 else 0) +
+            (if (!isP2P) 160 else 0) +
+            (if (src.isVerified) 80 else 0) +
+            (if (isHls) 50 else 0) +
+            (if (isRemux) -25 else 0) +
+            (if (src.audioLanguage.contains("Hindi", true)) 35 else 0) +
+            ((src.seeders ?: 0).coerceAtMost(200) / 8) +
+            when {
+                src.quality.contains("1080", true) -> 20
+                src.quality.contains("4K", true) || src.quality.contains("2160", true) -> 18
+                src.quality.contains("720", true) -> 12
+                else -> 4
+            }
     }
 }

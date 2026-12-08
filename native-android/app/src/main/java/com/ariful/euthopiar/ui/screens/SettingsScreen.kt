@@ -24,9 +24,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.History
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -87,6 +90,10 @@ fun SettingsScreen(
     onSelectBufferMb: (Int) -> Unit,
     disabledProviderIds: Set<String>,
     onToggleProvider: (String, Boolean) -> Unit,
+    customProviders: List<ProviderConfig> = emptyList(),
+    onEnableAllProviders: () -> Unit = {},
+    onAddCustomProvider: (String, String, ProviderKind) -> Unit = { _, _, _ -> },
+    onRemoveCustomProvider: (String) -> Unit = {},
     watchlist: List<MediaItem>,
     continueWatching: List<WatchProgressItem>,
     onOpenDetails: (MediaItem) -> Unit,
@@ -101,8 +108,13 @@ fun SettingsScreen(
     var subTab by remember { mutableStateOf("settings") } // settings | providers | mylist | history
     var serverInput by remember(serverUrl) { mutableStateOf(serverUrl) }
     var healthStatus by remember { mutableStateOf<String?>(null) }
+    var customNameInput by remember { mutableStateOf("") }
+    var customUrlInput by remember { mutableStateOf("") }
+    var customKind by remember { mutableStateOf(ProviderKind.STREMIO) }
 
-    val allProviders = remember { DefaultProviders.NUVIO_REPOS + DefaultProviders.STREMIO_ADDONS }
+    val allProviders = remember(customProviders) {
+        DefaultProviders.NUVIO_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders
+    }
     val providerHealth = remember { mutableStateMapOf<String, ProviderHealthEntry>() }
     var isCheckingProviders by remember { mutableStateOf(false) }
 
@@ -250,6 +262,159 @@ fun SettingsScreen(
                         HealthCountChip("Slow: $degradedCount", Color(0xFFF59E0B), Modifier.weight(1f))
                         HealthCountChip("Offline: $offlineCount", Color(0xFFF87171), Modifier.weight(1f))
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x2210B981))
+                            .border(1.dp, AvoColors.Emerald.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable { onEnableAllProviders() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.Translate, null, tint = AvoColors.Emerald, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Activate All Hindi, Anime & P2P Providers",
+                            color = AvoColors.Emerald,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            item(key = "addCustomProviderCard") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(AvoColors.TileDark)
+                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Install Custom Repo / Addon", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(ProviderKind.STREMIO to "Stremio Addon", ProviderKind.NUVIO to "Nuvio Repo").forEach { (k, lbl) ->
+                            val active = customKind == k
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) accent else Color.White.copy(alpha = 0.06f))
+                                    .clickable { customKind = k }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(lbl, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF090D16))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (customNameInput.isEmpty()) {
+                            Text("Name (e.g. Hindi Addon / CNCVerse)", color = AvoColors.TextMuted, fontSize = 12.5.sp)
+                        }
+                        BasicTextField(
+                            value = customNameInput,
+                            onValueChange = { customNameInput = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(accent),
+                            textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF090D16))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (customUrlInput.isEmpty()) {
+                            Text("Manifest URL (https://.../manifest.json)", color = AvoColors.TextMuted, fontSize = 12.5.sp)
+                        }
+                        BasicTextField(
+                            value = customUrlInput,
+                            onValueChange = { customUrlInput = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(accent),
+                            textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent)
+                            .clickable {
+                                if (customUrlInput.trim().startsWith("http", ignoreCase = true)) {
+                                    onAddCustomProvider(customNameInput, customUrlInput, customKind)
+                                    customNameInput = ""
+                                    customUrlInput = ""
+                                }
+                            }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Install Provider", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (customProviders.isNotEmpty()) {
+                item(key = "customGroupLabel") {
+                    Text(
+                        text = "Custom Installed Providers (${customProviders.size})",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+                items(customProviders, key = { it.id }) { p ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ProviderCard(
+                            provider = p,
+                            enabled = !disabledProviderIds.contains(p.id),
+                            health = providerHealth[p.id],
+                            onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0x26EF4444))
+                                    .clickable { onRemoveCustomProvider(p.id) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Delete, null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(14.dp))
+                                Text("Remove", color = Color(0xFFFCA5A5), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -274,7 +439,7 @@ fun SettingsScreen(
 
             item(key = "stremioGroupLabel") {
                 Text(
-                    text = "Stremio & Live Addons (${DefaultProviders.STREMIO_ADDONS.size})",
+                    text = "Stremio, Anime & Live Addons (${DefaultProviders.STREMIO_ADDONS.size})",
                     color = Color.White,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,

@@ -41,6 +41,83 @@ class AppPreferences(context: Context) {
         prefs.edit().putStringSet("disabled_provider_ids", next).apply()
     }
 
+    fun enableAllProviders() {
+        prefs.edit().putStringSet("disabled_provider_ids", emptySet()).apply()
+    }
+
+    fun getCustomProviders(): List<ProviderConfig> {
+        val raw = prefs.getString("custom_providers_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val url = o.optString("manifestUrl").trim()
+                    if (url.isBlank()) continue
+                    val kindRaw = o.optString("kind", "STREMIO")
+                    val kind = ProviderKind.entries.firstOrNull { it.name.equals(kindRaw, true) } ?: ProviderKind.STREMIO
+                    add(
+                        ProviderConfig(
+                            id = o.optString("id").ifBlank { "custom-$i" },
+                            name = o.optString("name").ifBlank { "Custom Provider" },
+                            author = o.optString("author", "Custom"),
+                            description = o.optString("description", "User-installed manifest URL"),
+                            manifestUrl = url,
+                            kind = kind,
+                            tags = listOf("Custom"),
+                            pluginCount = 1
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addCustomProvider(name: String, manifestUrl: String, kind: ProviderKind): List<ProviderConfig> {
+        val cleanUrl = manifestUrl.trim()
+        if (cleanUrl.isBlank()) return getCustomProviders()
+        val cleanName = name.trim().ifBlank {
+            if (kind == ProviderKind.NUVIO) "Custom Nuvio Repo" else "Custom Stremio Addon"
+        }
+        val existing = getCustomProviders().filterNot { it.manifestUrl.equals(cleanUrl, ignoreCase = true) }
+        val newEntry = ProviderConfig(
+            id = "custom-${System.currentTimeMillis()}",
+            name = cleanName,
+            author = "Custom",
+            description = cleanUrl,
+            manifestUrl = cleanUrl,
+            kind = kind,
+            tags = listOf("Custom"),
+            pluginCount = 1
+        )
+        val next = listOf(newEntry) + existing
+        saveCustomProviders(next)
+        return next
+    }
+
+    fun removeCustomProvider(id: String): List<ProviderConfig> {
+        val next = getCustomProviders().filterNot { it.id == id }
+        saveCustomProviders(next)
+        return next
+    }
+
+    private fun saveCustomProviders(list: List<ProviderConfig>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("author", p.author)
+                put("description", p.description)
+                put("manifestUrl", p.manifestUrl)
+                put("kind", p.kind.name)
+            })
+        }
+        prefs.edit().putString("custom_providers_json", arr.toString()).apply()
+    }
+
     fun getThemeAccent(): ThemeAccent =
         ThemeAccent.fromKey(prefs.getString("theme_accent", "red"))
 

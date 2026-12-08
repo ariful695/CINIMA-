@@ -124,7 +124,9 @@ data class StreamSource(
     val isDirectPlayable: Boolean = true,
     val isVerified: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
-    val note: String? = null
+    val note: String? = null,
+    val seeders: Int? = null,
+    val isP2P: Boolean = false
 )
 
 data class SubtitleTrack(
@@ -167,7 +169,11 @@ data class LiveEventItem(
     val teamB: String = "",
     val statusText: String = "LIVE",
     val channelId: String? = null,
-    val streamUrl: String? = null
+    val streamUrl: String? = null,
+    val league: String = "",
+    val score: String = "",
+    val isLive: Boolean = true,
+    val channels: List<LiveChannel> = emptyList()
 )
 
 data class MusicTrack(
@@ -242,37 +248,47 @@ object DefaultProviders {
     val NUVIO_REPOS = listOf(
         ProviderConfig(
             id = "nuvio-cb-providers",
-            name = "CB-Providers",
+            name = "CB-Providers (Hindi & Multi OTT)",
             author = "SA7ANI",
-            description = "Hindi & multi-audio OTT scrapers (MoviesDrive, 4KHDHub, Castle, DesiFlix, NetMirror)",
+            description = "Top Hindi & multi-audio OTT scrapers (MoviesDrive, 4KHDHub, Castle, DesiFlix)",
             manifestUrl = "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
             kind = ProviderKind.NUVIO,
-            tags = listOf("Hindi", "Multi"),
+            tags = listOf("Hindi", "Multi", "OTT"),
             pluginCount = 29
         ),
         ProviderConfig(
             id = "nuvio-hindi-d3adlyrocket",
-            name = "Hindi Nuvio",
-            author = "NuvioPlugin",
-            description = "Dedicated Hindi, Bollywood & dubbed HD movie/series scrapers",
-            manifestUrl = "https://raw.githubusercontent.com/NuvioPlugin/hindi-nuvio/refs/heads/main/manifest.json",
+            name = "Hindi-Nuvio (Bollywood & Hindi Dubbed)",
+            author = "D3adlyRocket",
+            description = "Dedicated Hindi, Bollywood & Hindi-dubbed HD movies and web series scrapers",
+            manifestUrl = "https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "Bollywood"),
-            pluginCount = 12
-        ),
-        ProviderConfig(
-            id = "nuvio-abinanthankv-4",
-            name = "Spidey / Abinanthankv",
-            author = "abinanthankv",
-            description = "Fast Indian & English direct HLS/MP4 scrapers",
-            manifestUrl = "https://raw.githubusercontent.com/abinanthankv/nuvio-providers/refs/heads/main/manifest.json",
-            kind = ProviderKind.NUVIO,
-            tags = listOf("Hindi", "Fast"),
             pluginCount = 14
         ),
         ProviderConfig(
+            id = "nuvio-abinanthankv-4",
+            name = "Abinanthankv (Hindi & Indian Multi)",
+            author = "Abinanthankv",
+            description = "Fast Indian, Hindi, Tamil & Telugu direct HLS/MP4 OTT scrapers",
+            manifestUrl = "https://raw.githubusercontent.com/Abinanthankv/NuvioRepo/refs/heads/master/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "Indian"),
+            pluginCount = 14
+        ),
+        ProviderConfig(
+            id = "nuvio-phisher98-2",
+            name = "Phisher98 Hindi & Anime",
+            author = "phisher98",
+            description = "High-availability DesiFlix, PlayIMDb, AnimeWorld & VideoCDN scrapers",
+            manifestUrl = "https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "Anime"),
+            pluginCount = 24
+        ),
+        ProviderConfig(
             id = "nuvio-michat88-3",
-            name = "Michat88 Nuvio",
+            name = "Michat88 Multi HD Scrapers",
             author = "michat88",
             description = "Multi-host HD direct scrapers for movies and TV series",
             manifestUrl = "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json",
@@ -282,29 +298,19 @@ object DefaultProviders {
         ),
         ProviderConfig(
             id = "nuvio-d3adlyrocket-1",
-            name = "All-in-One Nuvio",
+            name = "All-in-One Community Collection",
             author = "NuvioPlugin",
-            description = "Full community collection (VidLink, VixSrc, UHDMovies, HiAnime, AnimeKai)",
+            description = "Full community collection (VidLink, VixSrc, UHDMovies, HiAnime)",
             manifestUrl = "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("All", "Anime"),
             pluginCount = 42
         ),
         ProviderConfig(
-            id = "nuvio-phisher98-2",
-            name = "Phisher98 Nuvio",
-            author = "phisher98",
-            description = "High-availability DesiFlix, PlayIMDb, AnimeWorld & VideoCDN scrapers",
-            manifestUrl = "https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json",
-            kind = ProviderKind.NUVIO,
-            tags = listOf("Hindi", "Anime"),
-            pluginCount = 24
-        ),
-        ProviderConfig(
             id = "nuvio-yoruix",
-            name = "Yoruix Nuvio",
+            name = "Yoruix English & Multi Backup",
             author = "yoruix",
-            description = "Multi-source backup scrapers for English & international titles",
+            description = "Multi-source backup scrapers for English, Anime & international titles",
             manifestUrl = "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("English", "Backup"),
@@ -327,7 +333,7 @@ object DefaultProviders {
             id = "stremio-hdhub",
             name = "HdHub (Hindi & Multi)",
             author = "Volecitor",
-            description = "Hindi/English high-bitrate streams for movies & series",
+            description = "Hindi, Dual-Audio & English high-bitrate streams for movies & series",
             manifestUrl = "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json",
             kind = ProviderKind.STREMIO,
             tags = listOf("Hindi", "Multi"),
@@ -344,23 +350,143 @@ object DefaultProviders {
             pluginCount = 1
         ),
         ProviderConfig(
+            id = "stremio-nuviostreams",
+            name = "Nuvio Streams (Direct HTTPS)",
+            author = "Hayduk",
+            description = "Fast direct HTTPS streams for Hollywood movies & series",
+            manifestUrl = "https://nuviostreams.hayd.uk/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Direct HTTPS", "Fast"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-webstreamr",
+            name = "WebStreamr (Direct HTTPS)",
+            author = "WebStreamr",
+            description = "Multi-server direct HTTPS streams for movies & TV",
+            manifestUrl = "https://87d6a6ef6b58-webstreamrmbg.baby-beamup.club/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Direct HTTPS", "Multi"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-showbox",
+            name = "Showbox HD",
+            author = "Codiv",
+            description = "High-speed HD movies & TV series direct servers",
+            manifestUrl = "https://showbox.codiv.dpdns.org/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Direct", "HD"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-hianime",
+            name = "HiAnime Streams (Sub & Dub)",
+            author = "HiAnime",
+            description = "Dedicated Anime Sub & English/Hindi Dub HLS streams",
+            manifestUrl = "https://streamio-hianime.onrender.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Anime", "Sub/Dub"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-animestream",
+            name = "AnimeStream (Workers)",
+            author = "Keypop",
+            description = "Fast Cloudflare Workers anime streaming addon",
+            manifestUrl = "https://animestream-addon.keypop3750.workers.dev/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Anime", "Fast"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-animee",
+            name = "Animee Multi-Server",
+            author = "Stravo",
+            description = "Multi-server anime episodes & anime movies",
+            manifestUrl = "https://animee.stravo.site/local/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Anime", "Multi"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
             id = "stremio-torrentio",
-            name = "Torrentio",
+            name = "Torrentio (P2P Prebuffer)",
             author = "TheBeastLT",
-            description = "Multi-resolution P2P stream provider via BitTorrent",
+            description = "Multi-resolution P2P stream provider via BitTorrent prebuffering",
             manifestUrl = "https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|sort=seeders/manifest.json",
             kind = ProviderKind.STREMIO,
             tags = listOf("P2P", "Index"),
             pluginCount = 1
         ),
         ProviderConfig(
+            id = "stremio-mediafusion",
+            name = "MediaFusion (Hindi & Multi P2P)",
+            author = "ElfHosted",
+            description = "Multi-language Hindi, Tamil, Telugu & English torrents",
+            manifestUrl = "https://mediafusion.elfhosted.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "P2P"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-torz",
+            name = "StremThru Torz (P2P)",
+            author = "MunifTanjim",
+            description = "Aggregated P2P torrent streams for movies, series & anime",
+            manifestUrl = "https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("P2P", "Multi"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-filtorrent",
+            name = "Filtorrent (Multi-Index P2P)",
+            author = "Filtorrent",
+            description = "Fast seeded P2P torrents with multi-audio index support",
+            manifestUrl = "https://ce8c71dcef3b-filtorrent.baby-beamup.club/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("P2P", "Index"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-meteor",
+            name = "Meteor (Anime & VOD P2P)",
+            author = "MidnightIgnite",
+            description = "Anime & TV series torrent indexer",
+            manifestUrl = "https://meteorfortheweebs.midnightignite.me/stremio/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Anime", "P2P"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-torrentsdb",
+            name = "TorrentsDB (P2P)",
+            author = "TorrentsDB",
+            description = "High-seeder torrent index for movies and TV",
+            manifestUrl = "https://torrentsdb.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("P2P", "Index"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-comet",
+            name = "Comet (P2P)",
+            author = "ElfHosted",
+            description = "Fast Stremio/Torrentio-compatible P2P aggregator",
+            manifestUrl = "https://comet.elfhosted.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("P2P", "Fast"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
             id = "stremio-peerflix",
-            name = "Peerflix",
+            name = "Peerflix (Multi P2P)",
             author = "Peerflix",
-            description = "Fast multi-language community streams for movies & series",
+            description = "Multi-language community P2P streams for movies & series",
             manifestUrl = "https://peerflix.mov/manifest.json",
             kind = ProviderKind.STREMIO,
-            tags = listOf("Multi", "Streams"),
+            tags = listOf("Multi", "P2P"),
             pluginCount = 1
         ),
         ProviderConfig(
@@ -381,6 +507,16 @@ object DefaultProviders {
             manifestUrl = "/api/playfy/manifest.json",
             kind = ProviderKind.LIVE,
             tags = listOf("Live TV", "Sports"),
+            pluginCount = 1
+        ),
+        ProviderConfig(
+            id = "stremio-cricfy",
+            name = "CricFy Sports & Live TV",
+            author = "CricFy",
+            description = "Cricket, Football, FanCode, SonyLiv & live international TV channels",
+            manifestUrl = "https://cricfy-stremio-addon.vercel.app/manifest.json",
+            kind = ProviderKind.LIVE,
+            tags = listOf("Cricket", "Football"),
             pluginCount = 1
         )
     )

@@ -1,16 +1,23 @@
 package com.ariful.euthopiar.ui.screens
 
+import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.ariful.euthopiar.MusicPlaybackService
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MusicTrack
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,7 +29,11 @@ class MusicPlayerController(
     private val repository: AvoRepository,
     private val prefs: AppPreferences? = null
 ) {
-    private val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext).build()
+    private val appContext = context.applicationContext
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var pendingMediaItem: MediaItem? = null
+
     private val scope = CoroutineScope(Dispatchers.Main)
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
@@ -53,7 +64,46 @@ class MusicPlayerController(
         private set
 
     init {
-        player.addListener(object : Player.Listener {
+        MusicPlaybackService.onSkipNextRequested = {
+            scope.launch { playNext() }
+        }
+        MusicPlaybackService.onSkipPreviousRequested = {
+            scope.launch { playPrevious() }
+        }
+
+        val sessionToken = SessionToken(appContext, ComponentName(appContext, MusicPlaybackService::class.java))
+        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+        controllerFuture = future
+
+        future.addListener({
+            try {
+                val controller = future.get()
+                mediaController = controller
+                attachControllerListener(controller)
+                pendingMediaItem?.let { item ->
+                    pendingMediaItem = null
+                    controller.setMediaItem(item)
+                    controller.prepare()
+                    controller.play()
+                }
+            } catch (_: Exception) {
+            }
+        }, ContextCompat.getMainExecutor(appContext))
+
+        progressJob = scope.launch {
+            while (true) {
+                val mc = mediaController
+                if (mc != null && mc.isPlaying) {
+                    currentPosMs = mc.currentPosition.coerceAtLeast(0L)
+                    if (mc.duration > 0) durationMs = mc.duration
+                }
+                delay(400L)
+            }
+        }
+    }
+
+    private fun attachControllerListener(controller: MediaController) {
+        controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
@@ -61,27 +111,17 @@ class MusicPlayerController(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
-                    durationMs = player.duration.coerceAtLeast(0L)
+                    durationMs = controller.duration.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
                     if (repeatMode == "one") {
-                        player.seekTo(0L)
-                        player.play()
+                        controller.seekTo(0L)
+                        controller.play()
                     } else {
                         playNext()
                     }
                 }
             }
         })
-
-        progressJob = scope.launch {
-            while (true) {
-                if (player.isPlaying) {
-                    currentPosMs = player.currentPosition.coerceAtLeast(0L)
-                    if (player.duration > 0) durationMs = player.duration
-                }
-                delay(400L)
-            }
-        }
     }
 
     fun playTrack(track: MusicTrack, contextQueue: List<MusicTrack> = emptyList()) {
@@ -114,9 +154,32 @@ class MusicPlayerController(
                 errorMessage = "Audio stream unavailable for this track."
                 return@launch
             }
-            player.setMediaItem(MediaItem.fromUri(audioUrl))
-            player.prepare()
-            player.play()
+
+            val metadata = MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album.ifBlank { "Rhythm Music" })
+                .apply {
+                    if (track.coverUrl.startsWith("http", ignoreCase = true)) {
+                        setArtworkUri(Uri.parse(track.coverUrl))
+                    }
+                }
+                .build()
+
+            val mediaItem = MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(audioUrl)
+                .setMediaMetadata(metadata)
+                .build()
+
+            val mc = mediaController
+            if (mc != null) {
+                mc.setMediaItem(mediaItem)
+                mc.prepare()
+                mc.play()
+            } else {
+                pendingMediaItem = mediaItem
+            }
             lyrJob.join()
         }
     }
@@ -149,11 +212,13 @@ class MusicPlayerController(
     }
 
     fun togglePlayPause() {
-        if (player.isPlaying) player.pause() else player.play()
+        val mc = mediaController ?: return
+        if (mc.isPlaying) mc.pause() else mc.play()
     }
 
     fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs)
+        val mc = mediaController ?: return
+        mc.seekTo(positionMs)
         currentPosMs = positionMs
     }
 
@@ -168,8 +233,6 @@ class MusicPlayerController(
         val idx = queue.indexOfFirst { it.id == cur.id }
         val nextIdx = if (idx >= 0 && idx + 1 < queue.size) {
             idx + 1
-        } else if (repeatMode == "all" || queue.size == 1) {
-            0
         } else {
             0
         }
@@ -189,12 +252,18 @@ class MusicPlayerController(
     }
 
     fun pauseForVideoPlayback() {
-        if (player.isPlaying) player.pause()
+        if (mediaController?.isPlaying == true) {
+            mediaController?.pause()
+        }
     }
 
     fun release() {
         progressJob?.cancel()
         resolveJob?.cancel()
-        player.release()
+        MusicPlaybackService.onSkipNextRequested = null
+        MusicPlaybackService.onSkipPreviousRequested = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        mediaController = null
     }
 }

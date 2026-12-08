@@ -40,6 +40,14 @@ import androidx.media3.ui.PlayerView
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.WatchProgressItem
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(UnstableApi::class)
 class NativePlayerActivity : AppCompatActivity() {
@@ -54,7 +62,21 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var errorOverlay: FrameLayout
     private lateinit var errorText: TextView
 
+    // P2P Swarm Prebuffer HUD
+    private lateinit var prebufferOverlay: FrameLayout
+    private lateinit var prebufferStatusText: TextView
+    private lateinit var prebufferStatsText: TextView
+    private lateinit var prebufferProgressBar: ProgressBar
+
     private lateinit var prefs: AppPreferences
+    private val prebufferExecutor = Executors.newSingleThreadExecutor()
+    private var prebufferCancelFlag: AtomicBoolean? = null
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .build()
+    }
 
     private var streamUrl: String = ""
     private var streamTitle: String = "AVOPLAY Player"
@@ -181,6 +203,107 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         root.addView(loadingIndicator)
 
+        // P2P Prebuffer Overlay
+        prebufferOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#EA080B13"))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        val prebufferCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 32f
+                setColor(Color.parseColor("#FF141827"))
+                setStroke(2, Color.parseColor("#558B5CF6"))
+            }
+            setPadding(44, 36, 44, 36)
+            layoutParams = FrameLayout.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.72f).toInt().coerceAtMost(960),
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+        val prebufferBadge = TextView(this).apply {
+            text = "P2P SWARM PREBUFFERING"
+            setTextColor(Color.parseColor("#C4B5FD"))
+            textSize = 11f
+            setPadding(0, 0, 0, 12)
+        }
+        prebufferCard.addView(prebufferBadge)
+
+        prebufferStatusText = TextView(this).apply {
+            text = "Connecting to BitTorrent swarm & peers..."
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 16)
+        }
+        prebufferCard.addView(prebufferStatusText)
+
+        prebufferProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 8
+            isIndeterminate = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                22
+            ).apply {
+                bottomMargin = 16
+            }
+        }
+        prebufferCard.addView(prebufferProgressBar)
+
+        prebufferStatsText = TextView(this).apply {
+            text = "Peers: 0 · Seeds: 0 · Speed: 0 KB/s"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 24)
+        }
+        prebufferCard.addView(prebufferStatsText)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val playNowBtn = Button(this).apply {
+            text = "Play Now"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#7C3AED"))
+            setPadding(36, 12, 36, 12)
+            setOnClickListener {
+                prebufferCancelFlag?.set(true)
+                prebufferOverlay.visibility = View.GONE
+                val targetUrl = currentActiveUrl()
+                if (targetUrl.isNotBlank()) startPlaybackUrl(targetUrl)
+            }
+        }
+        btnRow.addView(playNowBtn)
+
+        val btnSpacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(24, 1)
+        }
+        btnRow.addView(btnSpacer)
+
+        val skipServerBtn = Button(this).apply {
+            text = "Next Server"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#334155"))
+            setPadding(32, 12, 32, 12)
+            setOnClickListener {
+                advanceToNextFallbackOrError("No playable fallback server remaining.")
+            }
+        }
+        btnRow.addView(skipServerBtn)
+        prebufferCard.addView(btnRow)
+        prebufferOverlay.addView(prebufferCard)
+        root.addView(prebufferOverlay)
+
         topBar = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -306,9 +429,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 errorOverlay.visibility = View.GONE
                 loadingIndicator.visibility = View.VISIBLE
                 currentFallbackIdx = -1
-                player?.setMediaItem(buildMediaItem(streamUrl))
-                player?.prepare()
-                player?.play()
+                beginLoadUrl(streamUrl)
             }
         }
         errorContent.addView(retryBtn)
@@ -316,6 +437,10 @@ class NativePlayerActivity : AppCompatActivity() {
         root.addView(errorOverlay)
 
         setContentView(root)
+    }
+
+    private fun currentActiveUrl(): String {
+        return if (currentFallbackIdx in fallbackUrls.indices) fallbackUrls[currentFallbackIdx] else streamUrl
     }
 
     private fun buildMediaItem(url: String): MediaItem {
@@ -347,7 +472,7 @@ class NativePlayerActivity : AppCompatActivity() {
         if (isLive) {
             builder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(2_500L)
+                    .setTargetOffsetMs(2_000L)
                     .build()
             )
         }
@@ -364,8 +489,8 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val httpSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(25_000)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(45_000)
             .setUserAgent("AVOPLAY-Android/1.2 (Linux; Android)")
 
         if (customHeaders.isNotEmpty()) {
@@ -378,8 +503,9 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val bufferMb = prefs.getPlayerBufferMb()
         val maxBufferMs = (bufferMb * 1_000).coerceIn(25_000, 100_000)
+        // Fast-start thresholds (450ms playback start) while retaining rich max buffer
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, maxBufferMs, 1_200, 2_500)
+            .setBufferDurationsMs(12_000, maxBufferMs, 450, 1_500)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -392,20 +518,19 @@ class NativePlayerActivity : AppCompatActivity() {
 
         player = exo
         playerView.player = exo
-        exo.setMediaItem(buildMediaItem(streamUrl))
-        if (startPosMs > 0L && !isLive) {
-            exo.seekTo(startPosMs)
-        }
 
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> {
-                        loadingIndicator.visibility = View.VISIBLE
+                        if (prebufferOverlay.visibility != View.VISIBLE) {
+                            loadingIndicator.visibility = View.VISIBLE
+                        }
                         errorOverlay.visibility = View.GONE
                     }
                     Player.STATE_READY -> {
                         loadingIndicator.visibility = View.GONE
+                        prebufferOverlay.visibility = View.GONE
                         errorOverlay.visibility = View.GONE
                     }
                     Player.STATE_ENDED -> {
@@ -417,25 +542,162 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val nextIdx = currentFallbackIdx + 1
-                if (nextIdx < fallbackUrls.size) {
-                    currentFallbackIdx = nextIdx
-                    val nextUrl = fallbackUrls[nextIdx]
-                    errorOverlay.visibility = View.GONE
-                    loadingIndicator.visibility = View.VISIBLE
-                    exo.setMediaItem(buildMediaItem(nextUrl))
-                    exo.prepare()
-                    exo.playWhenReady = true
-                    return
-                }
-                loadingIndicator.visibility = View.GONE
-                errorText.text = error.message ?: "Unable to stream source (${error.errorCodeName})"
-                errorOverlay.visibility = View.VISIBLE
+                advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})")
             }
         })
 
+        beginLoadUrl(streamUrl)
+    }
+
+    private fun beginLoadUrl(url: String) {
+        prebufferCancelFlag?.set(true)
+        if (url.contains("/api/torrent/stream", ignoreCase = true) || url.contains("infoHash=", ignoreCase = true)) {
+            startP2PPrebufferAndPlay(url)
+        } else {
+            prebufferOverlay.visibility = View.GONE
+            startPlaybackUrl(url)
+        }
+    }
+
+    private fun startPlaybackUrl(url: String) {
+        val exo = player ?: return
+        loadingIndicator.visibility = View.VISIBLE
+        errorOverlay.visibility = View.GONE
+        exo.setMediaItem(buildMediaItem(url))
+        if (startPosMs > 0L && !isLive && currentFallbackIdx < 0) {
+            exo.seekTo(startPosMs)
+        }
         exo.prepare()
         exo.playWhenReady = true
+    }
+
+    private fun startP2PPrebufferAndPlay(torrentStreamUrl: String) {
+        val uri = Uri.parse(torrentStreamUrl)
+        val rawQuery = uri.encodedQuery.orEmpty()
+        val authorityBase = "${uri.scheme ?: "https"}://${uri.authority ?: return}"
+        val prepareUrl = "$authorityBase/api/torrent/prepare?$rawQuery"
+        val statusUrl = "$authorityBase/api/torrent/status?$rawQuery"
+
+        val cancelled = AtomicBoolean(false)
+        prebufferCancelFlag = cancelled
+
+        loadingIndicator.visibility = View.GONE
+        errorOverlay.visibility = View.GONE
+        prebufferOverlay.visibility = View.VISIBLE
+        prebufferProgressBar.progress = 5
+        prebufferStatusText.text = "Connecting to BitTorrent swarm & peers..."
+        prebufferStatsText.text = "Preparing metadata & initial video pieces..."
+
+        prebufferExecutor.execute {
+            val startedAt = System.currentTimeMillis()
+            try {
+                val emptyBody = "{}".toRequestBody("application/json; charset=utf-8".toMediaType())
+                val req = Request.Builder().url(prepareUrl).post(emptyBody).build()
+                httpClient.newCall(req).execute().use { /* prepare triggered */ }
+            } catch (_: Exception) {
+            }
+
+            while (!cancelled.get() && !isDestroyed && !isFinishing) {
+                val elapsed = System.currentTimeMillis() - startedAt
+                var readyToPlay = false
+                var peers = 0
+                var seeders = 0
+                var speedKbps = 0L
+                var prebufferedMb = 0.0
+                var targetMb = 3.0
+                var pct = 10
+
+                try {
+                    val statusReq = Request.Builder().url(statusUrl).get().build()
+                    httpClient.newCall(statusReq).execute().use { res ->
+                        if (res.isSuccessful) {
+                            val bodyStr = res.body?.string()
+                            if (!bodyStr.isNullOrBlank()) {
+                                val j = JSONObject(bodyStr)
+                                val ready = j.optBoolean("ready", false)
+                                val headReady = j.optBoolean("headReady", false)
+                                readyToPlay = j.optBoolean("readyToPlay", false)
+                                peers = j.optInt("peers", 0)
+                                seeders = j.optInt("seeders", 0)
+                                speedKbps = j.optLong("speedKbps", 0L)
+                                val bytes = j.optLong("prebufferedBytes", 0L)
+                                val targetBytes = j.optLong("targetBytes", 3L * 1024L * 1024L).coerceAtLeast(1L)
+                                prebufferedMb = bytes / (1024.0 * 1024.0)
+                                targetMb = targetBytes / (1024.0 * 1024.0)
+                                pct = j.optInt("launchProgressPct", ((bytes * 100) / targetBytes).toInt()).coerceIn(5, 100)
+                                if (ready && headReady && bytes >= 262_144L) {
+                                    readyToPlay = true
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
+                runOnUiThread {
+                    if (!cancelled.get() && !isDestroyed) {
+                        prebufferProgressBar.progress = pct
+                        prebufferStatusText.text = when {
+                            readyToPlay -> "Prebuffer ready! Launching player..."
+                            peers > 0 -> "Prebuffering initial video chunks (${pct}%)..."
+                            else -> "Discovering swarm peers & trackers..."
+                        }
+                        prebufferStatsText.text = String.format(
+                            java.util.Locale.US,
+                            "Peers: %d · Seeds: %d · %d KB/s · %.1f / %.1f MB",
+                            peers,
+                            seeders,
+                            speedKbps,
+                            prebufferedMb,
+                            targetMb
+                        )
+                    }
+                }
+
+                if (readyToPlay || elapsed >= 32_000L) {
+                    if (!cancelled.get() && !isDestroyed && !isFinishing) {
+                        cancelled.set(true)
+                        runOnUiThread {
+                            prebufferOverlay.visibility = View.GONE
+                            startPlaybackUrl(torrentStreamUrl)
+                        }
+                    }
+                    break
+                }
+
+                // Auto-switch if zero peers & zero bytes after 13s and fallbacks remain
+                if (elapsed >= 13_000L && peers == 0 && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
+                    cancelled.set(true)
+                    runOnUiThread {
+                        advanceToNextFallbackOrError("No P2P swarm peers available.")
+                    }
+                    break
+                }
+
+                try {
+                    Thread.sleep(450L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
+    }
+
+    private fun advanceToNextFallbackOrError(errorMsg: String) {
+        prebufferCancelFlag?.set(true)
+        prebufferOverlay.visibility = View.GONE
+        val nextIdx = currentFallbackIdx + 1
+        if (nextIdx < fallbackUrls.size) {
+            currentFallbackIdx = nextIdx
+            val nextUrl = fallbackUrls[nextIdx]
+            errorOverlay.visibility = View.GONE
+            loadingIndicator.visibility = View.VISIBLE
+            beginLoadUrl(nextUrl)
+            return
+        }
+        loadingIndicator.visibility = View.GONE
+        errorText.text = errorMsg
+        errorOverlay.visibility = View.VISIBLE
     }
 
     private fun saveCurrentProgress() {
@@ -504,6 +766,8 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        prebufferCancelFlag?.set(true)
+        prebufferExecutor.shutdownNow()
         saveCurrentProgress()
         super.onDestroy()
         player?.release()

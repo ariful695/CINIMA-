@@ -471,7 +471,155 @@ class AvoRepository(private val prefs: AppPreferences) {
         )
     }
 
-    // ==================== STREAM RESOLUTION (ALL 7 NUVIO REPOS + STREMIO + ARCHIVE) ====================
+    // ==================== STREAM RESOLUTION (ALL NUVIO REPOS + STREMIO + P2P + ARCHIVE) ====================
+
+    private fun toBase64Url(text: String): String = Base64.encodeToString(
+        text.toByteArray(Charsets.UTF_8),
+        Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+    )
+
+    private fun wrapStreamProxyIfNeeded(
+        rawUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        forceRemux: Boolean = false,
+        isHevc: Boolean = false,
+        preferredAudioLang: String? = null
+    ): String {
+        val clean = rawUrl.trim()
+        if (clean.isBlank()) return ""
+        if (clean.contains("/api/stream-proxy", ignoreCase = true) ||
+            clean.contains("/api/torrent/stream", ignoreCase = true)
+        ) {
+            return clean
+        }
+        val needsRemux = forceRemux ||
+            clean.contains(".mkv", ignoreCase = true) ||
+            clean.contains(".avi", ignoreCase = true) ||
+            clean.contains("pixeldrain", ignoreCase = true) ||
+            clean.contains("googleusercontent.com", ignoreCase = true)
+        if (!needsRemux && headers.isEmpty()) {
+            return clean
+        }
+        return buildString {
+            append("${baseUrl()}/api/stream-proxy?url=${encode(clean)}")
+            if (headers.isNotEmpty()) {
+                val hJson = JSONObject(headers as Map<*, *>).toString()
+                append("&h=${encode(toBase64Url(hJson))}")
+            }
+            if (needsRemux) append("&remux=1")
+            if (isHevc) append("&hevc=1")
+            if (!preferredAudioLang.isNullOrBlank() &&
+                !preferredAudioLang.equals("Original", ignoreCase = true)
+            ) {
+                append("&lang=${encode(preferredAudioLang)}")
+            }
+        }
+    }
+
+    private fun normalizeInfoHashToHex(raw: String): String {
+        val clean = raw.trim().lowercase()
+        if (Regex("^[a-f0-9]{40}$").matches(clean)) return clean
+        if (Regex("^[a-z2-7]{32}$").matches(clean)) {
+            val alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+            var buffer = 0
+            var bitsLeft = 0
+            val out = mutableListOf<Int>()
+            for (ch in clean) {
+                val v = alphabet.indexOf(ch)
+                if (v < 0) return ""
+                buffer = (buffer shl 5) or v
+                bitsLeft += 5
+                if (bitsLeft >= 8) {
+                    out.add((buffer ushr (bitsLeft - 8)) and 0xFF)
+                    bitsLeft -= 8
+                }
+            }
+            if (out.size >= 20) {
+                return out.take(20).joinToString("") { "%02x".format(it) }
+            }
+        }
+        return ""
+    }
+
+    private fun extractTrackersFromStream(s: JSONObject, rawMagnetOrUrl: String): List<String> {
+        val trackers = linkedSetOf<String>()
+        s.optJSONArray("sources")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val entry = arr.optString(i).trim()
+                val stripped = entry.removePrefix("tracker:").trim()
+                if (stripped.startsWith("udp://", true) || stripped.startsWith("http", true)) {
+                    trackers.add(stripped)
+                }
+            }
+        }
+        Regex("[?&]tr=([^&]+)").findAll(rawMagnetOrUrl).forEach { m ->
+            try {
+                val decoded = java.net.URLDecoder.decode(m.groupValues[1], "UTF-8").trim()
+                if (decoded.startsWith("udp://", true) || decoded.startsWith("http", true)) {
+                    trackers.add(decoded)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return trackers.take(8)
+    }
+
+    private fun detectAudioLanguageLabel(text: String, providerName: String = ""): String {
+        val hay = "$text $providerName"
+        val tags = mutableListOf<String>()
+        if (Regex("\\bhindi\\b|\\bhin\\b|\\bbollywood\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Hindi")
+        if (Regex("\\benglish\\b|\\beng\\b|🇬🇧|🇺🇸", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("English")
+        if (Regex("\\btamil\\b|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Tamil")
+        if (Regex("\\btelugu\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Telugu")
+        if (Regex("\\bmalayalam\\b|\\bmal\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Malayalam")
+        if (Regex("\\bkannada\\b|\\bkan\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Kannada")
+        if (Regex("\\bbengali\\b|\\bbangla\\b|\\bben\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Bengali")
+        if (Regex("\\bjapanese\\b|\\bjpn\\b|\\bsub\\b|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Japanese")
+        if (Regex("\\bkorean\\b|\\bkor\\b|🇰🇷", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Korean")
+        if (tags.size >= 2) return tags.take(2).joinToString(" / ")
+        if (tags.size == 1) return tags.first()
+        if (Regex("\\bdual\\s*audio\\b|\\bmulti\\s*audio\\b|\\bmulti\\b|\\bdual\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) {
+            return "Dual Audio"
+        }
+        return "Original"
+    }
+
+    private data class EpisodeMappingInfo(
+        val imdbId: String? = null,
+        val absoluteEpisode: Int? = null,
+        val altSeason: Int? = null,
+        val altEpisode: Int? = null
+    )
+
+    private suspend fun resolveEpisodeMapping(
+        item: MediaItem,
+        imdbId: String?,
+        season: Int,
+        episode: Int
+    ): EpisodeMappingInfo {
+        if (item.mediaType != MediaType.TV) return EpisodeMappingInfo(imdbId = imdbId)
+        val imdbPart = imdbId?.takeIf { it.startsWith("tt") }?.let { "&imdbId=${encode(it)}" }.orEmpty()
+        val url = "${baseUrl()}/api/episode-mapping?tmdbId=${item.id}&season=$season&episode=$episode$imdbPart"
+        val body = getText(url, 8) ?: return EpisodeMappingInfo(imdbId = imdbId)
+        return try {
+            val json = JSONObject(body)
+            val resolvedImdb = json.optString("imdbId").takeIf { it.startsWith("tt") } ?: imdbId
+            val absEp = json.optInt("absoluteEpisode", 0).takeIf { it > 0 }
+            var altS: Int? = null
+            var altE: Int? = null
+            json.optJSONArray("alternatePairs")?.optJSONObject(0)?.let { p ->
+                val s = p.optInt("season", 0)
+                val e = p.optInt("episode", 0)
+                if (s > 0 && e > 0) {
+                    altS = s
+                    altE = e
+                }
+            }
+            EpisodeMappingInfo(resolvedImdb, absEp, altS, altE)
+        } catch (_: Exception) {
+            EpisodeMappingInfo(imdbId = imdbId)
+        }
+    }
 
     private suspend fun resolveImdbId(item: MediaItem): String? {
         item.imdbId?.takeIf { it.startsWith("tt") }?.let { return it }
@@ -535,22 +683,32 @@ class AvoRepository(private val prefs: AppPreferences) {
                             headersMap[k] = hObj.optString(k)
                         }
                     }
+                    val label = s.optString("label").ifBlank { "HD Server ${i + 1}" }
+                    val provider = s.optString("providerName").ifBlank { "Nuvio Server" }
+                    val rawLang = s.optString("audioLanguage").ifBlank { detectAudioLanguageLabel(label, provider) }
+                    val isP2P = fullUrl.contains("/api/torrent/stream", ignoreCase = true)
                     parsedSources.add(
                         StreamSource(
                             id = s.optString("id").ifBlank { "src-$i" },
-                            providerName = s.optString("providerName").ifBlank { "Nuvio Server" },
-                            label = s.optString("label").ifBlank { "HD Server ${i + 1}" },
+                            providerName = provider,
+                            label = label,
                             quality = s.optString("quality").ifBlank { "HD" },
                             url = fullUrl,
                             format = s.optString("format").ifBlank {
-                                if (fullUrl.contains(".m3u8", ignoreCase = true)) "hls" else "mp4"
+                                when {
+                                    isP2P -> "mp4"
+                                    fullUrl.contains(".m3u8", ignoreCase = true) -> "hls"
+                                    else -> "mp4"
+                                }
                             },
-                            audioLanguage = s.optString("audioLanguage").ifBlank { "Original" },
+                            audioLanguage = rawLang,
                             sizeLabel = s.optString("sizeLabel").takeIf { it.isNotBlank() },
                             isDirectPlayable = s.optBoolean("isDirectPlayable", true),
                             isVerified = s.optBoolean("isVerified", false),
                             headers = headersMap,
-                            note = s.optString("note").takeIf { it.isNotBlank() }
+                            note = s.optString("note").takeIf { it.isNotBlank() },
+                            seeders = s.optInt("seeders", 0).takeIf { it > 0 },
+                            isP2P = isP2P
                         )
                     )
                 }
@@ -579,23 +737,42 @@ class AvoRepository(private val prefs: AppPreferences) {
     private suspend fun queryStremioAddon(
         addon: ProviderConfig,
         target: ServerPickerTarget,
-        imdbId: String?
+        imdbId: String?,
+        mapping: EpisodeMappingInfo
     ): List<StreamSource> {
-        val baseId = imdbId?.takeIf { it.startsWith("tt") } ?: "tmdb:${target.item.id}"
+        val season = target.seasonNumber ?: 1
+        val episode = target.episodeNumber ?: 1
         val stremioType = if (target.item.mediaType == MediaType.TV) "series" else "movie"
-        val seg = if (target.item.mediaType == MediaType.TV) {
-            "$baseId:${target.seasonNumber ?: 1}:${target.episodeNumber ?: 1}"
-        } else {
-            baseId
-        }
+
+        val idCandidates = buildList {
+            if (!imdbId.isNullOrBlank() && imdbId.startsWith("tt")) {
+                add(if (target.item.mediaType == MediaType.TV) "$imdbId:$season:$episode" else imdbId)
+            }
+            val tmdbSeg = if (target.item.mediaType == MediaType.TV) "tmdb:${target.item.id}:$season:$episode" else "tmdb:${target.item.id}"
+            add(tmdbSeg)
+        }.distinct()
+
         val parts = addon.manifestUrl.split("?", limit = 2)
         val cleanBase = parts[0].replace(Regex("/manifest\\.json$", RegexOption.IGNORE_CASE), "").trimEnd('/')
         val querySuffix = if (parts.size > 1 && parts[1].isNotBlank()) "?${parts[1]}" else ""
-        val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
 
-        val body = getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 12)
-            ?: getText(endpointUrl, 8)
-            ?: return emptyList()
+        var body: String? = null
+        for (seg in idCandidates) {
+            val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
+            val candidateBody = getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 12)
+                ?: getText(endpointUrl, 8)
+            if (!candidateBody.isNullOrBlank()) {
+                try {
+                    val arr = JSONObject(candidateBody).optJSONArray("streams")
+                    if (arr != null && arr.length() > 0) {
+                        body = candidateBody
+                        break
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (body.isNullOrBlank()) return emptyList()
 
         return try {
             val json = JSONObject(body)
@@ -603,11 +780,98 @@ class AvoRepository(private val prefs: AppPreferences) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val s = arr.optJSONObject(i) ?: continue
+                    val name = s.optString("name")
+                    val title = s.optString("title").ifBlank { s.optString("description") }
+                    val combined = "$name $title"
                     var rawUrl = s.optString("url").trim()
+
+                    // Handle /extract/?url= redirect wrappers
+                    Regex("/extract/\\?(?:[^#]*&)?url=([^&#]+)", RegexOption.IGNORE_CASE).find(rawUrl)?.let { m ->
+                        try {
+                            val unwrapped = java.net.URLDecoder.decode(m.groupValues[1], "UTF-8").trim()
+                            if (unwrapped.startsWith("http", true)) rawUrl = unwrapped
+                        } catch (_: Exception) {
+                        }
+                    }
+
+                    // Extract BitTorrent infoHash / magnet URI if no direct HTTP URL (Torrentio, MediaFusion, TorrentsDB, Comet, Torz, etc.)
+                    val rawInfoHash = s.optString("infoHash").trim().ifBlank {
+                        Regex("btih:([a-zA-Z0-9]{32,40})", RegexOption.IGNORE_CASE)
+                            .find(rawUrl)?.groupValues?.getOrNull(1).orEmpty()
+                    }
+                    val hexHash = normalizeInfoHashToHex(rawInfoHash)
+
+                    val quality = when {
+                        Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "4K"
+                        Regex("1080p|fhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "1080p"
+                        Regex("720p|hd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "720p"
+                        Regex("480p|sd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "480p"
+                        else -> "HD"
+                    }
+                    val lang = detectAudioLanguageLabel(combined, addon.name)
+                    val seedersCount = Regex("(?:👤|🌱|seeders?:?)\\s*(\\d+)", RegexOption.IGNORE_CASE)
+                        .find(combined)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    val sizeMatch = Regex("(\\d+(?:\\.\\d+)?\\s*(?:GB|MB|GiB|MiB))", RegexOption.IGNORE_CASE)
+                        .find(combined)?.groupValues?.getOrNull(1)
+                    val isHevc = Regex("h\\.?265|hevc|x265|10\\s*-?bit", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+                    val isMkv = rawUrl.contains(".mkv", true) ||
+                        s.optJSONObject("behaviorHints")?.optString("filename").orEmpty().endsWith(".mkv", true) ||
+                        combined.contains("mkv", true)
+
+                    val labelLine = (title.ifBlank { name }.ifBlank { "${addon.name} Stream" })
+                        .replace("\n", " · ")
+                        .take(86)
+
+                    if (hexHash.isNotBlank() && (rawUrl.isBlank() || rawUrl.startsWith("magnet:", true))) {
+                        val fileIdx = s.optInt("fileIdx", -1)
+                        val trackers = extractTrackersFromStream(s, rawUrl)
+                        val p2pUrl = buildString {
+                            append("${baseUrl()}/api/torrent/stream?infoHash=$hexHash&p2p=1&prebufferMb=3")
+                            if (fileIdx >= 0) append("&fileIdx=$fileIdx")
+                            if (target.item.mediaType == MediaType.TV) {
+                                append("&season=$season&episode=$episode")
+                                mapping.absoluteEpisode?.let { append("&absEp=$it") }
+                                if (mapping.altSeason != null && mapping.altEpisode != null) {
+                                    append("&altSeason=${mapping.altSeason}&altEp=${mapping.altEpisode}")
+                                }
+                            }
+                            if (trackers.isNotEmpty()) append("&tr=${encode(trackers.joinToString(","))}")
+                            if (isMkv || isHevc) append("&remux=1")
+                            if (isHevc) append("&hevc=1")
+                            val firstLang = lang.split("/").firstOrNull()?.trim()
+                            if (!firstLang.isNullOrBlank() && !firstLang.equals("Original", true)) {
+                                append("&lang=${encode(firstLang)}")
+                            }
+                        }
+                        add(
+                            StreamSource(
+                                id = "p2p-${addon.id}-$hexHash-$i",
+                                providerName = addon.name,
+                                label = labelLine,
+                                quality = quality,
+                                url = p2pUrl,
+                                format = "mp4",
+                                audioLanguage = lang,
+                                sizeLabel = sizeMatch,
+                                isDirectPlayable = true,
+                                isVerified = (seedersCount ?: 0) >= 10,
+                                note = "P2P · ${addon.name}",
+                                seeders = seedersCount,
+                                isP2P = true
+                            )
+                        )
+                        continue
+                    }
+
                     if (rawUrl.isBlank() || !rawUrl.startsWith("http", ignoreCase = true)) continue
 
                     // Skip HTML donation/landing pages and unplayable file-locker landing pages
                     if (Regex("/redirect\\?p=|donation\\.html|discord\\.gg|hubdrive\\.|gdflix\\.|vcloud\\.|filepress\\.|mixdrop\\.|streamtape\\.|doodstream\\.", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
+                        continue
+                    }
+                    if (Regex("hubcloud\\.mov", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl) &&
+                        !Regex("workers\\.dev|pixeldrain|fsl\\.gigabytes|r2\\.dev|cdn", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)
+                    ) {
                         continue
                     }
 
@@ -616,24 +880,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                         .find(rawUrl)?.groupValues?.getOrNull(1)?.let { pdId ->
                             rawUrl = "https://pixeldrain.com/api/file/$pdId?download"
                         }
-
-                    val name = s.optString("name")
-                    val title = s.optString("title").ifBlank { s.optString("description") }
-                    val combined = "$name $title"
-                    val quality = when {
-                        Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "4K"
-                        Regex("1080p|fhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "1080p"
-                        Regex("720p|hd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "720p"
-                        else -> "HD"
-                    }
-                    val lang = when {
-                        Regex("\\bhindi\\b|\\bhin\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined) &&
-                            Regex("\\benglish\\b|\\beng\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Hindi / English"
-                        Regex("\\bhindi\\b|\\bhin\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Hindi"
-                        Regex("\\bbengali\\b|\\bbangla\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Bengali"
-                        Regex("\\bmulti|dual", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "Dual Audio"
-                        else -> "Original"
-                    }
 
                     val headersMap = mutableMapOf<String, String>()
                     s.optJSONObject("behaviorHints")
@@ -648,28 +894,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                         }
 
                     val isHls = rawUrl.contains(".m3u8", ignoreCase = true)
-                    val isMkv = rawUrl.contains(".mkv", ignoreCase = true) ||
-                        rawUrl.contains("pixeldrain", ignoreCase = true) ||
-                        rawUrl.contains("googleusercontent.com", ignoreCase = true)
-                    val finalUrl = if (isMkv || headersMap.isNotEmpty()) {
-                        // Use direct URL if ExoPlayer can read it cleanly OR proxy when custom headers are present
-                        val headerJson = if (headersMap.isNotEmpty()) JSONObject(headersMap as Map<*, *>).toString() else ""
-                        if (headerJson.isNotBlank()) {
-                            val b64 = Base64.encodeToString(
-                                headerJson.toByteArray(Charsets.UTF_8),
-                                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-                            )
-                            "${baseUrl()}/api/stream-proxy?url=${encode(rawUrl)}&h=${encode(b64)}"
-                        } else {
-                            rawUrl
-                        }
-                    } else {
-                        rawUrl
-                    }
-
-                    val labelLine = (title.ifBlank { name }.ifBlank { "${addon.name} Stream" })
-                        .replace("\n", " · ")
-                        .take(72)
+                    val finalUrl = wrapStreamProxyIfNeeded(
+                        rawUrl = rawUrl,
+                        headers = headersMap,
+                        forceRemux = isMkv,
+                        isHevc = isHevc,
+                        preferredAudioLang = lang.split("/").firstOrNull()?.trim()
+                    )
 
                     add(
                         StreamSource(
@@ -680,10 +911,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                             url = finalUrl,
                             format = if (isHls) "hls" else "mp4",
                             audioLanguage = lang,
+                            sizeLabel = sizeMatch,
                             isDirectPlayable = true,
                             isVerified = true,
                             headers = headersMap,
-                            note = "Stremio · ${addon.name}"
+                            note = "Stremio · ${addon.name}",
+                            seeders = seedersCount,
+                            isP2P = false
                         )
                     )
                 }
@@ -699,11 +933,13 @@ class AvoRepository(private val prefs: AppPreferences) {
         val episode = target.episodeNumber ?: 1
         val year = item.releaseDate.take(4)
         val disabledIds = prefs.getDisabledProviderIds()
+        val customProviders = prefs.getCustomProviders()
 
-        val enabledNuvio = DefaultProviders.NUVIO_REPOS.filter { !disabledIds.contains(it.id) }
-        val hindiPriorityUrls = enabledNuvio.take(4).map { it.manifestUrl }
-        val generalUrls = enabledNuvio.drop(4).map { it.manifestUrl }
-        val allNuvioUrls = enabledNuvio.map { it.manifestUrl }
+        val allNuvio = (DefaultProviders.NUVIO_REPOS + customProviders.filter { it.kind == ProviderKind.NUVIO })
+            .filter { !disabledIds.contains(it.id) }
+        val hindiPriorityUrls = allNuvio.take(4).map { it.manifestUrl }
+        val generalUrls = allNuvio.drop(4).map { it.manifestUrl }
+        val allNuvioUrls = allNuvio.map { it.manifestUrl }
 
         fun buildNuvioUrl(manifests: List<String>, extra: String): String = buildString {
             append("${baseUrl()}/api/nuvio/streams")
@@ -749,7 +985,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1A: Hindi-priority Nuvio fast-lane
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    val res = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 16))
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 18))
                     emitBatch(res.sources, res.subtitles)
                 }
             }
@@ -760,7 +996,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val claimed = if (hindiPriorityUrls.isNotEmpty()) {
                         "&claimedRepos=${encode(hindiPriorityUrls.joinToString(","))}"
                     } else ""
-                    val res = parseNuvioResponse(getText(buildNuvioUrl(generalUrls, "&lane=fast$claimed"), 16))
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(generalUrls, "&lane=fast$claimed"), 18))
                     emitBatch(res.sources, res.subtitles)
                 }
             }
@@ -768,21 +1004,22 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 2: Deep / Multi-hop Nuvio scrapers across all enabled repos
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
-                    val res = parseNuvioResponse(getText(buildNuvioUrl(allNuvioUrls, "&excludeFast=1"), 24))
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(allNuvioUrls, "&excludeFast=1"), 26))
                     emitBatch(res.sources, res.subtitles)
                 }
             }
 
-            // Wave 3: Stremio Direct HTTP Addons (PlavioHD, HdHub, Bollywood, Peerflix, Pipe)
-            val enabledStremio = DefaultProviders.STREMIO_ADDONS.filter {
-                it.kind == ProviderKind.STREMIO && !disabledIds.contains(it.id)
-            }
+            // Wave 3: All Stremio Addons (Direct HTTPS, Hindi, Anime & P2P Torrents)
+            val enabledStremio = (DefaultProviders.STREMIO_ADDONS + customProviders)
+                .filter { it.kind == ProviderKind.STREMIO && !disabledIds.contains(it.id) }
             if (enabledStremio.isNotEmpty()) {
                 launch {
                     val resolvedImdb = resolveImdbId(item)
+                    val epMapping = resolveEpisodeMapping(item, resolvedImdb, season, episode)
+                    val finalImdb = epMapping.imdbId ?: resolvedImdb
                     enabledStremio.map { addon ->
                         async {
-                            val list = queryStremioAddon(addon, target, resolvedImdb)
+                            val list = queryStremioAddon(addon, target, finalImdb, epMapping)
                             if (list.isNotEmpty()) {
                                 emitBatch(list, emptyList())
                             }
@@ -834,123 +1071,495 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     // ==================== LIVE TV & SPORTS ====================
 
-    suspend fun getLiveChannels(): List<LiveChannel> {
-        val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 22) ?: return emptyList()
-        return try {
-            val json = JSONObject(body)
-            val metas = json.optJSONArray("metas") ?: return emptyList()
-            buildList {
-                for (i in 0 until metas.length()) {
-                    val m = metas.optJSONObject(i) ?: continue
-                    val id = m.optString("id").ifBlank { "live-$i" }
-                    val name = m.optString("name").ifBlank { "Live Channel" }
-                    val genres = m.optJSONArray("genres")
-                    val group = genres?.optString(0)?.takeIf { it.isNotBlank() } ?: "Entertainment"
-                    val logo = resolveServerUrl(m.optString("logo").ifBlank { m.optString("poster") })
-                        .takeIf { it.isNotBlank() }
-                    val streams = m.optJSONArray("streams")
-                    val firstStream = streams?.optJSONObject(0)
-                    val streamUrl = resolveServerUrl(firstStream?.optString("url"))
-                    val fallbackUrls = buildList {
-                        if (streams != null) {
-                            for (sIdx in 1 until streams.length()) {
-                                val u = resolveServerUrl(streams.optJSONObject(sIdx)?.optString("url"))
-                                if (u.isNotBlank()) add(u)
+    private fun isUnplayableLiveUrl(rawUrl: String, title: String = "", group: String = ""): Boolean {
+        val u = rawUrl.trim()
+        if (u.isBlank()) return true
+        if (u.startsWith("stremio-lazy://", ignoreCase = true)) return false
+        val low = u.lowercase()
+        if (!low.startsWith("http://") && !low.startsWith("https://")) return true
+        if (low.contains("video.twimg.com/amplify_video/2068980653379764224")) return true
+        if (low.endsWith("/no-link") || low.contains("no-link.m3u8")) return true
+        if (low.endsWith("/configure") || low.contains("/configure?")) return true
+        if (Regex("\\[drm\\]|widevine|playready|offline|not\\s*available", RegexOption.IGNORE_CASE).containsMatchIn("$title $group")) {
+            return true
+        }
+        return false
+    }
+
+    private fun parseBehaviorHeaders(streamObj: JSONObject?): Map<String, String> {
+        val headersMap = mutableMapOf<String, String>()
+        streamObj?.optJSONObject("behaviorHints")
+            ?.optJSONObject("proxyHeaders")
+            ?.optJSONObject("request")
+            ?.let { hObj ->
+                val keys = hObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = hObj.optString(k)
+                    if (v.isNotBlank()) headersMap[k] = v
+                }
+            }
+        return headersMap
+    }
+
+    private fun normalizePlayableLiveUrl(rawUrl: String, headers: Map<String, String>): String {
+        val resolved = resolveServerUrl(rawUrl)
+        if (resolved.isBlank() || resolved.startsWith("stremio-lazy://", true)) return resolved
+        return wrapStreamProxyIfNeeded(resolved, headers = headers)
+    }
+
+    private fun parseStremioLiveMetas(
+        metas: JSONArray?,
+        addonBaseUrl: String,
+        addonName: String
+    ): List<LiveChannel> {
+        if (metas == null) return emptyList()
+        return buildList {
+            for (i in 0 until metas.length()) {
+                val m = metas.optJSONObject(i) ?: continue
+                val id = m.optString("id").ifBlank { "$addonName-$i" }
+                val name = m.optString("name").ifBlank { "Live Channel" }
+                val genres = m.optJSONArray("genres")
+                val group = genres?.optString(0)?.takeIf { it.isNotBlank() } ?: "Sports"
+                val logo = resolveServerUrl(m.optString("logo").ifBlank { m.optString("poster") })
+                    .takeIf { it.isNotBlank() }
+
+                val streams = m.optJSONArray("streams")
+                val validFeeds = mutableListOf<Pair<String, Map<String, String>>>()
+                var playlistTitle = addonName
+                if (streams != null) {
+                    for (sIdx in 0 until streams.length()) {
+                        val st = streams.optJSONObject(sIdx) ?: continue
+                        val rawUrl = st.optString("url").trim()
+                        val stTitle = st.optString("title").ifBlank { st.optString("name") }
+                        if (isUnplayableLiveUrl(rawUrl, "$name $stTitle", group)) continue
+                        val hdrs = parseBehaviorHeaders(st)
+                        val playable = normalizePlayableLiveUrl(rawUrl, hdrs)
+                        if (playable.isNotBlank()) {
+                            if (validFeeds.isEmpty()) {
+                                playlistTitle = st.optString("name").ifBlank { addonName }
                             }
+                            validFeeds.add(playable to hdrs)
                         }
                     }
-                    val headersMap = mutableMapOf<String, String>()
-                    firstStream?.optJSONObject("behaviorHints")
-                        ?.optJSONObject("proxyHeaders")
-                        ?.optJSONObject("request")
-                        ?.let { hObj ->
-                            val keys = hObj.keys()
-                            while (keys.hasNext()) {
-                                val k = keys.next()
-                                headersMap[k] = hObj.optString(k)
-                            }
-                        }
+                }
+
+                if (validFeeds.isNotEmpty()) {
+                    val first = validFeeds.first()
                     add(
                         LiveChannel(
                             id = id,
                             name = name,
                             group = group,
                             logo = logo,
-                            streamUrl = streamUrl,
-                            headers = headersMap,
-                            playlistName = firstStream?.optString("name")?.ifBlank { "PlayFy Live" } ?: "PlayFy Live",
-                            fallbackUrls = fallbackUrls
+                            streamUrl = first.first,
+                            headers = first.second,
+                            playlistName = playlistTitle,
+                            fallbackUrls = validFeeds.drop(1).map { it.first }
                         )
                     )
-                }
-            }.distinctBy { it.id }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    suspend fun getLiveEvents(): List<LiveEventItem> {
-        val body = getText("${baseUrl()}/api/playfy/events", 15) ?: return emptyList()
-        return try {
-            val json = JSONObject(body)
-            val arr = json.optJSONArray("events") ?: return emptyList()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val e = arr.optJSONObject(i) ?: continue
-                    val info = e.optJSONObject("eventInfo")
-                    val id = e.optString("id")
+                } else {
+                    // Lazy resolution reference via stremio-lazy://
+                    val encodedAddon = toBase64Url(addonBaseUrl)
                     add(
-                        LiveEventItem(
-                            id = id,
-                            title = e.optString("title").ifBlank { info?.optString("eventName") ?: "Live Match" },
-                            category = e.optString("category").ifBlank { "Sports" },
-                            imageUrl = resolveServerUrl(e.optString("image")).takeIf { it.isNotBlank() },
-                            teamA = info?.optString("teamA").orEmpty(),
-                            teamB = info?.optString("teamB").orEmpty(),
-                            statusText = info?.optString("status").orEmpty().ifBlank { "LIVE" },
-                            channelId = if (id.isNotBlank()) "event:$id" else null
+                        LiveChannel(
+                            id = "stremio-lazy://$encodedAddon|$id",
+                            name = name,
+                            group = group,
+                            logo = logo,
+                            streamUrl = "stremio-lazy://$encodedAddon|$id",
+                            headers = emptyMap(),
+                            playlistName = addonName
                         )
                     )
                 }
             }
-        } catch (_: Exception) {
-            emptyList()
+        }
+    }
+
+    suspend fun getLiveChannels(): List<LiveChannel> = coroutineScope {
+        val allChannels = mutableListOf<LiveChannel>()
+
+        // 1. Fetch PlayFy categories and fan out across ALL priority + entertainment categories (bypassing 8-category cap)
+        val playfyJob = async {
+            val catsBody = getText("${baseUrl()}/api/playfy/categories", 14)
+            val catTitles = mutableListOf<String>()
+            if (!catsBody.isNullOrBlank()) {
+                try {
+                    val arr = JSONObject(catsBody).optJSONArray("categories")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val title = arr.optJSONObject(i)?.optString("title")?.trim().orEmpty()
+                            if (title.isNotBlank()) catTitles.add(title)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            if (catTitles.isEmpty()) {
+                val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 20)
+                if (!body.isNullOrBlank()) {
+                    try {
+                        val metas = JSONObject(body).optJSONArray("metas")
+                        return@async parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
+                    } catch (_: Exception) {
+                    }
+                }
+                return@async emptyList()
+            }
+
+            val priorityRegex = Regex("sport|cricket|football|soccer|fancode|crichd|sony|zee|india|bangla|news|uk|usa|ent", RegexOption.IGNORE_CASE)
+            val prioritized = (catTitles.filter { priorityRegex.containsMatchIn(it) } + catTitles)
+                .distinct()
+                .take(16)
+
+            prioritized.map { catTitle ->
+                async {
+                    val catUrl = "${baseUrl()}/api/playfy/catalog/tv/playfy_channels/genre=${encode(catTitle)}.json"
+                    val body = getText(catUrl, 16) ?: return@async emptyList<LiveChannel>()
+                    try {
+                        val metas = JSONObject(body).optJSONArray("metas")
+                        parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", catTitle)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+
+        // 2. Fetch CricFy Sports Stremio Addon channels (Cricket, Football, FanCode, SonyLiv, T Sports)
+        val cricfyJob = async {
+            val disabledIds = prefs.getDisabledProviderIds()
+            if (disabledIds.contains("stremio-cricfy")) return@async emptyList<LiveChannel>()
+            val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
+            val manifestBody = getText("${baseUrl()}/api/proxy?url=${encode("$cricfyBase/manifest.json")}", 10)
+                ?: getText("$cricfyBase/manifest.json", 8)
+                ?: return@async emptyList()
+            val catalogPaths = mutableListOf<String>()
+            try {
+                val cats = JSONObject(manifestBody).optJSONArray("catalogs")
+                if (cats != null) {
+                    for (i in 0 until minOf(6, cats.length())) {
+                        val c = cats.optJSONObject(i) ?: continue
+                        val cType = c.optString("type", "tv")
+                        val cId = c.optString("id")
+                        if (cId.isNotBlank()) catalogPaths.add("$cricfyBase/catalog/$cType/$cId.json")
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            if (catalogPaths.isEmpty()) {
+                catalogPaths.add("$cricfyBase/catalog/tv/cricfy_channels.json")
+            }
+            catalogPaths.map { catUrl ->
+                async {
+                    val body = getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 12) ?: return@async emptyList<LiveChannel>()
+                    try {
+                        val metas = JSONObject(body).optJSONArray("metas")
+                        parseStremioLiveMetas(metas, cricfyBase, "CricFy Sports")
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+
+        allChannels.addAll(cricfyJob.await())
+        allChannels.addAll(playfyJob.await())
+        allChannels.distinctBy { it.name.lowercase().trim() to it.group.lowercase().trim() }
+    }
+
+    private suspend fun fetchEspnScoreboardEvents(
+        channels: List<LiveChannel>
+    ): List<LiveEventItem> = coroutineScope {
+        val cricketChannels = channels.filter {
+            Regex("cricket|willow|fancode|star sports|t sports|ptv|geo super|ten sports|sony|crichd|sky sports cricket|astro cricket", RegexOption.IGNORE_CASE)
+                .containsMatchIn("${it.name} ${it.group} ${it.playlistName}")
+        }
+        val footballChannels = channels.filter {
+            Regex("football|soccer|premier|champions|la liga|bein|tnt|sky sports|fancode|sony|arena|dazn|espn|tsn", RegexOption.IGNORE_CASE)
+                .containsMatchIn("${it.name} ${it.group} ${it.playlistName}")
+        }
+
+        val endpoints = listOf(
+            "Football" to "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard",
+            "Cricket" to "https://site.api.espn.com/apis/site/v2/sports/cricket/8032/scoreboard",
+            "Cricket" to "https://site.api.espn.com/apis/site/v2/sports/cricket/8048/scoreboard"
+        )
+
+        endpoints.map { (sport, url) ->
+            async {
+                val body = getText("${baseUrl()}/api/proxy?url=${encode(url)}", 9)
+                    ?: getText(url, 8)
+                    ?: return@async emptyList<LiveEventItem>()
+                try {
+                    val json = JSONObject(body)
+                    val leagueName = json.optJSONArray("leagues")?.optJSONObject(0)?.optString("shortName")
+                        ?.ifBlank { json.optJSONArray("leagues")?.optJSONObject(0)?.optString("name") }
+                        ?: sport
+                    val evArr = json.optJSONArray("events") ?: return@async emptyList()
+                    buildList {
+                        for (i in 0 until minOf(18, evArr.length())) {
+                            val ev = evArr.optJSONObject(i) ?: continue
+                            val id = ev.optString("id").ifBlank { "$sport-$i" }
+                            val comp = ev.optJSONArray("competitions")?.optJSONObject(0)
+                            val competitors = comp?.optJSONArray("competitors")
+                            val team1Obj = competitors?.optJSONObject(0)
+                            val team2Obj = competitors?.optJSONObject(1)
+                            val teamA = team1Obj?.optJSONObject("team")?.optString("shortDisplayName")
+                                ?.ifBlank { team1Obj.optJSONObject("team")?.optString("displayName") }
+                                .orEmpty()
+                            val teamB = team2Obj?.optJSONObject("team")?.optString("shortDisplayName")
+                                ?.ifBlank { team2Obj.optJSONObject("team")?.optString("displayName") }
+                                .orEmpty()
+                            val scoreA = team1Obj?.optString("score").orEmpty()
+                            val scoreB = team2Obj?.optString("score").orEmpty()
+                            val statusObj = ev.optJSONObject("status")
+                            val state = statusObj?.optJSONObject("type")?.optString("state").orEmpty()
+                            val statusDetail = statusObj?.optJSONObject("type")?.optString("shortDetail")
+                                ?.ifBlank { statusObj.optJSONObject("type")?.optString("description") }
+                                .orEmpty()
+                            val isLiveState = state.equals("in", ignoreCase = true)
+                            if (state.equals("post", ignoreCase = true) && size >= 6) continue
+
+                            val matchTitle = if (teamA.isNotBlank() && teamB.isNotBlank()) {
+                                "$teamA vs $teamB"
+                            } else {
+                                ev.optString("shortName").ifBlank { ev.optString("name") }
+                            }
+                            val scoreLine = if (scoreA.isNotBlank() && scoreB.isNotBlank()) {
+                                "$teamA $scoreA - $scoreB $teamB"
+                            } else ""
+
+                            val pool = if (sport == "Cricket") cricketChannels else footballChannels
+                            val matchedChannels = pool.filter { ch ->
+                                val chLow = "${ch.name} ${ch.group}".lowercase()
+                                (teamA.isNotBlank() && chLow.contains(teamA.lowercase())) ||
+                                    (teamB.isNotBlank() && chLow.contains(teamB.lowercase())) ||
+                                    chLow.contains(sport.lowercase())
+                            }.ifEmpty { pool.take(10) }
+
+                            val firstCh = matchedChannels.firstOrNull()
+                            add(
+                                LiveEventItem(
+                                    id = "espn-$sport-$id",
+                                    title = matchTitle,
+                                    category = sport,
+                                    imageUrl = firstCh?.logo,
+                                    teamA = teamA,
+                                    teamB = teamB,
+                                    statusText = statusDetail.ifBlank { if (isLiveState) "LIVE" else "UPCOMING" },
+                                    channelId = firstCh?.id,
+                                    streamUrl = firstCh?.streamUrl,
+                                    league = leagueName,
+                                    score = scoreLine,
+                                    isLive = isLiveState,
+                                    channels = matchedChannels.take(14)
+                                )
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
+    suspend fun getLiveEvents(channels: List<LiveChannel> = emptyList()): List<LiveEventItem> = coroutineScope {
+        val playfyJob = async {
+            val body = getText("${baseUrl()}/api/playfy/events", 15) ?: return@async emptyList<LiveEventItem>()
+            try {
+                val json = JSONObject(body)
+                val arr = json.optJSONArray("events") ?: return@async emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val e = arr.optJSONObject(i) ?: continue
+                        val info = e.optJSONObject("eventInfo")
+                        val id = e.optString("id")
+                        val title = e.optString("title").ifBlank { info?.optString("eventName") ?: "Live Match" }
+                        val cat = e.optString("category").ifBlank {
+                            when {
+                                Regex("cricket|ipl|t20|odi|test|psl|bpl|bbl", RegexOption.IGNORE_CASE).containsMatchIn(title) -> "Cricket"
+                                Regex("football|soccer|premier|ucl|liga|bundesliga|serie a|fc", RegexOption.IGNORE_CASE).containsMatchIn(title) -> "Football"
+                                else -> "Sports"
+                            }
+                        }
+                        val img = resolveServerUrl(e.optString("image")).takeIf { it.isNotBlank() }
+
+                        // Extract inline servers[] if PlayFy returned playable links directly
+                        val inlineChannels = mutableListOf<LiveChannel>()
+                        e.optJSONArray("servers")?.let { srvArr ->
+                            for (sIdx in 0 until srvArr.length()) {
+                                val srv = srvArr.optJSONObject(sIdx) ?: continue
+                                val rawUrl = srv.optString("url").trim()
+                                val srvName = srv.optString("name").ifBlank { srv.optString("title") }.ifBlank { "Stream ${sIdx + 1}" }
+                                if (isUnplayableLiveUrl(rawUrl, "$title $srvName", cat)) continue
+                                val hdrs = parseBehaviorHeaders(srv).toMutableMap()
+                                srv.optJSONObject("headers")?.let { h ->
+                                    val ks = h.keys()
+                                    while (ks.hasNext()) {
+                                        val k = ks.next()
+                                        if (h.optString(k).isNotBlank()) hdrs[k] = h.optString(k)
+                                    }
+                                }
+                                val finalUrl = normalizePlayableLiveUrl(rawUrl, hdrs)
+                                if (finalUrl.isNotBlank()) {
+                                    inlineChannels.add(
+                                        LiveChannel(
+                                            id = "ev-$id-$sIdx",
+                                            name = srvName,
+                                            group = cat,
+                                            logo = img,
+                                            streamUrl = finalUrl,
+                                            headers = hdrs,
+                                            playlistName = "PlayFy Event"
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        add(
+                            LiveEventItem(
+                                id = id.ifBlank { "playfy-ev-$i" },
+                                title = title,
+                                category = cat,
+                                imageUrl = img,
+                                teamA = info?.optString("teamA").orEmpty(),
+                                teamB = info?.optString("teamB").orEmpty(),
+                                statusText = info?.optString("status").orEmpty().ifBlank { "LIVE" },
+                                channelId = if (id.isNotBlank()) "event:$id" else inlineChannels.firstOrNull()?.id,
+                                streamUrl = inlineChannels.firstOrNull()?.streamUrl,
+                                league = info?.optString("league").orEmpty().ifBlank { cat },
+                                isLive = true,
+                                channels = inlineChannels
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        // Also treat CricFy "vs" match channels as directly playable Live Sports Match cards!
+        val matchChannelsFromCatalog = channels.filter { ch ->
+            Regex("\\bvs\\.?\\b", RegexOption.IGNORE_CASE).containsMatchIn(ch.name)
+        }.map { ch ->
+            val sportCat = when {
+                Regex("cricket|ipl|t20|odi|psl|bbl|bpl", RegexOption.IGNORE_CASE).containsMatchIn("${ch.name} ${ch.group}") -> "Cricket"
+                Regex("football|soccer|premier|liga|ucl|serie|bundesliga", RegexOption.IGNORE_CASE).containsMatchIn("${ch.name} ${ch.group}") -> "Football"
+                else -> "Sports"
+            }
+            LiveEventItem(
+                id = "ch-match-${ch.id}",
+                title = ch.name,
+                category = sportCat,
+                imageUrl = ch.logo,
+                statusText = "LIVE NOW",
+                channelId = ch.id,
+                streamUrl = ch.streamUrl,
+                league = ch.playlistName,
+                isLive = true,
+                channels = listOf(ch)
+            )
+        }
+
+        val espnJob = async { fetchEspnScoreboardEvents(channels) }
+
+        val playfyEvents = playfyJob.await()
+        val espnEvents = espnJob.await()
+        (playfyEvents + matchChannelsFromCatalog + espnEvents)
+            .distinctBy { it.title.lowercase().replace(Regex("[^a-z0-9]"), "").take(28) }
+    }
+
+    suspend fun resolveLiveStreams(metaId: String): List<LiveChannel> {
+        val rawStreamsUrl: String
+        if (metaId.startsWith("stremio-lazy://", ignoreCase = true)) {
+            val payload = metaId.removePrefix("stremio-lazy://")
+            val pipeIdx = payload.indexOf('|')
+            if (pipeIdx <= 0) return emptyList()
+            val encodedBase = payload.substring(0, pipeIdx)
+            val stremioId = payload.substring(pipeIdx + 1)
+            val addonBase = try {
+                String(Base64.decode(encodedBase, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
+                    .trimEnd('/')
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            val directEndpoint = "$addonBase/stream/tv/${encode(stremioId)}.json"
+            val body = getText("${baseUrl()}/api/proxy?url=${encode(directEndpoint)}", 14)
+                ?: getText(directEndpoint, 10)
+                ?: return emptyList()
+            return try {
+                val streams = JSONObject(body).optJSONArray("streams") ?: return emptyList()
+                buildList {
+                    for (i in 0 until streams.length()) {
+                        val st = streams.optJSONObject(i) ?: continue
+                        val rawUrl = st.optString("url").trim()
+                        val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Server ${i + 1}" }
+                        if (isUnplayableLiveUrl(rawUrl, stName)) continue
+                        val hdrs = parseBehaviorHeaders(st)
+                        val playable = normalizePlayableLiveUrl(rawUrl, hdrs)
+                        if (playable.isNotBlank()) {
+                            add(
+                                LiveChannel(
+                                    id = "$metaId-$i",
+                                    name = stName,
+                                    group = st.optString("name").ifBlank { "Live Feed" },
+                                    streamUrl = playable,
+                                    headers = hdrs,
+                                    playlistName = st.optString("name").ifBlank { "CricFy" }
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            val cleanId = metaId.removePrefix("event:")
+            rawStreamsUrl = "${baseUrl()}/api/playfy/stream/tv/${encode(cleanId)}.json"
+            val body = getText(rawStreamsUrl, 16) ?: return emptyList()
+            return try {
+                val json = JSONObject(body)
+                if (json.optBoolean("isPlaceholderOnly", false)) return emptyList()
+                val streams = json.optJSONArray("streams") ?: return emptyList()
+                buildList {
+                    for (i in 0 until streams.length()) {
+                        val st = streams.optJSONObject(i) ?: continue
+                        val rawUrl = st.optString("url").trim()
+                        val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Live Feed ${i + 1}" }
+                        if (isUnplayableLiveUrl(rawUrl, stName)) continue
+                        val hdrs = parseBehaviorHeaders(st)
+                        val playable = normalizePlayableLiveUrl(rawUrl, hdrs)
+                        if (playable.isNotBlank()) {
+                            add(
+                                LiveChannel(
+                                    id = "$metaId-$i",
+                                    name = stName,
+                                    group = st.optString("name").ifBlank { "PlayFy Live" },
+                                    streamUrl = playable,
+                                    headers = hdrs,
+                                    playlistName = st.optString("name").ifBlank { "PlayFy Live" }
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
     }
 
     suspend fun resolveLiveStream(metaId: String): Pair<String?, Map<String, String>> {
-        val cleanId = metaId.removePrefix("event:")
-        val body = getText("${baseUrl()}/api/playfy/stream/tv/${encode(cleanId)}.json", 15) ?: return null to emptyMap()
-        return try {
-            val json = JSONObject(body)
-            val streams = json.optJSONArray("streams") ?: return null to emptyMap()
-            val first = streams.optJSONObject(0) ?: return null to emptyMap()
-            var rawUrl = resolveServerUrl(first.optString("url")).takeIf { it.isNotBlank() } ?: first.optString("url")
-            val headers = mutableMapOf<String, String>()
-            first.optJSONObject("behaviorHints")
-                ?.optJSONObject("proxyHeaders")
-                ?.optJSONObject("request")
-                ?.let { hObj ->
-                    val keys = hObj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        headers[k] = hObj.optString(k)
-                    }
-                }
-            val headerJson = if (headers.isNotEmpty()) JSONObject(headers as Map<*, *>).toString() else ""
-            val finalUrl = if (headerJson.isNotBlank()) {
-                val b64 = Base64.encodeToString(
-                    headerJson.toByteArray(Charsets.UTF_8),
-                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-                )
-                "${baseUrl()}/api/stream-proxy?url=${encode(rawUrl)}&h=${encode(b64)}"
-            } else {
-                rawUrl
-            }
-            finalUrl to headers
-        } catch (_: Exception) {
-            null to emptyMap()
-        }
+        val list = resolveLiveStreams(metaId)
+        val first = list.firstOrNull() ?: return null to emptyMap()
+        return first.streamUrl to first.headers
     }
 
     // ==================== MUSIC (RHYTHM) ====================

@@ -1,12 +1,17 @@
 package com.ariful.euthopiar
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -76,6 +81,9 @@ class MainActivity : ComponentActivity() {
 
     private var resumeTick by mutableIntStateOf(0)
 
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -83,6 +91,12 @@ class MainActivity : ComponentActivity() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
         prefs = AppPreferences(this)
@@ -143,10 +157,12 @@ private fun AvoPlayNativeApp(
     var recentSearches by remember { mutableStateOf(prefs.getRecentSearches()) }
     var likedTracks by remember { mutableStateOf(prefs.getLikedTracks()) }
     var disabledProviderIds by remember { mutableStateOf(prefs.getDisabledProviderIds()) }
+    var customProviders by remember { mutableStateOf(prefs.getCustomProviders()) }
 
     val detailStack = remember { mutableStateListOf<MediaItem>() }
     var serverPickerTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
+    var nowPlayingInitialView by remember { mutableStateOf("player") }
     var lastBackTapMs by remember { mutableLongStateOf(0L) }
 
     // Refresh watch progress whenever user returns from NativePlayerActivity
@@ -376,7 +392,10 @@ private fun AvoPlayNativeApp(
                     listState = musicListState,
                     likedTracks = likedTracks,
                     onToggleLike = ::toggleLikeTrack,
-                    onOpenNowPlaying = { showNowPlayingSheet = true }
+                    onOpenNowPlaying = {
+                        nowPlayingInitialView = "player"
+                        showNowPlayingSheet = true
+                    }
                 )
 
                 NavTab.LIVE -> LiveTvScreen(
@@ -428,6 +447,19 @@ private fun AvoPlayNativeApp(
                     onToggleProvider = { id, enabled ->
                         prefs.setProviderEnabled(id, enabled)
                         disabledProviderIds = prefs.getDisabledProviderIds()
+                    },
+                    customProviders = customProviders,
+                    onEnableAllProviders = {
+                        prefs.enableAllProviders()
+                        disabledProviderIds = prefs.getDisabledProviderIds()
+                        Toast.makeText(context, "All Hindi, Anime & P2P providers activated", Toast.LENGTH_SHORT).show()
+                    },
+                    onAddCustomProvider = { name, url, kind ->
+                        customProviders = prefs.addCustomProvider(name, url, kind)
+                        Toast.makeText(context, "Custom provider installed", Toast.LENGTH_SHORT).show()
+                    },
+                    onRemoveCustomProvider = { id ->
+                        customProviders = prefs.removeCustomProvider(id)
                     },
                     watchlist = watchlist,
                     continueWatching = continueWatching,
@@ -494,7 +526,18 @@ private fun AvoPlayNativeApp(
                 if (musicController.currentTrack != null && (activeTab == NavTab.MUSIC || dockVisible)) {
                     MusicMiniPlayerBar(
                         controller = musicController,
-                        onOpenSheet = { showNowPlayingSheet = true },
+                        onOpenSheet = {
+                            nowPlayingInitialView = "player"
+                            showNowPlayingSheet = true
+                        },
+                        onOpenLyrics = {
+                            nowPlayingInitialView = "lyrics"
+                            showNowPlayingSheet = true
+                        },
+                        onOpenQueue = {
+                            nowPlayingInitialView = "queue"
+                            showNowPlayingSheet = true
+                        },
                         modifier = Modifier
                             .padding(bottom = if (dockVisible) 2.dp else 12.dp)
                             .then(if (!dockVisible) Modifier.navigationBarsPadding() else Modifier)
@@ -529,6 +572,7 @@ private fun AvoPlayNativeApp(
             MusicNowPlayingSheet(
                 controller = musicController,
                 likedTracks = likedTracks,
+                initialView = nowPlayingInitialView,
                 onToggleLike = ::toggleLikeTrack,
                 onDismiss = { showNowPlayingSheet = false }
             )
