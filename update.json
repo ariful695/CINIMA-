@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.57",
-  "latestVersionCode": 57,
+  "latestVersion": "1.2.58",
+  "latestVersionCode": 58,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.57-57/AVOPLAY.apk",
-  "sha256": "4addf234dc30b3a798b267738ea2be2492b363ab4825aba0c98dfbac8769880b",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.58-58/AVOPLAY.apk",
+  "sha256": "b6bed9f2411db511bf5031c7050fee3bacfd98d9dcbb90df24f8204f0b02274f",
   "fileSizeBytes": 18052735,
-  "releaseNotes": "• Fix missing shadow modifier import in Rhythm Studio player\n• Redesign Rhythm Studio album artwork banner without changing layout\n• Apply selected app theme palette across all native screens\n• Remove ratings from every poster card and use theme shapes",
+  "releaseNotes": "• Make Rhythm Studio artwork organic portrait with animated side visualizers\n• Fix missing shadow modifier import in Rhythm Studio player\n• Redesign Rhythm Studio album artwork banner without changing layout",
   "forceUpdate": false,
-  "updatedAt": "2026-12-08T16:31:19.568Z"
+  "updatedAt": "2026-12-08T16:40:52.448Z"
 }
