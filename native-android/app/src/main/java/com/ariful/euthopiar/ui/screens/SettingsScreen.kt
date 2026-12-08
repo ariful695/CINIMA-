@@ -68,7 +68,8 @@ import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.ProviderConfig
 import com.ariful.euthopiar.data.ProviderHealthEntry
 import com.ariful.euthopiar.data.ProviderKind
-import com.ariful.euthopiar.data.ThemeAccent\nimport com.ariful.euthopiar.data.ThemeStyle
+import com.ariful.euthopiar.data.ThemeAccent
+import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.LandscapeContinueCard
 import com.ariful.euthopiar.ui.components.PosterMediaCard
@@ -83,7 +84,9 @@ fun SettingsScreen(
     repository: AvoRepository,
     listState: LazyListState,
     currentAccent: ThemeAccent,
-    onSelectAccent: (ThemeAccent) -> Unit,\n    currentThemeStyle: ThemeStyle,\n    onSelectThemeStyle: (ThemeStyle) -> Unit,
+    onSelectAccent: (ThemeAccent) -> Unit,
+    currentThemeStyle: ThemeStyle,
+    onSelectThemeStyle: (ThemeStyle) -> Unit,
     serverUrl: String,
     onSaveServerUrl: (String) -> Unit,
     preferredQuality: String,
