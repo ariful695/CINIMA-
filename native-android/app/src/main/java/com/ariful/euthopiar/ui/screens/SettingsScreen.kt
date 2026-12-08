@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ariful.euthopiar.BuildConfig
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.DefaultProviders
 import com.ariful.euthopiar.data.MediaItem
@@ -101,7 +103,9 @@ fun SettingsScreen(
     onToggleWatchlist: (MediaItem) -> Unit,
     onResumeProgress: (WatchProgressItem) -> Unit,
     onRemoveProgress: (String) -> Unit,
-    onClearHistory: () -> Unit
+    onClearHistory: () -> Unit,
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     val scope = rememberCoroutineScope()
@@ -706,6 +710,63 @@ fun SettingsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Rounded.CheckCircle, null, tint = AvoColors.Emerald, modifier = Modifier.size(15.dp))
                             Text(healthStatus!!, color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // App Version & Manual Update Check
+            item(key = "appUpdateCard") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(AvoColors.TileDark)
+                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.SystemUpdate, null, tint = accent, modifier = Modifier.size(19.dp))
+                            Column {
+                                Text("App Updates", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "AVOPLAY v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                    color = AvoColors.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White)
+                            .clickable(enabled = !isCheckingUpdate) { onCheckForUpdate() }
+                            .padding(vertical = 11.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF050609),
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Checking for Updates...", color = Color(0xFF050609), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Check for Updates", color = Color(0xFF050609), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

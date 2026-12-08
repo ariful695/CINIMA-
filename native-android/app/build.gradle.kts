@@ -12,10 +12,47 @@ android {
         applicationId = "com.ariful.euthopiar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        val ciVersionCode = (project.findProperty("avoVersionCode") as String?)?.toIntOrNull()
+        val ciVersionName = (project.findProperty("avoVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() }
+        val ciUpdateUrl = ((project.findProperty("avoUpdateUrl") as String?)?.trim().orEmpty()).replace("\"", "\\\"")
+        val ciUpdateReleaseUrl = ((project.findProperty("avoUpdateReleaseUrl") as String?)?.trim().orEmpty()).replace("\"", "\\\"")
+
+        versionCode = ciVersionCode ?: 3
+        versionName = ciVersionName ?: "1.2.0"
         buildConfigField("String", "API_BASE_URL", "\"https://cinima-1.onrender.com\"")
         buildConfigField("String", "TMDB_API_KEY", "\"7ba2b8ccdcabf66f03d2c5ed45d4e2e6\"")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$ciUpdateUrl\"")
+        buildConfigField("String", "UPDATE_RELEASE_URL", "\"$ciUpdateReleaseUrl\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = (project.findProperty("androidKeystorePath") as String?)
+                ?: System.getenv("ANDROID_KEYSTORE_PATH")
+            val keystorePass = (project.findProperty("androidKeystorePassword") as String?)
+                ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            val keyAliasVal = (project.findProperty("androidKeyAlias") as String?)
+                ?: System.getenv("ANDROID_KEY_ALIAS")
+            val keyPassVal = (project.findProperty("androidKeyPassword") as String?)
+                ?: System.getenv("ANDROID_KEY_PASSWORD")
+
+            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+                storeFile = file(keystorePath)
+                storePassword = keystorePass
+                keyAlias = keyAliasVal
+                keyPassword = keyPassVal
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            val releaseConfig = signingConfigs.getByName("release")
+            if (releaseConfig.storeFile != null) {
+                signingConfig = releaseConfig
+            }
+        }
     }
 
     buildFeatures {

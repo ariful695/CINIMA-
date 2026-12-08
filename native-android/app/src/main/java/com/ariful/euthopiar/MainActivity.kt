@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -71,6 +72,10 @@ import com.ariful.euthopiar.ui.screens.ServerPickerSheet
 import com.ariful.euthopiar.ui.screens.SettingsScreen
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.AvoPlayTheme
+import com.ariful.euthopiar.update.UpdateAvailableBanner
+import com.ariful.euthopiar.update.UpdateDialog
+import com.ariful.euthopiar.update.UpdateManager
+import com.ariful.euthopiar.update.UpdatePhase
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +83,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var prefs: AppPreferences
     private lateinit var repository: AvoRepository
     private lateinit var musicController: MusicPlayerController
+    private lateinit var updateManager: UpdateManager
 
     private var resumeTick by mutableIntStateOf(0)
 
@@ -102,6 +108,7 @@ class MainActivity : ComponentActivity() {
         prefs = AppPreferences(this)
         repository = AvoRepository(prefs)
         musicController = MusicPlayerController(this, repository, prefs)
+        updateManager = UpdateManager(this)
 
         setContent {
             var currentAccent by remember { mutableStateOf(prefs.getThemeAccent()) }
@@ -111,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     prefs = prefs,
                     repository = repository,
                     musicController = musicController,
+                    updateManager = updateManager,
                     resumeTick = resumeTick,
                     currentAccent = currentAccent,
                     onAccentChange = { next ->
@@ -126,10 +134,16 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick++
+        if (::updateManager.isInitialized) {
+            updateManager.onHostResumed()
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::updateManager.isInitialized) {
+            updateManager.release()
+        }
         musicController.release()
     }
 }
@@ -139,12 +153,14 @@ private fun AvoPlayNativeApp(
     prefs: AppPreferences,
     repository: AvoRepository,
     musicController: MusicPlayerController,
+    updateManager: UpdateManager,
     resumeTick: Int,
     currentAccent: ThemeAccent,
     onAccentChange: (ThemeAccent) -> Unit,
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
+    val updateState by updateManager.uiState.collectAsState()
 
     var activeTab by remember { mutableStateOf(NavTab.HOME) }
     var serverUrl by remember { mutableStateOf(prefs.getServerBaseUrl()) }
@@ -164,6 +180,11 @@ private fun AvoPlayNativeApp(
     var showNowPlayingSheet by remember { mutableStateOf(false) }
     var nowPlayingInitialView by remember { mutableStateOf("player") }
     var lastBackTapMs by remember { mutableLongStateOf(0L) }
+
+    // Check remote update.json automatically on app launch
+    LaunchedEffect(Unit) {
+        updateManager.checkOnLaunch(serverUrl)
+    }
 
     // Refresh watch progress whenever user returns from NativePlayerActivity
     LaunchedEffect(resumeTick) {
@@ -475,6 +496,16 @@ private fun AvoPlayNativeApp(
                     onClearHistory = {
                         continueWatching = emptyList()
                         prefs.saveContinueWatching(emptyList())
+                    },
+                    isCheckingUpdate = updateState.phase is UpdatePhase.Checking,
+                    onCheckForUpdate = {
+                        updateManager.checkManually(serverUrl) {
+                            Toast.makeText(
+                                context,
+                                "AVOPLAY v${BuildConfig.VERSION_NAME} is up to date",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 )
             }
@@ -577,5 +608,22 @@ private fun AvoPlayNativeApp(
                 onDismiss = { showNowPlayingSheet = false }
             )
         }
+
+        // Subtle dismissible banner if user tapped LATER on an optional update
+        UpdateAvailableBanner(
+            uiState = updateState,
+            onOpenDialog = { updateManager.openFromBanner() },
+            onDismissBanner = { updateManager.hideBanner() },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+
+        // Native Auto-Update Dialog & Mandatory Update Blocker
+        UpdateDialog(
+            uiState = updateState,
+            onStartUpdate = { updateManager.startUpdate() },
+            onRetry = { updateManager.retry() },
+            onDismissLater = { updateManager.dismissOptionalUpdate() },
+            onPermissionReturned = { updateManager.onHostResumed() }
+        )
     }
 }

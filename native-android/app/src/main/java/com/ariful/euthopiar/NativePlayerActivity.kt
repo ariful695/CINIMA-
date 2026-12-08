@@ -451,6 +451,7 @@ class NativePlayerActivity : AppCompatActivity() {
             ""
         }
         val probe = "$url $decodedInnerUrl"
+        val isRemuxMp4 = url.contains("remux=1", ignoreCase = true)
 
         val builder = MediaItem.Builder()
             .setUri(uri)
@@ -461,18 +462,26 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         when {
-            probe.contains(".m3u8", ignoreCase = true) -> {
+            isRemuxMp4 -> {
+                builder.setMimeType(MimeTypes.VIDEO_MP4)
+            }
+            probe.contains(".m3u8", ignoreCase = true) ||
+                probe.contains("/manifest", ignoreCase = true) ||
+                probe.contains("chunklist", ignoreCase = true) -> {
                 builder.setMimeType(MimeTypes.APPLICATION_M3U8)
             }
             probe.contains(".mpd", ignoreCase = true) -> {
                 builder.setMimeType(MimeTypes.APPLICATION_MPD)
             }
+            probe.contains(".mp4", ignoreCase = true) -> {
+                builder.setMimeType(MimeTypes.VIDEO_MP4)
+            }
         }
 
-        if (isLive) {
+        if (isLive && !isRemuxMp4) {
             builder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(2_000L)
+                    .setTargetOffsetMs(2_500L)
                     .build()
             )
         }
@@ -489,9 +498,9 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val httpSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20_000)
-            .setReadTimeoutMs(45_000)
-            .setUserAgent("AVOPLAY-Android/1.2 (Linux; Android)")
+            .setConnectTimeoutMs(25_000)
+            .setReadTimeoutMs(60_000)
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 
         if (customHeaders.isNotEmpty()) {
             httpSourceFactory.setDefaultRequestProperties(customHeaders)
@@ -504,8 +513,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val bufferMb = prefs.getPlayerBufferMb()
         val maxBufferMs = (bufferMb * 1_000).coerceIn(25_000, 100_000)
         // Fast-start thresholds (450ms playback start) while retaining rich max buffer
+        val minBufferMs = if (isLive) 6_000 else 12_000
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(12_000, maxBufferMs, 450, 1_500)
+            .setBufferDurationsMs(minBufferMs, maxBufferMs, 450, 1_500)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 

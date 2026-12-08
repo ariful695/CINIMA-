@@ -1,0 +1,12 @@
+{
+  "appName": "AVOPLAY",
+  "latestVersion": "1.2.0",
+  "latestVersionCode": 3,
+  "minimumSupportedVersionCode": 1,
+  "downloadUrl": "",
+  "sha256": "",
+  "fileSizeBytes": 0,
+  "releaseNotes": "Initial AVOPLAY native Android release with Media3 playback, Live TV, Music player, and automatic in-app updates.",
+  "forceUpdate": false,
+  "updatedAt": "2026-12-08T00:00:00Z"
+}

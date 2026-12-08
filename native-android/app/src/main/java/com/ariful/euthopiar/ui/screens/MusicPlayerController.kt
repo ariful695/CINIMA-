@@ -16,6 +16,7 @@ import androidx.media3.session.SessionToken
 import com.ariful.euthopiar.MusicPlaybackService
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.MusicLyricsData
 import com.ariful.euthopiar.data.MusicTrack
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -58,8 +59,12 @@ class MusicPlayerController(
         private set
     var durationMs by mutableLongStateOf(0L)
         private set
-    var lyrics by mutableStateOf<String?>(null)
+    var lyricsData by mutableStateOf<MusicLyricsData?>(null)
         private set
+    var lyricsLoading by mutableStateOf(false)
+        private set
+    val lyrics: String?
+        get() = lyricsData?.plainLyrics
     var errorMessage by mutableStateOf<String?>(null)
         private set
 
@@ -97,7 +102,7 @@ class MusicPlayerController(
                     currentPosMs = mc.currentPosition.coerceAtLeast(0L)
                     if (mc.duration > 0) durationMs = mc.duration
                 }
-                delay(400L)
+                delay(180L)
             }
         }
     }
@@ -132,7 +137,8 @@ class MusicPlayerController(
         }
         currentTrack = track
         errorMessage = null
-        lyrics = null
+        lyricsData = null
+        lyricsLoading = true
         isBuffering = true
         currentPosMs = 0L
         durationMs = (track.durationSec.toLong() * 1000L).coerceAtLeast(0L)
@@ -146,7 +152,12 @@ class MusicPlayerController(
         resolveJob?.cancel()
         resolveJob = scope.launch {
             val lyrJob = launch {
-                lyrics = repository.getMusicLyrics(track)
+                lyricsData = try {
+                    repository.getMusicLyrics(track)
+                } catch (_: Exception) {
+                    MusicLyricsData()
+                }
+                lyricsLoading = false
             }
             val audioUrl = repository.resolveMusicAudioUrl(track)
             if (audioUrl.isNullOrBlank()) {
@@ -218,8 +229,15 @@ class MusicPlayerController(
 
     fun seekTo(positionMs: Long) {
         val mc = mediaController ?: return
-        mc.seekTo(positionMs)
-        currentPosMs = positionMs
+        val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
+        mc.seekTo(clamped)
+        currentPosMs = clamped
+    }
+
+    fun skipBy(deltaMs: Long) {
+        val total = durationMs.coerceAtLeast(1L)
+        val next = (currentPosMs + deltaMs).coerceIn(0L, total)
+        seekTo(next)
     }
 
     fun playNext() {

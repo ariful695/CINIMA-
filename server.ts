@@ -7748,6 +7748,26 @@ async function startServer() {
   // Flix-Music Stremio-compatible music addon endpoint (Catalog, Meta, Stream & Last.fm Sync)
   app.use('/api/flix-music', flixMusicRouter);
 
+  // Serve native Android remote update.json with no-cache headers
+  const serveUpdateJson = (_req: express.Request, res: express.Response) => {
+    const updateFile = path.resolve(import.meta.dirname, 'update.json');
+    if (!fs.existsSync(updateFile)) {
+      res.status(404).json({ error: 'update.json not found' });
+      return;
+    }
+    try {
+      const raw = fs.readFileSync(updateFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.json(parsed);
+    } catch {
+      res.status(500).json({ error: 'Invalid update.json configuration' });
+    }
+  };
+  app.get('/update.json', serveUpdateJson);
+  app.get('/api/app/update.json', serveUpdateJson);
+
   const distDir = path.resolve(import.meta.dirname, 'dist');
   const distIndex = path.join(distDir, 'index.html');
   const serveProductionStatic =

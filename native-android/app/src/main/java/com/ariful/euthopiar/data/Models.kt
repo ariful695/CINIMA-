@@ -167,13 +167,30 @@ data class LiveEventItem(
     val imageUrl: String? = null,
     val teamA: String = "",
     val teamB: String = "",
+    val teamAFlag: String? = null,
+    val teamBFlag: String? = null,
     val statusText: String = "LIVE",
+    val status: String = "live", // "live" | "upcoming" | "recent"
+    val matchType: String = category,
+    val startTimeMs: Long = 0L,
+    val endTimeMs: Long? = null,
     val channelId: String? = null,
     val streamUrl: String? = null,
     val league: String = "",
     val score: String = "",
     val isLive: Boolean = true,
     val channels: List<LiveChannel> = emptyList()
+)
+
+data class SyncedLyricLine(
+    val timeMs: Long,
+    val text: String
+)
+
+data class MusicLyricsData(
+    val synced: Boolean = false,
+    val lines: List<SyncedLyricLine> = emptyList(),
+    val plainLyrics: String? = null
 )
 
 data class MusicTrack(
