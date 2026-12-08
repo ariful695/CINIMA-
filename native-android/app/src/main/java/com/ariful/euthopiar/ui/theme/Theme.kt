@@ -17,23 +17,45 @@ import androidx.compose.ui.unit.dp
 import com.ariful.euthopiar.data.ThemeAccent
 import com.ariful.euthopiar.data.ThemeStyle
 
+data class AvoThemePalette(
+    val background: Color,
+    val surface: Color,
+    val card: Color,
+    val tile: Color,
+    val dock: Color,
+    val border: Color,
+    val borderStrong: Color,
+    val fill: Color,
+    val fillStrong: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color
+)
+
+private val DefaultAvoPalette = AvoThemePalette(
+    background = Color(0xFF050609), surface = Color(0xFF0B0E16),
+    card = Color(0xFF111520), tile = Color(0xFF101422), dock = Color(0xF50D1220),
+    border = Color(0x24FFFFFF), borderStrong = Color(0x38FFFFFF),
+    fill = Color(0x14FFFFFF), fillStrong = Color(0x26FFFFFF),
+    textPrimary = Color(0xFFF1F5F9), textSecondary = Color(0xFF94A3B8), textMuted = Color(0xFF64748B)
+)
+val LocalAvoThemePalette = compositionLocalOf { DefaultAvoPalette }
+
 object AvoColors {
-    val VoidBlack = Color(0xFF050609)
-    val BgDark = Color(0xFF07090E)
-    val SurfaceDark = Color(0xFF0B0E16)
-    val DockBg = Color(0xF50D1220)
-    val CardDark = Color(0xFF111520)
-    val TileDark = Color(0xFF101422)
-    val TileHover = Color(0xFF161B2C)
-
-    val GlassBorder = Color(0x24FFFFFF)
-    val GlassBorderStrong = Color(0x38FFFFFF)
-    val GlassFill = Color(0x14FFFFFF)
-    val GlassFillStrong = Color(0x26FFFFFF)
-
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
-    val TextMuted = Color(0xFF64748B)
+    val VoidBlack: Color @Composable get() = LocalAvoThemePalette.current.background
+    val BgDark: Color @Composable get() = LocalAvoThemePalette.current.background
+    val SurfaceDark: Color @Composable get() = LocalAvoThemePalette.current.surface
+    val DockBg: Color @Composable get() = LocalAvoThemePalette.current.dock
+    val CardDark: Color @Composable get() = LocalAvoThemePalette.current.card
+    val TileDark: Color @Composable get() = LocalAvoThemePalette.current.tile
+    val TileHover: Color @Composable get() = LocalAvoThemePalette.current.tile
+    val GlassBorder: Color @Composable get() = LocalAvoThemePalette.current.border
+    val GlassBorderStrong: Color @Composable get() = LocalAvoThemePalette.current.borderStrong
+    val GlassFill: Color @Composable get() = LocalAvoThemePalette.current.fill
+    val GlassFillStrong: Color @Composable get() = LocalAvoThemePalette.current.fillStrong
+    val TextPrimary: Color @Composable get() = LocalAvoThemePalette.current.textPrimary
+    val TextSecondary: Color @Composable get() = LocalAvoThemePalette.current.textSecondary
+    val TextMuted: Color @Composable get() = LocalAvoThemePalette.current.textMuted
 
     val RedAccent = Color(0xFFE50914)
     val PurpleAccent = Color(0xFF8B5CF6)
@@ -111,6 +133,32 @@ fun AvoPlayTheme(
         ThemeStyle.CINEMATIC -> Color(0xFF191D27)
         ThemeStyle.MATERIAL3 -> AvoColors.TileDark
     }
+    val palette = when (style) {
+        ThemeStyle.MATERIAL3 -> AvoThemePalette(
+            background = Color(0xFF101218), surface = Color(0xFF191D26), card = Color(0xFF202631),
+            tile = Color(0xFF292F3B), dock = Color(0xF51A202B), border = Color(0x30FFFFFF),
+            borderStrong = Color(0x48FFFFFF), fill = Color(0x18FFFFFF), fillStrong = Color(0x2AFFFFFF),
+            textPrimary = Color(0xFFF5F5FA), textSecondary = Color(0xFFB4BAC8), textMuted = Color(0xFF858D9D)
+        )
+        ThemeStyle.AMOLED -> AvoThemePalette(
+            background = Color.Black, surface = Color(0xFF050505), card = Color(0xFF080808),
+            tile = Color(0xFF111111), dock = Color(0xF5000000), border = Color(0x26FFFFFF),
+            borderStrong = Color(0x40FFFFFF), fill = Color(0x12FFFFFF), fillStrong = Color(0x22FFFFFF),
+            textPrimary = Color.White, textSecondary = Color(0xFFB0B0B0), textMuted = Color(0xFF777777)
+        )
+        ThemeStyle.GLASS -> AvoThemePalette(
+            background = Color(0xFF10131D), surface = Color(0xFF191D2A), card = Color(0xFF22283A),
+            tile = Color(0xFF2A3146), dock = Color(0xE51A2030), border = Color(0x55FFFFFF),
+            borderStrong = Color(0x70FFFFFF), fill = Color(0x20FFFFFF), fillStrong = Color(0x32FFFFFF),
+            textPrimary = Color(0xFFF7F5FF), textSecondary = Color(0xFFC0BED0), textMuted = Color(0xFF9290A5)
+        )
+        ThemeStyle.CINEMATIC -> AvoThemePalette(
+            background = Color(0xFF080A10), surface = Color(0xFF10131A), card = Color(0xFF171C26),
+            tile = Color(0xFF202633), dock = Color(0xF50C1018), border = Color(0x30FFFFFF),
+            borderStrong = Color(0x48FFFFFF), fill = Color(0x16FFFFFF), fillStrong = Color(0x28FFFFFF),
+            textPrimary = Color(0xFFF4F3F0), textSecondary = Color(0xFFB5B4B2), textMuted = Color(0xFF858585)
+        )
+    }
     val scheme = darkColorScheme(
         primary = accent.color,
         onPrimary = Color.White,
@@ -152,7 +200,10 @@ fun AvoPlayTheme(
         ThemeStyle.MATERIAL3 -> AvoTypography
     }
 
-    CompositionLocalProvider(LocalAccentColor provides accent.color) {
+    CompositionLocalProvider(
+        LocalAccentColor provides accent.color,
+        LocalAvoThemePalette provides palette
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = typography,
