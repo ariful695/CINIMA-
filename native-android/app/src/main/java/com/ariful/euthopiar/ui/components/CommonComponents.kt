@@ -44,6 +44,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
@@ -583,10 +584,10 @@ fun PosterMediaCard(
             .width(width)
             .aspectRatio(2f / 3f)
             .then(tapMod)
-            .shadow(10.dp, RoundedCornerShape(16.dp), spotColor = Color.Black)
-            .clip(RoundedCornerShape(16.dp))
+            .shadow(10.dp, MaterialTheme.shapes.medium, spotColor = Color.Black)
+            .clip(MaterialTheme.shapes.medium)
             .background(AvoColors.CardDark)
-            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, AvoColors.GlassBorder, MaterialTheme.shapes.medium)
     ) {
         if (posterUrl != null) {
             AsyncImage(
@@ -634,33 +635,7 @@ fun PosterMediaCard(
                 )
         )
 
-        // Top-left rating badge
-        if (item.voteAverage > 0.0) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = null,
-                    tint = AvoColors.ImdbYellow,
-                    modifier = Modifier.size(11.dp)
-                )
-                Text(
-                    text = String.format("%.1f", item.voteAverage),
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        // Ratings are intentionally hidden across all movie, series and anime poster cards.
 
         // Top-right bookmark button
         Box(
