@@ -182,7 +182,7 @@ fun LiveTvScreen(
     repository: AvoRepository,
     listState: LazyListState,
     favoriteChannelIds: Set<String>,
-    onToggleFavoriteChannel: (LiveChannel) -> Unit,
+    onToggleFavoriteChannel: (String) -> Unit,
     onPlayLiveChannel: (LiveChannel) -> Unit
 ) {
     val accent = LocalAccentColor.current
@@ -717,7 +717,7 @@ fun LiveTvScreen(
                 } else {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(listState),
+                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -738,7 +738,7 @@ fun LiveTvScreen(
                 if (!showChannelList) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(listState),
+                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
                         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 165.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -885,7 +885,7 @@ fun LiveTvScreen(
                         } else {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize().rubberPageOverscroll(listState),
+                                modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
                                 verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
@@ -894,7 +894,7 @@ fun LiveTvScreen(
                                         channel = ch,
                                         isFav = favoriteChannelIds.contains(ch.id),
                                         resolving = resolvingChannelId == ch.id,
-                                        onToggleFav = { onToggleFavoriteChannel(ch) },
+                                        onToggleFav = { onToggleFavoriteChannel(ch.id) },
                                         onPlay = { openChannelPlayback(ch) }
                                     )
                                 }

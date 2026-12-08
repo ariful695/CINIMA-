@@ -162,8 +162,10 @@ jobs:
             -PavoUpdateUrl="https://raw.githubusercontent.com/${{ github.repository }}/main/update.json" \
             -PavoUpdateReleaseUrl="https://github.com/${{ github.repository }}/releases/latest/download/update.json" \
             2>&1 | tee /tmp/gradle-build.log || {
-              echo "::error::Gradle release build failed. Relevant compiler errors:"
-              grep -B 2 -A 5 -E "(^e: |Unresolved reference|Compilation error|FAILURE:|Execution failed)" /tmp/gradle-build.log || tail -n 80 /tmp/gradle-build.log
+              echo "::error::Gradle release build failed. Check logs below:"
+              grep -nE "(^e: |Unresolved reference|Type mismatch|Too many arguments|Compilation error|Lint found|Error:|FAILURE:|Execution failed)" /tmp/gradle-build.log || true
+              echo "--- Last 80 lines of Gradle output ---"
+              tail -n 80 /tmp/gradle-build.log
               exit 1
             }
 

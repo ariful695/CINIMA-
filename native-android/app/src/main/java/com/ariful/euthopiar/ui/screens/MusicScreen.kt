@@ -2,6 +2,7 @@ package com.ariful.euthopiar.ui.screens
 
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -1617,7 +1618,8 @@ fun MusicNowPlayingSheet(
             val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager
             val devices = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
             val bt = devices.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
             }
             val wired = devices.firstOrNull {
                 it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
