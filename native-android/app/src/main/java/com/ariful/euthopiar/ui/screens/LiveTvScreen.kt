@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -205,6 +206,8 @@ fun LiveTvScreen(
     var resolvingChannelId by remember { mutableStateOf<String?>(null) }
     var resolvingEventId by remember { mutableStateOf<String?>(null) }
     var pickerTitle by remember { mutableStateOf("") }
+    var pickerSubtitle by remember { mutableStateOf("") }
+    var pickerIsBroadcasterFallback by remember { mutableStateOf(false) }
     var pickerFeeds by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
 
     // 1-second live clock for ticking elapsed timers & countdowns on match cards
@@ -233,51 +236,130 @@ fun LiveTvScreen(
 
     LaunchedEffect(Unit) { loadAll(false) }
 
-    fun openChannelPlayback(ch: LiveChannel) {
+    fun openChannelPlayback(ch: LiveChannel, overrideTitle: String? = null) {
+        val displayTitle = overrideTitle?.takeIf { it.isNotBlank() } ?: ch.name
         if (ch.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) || ch.streamUrl.isBlank()) {
+            if (resolvingChannelId != null) return
             scope.launch {
                 resolvingChannelId = ch.id
                 val streams = repository.resolveLiveStreams(ch.id)
                 resolvingChannelId = null
                 when {
                     streams.isEmpty() -> {
-                        Toast.makeText(context, "Stream offline for ${ch.name}. Try another channel.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Stream offline for $displayTitle. Try another feed.", Toast.LENGTH_SHORT).show()
                     }
                     streams.size == 1 -> {
-                        onPlayLiveChannel(streams.first().copy(name = ch.name, logo = ch.logo ?: streams.first().logo))
+                        onPlayLiveChannel(
+                            streams.first().copy(
+                                name = displayTitle,
+                                logo = ch.logo ?: streams.first().logo
+                            )
+                        )
                     }
                     else -> {
-                        pickerTitle = ch.name
+                        pickerTitle = displayTitle
+                        pickerSubtitle = "Select broadcast feed (${streams.size} available)"
+                        pickerIsBroadcasterFallback = false
                         pickerFeeds = streams.map { s -> s.copy(logo = ch.logo ?: s.logo) }
                     }
                 }
             }
         } else {
-            onPlayLiveChannel(ch)
+            onPlayLiveChannel(ch.copy(name = displayTitle))
         }
     }
 
     fun openEventPlayback(ev: LiveEventItem) {
+        if (resolvingEventId != null || resolvingChannelId != null) return
+
+        // Non-dedicated fallback (ESPN fixture with general sport broadcasters only):
+        // Never auto-play a random broadcaster silently — open the channel chooser clearly labeled.
+        if (!ev.hasDedicatedStream) {
+            if (ev.channels.isNotEmpty()) {
+                pickerTitle = ev.title
+                pickerSubtitle = "No direct match feed · Choose a live ${ev.category} broadcaster"
+                pickerIsBroadcasterFallback = true
+                pickerFeeds = ev.channels
+            } else {
+                val msg = if (ev.status == "upcoming" && ev.startTimeMs > nowMs) {
+                    "Starts in ${formatDurationShort(ev.startTimeMs - nowMs)} · Broadcast streams open near kick-off."
+                } else {
+                    "No broadcast feeds found for ${ev.title}."
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
+        // Dedicated PlayFy event requiring lazy stream resolution (/api/playfy/stream/tv/event:<id>.json)
+        val hasDirectPlayableInList = ev.channels.any {
+            it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
+        }
+        val chId = ev.channelId
+        if (chId != null && chId.startsWith("event:", ignoreCase = true) && !hasDirectPlayableInList) {
+            scope.launch {
+                resolvingEventId = ev.id
+                val streams = repository.resolveLiveStreams(chId)
+                resolvingEventId = null
+                when {
+                    streams.size == 1 -> {
+                        val s = streams.first()
+                        onPlayLiveChannel(s.copy(name = ev.title, logo = ev.imageUrl ?: ev.teamAFlag ?: s.logo))
+                    }
+                    streams.size > 1 -> {
+                        pickerTitle = ev.title
+                        pickerSubtitle = "Verified match feeds (${streams.size} servers)"
+                        pickerIsBroadcasterFallback = false
+                        pickerFeeds = streams
+                    }
+                    ev.channels.isNotEmpty() -> {
+                        if (ev.channels.size == 1) {
+                            openChannelPlayback(ev.channels.first(), overrideTitle = ev.title)
+                        } else {
+                            pickerTitle = ev.title
+                            pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
+                            pickerIsBroadcasterFallback = false
+                            pickerFeeds = ev.channels
+                        }
+                    }
+                    else -> {
+                        val msg = if (ev.status == "upcoming") {
+                            "Match hasn't started yet · Broadcast streams open near kick-off."
+                        } else {
+                            "Broadcast feeds unavailable right now. Try Sports channels."
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            return
+        }
+
         if (ev.channels.size > 1) {
             pickerTitle = ev.title
+            pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
+            pickerIsBroadcasterFallback = false
             pickerFeeds = ev.channels
             return
         }
+
         val singleCh = ev.channels.firstOrNull()
-        if (singleCh != null && !singleCh.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) && singleCh.streamUrl.isNotBlank()) {
-            onPlayLiveChannel(singleCh)
+        if (singleCh != null) {
+            openChannelPlayback(singleCh, overrideTitle = ev.title)
             return
         }
-        val resolveTarget = singleCh?.id ?: ev.channelId
-        if (!resolveTarget.isNullOrBlank()) {
+
+        if (!chId.isNullOrBlank()) {
             scope.launch {
                 resolvingEventId = ev.id
-                val streams = repository.resolveLiveStreams(resolveTarget)
+                val streams = repository.resolveLiveStreams(chId)
                 resolvingEventId = null
                 when {
                     streams.size == 1 -> onPlayLiveChannel(streams.first().copy(name = ev.title))
                     streams.size > 1 -> {
                         pickerTitle = ev.title
+                        pickerSubtitle = "Select match broadcast feed (${streams.size} available)"
+                        pickerIsBroadcasterFallback = false
                         pickerFeeds = streams
                     }
                     else -> {
@@ -292,7 +374,8 @@ fun LiveTvScreen(
             }
             return
         }
-        if (!ev.streamUrl.isNullOrBlank()) {
+
+        if (!ev.streamUrl.isNullOrBlank() && !ev.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)) {
             onPlayLiveChannel(
                 LiveChannel(
                     id = ev.id,
@@ -305,6 +388,7 @@ fun LiveTvScreen(
             )
             return
         }
+
         Toast.makeText(
             context,
             if (ev.status == "upcoming") "Upcoming event — streams unlock at start time." else "No broadcast feeds found for this match.",
@@ -372,12 +456,13 @@ fun LiveTvScreen(
                 }
             }
         }
-        if (q.isBlank()) base
+        val raw = if (q.isBlank()) base
         else base.filter {
             it.name.contains(q, ignoreCase = true) ||
                 it.group.contains(q, ignoreCase = true) ||
                 it.playlistName.contains(q, ignoreCase = true)
         }
+        raw.distinctBy { "${it.id}|${it.streamUrl}" }
     }
 
     // Events matching sport tab + search
@@ -413,53 +498,86 @@ fun LiveTvScreen(
         label = "pulseAlpha"
     )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF06080F))
-            .statusBarsPadding()
     ) {
-        // Top Header
-        Row(
+        // Subtle ambient crimson/indigo top broadcast glow
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFFFF0E3A).copy(alpha = 0.25f), accent.copy(alpha = 0.14f))
-                            )
+                .height(220.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0x30FF0E3A),
+                            accent.copy(alpha = 0.08f),
+                            Color.Transparent
                         )
-                        .border(1.dp, Color(0xFFFF0E3A).copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
-                    contentAlignment = Alignment.Center
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            // Top Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.LiveTv, "Live TV", tint = Color(0xFFFF2E55), modifier = Modifier.size(19.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFFFF0E3A).copy(alpha = 0.28f), accent.copy(alpha = 0.16f))
+                                )
+                            )
+                            .border(1.dp, Color(0xFFFF2E55).copy(alpha = 0.50f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.LiveTv, "Live TV", tint = Color(0xFFFF4D6D), modifier = Modifier.size(20.dp))
+                    }
+                    Column {
+                        Text(
+                            text = if (activeTab == "events") "Live Sports & Events" else "Live TV Channels",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!loading && liveCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF2E55).copy(alpha = liveBadgePulse))
+                                )
+                            }
+                            Text(
+                                text = if (loading) "Syncing live streams & schedules..."
+                                else "$liveCount live now · ${events.size} events · ${channels.size} channels",
+                                color = AvoColors.TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
                 }
-                Column {
-                    Text(
-                        text = if (activeTab == "events") "Live Sports & Events" else "Live TV Channels",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = if (loading) "Syncing streams & schedules..."
-                        else "${events.size} events · ${channels.size} channels",
-                        color = AvoColors.TextMuted,
-                        fontSize = 11.sp
-                    )
-                }
-            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
@@ -721,7 +839,7 @@ fun LiveTvScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(displayedEvents, key = { it.id }) { ev ->
+                        itemsIndexed(displayedEvents, key = { idx, ev -> "${idx}-${ev.id}" }) { _, ev ->
                             LiveEventMatchCard(
                                 event = ev,
                                 nowMs = nowMs,
@@ -844,7 +962,7 @@ fun LiveTvScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(categoryTiles + networkTiles, key = { "qs-${it.id}" }) { t ->
+                                items((categoryTiles + networkTiles).distinctBy { it.id }, key = { "qs-${it.id}" }) { t ->
                                     val isCur = selectedCategoryTile?.id == t.id
                                     Row(
                                         modifier = Modifier
@@ -889,7 +1007,7 @@ fun LiveTvScreen(
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
                                 verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
-                                items(visibleChannels, key = { "${it.id}-${it.group}" }) { ch ->
+                                itemsIndexed(visibleChannels, key = { idx, ch -> "${idx}-${ch.id}-${ch.group}" }) { _, ch ->
                                     LiveChannelCard(
                                         channel = ch,
                                         isFav = favoriteChannelIds.contains(ch.id),
@@ -904,6 +1022,7 @@ fun LiveTvScreen(
                 }
             }
         }
+        }
     }
 
     // Multi-Feed Stream Picker Sheet
@@ -911,7 +1030,7 @@ fun LiveTvScreen(
         ModalBottomSheet(
             onDismissRequest = { pickerFeeds = emptyList() },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF0F131F),
+            containerColor = Color(0xFF0D111D),
             contentColor = Color.White
         ) {
             Column(
@@ -924,28 +1043,40 @@ fun LiveTvScreen(
                     text = pickerTitle,
                     color = Color.White,
                     fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Select broadcast feed (${pickerFeeds.size} available)",
-                    color = AvoColors.TextMuted,
-                    fontSize = 12.sp
+                    text = pickerSubtitle.ifBlank { "Select broadcast feed (${pickerFeeds.size} available)" },
+                    color = if (pickerIsBroadcasterFallback) Color(0xFFFBBF24) else AvoColors.TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = if (pickerIsBroadcasterFallback) FontWeight.SemiBold else FontWeight.Normal
                 )
                 LazyColumn(
-                    modifier = Modifier.heightIn(max = 360.dp),
+                    modifier = Modifier.heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(pickerFeeds, key = { "${it.id}-${it.streamUrl}" }) { feed ->
+                    itemsIndexed(pickerFeeds, key = { idx, feed -> "${idx}-${feed.id}-${feed.streamUrl}" }) { _, feed ->
+                        val isResolvingThis = resolvingChannelId == feed.id
+                        val isLazy = feed.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF171D2E))
-                                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
-                                .clickable {
+                                .background(
+                                    Brush.horizontalGradient(listOf(Color(0xFF151C2E), Color(0xFF111726)))
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                .clickable(enabled = resolvingChannelId == null) {
                                     val chosen = feed
+                                    val titleForPlayer = if (pickerIsBroadcasterFallback) {
+                                        "${chosen.name} · $pickerTitle"
+                                    } else {
+                                        pickerTitle
+                                    }
                                     pickerFeeds = emptyList()
-                                    onPlayLiveChannel(chosen)
+                                    openChannelPlayback(chosen, overrideTitle = titleForPlayer)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -953,19 +1084,27 @@ fun LiveTvScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFF0E3A).copy(alpha = 0.16f)),
+                                    .background(Color(0xFFFF0E3A).copy(alpha = 0.18f))
+                                    .border(1.dp, Color(0xFFFF2E55).copy(alpha = 0.4f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFFFF2E55), modifier = Modifier.size(19.dp))
+                                if (isResolvingThis) {
+                                    CircularProgressIndicator(color = Color(0xFFFF2E55), strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                } else {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(20.dp))
+                                }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(feed.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val feedCountLabel = if (isLazy) "Lazy resolve · Live stream" else "${feed.fallbackUrls.size + 1} auto-fallback streams"
                                 Text(
-                                    text = "${feed.playlistName} · ${feed.fallbackUrls.size + 1} auto-fallback streams",
+                                    text = "${feed.playlistName} · $feedCountLabel",
                                     color = AvoColors.TextMuted,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1013,13 +1152,22 @@ private fun LiveEventMatchCard(
         }
     }
 
+    val cardBorderColor = when (event.status) {
+        "live" -> Color(0xFFFF2E55).copy(alpha = 0.28f)
+        "upcoming" -> Color(0xFF3B82F6).copy(alpha = 0.22f)
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(tapMod)
             .clip(RoundedCornerShape(18.dp))
-            .background(if (pressed) Color(0xFF0E1320) else Color(0xFF0A0D16))
-            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(18.dp))
+            .background(
+                if (pressed) SolidColor(Color(0xFF101626))
+                else Brush.verticalGradient(listOf(Color(0xFF0E1422), Color(0xFF090D16)))
+            )
+            .border(1.dp, cardBorderColor, RoundedCornerShape(18.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1035,7 +1183,7 @@ private fun LiveEventMatchCard(
                 modifier = Modifier.weight(1f)
             ) {
                 val dotColor = when (event.status) {
-                    "live" -> Color(0xFFEF4444).copy(alpha = liveAlpha)
+                    "live" -> Color(0xFFFF2E55).copy(alpha = liveAlpha)
                     "upcoming" -> Color(0xFF3B82F6)
                     else -> Color(0xFF64748B)
                 }
@@ -1056,13 +1204,21 @@ private fun LiveEventMatchCard(
                 )
             }
 
-            Text(
-                text = event.matchType.ifBlank { event.category }.uppercase(),
-                color = Color(0xFF94A3B8),
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = event.matchType.ifBlank { event.category }.uppercase(),
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp
+                )
+            }
         }
 
         // Middle Matchup or Centered Single Event Entity
@@ -1083,7 +1239,7 @@ private fun LiveEventMatchCard(
                     TeamCircularEmblem(
                         imageUrl = event.teamAFlag ?: event.imageUrl,
                         fallbackLabel = event.teamA,
-                        sizeDp = 40
+                        sizeDp = 42
                     )
                     Text(
                         text = event.teamA,
@@ -1095,7 +1251,7 @@ private fun LiveEventMatchCard(
                     )
                 }
 
-                // VS / Score Center
+                // VS / Score / League Center
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -1113,6 +1269,14 @@ private fun LiveEventMatchCard(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
+                        )
+                    } else if (event.league.isNotBlank() && !event.league.equals(event.category, true)) {
+                        Text(
+                            text = event.league,
+                            color = Color(0xFF64748B),
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1136,7 +1300,7 @@ private fun LiveEventMatchCard(
                     TeamCircularEmblem(
                         imageUrl = event.teamBFlag,
                         fallbackLabel = event.teamB,
-                        sizeDp = 40
+                        sizeDp = 42
                     )
                 }
             }
@@ -1178,16 +1342,24 @@ private fun LiveEventMatchCard(
         }
 
         // Full-Width Crimson-Rose CTA Button matching Screenshot 2
+        val ctaBrush = if (event.hasDedicatedStream || event.channels.isEmpty()) {
+            Brush.horizontalGradient(listOf(Color(0xFFFF0E3A), Color(0xFFD90429)))
+        } else {
+            Brush.horizontalGradient(listOf(Color(0xFF9F1239), Color(0xFF881337)))
+        }
+        val ctaLabel = when {
+            !event.hasDedicatedStream && event.channels.isNotEmpty() -> "Browse Sports Channels"
+            isTeamMatch -> "Watch Match"
+            else -> "Watch Event"
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(45.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color(0xFFFF0E3A), Color(0xFFD90429))
-                    )
-                )
+                .background(ctaBrush)
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                 .clickable(enabled = !resolving) { onWatch() },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
@@ -1200,7 +1372,7 @@ private fun LiveEventMatchCard(
                 Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isTeamMatch) "Watch Match" else "Watch Event",
+                    text = ctaLabel,
                     color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
@@ -1227,7 +1399,7 @@ private fun TeamCircularEmblem(
             .size(sizeDp.dp)
             .clip(CircleShape)
             .background(if (darkRing) Color(0xFF101624) else Color.White)
-            .border(1.5.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+            .border(1.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1258,17 +1430,20 @@ private fun LiveOrbGridTile(
         modifier = modifier
             .then(tapMod)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (pressed) Color(0xFF13192B) else Color(0xFF0A0D16))
+            .background(
+                if (pressed) SolidColor(Color(0xFF151C2F))
+                else Brush.verticalGradient(listOf(Color(0xFF0E1320), Color(0xFF090D16)))
+            )
             .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(14.dp))
-            .padding(vertical = 10.dp, horizontal = 5.dp),
+            .padding(vertical = 10.dp, horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         LiveCategoryOrb(tile = tile, sizeDp = 52)
         Text(
             text = tile.label,
-            color = Color.White.copy(alpha = 0.92f),
-            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.94f),
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1,

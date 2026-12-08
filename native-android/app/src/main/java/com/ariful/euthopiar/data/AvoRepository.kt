@@ -1464,15 +1464,17 @@ class AvoRepository(private val prefs: AppPreferences) {
             .groupBy { it.name.lowercase().trim() to it.group.lowercase().trim() }
             .values
             .map { copies ->
-                val primary = copies.firstOrNull { !it.streamUrl.startsWith("stremio-lazy://") } ?: copies.first()
+                val playableCopies = copies.filter { !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
+                val primary = playableCopies.firstOrNull() ?: copies.first()
                 val bestLogo = copies.firstNotNullOfOrNull { it.logo } ?: primary.logo
-                val mergedUrls = linkedSetOf<String>()
-                copies.forEach { cp ->
-                    if (cp.streamUrl.isNotBlank()) mergedUrls.add(cp.streamUrl)
-                    mergedUrls.addAll(cp.fallbackUrls)
+                val mergedPlayableUrls = linkedSetOf<String>()
+                playableCopies.forEach { cp ->
+                    if (cp.streamUrl.isNotBlank()) mergedPlayableUrls.add(cp.streamUrl)
+                    cp.fallbackUrls.filter { !it.startsWith("stremio-lazy://", ignoreCase = true) }
+                        .forEach { mergedPlayableUrls.add(it) }
                 }
-                val finalPrimaryUrl = mergedUrls.firstOrNull { !it.startsWith("stremio-lazy://") } ?: primary.streamUrl
-                val finalFallbacks = mergedUrls.filter { it != finalPrimaryUrl }.take(10)
+                val finalPrimaryUrl = mergedPlayableUrls.firstOrNull() ?: primary.streamUrl
+                val finalFallbacks = mergedPlayableUrls.filter { it != finalPrimaryUrl }.take(10)
                 primary.copy(
                     logo = bestLogo,
                     streamUrl = finalPrimaryUrl,
@@ -1482,24 +1484,141 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     private fun detectSportCategory(text: String): String = when {
-        Regex("cricket|ipl|t20|odi|test\\b|psl|bpl|bbl|iltt20|ilt20|sa20|cpl|willow", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Cricket"
-        Regex("football|soccer|premier|champions|ucl|europa|la liga|bundesliga|serie a|ligue 1|mls|fc\\b|fifa", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Football"
+        Regex("cricket|ipl|t20|odi|test\\b|psl|bpl|bbl|iltt20|ilt20|sa20|cpl|willow|cric", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Cricket"
+        Regex("football|soccer|premier|champions|ucl|europa|la liga|laliga|bundesliga|serie a|ligue 1|mls|fc\\b|fifa|uefa", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Football"
         Regex("wwe|ufc|mma|nxt|smackdown|raw|aew|boxing|combat|fight night", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Combat"
         Regex("f1|formula|motogp|nascar|racing|motorsport|grand prix", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Motorsport"
         Regex("nba|basketball|wnba|euroleague", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Basketball"
         else -> "Sports"
     }
 
+    private fun isHighlightOrPromo(text: String): Boolean =
+        Regex("\\b(full\\s+highlights?|highlights?\\b|replay\\b|recap\\b|pre[-\\s]?show|post[-\\s]?show)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(text)
+
+    private fun isMatchTitledChannel(name: String): Boolean {
+        val cleaned = name.replace(Regex("^(?:ENG|HIN|TAM|TEL|BNG|SPA|POR|ITA|KAN|UK)\\s*\\|\\s*", RegexOption.IGNORE_CASE), "")
+        return Regex("\\s+(?:vs\\.?|v)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)
+    }
+
+    private fun extractTeamPair(rawTitle: String): Pair<String, String>? {
+        var s = rawTitle.trim()
+        val lastQuoteComma = s.lastIndexOf("\",")
+        if (lastQuoteComma != -1) s = s.substring(lastQuoteComma + 2).trim()
+        s = s.replace(Regex("^(?:ENG|HIN|TAM|TEL|BNG|SPA|POR|ITA|KAN|UK)\\s*\\|\\s*", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("\\[(?:LIVE|HD|FHD|4K|SD)\\]|\\((?:LIVE|HD|FHD|4K)\\)", RegexOption.IGNORE_CASE), "").trim()
+        val parts = s.split(Regex("\\s+(?:vs\\.?|v)\\s+", RegexOption.IGNORE_CASE), limit = 2)
+        if (parts.size != 2) return null
+        var left = parts[0].trim()
+        var right = parts[1].trim()
+        if (left.contains(" - ")) {
+            left = left.split(" - ").last().trim()
+        }
+        left = left.replace(Regex("^(?:fancode|crichd|sonyliv|sony|tapmad|stream)\\s*\\d*\\s*[:|-]\\s*", RegexOption.IGNORE_CASE), "").trim()
+        if (right.contains(" - ")) {
+            right = right.split(" - ").first().trim()
+        }
+        left = left.trim(' ', '-', '|', ':', '•', '*')
+        right = right.trim(' ', '-', '|', ':', '•', '*')
+        if (left.isBlank() || right.isBlank()) return null
+        return left to right
+    }
+
+    private val teamAliasMap = mapOf(
+        "ind" to "india",
+        "pak" to "pakistan",
+        "aus" to "australia",
+        "eng" to "england",
+        "nz" to "new zealand",
+        "sa" to "south africa",
+        "rsa" to "south africa",
+        "sl" to "sri lanka",
+        "ban" to "bangladesh",
+        "bd" to "bangladesh",
+        "afg" to "afghanistan",
+        "wi" to "west indies",
+        "ire" to "ireland",
+        "zim" to "zimbabwe",
+        "nep" to "nepal",
+        "mdv" to "maldives",
+        "bhu" to "bhutan",
+        "uae" to "united arab emirates",
+        "usa" to "united states",
+        "ned" to "netherlands",
+        "sco" to "scotland",
+        "nam" to "namibia",
+        "oma" to "oman",
+        "oman" to "oman",
+        "man utd" to "manchester united",
+        "man united" to "manchester united",
+        "man city" to "manchester city",
+        "barca" to "barcelona",
+        "psg" to "paris saint germain",
+        "spurs" to "tottenham",
+        "tottenham hotspur" to "tottenham",
+        "bayern" to "bayern munich",
+        "inter" to "inter milan",
+        "atleti" to "atletico madrid"
+    )
+
+    private fun normalizeTeamCanonical(raw: String): String {
+        val cleaned = raw.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\b(fc|sc|cf|afc|club|united|city|xi|women|w)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val rawSpace = raw.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        return teamAliasMap[rawSpace] ?: teamAliasMap[cleaned] ?: cleaned.ifBlank { rawSpace }
+    }
+
+    private fun singleTeamMatches(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        val na = normalizeTeamCanonical(a)
+        val nb = normalizeTeamCanonical(b)
+        if (na == nb) return true
+        val tokA = na.split(" ").filter { it.length >= 3 }.toSet()
+        val tokB = nb.split(" ").filter { it.length >= 3 }.toSet()
+        if (tokA.isEmpty() || tokB.isEmpty()) return na == nb
+        val overlap = tokA.intersect(tokB)
+        return overlap.isNotEmpty() && overlap.size == minOf(tokA.size, tokB.size)
+    }
+
+    private fun teamsMatch(a1: String, a2: String, b1: String, b2: String): Boolean {
+        if (a1.isBlank() || a2.isBlank() || b1.isBlank() || b2.isBlank()) return false
+        return (singleTeamMatches(a1, b1) && singleTeamMatches(a2, b2)) ||
+            (singleTeamMatches(a1, b2) && singleTeamMatches(a2, b1))
+    }
+
+    private fun canonicalPairKey(tA: String, tB: String): String {
+        val k1 = normalizeTeamCanonical(tA).replace(" ", "")
+        val k2 = normalizeTeamCanonical(tB).replace(" ", "")
+        return if (k1 <= k2) "$k1-vs-$k2" else "$k2-vs-$k1"
+    }
+
     private suspend fun fetchEspnScoreboardEvents(
         channels: List<LiveChannel>
     ): List<LiveEventItem> = coroutineScope {
-        val cricketChannels = channels.filter {
-            Regex("cricket|willow|fancode|star sports|t sports|ptv|geo super|ten sports|sony|crichd|sky sports cricket|astro cricket", RegexOption.IGNORE_CASE)
-                .containsMatchIn("${it.name} ${it.group} ${it.playlistName}")
+        // Strictly separate dedicated "A vs B" match channels from general sports TV channels
+        val matchTitledChannels = channels.mapNotNull { ch ->
+            if (isHighlightOrPromo("${ch.name} ${ch.group}")) return@mapNotNull null
+            val pair = extractTeamPair(ch.name) ?: return@mapNotNull null
+            Triple(ch, pair.first, pair.second)
         }
-        val footballChannels = channels.filter {
-            Regex("football|soccer|premier|champions|la liga|bein|tnt|sky sports|fancode|sony|arena|dazn|espn|tsn", RegexOption.IGNORE_CASE)
-                .containsMatchIn("${it.name} ${it.group} ${it.playlistName}")
+
+        val generalSportsBroadcasters = channels.filter { ch ->
+            !isMatchTitledChannel(ch.name) &&
+                !isHighlightOrPromo("${ch.name} ${ch.group}") &&
+                Regex("star sports|willow|ten sports|sony ten|sonyliv|t sports|ptv sports|geo super|sky sports|tnt sports|bein|espn|tsn|fancode|a sports|astro cricket|super sport|dazn", RegexOption.IGNORE_CASE)
+                    .containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}")
+        }
+
+        val cricketBroadcasters = generalSportsBroadcasters.filter { ch ->
+            Regex("cricket|willow|star sports|t sports|ptv|geo super|ten sports|sony|crichd|astro cricket|a sports|fancode|sky sports", RegexOption.IGNORE_CASE)
+                .containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}")
+        }
+        val footballBroadcasters = generalSportsBroadcasters.filter { ch ->
+            Regex("football|soccer|sky sports|tnt|bein|espn|tsn|sony|dazn|arena|fancode|star sports", RegexOption.IGNORE_CASE)
+                .containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}")
         }
 
         val endpoints = listOf(
@@ -1562,15 +1681,23 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 "$teamA $scoreA - $scoreB $teamB"
                             } else ""
 
-                            val pool = if (sport == "Cricket") cricketChannels else footballChannels
-                            val matchedChannels = pool.filter { ch ->
-                                val chLow = "${ch.name} ${ch.group}".lowercase()
-                                (teamA.isNotBlank() && chLow.contains(teamA.lowercase())) ||
-                                    (teamB.isNotBlank() && chLow.contains(teamB.lowercase())) ||
-                                    chLow.contains(sport.lowercase())
-                            }.ifEmpty { pool.take(10) }
+                            // Only attach a match channel if BOTH teams match this exact fixture
+                            val exactMatchChannels = if (teamA.isNotBlank() && teamB.isNotBlank()) {
+                                matchTitledChannels
+                                    .filter { (_, cA, cB) -> teamsMatch(teamA, teamB, cA, cB) }
+                                    .map { it.first }
+                            } else emptyList()
 
-                            val firstCh = matchedChannels.firstOrNull()
+                            val isDedicated = exactMatchChannels.isNotEmpty()
+                            val broadcasters = if (sport == "Cricket") cricketBroadcasters else footballBroadcasters
+                            val attached = if (isDedicated) {
+                                exactMatchChannels.take(10)
+                            } else {
+                                // Never attach another match's channel — only general sport broadcasters
+                                broadcasters.take(10)
+                            }
+
+                            val firstCh = attached.firstOrNull()
                             add(
                                 LiveEventItem(
                                     id = "espn-$sport-$id",
@@ -1591,12 +1718,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     status = normalizedStatus,
                                     matchType = sport,
                                     startTimeMs = startMs,
-                                    channelId = firstCh?.id,
-                                    streamUrl = firstCh?.streamUrl,
+                                    channelId = if (isDedicated) firstCh?.id else null,
+                                    streamUrl = if (isDedicated) firstCh?.streamUrl else null,
                                     league = leagueName,
                                     score = scoreLine,
                                     isLive = isLiveState,
-                                    channels = matchedChannels.take(14)
+                                    channels = attached,
+                                    hasDedicatedStream = isDedicated
                                 )
                             )
                         }
@@ -1619,24 +1747,28 @@ class AvoRepository(private val prefs: AppPreferences) {
                 buildList {
                     for (i in 0 until arr.length()) {
                         val e = arr.optJSONObject(i) ?: continue
+                        if (e.optString("publish", "1") != "1") continue
                         val info = e.optJSONObject("eventInfo")
-                        val id = e.optString("id")
-                        val rawTitle = e.optString("title").ifBlank { info?.optString("eventName") ?: "Live Match" }
-                        val cat = e.optString("category").ifBlank {
-                            info?.optString("eventName").orEmpty().ifBlank { detectSportCategory(rawTitle) }
+                        val id = e.optString("id").trim()
+                        val rawTitle = e.optString("title").ifBlank { info?.optString("eventName") ?: "Live Match" }.trim()
+                        val cat = e.optString("cat").ifBlank {
+                            e.optString("category").ifBlank {
+                                info?.optString("eventName").orEmpty().ifBlank { detectSportCategory(rawTitle) }
+                            }
                         }
-                        val matchTypeRaw = e.optString("category").ifBlank { detectSportCategory("$rawTitle $cat") }
+                        if (isHighlightOrPromo("$rawTitle $cat ${info?.optString("eventName").orEmpty()}")) continue
+
+                        val matchTypeRaw = cat.ifBlank { detectSportCategory(rawTitle) }
                         val bannerImg = resolveServerUrl(
                             info?.optString("eventBanner")?.ifBlank { e.optString("image") } ?: e.optString("image")
                         ).takeIf { it.isNotBlank() }
 
                         var teamA = info?.optString("teamA")?.trim().orEmpty()
                         var teamB = info?.optString("teamB")?.trim().orEmpty()
-                        if ((teamA.isBlank() || teamB.isBlank()) && Regex("\\bvs\\.?\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)) {
-                            val parts = rawTitle.split(Regex("\\s+vs\\.?\\s+", RegexOption.IGNORE_CASE), limit = 2)
-                            if (parts.size == 2) {
-                                teamA = parts[0].trim()
-                                teamB = parts[1].trim()
+                        if (teamA.isBlank() || teamB.isBlank()) {
+                            extractTeamPair(rawTitle)?.let { (a, b) ->
+                                if (teamA.isBlank()) teamA = a
+                                if (teamB.isBlank()) teamB = b
                             }
                         }
                         val flagA = resolveServerUrl(info?.optString("teamAFlag")).takeIf { it.isNotBlank() }
@@ -1652,6 +1784,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
                         val hasActiveStreams = e.optBoolean("hasActiveStreams", true)
                         val isPlaceholderOnly = e.optBoolean("isPlaceholderOnly", false)
+                        if (isPlaceholderOnly) continue
 
                         val inlineChannels = mutableListOf<LiveChannel>()
                         e.optJSONArray("servers")?.let { srvArr ->
@@ -1683,29 +1816,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val derivedStatus = when {
                             endMs != null && endMs > 0L && nowMs > endMs -> "recent"
                             startMs > nowMs + 60_000L -> "upcoming"
-                            hasActiveStreams || inlineChannels.isNotEmpty() || (startMs in 1L..nowMs) -> "live"
+                            hasActiveStreams && (inlineChannels.isNotEmpty() || id.isNotBlank() || (startMs in 1L..nowMs)) -> "live"
                             else -> "upcoming"
                         }
 
-                        if (isPlaceholderOnly && inlineChannels.isEmpty() && derivedStatus == "live") {
+                        if (!hasActiveStreams && inlineChannels.isEmpty() && derivedStatus == "live") {
                             continue
                         }
 
-                        val attachedChannels = if (inlineChannels.isNotEmpty()) {
-                            inlineChannels
-                        } else if (derivedStatus == "live") {
-                            val sportKey = detectSportCategory("$rawTitle $cat")
-                            channels.filter { ch ->
-                                Regex(sportKey, RegexOption.IGNORE_CASE).containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}") ||
-                                    (teamA.isNotBlank() && ch.name.contains(teamA, ignoreCase = true))
-                            }.take(6)
-                        } else {
-                            emptyList()
-                        }
-
+                        // NEVER attach random generic catalog channels to PlayFy events!
+                        // If inline servers aren't populated yet, keep channelId="event:$id" so tapping Watch
+                        // resolves /api/playfy/stream/tv/event:<id>.json specifically for THIS match.
                         add(
                             LiveEventItem(
-                                id = id.ifBlank { "playfy-ev-$i" },
+                                id = if (id.isNotBlank()) "playfy-$id" else "playfy-ev-$i",
                                 title = rawTitle,
                                 category = detectSportCategory("$rawTitle $cat"),
                                 imageUrl = bannerImg,
@@ -1722,11 +1846,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 matchType = matchTypeRaw.uppercase().takeIf { it.length <= 20 } ?: cat,
                                 startTimeMs = startMs,
                                 endTimeMs = endMs,
-                                channelId = if (id.isNotBlank()) "event:$id" else attachedChannels.firstOrNull()?.id,
-                                streamUrl = attachedChannels.firstOrNull()?.streamUrl,
+                                channelId = if (id.isNotBlank()) "event:$id" else inlineChannels.firstOrNull()?.id,
+                                streamUrl = inlineChannels.firstOrNull()?.streamUrl,
                                 league = info?.optString("eventName").orEmpty().ifBlank { cat },
                                 isLive = derivedStatus == "live",
-                                channels = attachedChannels
+                                channels = inlineChannels,
+                                hasDedicatedStream = true
                             )
                         )
                     }
@@ -1736,35 +1861,46 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        // CricFy "vs" match channels as directly playable Live Match cards with team flags
-        val matchChannelsFromCatalog = channels.filter { ch ->
-            Regex("\\bvs\\.?\\b", RegexOption.IGNORE_CASE).containsMatchIn(ch.name)
-        }.map { ch ->
-            val sportCat = detectSportCategory("${ch.name} ${ch.group} ${ch.playlistName}")
-            val cleaned = ch.name.replace(Regex("\\[(?:LIVE|HD|FHD|4K)\\]|\\((?:LIVE|HD)\\)", RegexOption.IGNORE_CASE), "").trim()
-            val parts = cleaned.split(Regex("\\s+vs\\.?\\s+", RegexOption.IGNORE_CASE), limit = 2)
-            val tA = parts.getOrNull(0)?.trim().orEmpty()
-            val tB = parts.getOrNull(1)?.trim().orEmpty()
+        // Group CricFy "vs" match channels by canonical team-pair key so ENG/HIN/mirror feeds stay together on one match card
+        val matchGroups = linkedMapOf<String, MutableList<Triple<LiveChannel, String, String>>>()
+        for (ch in channels) {
+            if (isHighlightOrPromo("${ch.name} ${ch.group} ${ch.playlistName}")) continue
+            val pair = extractTeamPair(ch.name) ?: continue
+            val key = canonicalPairKey(pair.first, pair.second)
+            matchGroups.getOrPut(key) { mutableListOf() }.add(Triple(ch, pair.first, pair.second))
+        }
+
+        val matchChannelsFromCatalog = matchGroups.entries.map { (pairKey, entries) ->
+            val firstEntry = entries.first()
+            val primaryCh = firstEntry.first
+            val tA = firstEntry.second
+            val tB = firstEntry.third
+            val cleanedTitle = "$tA vs $tB"
+            val sportCat = detectSportCategory("${primaryCh.name} ${primaryCh.group} ${primaryCh.playlistName}")
             val fA = resolveCountryFlagUrl(tA)
             val fB = resolveCountryFlagUrl(tB)
+            val groupChannels = entries.map { it.first }.distinctBy { "${it.id}|${it.streamUrl}" }
+            val playableFirst = groupChannels.firstOrNull { !it.streamUrl.startsWith("stremio-lazy://", true) }
+                ?: groupChannels.first()
             LiveEventItem(
-                id = "ch-match-${ch.id}",
-                title = cleaned,
+                id = "ch-match-$pairKey",
+                title = cleanedTitle,
                 category = sportCat,
-                imageUrl = ch.logo,
+                imageUrl = primaryCh.logo,
                 teamA = tA,
                 teamB = tB,
                 teamAFlag = fA,
                 teamBFlag = fB,
                 statusText = "LIVE",
                 status = "live",
-                matchType = if (ch.group.isNotBlank() && !ch.group.equals("CricFy Sports", true)) ch.group else sportCat,
+                matchType = if (primaryCh.group.isNotBlank() && !primaryCh.group.equals("CricFy Sports", true)) primaryCh.group else sportCat,
                 startTimeMs = nowMs - (35L * 60_000L),
-                channelId = ch.id,
-                streamUrl = ch.streamUrl,
-                league = ch.playlistName,
+                channelId = playableFirst.id,
+                streamUrl = playableFirst.streamUrl,
+                league = primaryCh.playlistName,
                 isLive = true,
-                channels = listOf(ch)
+                channels = groupChannels,
+                hasDedicatedStream = true
             )
         }
 
@@ -1772,21 +1908,84 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val playfyEvents = playfyJob.await()
         val espnEvents = espnJob.await()
-        (playfyEvents + matchChannelsFromCatalog + espnEvents)
-            .distinctBy { it.title.lowercase().replace(Regex("[^a-z0-9]"), "").take(28) }
-            .sortedWith(
-                compareBy<LiveEventItem>(
-                    {
-                        when (it.status) {
-                            "live" -> 0
-                            "upcoming" -> 1
-                            else -> 2
-                        }
-                    },
-                    { if (it.channels.isNotEmpty() || !it.streamUrl.isNullOrBlank()) 0 else 1 },
-                    { if (it.startTimeMs > 0L) it.startTimeMs else Long.MAX_VALUE }
+
+        // Merge PlayFy + CricFy match events first, deduplicating by exact team-pair match and combining their feeds
+        val mergedEvents = mutableListOf<LiveEventItem>()
+        for (ev in (playfyEvents + matchChannelsFromCatalog)) {
+            val existingIdx = mergedEvents.indexOfFirst { cur ->
+                if (cur.id == ev.id) return@indexOfFirst true
+                if (cur.teamA.isNotBlank() && cur.teamB.isNotBlank() && ev.teamA.isNotBlank() && ev.teamB.isNotBlank()) {
+                    teamsMatch(cur.teamA, cur.teamB, ev.teamA, ev.teamB)
+                } else {
+                    cur.title.equals(ev.title, ignoreCase = true)
+                }
+            }
+            if (existingIdx >= 0) {
+                val cur = mergedEvents[existingIdx]
+                val combinedCh = (cur.channels + ev.channels).distinctBy { "${it.id}|${it.streamUrl}" }
+                mergedEvents[existingIdx] = cur.copy(
+                    channels = combinedCh,
+                    channelId = cur.channelId ?: ev.channelId,
+                    streamUrl = cur.streamUrl ?: ev.streamUrl,
+                    teamAFlag = cur.teamAFlag ?: ev.teamAFlag,
+                    teamBFlag = cur.teamBFlag ?: ev.teamBFlag,
+                    imageUrl = cur.imageUrl ?: ev.imageUrl,
+                    hasDedicatedStream = cur.hasDedicatedStream || ev.hasDedicatedStream
                 )
+            } else {
+                mergedEvents.add(ev)
+            }
+        }
+
+        // Enrich merged events with ESPN live scores, flags, start/end times, and authoritative match status
+        for (fix in espnEvents) {
+            val existingIdx = mergedEvents.indexOfFirst { cur ->
+                if (cur.teamA.isNotBlank() && cur.teamB.isNotBlank() && fix.teamA.isNotBlank() && fix.teamB.isNotBlank()) {
+                    teamsMatch(cur.teamA, cur.teamB, fix.teamA, fix.teamB)
+                } else {
+                    cur.title.equals(fix.title, ignoreCase = true)
+                }
+            }
+            if (existingIdx >= 0) {
+                val cur = mergedEvents[existingIdx]
+                val updatedStatus = when {
+                    fix.status == "recent" -> "recent"
+                    fix.status == "upcoming" && !cur.id.startsWith("ch-match-") -> "upcoming"
+                    else -> cur.status
+                }
+                val mergedDedicated = if (fix.hasDedicatedStream) {
+                    (cur.channels + fix.channels).distinctBy { "${it.id}|${it.streamUrl}" }
+                } else cur.channels
+                mergedEvents[existingIdx] = cur.copy(
+                    status = updatedStatus,
+                    statusText = if (fix.statusText.isNotBlank()) fix.statusText else cur.statusText,
+                    score = fix.score.ifBlank { cur.score },
+                    startTimeMs = if (fix.startTimeMs > 0L) fix.startTimeMs else cur.startTimeMs,
+                    endTimeMs = fix.endTimeMs ?: cur.endTimeMs,
+                    teamAFlag = fix.teamAFlag ?: cur.teamAFlag,
+                    teamBFlag = fix.teamBFlag ?: cur.teamBFlag,
+                    isLive = updatedStatus == "live",
+                    channels = mergedDedicated
+                )
+            } else if (fix.hasDedicatedStream || fix.status != "recent") {
+                mergedEvents.add(fix)
+            }
+        }
+
+        mergedEvents.sortedWith(
+            compareBy<LiveEventItem>(
+                {
+                    when (it.status) {
+                        "live" -> 0
+                        "upcoming" -> 1
+                        else -> 2
+                    }
+                },
+                { if (it.hasDedicatedStream) 0 else 1 },
+                { if (it.channels.isNotEmpty() || !it.channelId.isNullOrBlank() || !it.streamUrl.isNullOrBlank()) 0 else 1 },
+                { if (it.startTimeMs > 0L) it.startTimeMs else Long.MAX_VALUE }
             )
+        )
     }
 
     suspend fun resolveLiveStreams(metaId: String): List<LiveChannel> {
@@ -1802,10 +2001,16 @@ class AvoRepository(private val prefs: AppPreferences) {
             } catch (_: Exception) {
                 return emptyList()
             }
-            val directEndpoint = "$addonBase/stream/tv/${encode(stremioId)}.json"
-            val body = getText("${baseUrl()}/api/proxy?url=${encode(directEndpoint)}", 14)
-                ?: getText(directEndpoint, 10)
-                ?: return emptyList()
+            val encodedId = encode(stremioId).replace("+", "%20")
+            val directEndpoint = "$addonBase/stream/tv/$encodedId.json"
+            val isOwnServer = addonBase.startsWith(baseUrl(), ignoreCase = true)
+            val body = if (isOwnServer) {
+                getText(directEndpoint, 14)
+            } else {
+                getText("${baseUrl()}/api/proxy?url=${encode(directEndpoint)}", 14)
+                    ?: getText(directEndpoint, 10)
+            } ?: return emptyList()
+
             return try {
                 val streams = JSONObject(body).optJSONArray("streams") ?: return emptyList()
                 buildList {
@@ -1836,8 +2041,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 emptyList()
             }
         } else {
-            val cleanId = metaId.removePrefix("event:")
-            val rawStreamsUrl = "${baseUrl()}/api/playfy/stream/tv/${encode(cleanId)}.json"
+            val normalizedPlayFyId = when {
+                metaId.startsWith("event:", ignoreCase = true) ||
+                    metaId.startsWith("playfy:", ignoreCase = true) ||
+                    metaId.startsWith("highlight:", ignoreCase = true) -> metaId
+                else -> "event:$metaId"
+            }
+            val encodedEventId = encode(normalizedPlayFyId).replace("+", "%20")
+            val rawStreamsUrl = "${baseUrl()}/api/playfy/stream/tv/$encodedEventId.json"
             val body = getText(rawStreamsUrl, 16) ?: return emptyList()
             return try {
                 val json = JSONObject(body)

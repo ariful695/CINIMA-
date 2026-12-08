@@ -179,7 +179,8 @@ data class LiveEventItem(
     val league: String = "",
     val score: String = "",
     val isLive: Boolean = true,
-    val channels: List<LiveChannel> = emptyList()
+    val channels: List<LiveChannel> = emptyList(),
+    val hasDedicatedStream: Boolean = true
 )
 
 data class SyncedLyricLine(
