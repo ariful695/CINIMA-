@@ -688,7 +688,7 @@ fun LiveTvScreen(
                     contentPadding = PaddingValues(top = 8.dp, bottom = 165.dp)
                 ) {
                     items(5) {
-                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(162.dp), cornerRadius = 18.dp)
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(162.dp), shape = RoundedCornerShape(18.dp))
                     }
                 }
             } else if (mode == "events") {
