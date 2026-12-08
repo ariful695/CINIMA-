@@ -125,6 +125,13 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("theme_accent", accent.key).apply()
     }
 
+    fun getThemeStyle(): ThemeStyle =
+        ThemeStyle.fromKey(prefs.getString("theme_style", "material3"))
+
+    fun setThemeStyle(style: ThemeStyle) {
+        prefs.edit().putString("theme_style", style.key).apply()
+    }
+
     fun getPreferredQuality(): String =
         prefs.getString("preferred_quality", "Auto") ?: "Auto"
 
