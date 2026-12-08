@@ -6,8 +6,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +18,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +85,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -97,7 +102,6 @@ import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.LiveChannel
 import com.ariful.euthopiar.data.LiveEventItem
 import com.ariful.euthopiar.ui.components.ShimmerBox
-import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
@@ -451,7 +455,7 @@ fun LiveTvScreen(
                     Text(
                         text = if (loading) "Syncing streams & schedules..."
                         else "${events.size} events · ${channels.size} channels",
-                        color = AvoColors.MutedGray,
+                        color = AvoColors.TextMuted,
                         fontSize = 11.sp
                     )
                 }
@@ -509,7 +513,7 @@ fun LiveTvScreen(
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Search, null, tint = AvoColors.MutedGray, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.Search, null, tint = AvoColors.TextMuted, modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
@@ -532,7 +536,7 @@ fun LiveTvScreen(
                     Icon(
                         Icons.Rounded.Close,
                         "Clear",
-                        tint = AvoColors.MutedGray,
+                        tint = AvoColors.TextMuted,
                         modifier = Modifier.size(16.dp).clickable { searchQuery = "" }
                     )
                 }
@@ -574,7 +578,7 @@ fun LiveTvScreen(
                 ) {
                     Text(
                         text = label,
-                        color = if (selected) Color.White else AvoColors.MutedGray,
+                        color = if (selected) Color.White else AvoColors.TextMuted,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -608,7 +612,7 @@ fun LiveTvScreen(
                         Icon(
                             sf.icon,
                             contentDescription = sf.label,
-                            tint = if (selected) Color(0xFFFF4D6D) else AvoColors.MutedGray,
+                            tint = if (selected) Color(0xFFFF4D6D) else AvoColors.TextMuted,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
@@ -649,7 +653,7 @@ fun LiveTvScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         when (key) {
-                            "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) Color.White else AvoColors.MutedGray, modifier = Modifier.size(14.dp))
+                            "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) Color.White else AvoColors.TextMuted, modifier = Modifier.size(14.dp))
                             "live" -> Box(
                                 modifier = Modifier
                                     .size(9.dp)
@@ -695,7 +699,7 @@ fun LiveTvScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(24.dp)
                         ) {
-                            Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.MutedGray, modifier = Modifier.size(40.dp))
+                            Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(40.dp))
                             Text(
                                 text = "No matches in this filter",
                                 color = Color.White,
@@ -704,7 +708,7 @@ fun LiveTvScreen(
                             )
                             Text(
                                 text = "Try All Matches or browse Live Sports channels.",
-                                color = AvoColors.MutedGray,
+                                color = AvoColors.TextMuted,
                                 fontSize = 12.5.sp,
                                 textAlign = TextAlign.Center
                             )
@@ -857,7 +861,7 @@ fun LiveTvScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         LiveCategoryOrb(tile = t, sizeDp = 18)
-                                        Text(t.label, color = if (isCur) Color.White else AvoColors.MutedGray, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(t.label, color = if (isCur) Color.White else AvoColors.TextMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -873,7 +877,7 @@ fun LiveTvScreen(
                                     Text("No channels found", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                     Text(
                                         text = "Tap Refresh above or try another category.",
-                                        color = AvoColors.MutedGray,
+                                        color = AvoColors.TextMuted,
                                         fontSize = 12.sp
                                     )
                                 }
@@ -924,7 +928,7 @@ fun LiveTvScreen(
                 )
                 Text(
                     text = "Select broadcast feed (${pickerFeeds.size} available)",
-                    color = AvoColors.MutedGray,
+                    color = AvoColors.TextMuted,
                     fontSize = 12.sp
                 )
                 LazyColumn(
@@ -960,7 +964,7 @@ fun LiveTvScreen(
                                 Text(feed.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     text = "${feed.playlistName} · ${feed.fallbackUrls.size + 1} auto-fallback streams",
-                                    color = AvoColors.MutedGray,
+                                    color = AvoColors.TextMuted,
                                     fontSize = 11.sp
                                 )
                             }
@@ -981,7 +985,7 @@ private fun LiveEventMatchCard(
     resolving: Boolean,
     onWatch: () -> Unit
 ) {
-    val (tapMod, pressed) = rememberSpringTapModifier(onClick = onWatch, pressedScale = 0.985f)
+    val (tapMod, pressed) = rememberLiveTapState(onClick = onWatch, pressedScale = 0.985f)
     val isTeamMatch = event.teamA.isNotBlank() && event.teamB.isNotBlank()
 
     // Format live elapsed / remaining / upcoming countdown dynamically on 1-sec ticker
@@ -1249,7 +1253,7 @@ private fun LiveOrbGridTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val (tapMod, pressed) = rememberSpringTapModifier(onClick = onClick, pressedScale = 0.94f)
+    val (tapMod, pressed) = rememberLiveTapState(onClick = onClick, pressedScale = 0.94f)
     Column(
         modifier = modifier
             .then(tapMod)
@@ -1523,7 +1527,7 @@ private fun LiveChannelCard(
     onPlay: () -> Unit
 ) {
     val context = LocalContext.current
-    val (tapMod, pressed) = rememberSpringTapModifier(onClick = onPlay, pressedScale = 0.985f)
+    val (tapMod, pressed) = rememberLiveTapState(onClick = onPlay, pressedScale = 0.985f)
 
     Row(
         modifier = Modifier
@@ -1544,7 +1548,7 @@ private fun LiveChannelCard(
                 .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.MutedGray, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(22.dp))
             if (!channel.logo.isNullOrBlank()) {
                 AsyncImage(
                     model = ImageRequest.Builder(context).data(channel.logo).crossfade(true).build(),
@@ -1604,7 +1608,7 @@ private fun LiveChannelCard(
             Icon(
                 imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "Favorite",
-                tint = if (isFav) Color(0xFFFF2E55) else AvoColors.MutedGray,
+                tint = if (isFav) Color(0xFFFF2E55) else AvoColors.TextMuted,
                 modifier = Modifier.size(17.dp)
             )
         }
@@ -1655,4 +1659,29 @@ private fun formatClockTime(epochMs: Long): String {
     } catch (_: Exception) {
         ""
     }
+}
+
+@Composable
+private fun rememberLiveTapState(
+    onClick: () -> Unit,
+    pressedScale: Float = 0.94f
+): Pair<Modifier, Boolean> {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        label = "liveTapScale"
+    )
+    val modifier = Modifier
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick
+        )
+    return modifier to pressed
 }
