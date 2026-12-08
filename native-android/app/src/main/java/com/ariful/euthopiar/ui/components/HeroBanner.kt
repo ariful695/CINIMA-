@@ -228,7 +228,7 @@ fun HeroCarouselBanner(
                         )
                     }
 
-                    // Metadata Chips Row (Year · Type · IMDb)
+                    // Banner metadata: year and content type only; ratings are intentionally omitted.
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -448,7 +448,7 @@ private fun HeroBannerLoadingSkeleton() {
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 3 Metadata Chip Skeletons (Year · Type · IMDb)
+            // Metadata skeletons (Year · Type only).
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShimmerBox(
                     modifier = Modifier
