@@ -22,7 +22,9 @@ class AppPreferences(context: Context) {
         "favorite_live_ids",
         "recent_searches_json",
         "liked_tracks_json",
-        "recent_music_tracks_json"
+        "recent_music_tracks_json",
+        "downloaded_music_tracks_json",
+        "music_playlists_json"
     )
 
     init {
@@ -443,6 +445,66 @@ class AppPreferences(context: Context) {
 
     fun saveLikedTracks(tracks: List<MusicTrack>) {
         prefs.edit().putString(profileKey("liked_tracks_json"), serializeTrackJsonList(tracks, 150)).apply()
+    }
+
+
+    fun getDownloadedMusicTracks(): List<DownloadedMusicTrack> {
+        val raw = prefs.getString(profileKey("downloaded_music_tracks_json"), null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val trackJson = item.optJSONObject("track") ?: continue
+                    val parsed = parseTrackJsonList(JSONArray().put(trackJson).toString()).firstOrNull() ?: continue
+                    add(DownloadedMusicTrack(parsed, item.optLong("downloadId")))
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun saveDownloadedMusicTracks(items: List<DownloadedMusicTrack>) {
+        val arr = JSONArray()
+        items.distinctBy { it.track.id }.take(500).forEach { item ->
+            val trackArray = JSONArray(serializeTrackJsonList(listOf(item.track), 1))
+            arr.put(JSONObject().put("downloadId", item.downloadId).put("track", trackArray.optJSONObject(0)))
+        }
+        prefs.edit().putString(profileKey("downloaded_music_tracks_json"), arr.toString()).apply()
+    }
+
+    fun getMusicPlaylists(): List<MusicPlaylist> {
+        val raw = prefs.getString(profileKey("music_playlists_json"), null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val tracks = parseTrackJsonList(item.optJSONArray("tracks")?.toString())
+                    add(MusicPlaylist(
+                        id = item.optString("id"),
+                        title = item.optString("title"),
+                        creator = item.optString("creator", "You"),
+                        coverUrl = item.optString("coverUrl"),
+                        trackCount = tracks.size,
+                        tracks = tracks
+                    ))
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun saveMusicPlaylists(items: List<MusicPlaylist>) {
+        val arr = JSONArray()
+        items.take(100).forEach { playlist ->
+            arr.put(JSONObject().apply {
+                put("id", playlist.id)
+                put("title", playlist.title)
+                put("creator", playlist.creator)
+                put("coverUrl", playlist.coverUrl)
+                put("tracks", JSONArray(serializeTrackJsonList(playlist.tracks, 500)))
+            })
+        }
+        prefs.edit().putString(profileKey("music_playlists_json"), arr.toString()).apply()
     }
 
     fun getRecentMusicTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString(profileKey("recent_music_tracks_json"), null))

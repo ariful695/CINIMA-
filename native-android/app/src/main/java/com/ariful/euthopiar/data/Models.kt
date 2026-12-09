@@ -240,7 +240,13 @@ data class MusicPlaylist(
     val title: String,
     val creator: String = "Rhythm",
     val coverUrl: String = "",
-    val trackCount: Int = 0
+    val trackCount: Int = 0,
+    val tracks: List<MusicTrack> = emptyList()
+)
+
+data class DownloadedMusicTrack(
+    val track: MusicTrack,
+    val downloadId: Long
 )
 
 data class FlixMusicDiscover(

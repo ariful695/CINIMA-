@@ -67,6 +67,8 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward10
@@ -91,6 +93,8 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -150,6 +154,8 @@ import com.ariful.euthopiar.data.FlixMusicDiscover
 import com.ariful.euthopiar.data.MusicAlbum
 import com.ariful.euthopiar.data.MusicArtist
 import com.ariful.euthopiar.data.MusicTrack
+import com.ariful.euthopiar.data.MusicPlaylist
+import com.ariful.euthopiar.data.DownloadedMusicTrack
 import kotlin.math.PI
 import kotlin.math.sin
 import com.ariful.euthopiar.ui.components.EqualizerBars
@@ -177,11 +183,24 @@ fun MusicScreen(
     controller: MusicPlayerController,
     listState: LazyListState,
     likedTracks: List<MusicTrack>,
+    downloadedTracks: List<DownloadedMusicTrack>,
+    playlists: List<MusicPlaylist>,
     onToggleLike: (MusicTrack) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit,
+    onRemoveDownload: (DownloadedMusicTrack) -> Unit,
+    onPlayDownloaded: (DownloadedMusicTrack, List<MusicTrack>) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onAddTrackToPlaylist: (String, MusicTrack) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
     onOpenNowPlaying: () -> Unit
 ) {
     val context = LocalContext.current
     var musicSubView by remember { mutableStateOf("home") } // home | library | search
+    var libraryFilter by remember { mutableStateOf("liked") }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var newPlaylistTitle by remember { mutableStateOf("") }
+    var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
     var songs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var smartMixTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var serverRecent by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
@@ -518,7 +537,10 @@ fun MusicScreen(
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
                             onClick = { controller.playTrack(track, detailTracks) },
-                            onToggleLike = { onToggleLike(track) }
+                            onToggleLike = { onToggleLike(track) },
+                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                        onAddToPlaylist = { trackToAddToPlaylist = track }
                         )
                     }
                 }
@@ -593,7 +615,10 @@ fun MusicScreen(
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
                             onClick = { controller.playTrack(track) },
-                            onToggleLike = { onToggleLike(track) }
+                            onToggleLike = { onToggleLike(track) },
+                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                        onAddToPlaylist = { trackToAddToPlaylist = track }
                         )
                     }
                     if (searchArtists.isNotEmpty()) {
@@ -686,62 +711,117 @@ fun MusicScreen(
                     }
                 }
             } else if (musicSubView == "library") {
-                item(key = "libHeader") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                item(key = "libraryHeader") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "Liked Songs",
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "${likedTracks.size} saved track${if (likedTracks.size == 1) "" else "s"}",
-                                color = RhythmSubText,
-                                fontSize = 12.sp
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Text("Your Library", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("Your music, saved your way", color = RhythmSubText, fontSize = 12.sp)
+                            }
+                            if (libraryFilter == "playlists" && selectedPlaylistId == null) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Create playlist", tint = AvoColors.MusicLavender, modifier = Modifier.size(28.dp).clickable { showCreatePlaylist = true })
+                            }
                         }
-                        if (likedTracks.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(AvoColors.MusicLavender)
-                                    .clickable { controller.playTrack(likedTracks.first(), likedTracks) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, null, tint = AvoColors.MusicLavenderText, modifier = Modifier.size(16.dp))
-                                Text("Play All", color = AvoColors.MusicLavenderText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("liked" to "Liked", "downloads" to "Downloads", "playlists" to "Playlists").forEach { (key, label) ->
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (libraryFilter == key) AvoColors.MusicLavender else Color.White.copy(alpha = 0.07f))
+                                        .clickable { libraryFilter = key; selectedPlaylistId = null }
+                                        .padding(horizontal = 15.dp, vertical = 9.dp)
+                                ) {
+                                    Text(label, color = if (libraryFilter == key) AvoColors.MusicLavenderText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
                 }
-                if (likedTracks.isEmpty()) {
-                    item(key = "emptyLib") {
-                        Text(
-                            text = "Tap the heart icon on any track to build your Rhythm library.",
-                            color = RhythmSubText,
-                            fontSize = 13.5.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                when (libraryFilter) {
+                    "liked" -> {
+                        item(key = "likedSummary") {
+                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${likedTracks.size} liked songs", color = RhythmSubText, fontSize = 12.sp)
+                                if (likedTracks.isNotEmpty()) Text("PLAY ALL", color = AvoColors.MusicLavender, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { controller.playTrack(likedTracks.first(), likedTracks) }.padding(6.dp))
+                            }
+                        }
+                        if (likedTracks.isEmpty()) item(key = "emptyLiked") {
+                            Text("Tap the heart on any song to save it here.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                        } else items(likedTracks, key = { "liked-${it.id}" }) { track ->
+                            MusicTrackRow(
+                                track = track, isCurrent = controller.currentTrack?.id == track.id,
+                                isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying, isLiked = true,
+                                isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                onClick = { controller.playTrack(track, likedTracks) }, onToggleLike = { onToggleLike(track) },
+                                onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                onAddToPlaylist = { trackToAddToPlaylist = track }
+                            )
+                        }
                     }
-                } else {
-                    items(likedTracks, key = { "lib-${it.id}" }) { track ->
-                        MusicTrackRow(
-                            track = track,
-                            isCurrent = controller.currentTrack?.id == track.id,
-                            isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
-                            isLiked = true,
-                            onClick = { controller.playTrack(track, likedTracks) },
-                            onToggleLike = { onToggleLike(track) }
-                        )
+                    "downloads" -> {
+                        item(key = "downloadsSummary") {
+                            Text("${downloadedTracks.size} saved downloads · available offline after completion", color = RhythmSubText, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp))
+                        }
+                        if (downloadedTracks.isEmpty()) item(key = "emptyDownloads") {
+                            Text("Your downloaded songs will appear here. Tap the download icon beside any song.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                        } else items(downloadedTracks, key = { "download-${it.track.id}" }) { saved ->
+                            MusicTrackRow(
+                                track = saved.track, isCurrent = controller.currentTrack?.id == saved.track.id,
+                                isPlaying = controller.currentTrack?.id == saved.track.id && controller.isPlaying,
+                                isLiked = likedTracks.any { it.id == saved.track.id }, isDownloaded = true,
+                                onClick = { onPlayDownloaded(saved, downloadedTracks.map { it.track }) },
+                                onToggleLike = { onToggleLike(saved.track) }, onDownload = { onRemoveDownload(saved) },
+                                onAddToPlaylist = { trackToAddToPlaylist = saved.track }
+                            )
+                        }
+                    }
+                    "playlists" -> {
+                        val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
+                        if (selectedPlaylist != null) {
+                            item(key = "playlistDetailHeader") {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.clickable { selectedPlaylistId = null }.padding(end = 12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(selectedPlaylist.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                        Text("${selectedPlaylist.tracks.size} songs", color = RhythmSubText, fontSize = 11.sp)
+                                    }
+                                    Text("PLAY", color = AvoColors.MusicLavender, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                        selectedPlaylist.tracks.firstOrNull()?.let { controller.playTrack(it, selectedPlaylist.tracks) }
+                                    })
+                                }
+                            }
+                            if (selectedPlaylist.tracks.isEmpty()) item(key = "emptyPlaylist") {
+                                Text("This playlist is empty. Add songs using the + button beside a track.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                            } else items(selectedPlaylist.tracks, key = { "playlist-${selectedPlaylist.id}-${it.id}" }) { track ->
+                                MusicTrackRow(
+                                    track = track, isCurrent = controller.currentTrack?.id == track.id,
+                                    isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                    isLiked = likedTracks.any { it.id == track.id }, isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                    onClick = { controller.playTrack(track, selectedPlaylist.tracks) }, onToggleLike = { onToggleLike(track) },
+                                    onDownload = { onDownloadTrack(track) }, onAddToPlaylist = { trackToAddToPlaylist = track }
+                                )
+                            }
+                        } else if (playlists.isEmpty()) item(key = "emptyPlaylists") {
+                            Text("Create your first playlist and organize your favourite music.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                        } else items(playlists, key = { "saved-playlist-${it.id}" }) { playlist ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+                                    .clip(RoundedCornerShape(16.dp)).background(RhythmCardBg)
+                                    .clickable { selectedPlaylistId = playlist.id }.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AsyncImage(model = playlist.coverUrl.ifBlank { playlist.tracks.firstOrNull()?.coverUrl }, contentDescription = playlist.title,
+                                    contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(AvoColors.MusicCanvas))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(playlist.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text("${playlist.tracks.size} songs · Created by you", color = RhythmSubText, fontSize = 11.sp)
+                                }
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete playlist", tint = RhythmSubText, modifier = Modifier.size(20.dp).clickable { onDeletePlaylist(playlist.id) })
+                            }
+                        }
                     }
                 }
             } else {
@@ -1203,7 +1283,10 @@ fun MusicScreen(
                                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                                             isLiked = likedTracks.any { it.id == track.id },
                                             onClick = { controller.playTrack(track, flixTracks) },
-                                            onToggleLike = { onToggleLike(track) }
+                                            onToggleLike = { onToggleLike(track) },
+                                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                        onAddToPlaylist = { trackToAddToPlaylist = track }
                                         )
                                     }
                                 }
@@ -1240,12 +1323,63 @@ fun MusicScreen(
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
                             onClick = { controller.playTrack(track, songs) },
-                            onToggleLike = { onToggleLike(track) }
+                            onToggleLike = { onToggleLike(track) },
+                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                        onAddToPlaylist = { trackToAddToPlaylist = track }
                         )
                     }
                 }
             }
         }
+    }
+
+
+    if (showCreatePlaylist) {
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylist = false },
+            title = { Text("Create playlist", color = Color.White) },
+            text = {
+                BasicTextField(
+                    value = newPlaylistTitle,
+                    onValueChange = { newPlaylistTitle = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    cursorBrush = SolidColor(AvoColors.MusicLavender),
+                    modifier = Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp)).padding(14.dp),
+                    decorationBox = { inner -> if (newPlaylistTitle.isEmpty()) Text("Playlist name", color = RhythmSubText); inner() }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onCreatePlaylist(newPlaylistTitle)
+                    newPlaylistTitle = ""
+                    showCreatePlaylist = false
+                }, enabled = newPlaylistTitle.isNotBlank()) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showCreatePlaylist = false }) { Text("Cancel") } },
+            containerColor = RhythmCardBg
+        )
+    }
+
+    trackToAddToPlaylist?.let { track ->
+        AlertDialog(
+            onDismissRequest = { trackToAddToPlaylist = null },
+            title = { Text("Add to playlist", color = Color.White) },
+            text = {
+                if (playlists.isEmpty()) Text("Create a playlist first from the Playlists tab.", color = RhythmSubText)
+                else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    playlists.forEach { playlist ->
+                        TextButton(onClick = {
+                            onAddTrackToPlaylist(playlist.id, track)
+                            trackToAddToPlaylist = null
+                        }) { Text(playlist.title, color = Color.White) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { trackToAddToPlaylist = null }) { Text("Close") } },
+            containerColor = RhythmCardBg
+        )
     }
 
     // Queue Modal Sheet
@@ -1651,7 +1785,10 @@ private fun MusicTrackRow(
     isPlaying: Boolean,
     isLiked: Boolean,
     onClick: () -> Unit,
-    onToggleLike: () -> Unit
+    onToggleLike: () -> Unit,
+    isDownloaded: Boolean = false,
+    onDownload: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.97f)
@@ -1696,6 +1833,15 @@ private fun MusicTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (onAddToPlaylist != null) {
+            Icon(Icons.Rounded.Add, contentDescription = "Add to playlist", tint = RhythmSubText,
+                modifier = Modifier.size(20.dp).clickable { onAddToPlaylist() })
+        }
+        if (onDownload != null) {
+            Icon(Icons.Rounded.Download, contentDescription = if (isDownloaded) "Remove download" else "Download",
+                tint = if (isDownloaded) Color(0xFF8DE0B2) else RhythmSubText,
+                modifier = Modifier.size(20.dp).clickable { onDownload() })
         }
         Icon(
             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
