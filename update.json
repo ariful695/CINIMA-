@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.70",
-  "latestVersionCode": 70,
+  "latestVersion": "1.2.71",
+  "latestVersionCode": 71,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.70-70/AVOPLAY.apk",
-  "sha256": "e975031eecf4186fcc62825fae206c241fb1065440a432ad56a4c3e8ad3cd076",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.71-71/AVOPLAY.apk",
+  "sha256": "9037772f840b4254b903a59ebe581df3e64a8dfc47f7f95510bc224999694b74",
   "fileSizeBytes": 18085503,
-  "releaseNotes": "• Fix Compose profile dialog weight import\n• Prevent Skip Intro button from reappearing after use\n• Add channel-grouped Live TV schedule guide\n• Add direct-file Download Manager action and harden Skip Intro seek",
+  "releaseNotes": "• Fix movie and series logo loading on banner tap\n• Fix Compose profile dialog weight import\n• Prevent Skip Intro button from reappearing after use\n• Add channel-grouped Live TV schedule guide",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T03:49:15.014Z"
+  "updatedAt": "2026-12-09T04:02:15.132Z"
 }
