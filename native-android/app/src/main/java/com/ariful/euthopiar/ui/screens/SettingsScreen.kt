@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,7 +125,7 @@ fun SettingsScreen(
     var subtitleSize by remember { mutableStateOf(settingPrefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32)) }
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf("settings") } // settings | providers | mylist | history
-    var settingsCategory by remember { mutableStateOf("All") }
+    var settingsCategory by remember { mutableStateOf("Home") }
     var settingsSearch by remember { mutableStateOf("") }
     var serverInput by remember(serverUrl) { mutableStateOf(serverUrl) }
     var healthStatus by remember { mutableStateOf<String?>(null) }
@@ -178,19 +180,33 @@ fun SettingsScreen(
                     .padding(top = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = if (subTab == "settings") "Settings" else when (subTab) {
-                        "providers" -> "Plugins & Scrapers"
-                        "mylist" -> "My List"
-                        else -> "Watch History"
-                    },
-                    color = Color.White,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
+                if (subTab == "settings" && settingsCategory != "Home") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF111111)).border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(14.dp))
+                                .clickable { settingsCategory = "Home"; settingsSearch = "" },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White) }
+                        Text(settingsCategory, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                } else {
+                    Text(
+                        text = if (subTab == "settings") "Settings" else when (subTab) {
+                            "providers" -> "Plugins & Scrapers"
+                            "mylist" -> "My List"
+                            else -> "Watch History"
+                        },
+                        color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
 
-                if (subTab == "settings") {
+                if (subTab == "settings" && settingsCategory == "Home") {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
                             .clip(RoundedCornerShape(18.dp)).background(Color(0xFF111111))
@@ -213,20 +229,6 @@ fun SettingsScreen(
                             }
                         )
                     }
-                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("All", "Playback", "Appearance", "Integrations", "Updates")) { category ->
-                            val selected = settingsCategory == category
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(50))
-                                    .background(if (selected) Color.White else Color(0xFF171717))
-                                    .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(50))
-                                    .clickable { settingsCategory = category }
-                                    .padding(horizontal = 15.dp, vertical = 9.dp)
-                            ) {
-                                Text(category, color = if (selected) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -246,47 +248,49 @@ fun SettingsScreen(
                             Text("Standard", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+
+                    SettingsSectionLabel("GENERAL")
+                    SettingsDestinationRow("Playback", "Quality, auto-skip, buffer and captions", "▶") { settingsCategory = "Playback" }
+                    SettingsDestinationRow("Appearance", "Card scale, top 10 look, long-press sheets", "☷") { settingsCategory = "Appearance" }
+                    SettingsSectionLabel("ECOSYSTEM & PLUGINS")
+                    SettingsDestinationRow("Integrations", "Stream server and playback integrations", "↔") { settingsCategory = "Integrations" }
+                    SettingsDestinationRow("Plugins & Scrapers", "Repositories, sources and live tester", "♧") { subTab = "providers" }
+                    SettingsSectionLabel("ADVANCED")
+                    SettingsDestinationRow("Storage & cache", "Cache, downloads and configuration", "▤") { settingsCategory = "Storage" }
+                    SettingsSectionLabel("ABOUT")
+                    SettingsDestinationRow("Application Updates", "Check for updates and release channel", "⇩") { settingsCategory = "Updates" }
+                    SettingsDestinationRow("About Euthopiar", "Build info, licenses and project links", "ⓘ") { settingsCategory = "About" }
                 }
 
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(
-                        listOf(
-                            Triple("settings", "Settings", Icons.Rounded.Settings),
-                            Triple("providers", "Providers (${allProviders.size - disabledProviderIds.size})", Icons.Rounded.Extension),
-                            Triple("mylist", "My List (${watchlist.size})", Icons.Rounded.Bookmark),
-                            Triple("history", "History (${continueWatching.size})", Icons.Rounded.History)
-                        )
-                    ) { (id, label, icon) ->
-                        val active = subTab == id
-                        val tapMod = rememberSpringTapModifier(onClick = { subTab = id }, scaleDown = if (reduceMotion) 1f else 0.94f)
-                        Row(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .then(tapMod)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (active) Color.White else AvoColors.TileDark)
-                                .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (active) Color(0xFF020617) else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = label,
-                                color = if (active) Color(0xFF020617) else Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+
+            }
+        }
+
+        if (subTab == "settings" && settingsCategory == "Storage") {
+            item(key = "storagePage") {
+                val storageContext = LocalContext.current
+                var cacheBytes by remember { mutableLongStateOf(storageContext.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }) }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("STORAGE", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    Text("App cache", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("Temporary files: ${cacheBytes / (1024 * 1024)} MB", color = AvoColors.TextSecondary, fontSize = 13.sp)
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF171717)).border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(14.dp)).clickable {
+                        storageContext.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                        cacheBytes = 0L
+                    }.padding(15.dp), contentAlignment = Alignment.Center) {
+                        Text("Clear app cache", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
+                    Text("Downloaded media and app data are kept separate and will not be deleted by clearing cache.", color = AvoColors.TextMuted, fontSize = 12.sp)
+                }
+            }
+        }
+        if (subTab == "settings" && settingsCategory == "About") {
+            item(key = "aboutPage") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("EUTHOPIAR", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Native Android entertainment app", color = AvoColors.TextSecondary, fontSize = 13.sp)
+                    Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = AvoColors.TextMuted, fontSize = 12.sp)
+                    Text("Open-source components and third-party provider licenses remain subject to their respective terms.", color = AvoColors.TextMuted, fontSize = 12.sp)
                 }
             }
         }
@@ -643,7 +647,7 @@ fun SettingsScreen(
             }
         } else {
             // Theme Accent Card
-            if (settingsCategory in listOf("All", "Appearance") && (settingsSearch.isBlank() || "theme accent appearance color".contains(settingsSearch.trim(), ignoreCase = true))) {
+            if (settingsCategory == "Appearance" && (settingsSearch.isBlank() || "theme accent appearance color".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "themeCard") {
                 Column(
                     modifier = Modifier
@@ -695,7 +699,7 @@ fun SettingsScreen(
 
 
             // App-wide UI theme styles: shape, typography and surface hierarchy.
-            if (settingsCategory in listOf("All", "Appearance") && (settingsSearch.isBlank() || "app theme style appearance".contains(settingsSearch.trim(), ignoreCase = true))) {
+            if (settingsCategory == "Appearance" && (settingsSearch.isBlank() || "app theme style appearance".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "themeStyleCard") {
                 Column(
                     modifier = Modifier
@@ -753,7 +757,7 @@ fun SettingsScreen(
 
 
             // Playback Quality & Buffer Card
-            if (settingsCategory in listOf("All", "Playback") && (settingsSearch.isBlank() || "playback quality buffer video".contains(settingsSearch.trim(), ignoreCase = true))) {
+            if (settingsCategory == "Playback" && (settingsSearch.isBlank() || "playback quality buffer video".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "playbackCard") {
                 Column(
                     modifier = Modifier
@@ -813,7 +817,7 @@ fun SettingsScreen(
 
 
             // Stream Backend URL Configuration
-            if (settingsCategory in listOf("All", "Integrations") && (settingsSearch.isBlank() || "stream aggregator server integrations".contains(settingsSearch.trim(), ignoreCase = true))) {
+            if (settingsCategory == "Integrations" && (settingsSearch.isBlank() || "stream aggregator server integrations".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "serverCard") {
                 Column(
                     modifier = Modifier
@@ -890,7 +894,7 @@ fun SettingsScreen(
 
 
             // App Version & Manual Update Check
-            if (settingsCategory in listOf("All", "Updates") && (settingsSearch.isBlank() || "app updates application update about".contains(settingsSearch.trim(), ignoreCase = true))) {
+            if (settingsCategory == "Updates" && (settingsSearch.isBlank() || "app updates application update about".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "appUpdateCard") {
                 Column(
                     modifier = Modifier
@@ -950,7 +954,7 @@ fun SettingsScreen(
 
 
             // Functional controls mirrored from the supplied Appearance reference.
-            if (subTab == "settings" && settingsCategory in listOf("All", "Appearance")) {
+            if (subTab == "settings" && settingsCategory == "Appearance") {
                 item(key = "referenceAppearanceControls") {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -970,7 +974,7 @@ fun SettingsScreen(
             }
 
             // Playback controls use the same persisted preferences read by NativePlayerActivity.
-            if (subTab == "settings" && settingsCategory in listOf("All", "Playback")) {
+            if (subTab == "settings" && settingsCategory == "Playback") {
                 item(key = "referencePlaybackControls") {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -1193,4 +1197,33 @@ private fun ProviderCard(
             }
         }
     }
+}
+
+ 
+@Composable
+private fun SettingsSectionLabel(label: String) {
+    Text(label, color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp))
+}
+
+@Composable
+private fun SettingsDestinationRow(title: String, subtitle: String, iconText: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
+            .clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+            .padding(vertical = 13.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Color(0xFF151515))
+            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+            Text(iconText, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = AvoColors.TextSecondary, fontSize = 12.sp)
+        }
+        Text("›", color = AvoColors.TextMuted, fontSize = 24.sp)
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(AvoColors.GlassBorder))
 }
