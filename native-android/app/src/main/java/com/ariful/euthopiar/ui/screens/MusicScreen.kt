@@ -6,7 +6,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -475,7 +474,7 @@ fun MusicScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(detailImageUrl).crossfade(true).build(),
+                                model = ImageRequest.Builder(context).data(detailImageUrl).crossfade(false).build(),
                                 contentDescription = detailTitle,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -2126,7 +2125,6 @@ fun MusicNowPlayingSheet(
     val liked = likedTracks.any { it.id == track.id }
     val scroll = rememberScrollState()
     var activeModalView by remember(initialView) { mutableStateOf(initialView) } // player | lyrics | queue | quality
-    var lyricsAnimationVisible by remember { mutableStateOf(false) }
 
     val visualizerPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) controller.startAudioVisualizer()
@@ -2149,15 +2147,6 @@ fun MusicNowPlayingSheet(
                 controller.startAudioVisualizer()
                 delay(500L)
             }
-        }
-    }
-    LaunchedEffect(activeModalView) {
-        if (activeModalView == "lyrics") {
-            lyricsAnimationVisible = false
-            delay(40L)
-            lyricsAnimationVisible = true
-        } else {
-            lyricsAnimationVisible = false
         }
     }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -3003,25 +2992,13 @@ fun MusicNowPlayingSheet(
             onDismissRequest = { activeModalView = "player" },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
-            AnimatedVisibility(
-                visible = lyricsAnimationVisible,
-                enter = fadeIn(animationSpec = tween(300)) +
-                    slideInVertically(
-                        initialOffsetY = { fullHeight -> fullHeight / 5 },
-                        animationSpec = tween(420)
-                    ) + scaleIn(
-                        initialScale = 0.965f,
-                        animationSpec = tween(420)
-                    )
-            ) {
-                MusicLyricsOverlay(
-                    controller = controller,
-                    audioOutput = audioOutput,
-                    onBackToPlayer = { activeModalView = "player" },
-                    onOpenQuality = { activeModalView = "quality" },
-                    onOpenQueue = { activeModalView = "queue" }
-                )
-            }
+            MusicLyricsOverlay(
+                controller = controller,
+                audioOutput = audioOutput,
+                onBackToPlayer = { activeModalView = "player" },
+                onOpenQuality = { activeModalView = "quality" },
+                onOpenQueue = { activeModalView = "queue" }
+            )
         }
     }
 }
@@ -3064,14 +3041,6 @@ private fun MusicLyricsOverlay(
         label = "emeraldPlayRadius"
     )
 
-    val flowerTransition = rememberInfiniteTransition(label = "flowerSilhouette")
-    val flowerScale by flowerTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(tween(3400), RepeatMode.Reverse),
-        label = "flowerScale"
-    )
-
     val lines = lyricsData?.lines.orEmpty()
     val lyricPositionMs = controller.currentPosMs.coerceAtLeast(0L)
     val activeLineIdx = remember(lines, lyricPositionMs) {
@@ -3109,7 +3078,7 @@ private fun MusicLyricsOverlay(
                 modifier = Modifier
                     .size(340.dp)
                     .graphicsLayer {
-                        val s = if (controller.isPlaying) flowerScale else 0.96f
+                        val s = 0.96f
                         scaleX = s
                         scaleY = s
                         alpha = 0.16f
