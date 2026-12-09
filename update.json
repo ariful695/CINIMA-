@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.91",
-  "latestVersionCode": 91,
+  "latestVersion": "1.2.97",
+  "latestVersionCode": 97,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.91-91/AVOPLAY.apk",
-  "sha256": "ca5e7b7201b11677e720c8ea2beb0e736541c920d5421d65d9163f0881fec6e7",
-  "fileSizeBytes": 18085503,
-  "releaseNotes": "• Fix lyrics gradient background type mismatch\n• Animate lyrics overlay opening transition\n• Preserve repeat-one playback after end guard\n• Add animated focus styling to synced lyrics",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.97-97/AVOPLAY.apk",
+  "sha256": "431f92fd28b01923c7a8a1efba9cde4cc5f9fe9152e1fc9822c80313f9a0cf73",
+  "fileSizeBytes": 18085531,
+  "releaseNotes": "• Fix duplicate ContextCompat import in music controller\n• Normalize captured audio waveform around silence midpoint\n• Fix lyrics entrance trigger and add audio waveform visualizer\n• Declare audio visualization permission\n• Expose ExoPlayer audio session for visualizer",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T04:42:22.396Z"
+  "updatedAt": "2026-12-09T04:52:21.265Z"
 }
