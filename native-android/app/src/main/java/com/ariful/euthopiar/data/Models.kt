@@ -217,7 +217,8 @@ data class MusicTrack(
     val audioUrl: String = "",
     val releaseYear: String = "",
     val language: String = "English",
-    val genre: String = ""
+    val genre: String = "",
+    val mood: String = ""
 )
 
 data class MusicAlbum(
