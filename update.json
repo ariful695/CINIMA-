@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.117",
-  "latestVersionCode": 117,
+  "latestVersion": "1.2.118",
+  "latestVersionCode": 118,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.117-117/AVOPLAY.apk",
-  "sha256": "84065210cf9bf32f801d5ffc11dc030c53dcfba3eff70957e106ea8fcf34fc1c",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.118-118/AVOPLAY.apk",
+  "sha256": "c1af249c1c299aef7ff24b8f131f686f966d3370cf0b45c6d9fed4880cabe17c",
   "fileSizeBytes": 18134687,
-  "releaseNotes": "• Add smart stream health, subtitle styling, audio language preferences and playback lifecycle improvements\n• Fix native stream detection and adaptive quality controls\n• Add playlist search results and playable playlist details",
+  "releaseNotes": "• feat(providers): add CloudStream provider support and enhance audio language detection\n• Add smart stream health, subtitle styling, audio language preferences and playback lifecycle improvements\n• Fix native stream detection and adaptive quality controls",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T13:04:06.650Z"
+  "updatedAt": "2026-12-09T14:26:16.654Z"
 }
