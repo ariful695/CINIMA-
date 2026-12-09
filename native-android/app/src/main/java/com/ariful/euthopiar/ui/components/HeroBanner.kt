@@ -250,48 +250,22 @@ fun HeroCarouselBanner(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Primary CTA Row (Play · Details · +)
-            val saved = isInWatchlist(currentItem)
+            // Clean banner action: open the full details page (no Play or Save controls).
+            val detailTap = rememberSpringTapModifier(onClick = { onDetailsClick(currentItem) })
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 76.dp),
+                horizontalArrangement = Arrangement.Start
             ) {
-                val playTap = rememberSpringTapModifier(onClick = { onPlayClick(currentItem) })
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .then(playTap)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color(0xFF020617),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Play",
-                        color = Color(0xFF020617),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                val detailTap = rememberSpringTapModifier(onClick = { onDetailsClick(currentItem) })
-                Row(
-                    modifier = Modifier
-                        .height(46.dp)
+                        .height(44.dp)
                         .then(detailTap)
                         .clip(RoundedCornerShape(50))
                         .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(50))
-                        .padding(horizontal = 20.dp),
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                        .padding(horizontal = 22.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -301,30 +275,12 @@ fun HeroCarouselBanner(
                         tint = Color.White,
                         modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     Text(
-                        text = "Details",
+                        text = "View Details",
                         color = Color.White,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                val wlTap = rememberSpringTapModifier(onClick = { onToggleWatchlist(currentItem) })
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .then(wlTap)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (saved) Icons.Rounded.Check else Icons.Rounded.Add,
-                        contentDescription = "Watchlist",
-                        tint = if (saved) AvoColors.Emerald else Color.White,
-                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
