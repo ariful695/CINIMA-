@@ -129,6 +129,10 @@ class MusicPlayerController(
         })
     }
 
+    fun reloadProfileHistory() {
+        recentTracks = prefs?.getRecentMusicTracks().orEmpty()
+    }
+
     fun playTrack(track: MusicTrack, contextQueue: List<MusicTrack> = emptyList()) {
         if (contextQueue.isNotEmpty()) {
             queue = contextQueue
