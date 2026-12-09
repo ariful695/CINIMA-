@@ -112,23 +112,36 @@ fun MediaDetailsScreen(
 
     LaunchedEffect(seedItem.id, seedItem.mediaType) {
         showSplash = true
-        delay(800L)
-        showSplash = false
-    }
-
-    LaunchedEffect(seedItem.id, seedItem.mediaType) {
         isLoadingDetails = true
-        val fetched = repository.getMediaDetails(seedItem.id, seedItem.mediaType, seedItem)
-        if (fetched != null) {
-            details = fetched
-            if (fetched.item.mediaType == MediaType.TV && fetched.seasons.isNotEmpty()) {
-                val hasCurrentSeason = fetched.seasons.any { it.seasonNumber == selectedSeason }
-                if (!hasCurrentSeason) {
-                    selectedSeason = fetched.seasons.first().seasonNumber
+        try {
+            val fetched = repository.getMediaDetails(seedItem.id, seedItem.mediaType, seedItem)
+            if (fetched != null) {
+                details = fetched
+                if (fetched.item.mediaType == MediaType.TV && fetched.seasons.isNotEmpty()) {
+                    val hasCurrentSeason = fetched.seasons.any { it.seasonNumber == selectedSeason }
+                    if (!hasCurrentSeason) {
+                        selectedSeason = fetched.seasons.first().seasonNumber
+                    }
+                }
+
+                // The details endpoint can omit artwork logos. Query the dedicated
+                // images endpoint as a fallback so every tapped banner gets its logo.
+                if (fetched.logoUrl.isNullOrBlank()) {
+                    val logo = repository.getMediaLogoUrl(
+                        seedItem.id,
+                        seedItem.mediaType,
+                        fetched.item.imdbId ?: seedItem.imdbId
+                    )
+                    if (!logo.isNullOrBlank()) {
+                        details = fetched.copy(logoUrl = logo)
+                    }
                 }
             }
+        } finally {
+            isLoadingDetails = false
+            delay(350L)
+            showSplash = false
         }
-        isLoadingDetails = false
     }
 
     LaunchedEffect(seedItem.id, seedItem.mediaType, selectedSeason) {
