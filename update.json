@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.126",
-  "latestVersionCode": 126,
+  "latestVersion": "1.2.127",
+  "latestVersionCode": 127,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.126-126/AVOPLAY.apk",
-  "sha256": "2d460f113fc68d36111964e1e31a1b758ca53f8ab0d810ce8784a47a50a52466",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.127-127/AVOPLAY.apk",
+  "sha256": "cb56c98fdfacf5eb1cca768fc0f2a9e7ae6928c114dfe2cb0bbfa31aada3d483",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Fix lyrics overlay layout and remove karaoke highlighting and sync controls\n• Fix Compose context scope in appearance settings\n• Apply persistent appearance presets across native UI\n• Redesign native settings and wire playback preferences",
+  "releaseNotes": "• Rebuild settings as separate category pages matching reference\n• Fix lyrics overlay layout and remove karaoke highlighting and sync controls\n• Fix Compose context scope in appearance settings",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T16:36:00.015Z"
+  "updatedAt": "2026-12-09T16:41:10.777Z"
 }
