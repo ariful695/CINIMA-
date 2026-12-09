@@ -66,13 +66,14 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var errorOverlay: FrameLayout
     private lateinit var errorText: TextView
     private lateinit var skipIntroButton: TextView
+    private var skipIntroDismissed = false
     private val uiHandler = Handler(Looper.getMainLooper())
     private val skipIntroTicker = object : Runnable {
         override fun run() {
             if (::skipIntroButton.isInitialized) {
                 val position = player?.currentPosition ?: 0L
                 val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
-                skipIntroButton.visibility = if (isEpisode && position in 30_000L..180_000L) View.VISIBLE else View.GONE
+                skipIntroButton.visibility = if (isEpisode && !skipIntroDismissed && !isInPictureInPictureMode && position in 30_000L..180_000L) View.VISIBLE else View.GONE
             }
             if (!isFinishing && !isDestroyed) uiHandler.postDelayed(this, 1_000L)
         }
@@ -481,6 +482,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 val requestedTarget = exo.currentPosition + 85_000L
                 val target = if (exo.duration > 0L) requestedTarget.coerceAtMost(exo.duration) else requestedTarget
                 exo.seekTo(target)
+                skipIntroDismissed = true
                 visibility = View.GONE
             }
             layoutParams = FrameLayout.LayoutParams(
