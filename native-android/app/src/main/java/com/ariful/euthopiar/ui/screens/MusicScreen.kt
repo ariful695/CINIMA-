@@ -2758,9 +2758,10 @@ private fun MusicLyricsOverlay(
     )
 
     val lines = lyricsData?.lines.orEmpty()
-    val activeLineIdx = remember(lines, controller.currentPosMs) {
+    val lyricPositionMs = (controller.currentPosMs - controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
+    val activeLineIdx = remember(lines, lyricPositionMs) {
         if (lines.isEmpty()) -1
-        else lines.indexOfLast { controller.currentPosMs + 150L >= it.timeMs }
+        else lines.indexOfLast { lyricPositionMs + 150L >= it.timeMs }
     }
 
     LaunchedEffect(activeLineIdx) {
@@ -2932,27 +2933,28 @@ private fun MusicLyricsOverlay(
                                     label = "lyricScale"
                                 )
 
-                                val styledLine = remember(line.text, isActive) {
-                                    buildAnnotatedString {
-                                        if (!isActive) {
-                                            append(line.text)
-                                        } else {
-                                            val words = line.text.trim().split(Regex("\\s+"))
-                                            if (words.size < 3) {
-                                                withStyle(SpanStyle(color = Color(0xFF8DE084), fontWeight = FontWeight.Black)) {
-                                                    append(line.text)
-                                                }
-                                            } else {
-                                                val midIdx = words.size / 2
-                                                append(words.take(midIdx).joinToString(" "))
-                                                append(" ")
-                                                withStyle(SpanStyle(color = Color(0xFF8DE084), fontWeight = FontWeight.Black)) {
-                                                    append(words[midIdx])
-                                                }
-                                                append(" ")
-                                                append(words.drop(midIdx + 1).joinToString(" "))
+                                val words = remember(line.text) { line.text.trim().split(Regex("\\s+")).filter { it.isNotBlank() } }
+                                val nextLineTime = lines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 4000L)
+                                val lineDuration = (nextLineTime - line.timeMs).coerceAtLeast(500L)
+                                val wordProgress = if (isActive && words.isNotEmpty()) {
+                                    (((lyricPositionMs - line.timeMs).coerceAtLeast(0L).toFloat() / lineDuration) * words.size)
+                                        .toInt().coerceIn(0, words.size - 1)
+                                } else -1
+                                val styledLine = buildAnnotatedString {
+                                    if (isActive && words.isNotEmpty()) {
+                                        words.forEachIndexed { wordIndex, word ->
+                                            if (wordIndex > 0) append(" ")
+                                            val wordColor = when {
+                                                wordIndex < wordProgress -> Color(0xFF78C96B)
+                                                wordIndex == wordProgress -> Color(0xFFD7F5A2)
+                                                else -> Color.White
+                                            }
+                                            withStyle(SpanStyle(color = wordColor, fontWeight = if (wordIndex <= wordProgress) FontWeight.Black else FontWeight.SemiBold)) {
+                                                append(word)
                                             }
                                         }
+                                    } else {
+                                        append(line.text)
                                     }
                                 }
 
@@ -2983,7 +2985,7 @@ private fun MusicLyricsOverlay(
                                             color = Color(0xFF8DE084).copy(alpha = if (isActive) 0.42f else 0f),
                                             shape = RoundedCornerShape(16.dp)
                                         )
-                                        .clickable { controller.seekTo(line.timeMs) }
+                                        .clickable { controller.seekTo((line.timeMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)) }
                                         .padding(vertical = if (isActive) 12.dp else 4.dp, horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -3030,6 +3032,43 @@ private fun MusicLyricsOverlay(
                     .padding(bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Manual lyric timing calibration; positive offset delays lyrics.
+                if (lyricsData?.synced == true && lines.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("SYNC", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "−100",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { controller.adjustLyricsSync(-100L) }.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                        Text(
+                            "${if (controller.lyricsSyncOffsetMs > 0) "+" else ""}${controller.lyricsSyncOffsetMs} ms",
+                            color = Color(0xFFD7F5A2),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { controller.resetLyricsSync() }.padding(horizontal = 8.dp)
+                        )
+                        Text(
+                            "+100",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { controller.adjustLyricsSync(100L) }.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                        Text(
+                            "RESET",
+                            color = Color.White.copy(alpha = 0.5f),
+                            fontSize = 9.sp,
+                            modifier = Modifier.clickable { controller.resetLyricsSync() }.padding(start = 8.dp)
+                        )
+                    }
+                }
+
                 // Wavy Cubic Sine Progress Bar + #1C3D17/#9BE88D Time Pills
                 WavyEmeraldProgressBar(
                     isPlaying = controller.isPlaying,
