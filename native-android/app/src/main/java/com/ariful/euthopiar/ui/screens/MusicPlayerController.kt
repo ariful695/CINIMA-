@@ -124,6 +124,7 @@ class MusicPlayerController(
                     if (endedId != null && lastEndedTrackId != endedId) {
                         lastEndedTrackId = endedId
                         if (repeatMode == "one") {
+                            lastEndedTrackId = null
                             controller.seekTo(0L)
                             controller.play()
                         } else {
