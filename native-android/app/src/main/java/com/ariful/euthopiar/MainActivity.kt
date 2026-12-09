@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -293,6 +294,7 @@ private fun AvoPlayNativeApp(
         recentSearches = prefs.getRecentSearches()
         likedTracks = prefs.getLikedTracks()
         profiles = prefs.getProfiles()
+        musicController.reloadProfileHistory()
         detailStack.clear()
         serverPickerTarget = null
         showProfiles = false
@@ -658,7 +660,7 @@ private fun AvoPlayNativeApp(
                                 Text(
                                     text = "${profile.avatar}  ${profile.name}",
                                     modifier = Modifier.weight(1f),
-                                    color = if (selected) AvoColors.Accent else androidx.compose.ui.graphics.Color.White
+                                    color = if (selected) AvoColors.PurpleAccent else androidx.compose.ui.graphics.Color.White
                                 )
                                 TextButton(onClick = { switchProfile(profile.id) }) {
                                     Text(if (selected) "Active" else "Switch")
