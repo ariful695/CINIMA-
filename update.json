@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.61",
-  "latestVersionCode": 61,
+  "latestVersion": "1.2.70",
+  "latestVersionCode": 70,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.61-61/AVOPLAY.apk",
-  "sha256": "11baacf0b38f24cf64ee04d6fe51881e10917ccaceb938de342d4510dc13cc7d",
-  "fileSizeBytes": 18069119,
-  "releaseNotes": "• Add profile-scoped preferences and improve continue watching history\n• Fix missing offset layout import in vinyl artwork\n• Redesign Rhythm Studio artwork as animated premium vinyl disc",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.70-70/AVOPLAY.apk",
+  "sha256": "e975031eecf4186fcc62825fae206c241fb1065440a432ad56a4c3e8ad3cd076",
+  "fileSizeBytes": 18085503,
+  "releaseNotes": "• Fix Compose profile dialog weight import\n• Prevent Skip Intro button from reappearing after use\n• Add channel-grouped Live TV schedule guide\n• Add direct-file Download Manager action and harden Skip Intro seek",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T03:44:08.114Z"
+  "updatedAt": "2026-12-09T03:49:15.014Z"
 }
