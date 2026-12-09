@@ -17,6 +17,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import androidx.appcompat.app.AlertDialog
+import androidx.media3.ui.CaptionStyleCompat
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -106,6 +108,21 @@ class NativePlayerActivity : AppCompatActivity() {
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
     private var subtitleConfigs: List<MediaItem.SubtitleConfiguration> = emptyList()
     private var startPosMs: Long = 0L
+    private var activeServerStartedAt: Long = 0L
+    private val streamHealthPrefs by lazy { getSharedPreferences("avoplay_stream_health", MODE_PRIVATE) }
+    private val streamProbeExecutor = Executors.newFixedThreadPool(4)
+    private var subtitleScale = 1.0f
+    private var subtitleForeground = Color.WHITE
+    private var subtitleBackground = Color.TRANSPARENT
+    private var subtitleBottomPadding = 0.08f
+    private val progressTicker = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                saveCurrentProgress()
+                uiHandler.postDelayed(this, 15_000L)
+            }
+        }
+    }
 
     // Progress metadata for Continue Watching
     private var mediaId: Int = 0
@@ -395,7 +412,7 @@ class NativePlayerActivity : AppCompatActivity() {
             background = makePillBg()
             setPadding(18, 12, 18, 12)
             visibility = if (isLive) View.GONE else View.VISIBLE
-            setOnClickListener { showTrackSelection(C.TRACK_TYPE_AUDIO, "Audio language") }
+            setOnClickListener { showAudioLanguageOptions() }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = 10 }
         }
         rightControls.addView(audioBtn)
@@ -411,6 +428,21 @@ class NativePlayerActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = 10 }
         }
         rightControls.addView(subtitleBtn)
+
+        val subtitleStyleBtn = TextView(this).apply {
+            text = "STYLE"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            background = makePillBg()
+            setPadding(18, 12, 18, 12)
+            visibility = if (isLive) View.GONE else View.VISIBLE
+            setOnClickListener { showSubtitleSettings() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = 10 }
+        }
+        rightControls.addView(subtitleStyleBtn)
 
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(16, 1)
@@ -660,9 +692,13 @@ class NativePlayerActivity : AppCompatActivity() {
                         errorOverlay.visibility = View.GONE
                     }
                     Player.STATE_READY -> {
+                        recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
                         loadingIndicator.visibility = View.GONE
                         prebufferOverlay.visibility = View.GONE
                         errorOverlay.visibility = View.GONE
+                        applySubtitleStyle()
+                        uiHandler.removeCallbacks(progressTicker)
+                        uiHandler.postDelayed(progressTicker, 15_000L)
                     }
                     Player.STATE_ENDED -> {
                         loadingIndicator.visibility = View.GONE
@@ -673,11 +709,103 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                recordServerResult(currentActiveUrl(), false)
                 advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})")
             }
         })
 
-        beginLoadUrl(streamUrl)
+        val preferredAudio = prefs.getPreferredAudioLanguages()
+        if (preferredAudio.isNotEmpty()) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setPreferredAudioLanguages(*preferredAudio.toTypedArray())
+                .build()
+        }
+        beginServerHealthCheck()
+    }
+
+    private fun beginServerHealthCheck() {
+        val candidates = buildList {
+            add(streamUrl to Bundle().apply {
+                customHeaders.forEach { (key, value) -> putString(key, value) }
+            })
+            fallbackUrls.forEachIndexed { index, url ->
+                add(url to (fallbackHeaderBundles.getOrNull(index) ?: Bundle()))
+            }
+        }.distinctBy { it.first }
+        if (candidates.size <= 1) {
+            beginLoadUrl(streamUrl)
+            return
+        }
+        loadingIndicator.visibility = View.VISIBLE
+        streamProbeExecutor.execute {
+            val probeClient = OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(3, TimeUnit.SECONDS)
+                .callTimeout(7, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+            val ranked = candidates.map { candidate ->
+                val (url, headers) = candidate
+                val started = System.nanoTime()
+                var reachable = false
+                var latencyMs = 9_999L
+                if (!url.contains("/api/torrent/stream", true) &&
+                    !url.contains("infoHash=", true) &&
+                    (url.startsWith("http://") || url.startsWith("https://"))) {
+                    try {
+                        val requestBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-0")
+                        headers.keySet().forEach { key -> headers.getString(key)?.let { requestBuilder.header(key, it) } }
+                        probeClient.newCall(requestBuilder.build()).execute().use { response ->
+                            reachable = response.isSuccessful || response.code == 206
+                            response.body?.byteStream()?.use { it.read() }
+                        }
+                        latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                    } catch (_: Exception) {
+                        latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtMost(9_999L)
+                    }
+                } else {
+                    reachable = true
+                    latencyMs = 4_000L
+                }
+                val key = "server_" + url.hashCode()
+                val successes = streamHealthPrefs.getInt(key + "_ok", 0)
+                val failures = streamHealthPrefs.getInt(key + "_fail", 0)
+                val historyPenalty = if (successes + failures == 0) 0L else failures * 1_500L / (successes + failures)
+                Triple(candidate, if (reachable) latencyMs + historyPenalty else 30_000L + historyPenalty, reachable)
+            }.sortedBy { it.second }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (ranked.isNotEmpty()) {
+                    val ordered = ranked.map { it.first }
+                    streamUrl = ordered.first().first
+                    customHeaders.clear()
+                    ordered.first().second.keySet().forEach { key ->
+                        ordered.first().second.getString(key)?.let { customHeaders[key] = it }
+                    }
+                    fallbackUrls = ordered.drop(1).map { it.first }
+                    fallbackHeaderBundles = ArrayList(ordered.drop(1).map { it.second })
+                    android.widget.Toast.makeText(
+                        this,
+                        if (ranked.first().third) "Smart server selected · " + ranked.first().second + " ms score" else "Using fallback order · probe unavailable",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                beginLoadUrl(streamUrl)
+            }
+        }
+    }
+
+    private fun recordServerResult(url: String, success: Boolean, latencyMs: Long = 0L) {
+        if (url.isBlank()) return
+        val key = "server_" + url.hashCode()
+        val editor = streamHealthPrefs.edit()
+        if (success) {
+            editor.putInt(key + "_ok", (streamHealthPrefs.getInt(key + "_ok", 0) + 1).coerceAtMost(100))
+            if (latencyMs > 0L) editor.putLong(key + "_latency", latencyMs)
+        } else {
+            editor.putInt(key + "_fail", (streamHealthPrefs.getInt(key + "_fail", 0) + 1).coerceAtMost(100))
+        }
+        editor.apply()
     }
 
     private fun beginLoadUrl(url: String) {
@@ -695,6 +823,7 @@ class NativePlayerActivity : AppCompatActivity() {
         loadingIndicator.visibility = View.VISIBLE
         errorOverlay.visibility = View.GONE
         httpSourceFactory?.setDefaultRequestProperties(customHeaders)
+        activeServerStartedAt = System.currentTimeMillis()
         exo.setMediaItem(buildMediaItem(url))
         if (startPosMs > 0L && !isLive && currentFallbackIdx < 0) {
             exo.seekTo(startPosMs)
@@ -847,6 +976,79 @@ class NativePlayerActivity : AppCompatActivity() {
         TrackSelectionDialogBuilder(this, dialogTitle, exo, trackType).build().show()
     }
 
+    private fun showAudioLanguageOptions() {
+        val labels = arrayOf("Hindi", "English", "Bengali", "Tamil", "Telugu", "Original / Auto")
+        val codes = arrayOf("hi", "en", "bn", "ta", "te", "")
+        val current = prefs.getPreferredAudioLanguages().firstOrNull().orEmpty()
+        val selected = codes.indexOf(current).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Preferred audio language")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                val chosen = codes[which]
+                val languages = if (chosen.isBlank()) emptyList() else listOf(chosen, "en")
+                prefs.setPreferredAudioLanguages(languages)
+                player?.let { exo ->
+                    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                        .setPreferredAudioLanguages(*languages.toTypedArray())
+                        .build()
+                }
+                dialog.dismiss()
+                showTrackSelection(C.TRACK_TYPE_AUDIO, "Available audio tracks")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSubtitleSettings() {
+        val options = arrayOf(
+            "Increase text size", "Decrease text size",
+            "White text", "Yellow text", "Cyan text",
+            "Dark background", "Transparent background",
+            "Move subtitles up", "Move subtitles down", "Reset style"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Subtitle appearance")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> subtitleScale = (subtitleScale + 0.1f).coerceAtMost(1.8f)
+                    1 -> subtitleScale = (subtitleScale - 0.1f).coerceAtLeast(0.7f)
+                    2 -> subtitleForeground = Color.WHITE
+                    3 -> subtitleForeground = Color.YELLOW
+                    4 -> subtitleForeground = Color.CYAN
+                    5 -> subtitleBackground = Color.argb(190, 0, 0, 0)
+                    6 -> subtitleBackground = Color.TRANSPARENT
+                    7 -> subtitleBottomPadding = (subtitleBottomPadding + 0.04f).coerceAtMost(0.28f)
+                    8 -> subtitleBottomPadding = (subtitleBottomPadding - 0.04f).coerceAtLeast(0.02f)
+                    9 -> {
+                        subtitleScale = 1.0f
+                        subtitleForeground = Color.WHITE
+                        subtitleBackground = Color.TRANSPARENT
+                        subtitleBottomPadding = 0.08f
+                    }
+                }
+                applySubtitleStyle()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun applySubtitleStyle() {
+        playerView.subtitleView?.apply {
+            setStyle(
+                CaptionStyleCompat(
+                    subtitleForeground,
+                    subtitleBackground,
+                    Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    Color.BLACK,
+                    android.graphics.Typeface.DEFAULT_BOLD
+                )
+            )
+            setFractionalTextSize(0.0533f * subtitleScale, true)
+            setBottomPaddingFraction(subtitleBottomPadding)
+        }
+    }
+
     private fun saveCurrentProgress() {
         if (isLive || mediaId <= 0) return
         val exo = player ?: return
@@ -883,9 +1085,13 @@ class NativePlayerActivity : AppCompatActivity() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && player?.isPlaying == true) {
             try {
-                val params = PictureInPictureParams.Builder()
+                val builder = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
-                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    builder.setAutoEnterEnabled(true)
+                    builder.setSeamlessResizeEnabled(true)
+                }
+                val params = builder.build()
                 enterPictureInPictureMode(params)
             } catch (_: Exception) {}
         }
@@ -901,10 +1107,13 @@ class NativePlayerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         player?.playWhenReady = true
+        uiHandler.removeCallbacks(progressTicker)
+        uiHandler.postDelayed(progressTicker, 15_000L)
     }
 
     override fun onPause() {
         super.onPause()
+        uiHandler.removeCallbacks(progressTicker)
         saveCurrentProgress()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) {
             // Keep playing in PiP
@@ -917,6 +1126,8 @@ class NativePlayerActivity : AppCompatActivity() {
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()
         uiHandler.removeCallbacks(skipIntroTicker)
+        uiHandler.removeCallbacks(progressTicker)
+        streamProbeExecutor.shutdownNow()
         saveCurrentProgress()
         super.onDestroy()
         player?.release()

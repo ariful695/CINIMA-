@@ -248,6 +248,21 @@ class AppPreferences(context: Context) {
         prefs.edit().putInt("player_buffer_mb", mb).apply()
     }
 
+    fun getPreferredAudioLanguages(): List<String> =
+        prefs.getString("preferred_audio_languages", "hi,en").orEmpty()
+            .split(",").map { it.trim().lowercase() }
+            .filter { it.matches(Regex("[a-z]{2,3}(-[a-z]{2,4})?")) }
+            .distinct().take(5)
+
+    fun setPreferredAudioLanguages(languages: List<String>) {
+        prefs.edit().putString(
+            "preferred_audio_languages",
+            languages.map { it.trim().lowercase() }
+                .filter { it.matches(Regex("[a-z]{2,3}(-[a-z]{2,4})?")) }
+                .distinct().take(5).joinToString(",")
+        ).apply()
+    }
+
     fun getWatchlist(): List<MediaItem> {
         val raw = prefs.getString(profileKey("watchlist_json"), null) ?: return emptyList()
         return try {
