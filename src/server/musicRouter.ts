@@ -1348,7 +1348,7 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Missing search query q' });
   }
 
-  const cacheKey = `saavn-v6:${q.toLowerCase()}:${type}`;
+  const cacheKey = `saavn-v7:${q.toLowerCase()}:${type}`;
   const cached = cacheSearch.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000) {
     return res.json(cached.data);
@@ -1479,9 +1479,7 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
       !targetArtist &&
       (TOP_GLOBAL_CHART_ARTISTS.has(qNormForArtist) ||
         (saavnArtistsRes?.results || []).some(
-          (a: any) =>
-            normalizeForMatch(a.name || a.title || '') === qNormForArtist &&
-            (Boolean(a.isRadioPresent) || Number(a.ctr || 0) >= 10)
+          (a: any) => normalizeForMatch(a.name || a.title || '') === qNormForArtist
         ));
 
     const scoredSongs = candidateSongs.map((song) => ({
@@ -1513,9 +1511,17 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
 
     const verifiedFiltered = scoredSongs.filter((song) => {
       const plays = song.playCount || 0;
-      if (hasStrongVerifiedHit && !song.isVerifiedLabel && plays < 25_000) {
-        return false;
-      }
+      const artistNorm = normalizeForMatch(song.artist || '');
+      const exactSearchedArtist =
+        queryMatchesArtist &&
+        (artistNorm === qNormForArtist ||
+          tokenizeAll(qNormForArtist).every((token) => tokenizeAll(artistNorm).includes(token)));
+
+      // Exact artist matches are valid catalog hits even when the provider omits
+      // play-count or label metadata for an otherwise official release.
+      if (exactSearchedArtist) return true;
+
+      if (hasStrongVerifiedHit && !song.isVerifiedLabel && plays < 25_000) return false;
       if (maxPlayCount >= 100_000) {
         if (plays < 1_000 && !song.isVerifiedLabel) return false;
         if (plays === 0) return false;
@@ -1527,7 +1533,12 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
       return true;
     });
 
-    const activePool = verifiedFiltered.length > 0 ? verifiedFiltered : scoredSongs;
+    // Never fall back to the entire noisy provider response. If no trusted
+    // candidate exists, retain only strong title/artist relevance matches.
+    const relevantFallback = scoredSongs.filter((song) =>
+      song.isVerifiedLabel || (song.playCount || 0) >= 1_000 || song.score >= 220
+    );
+    const activePool = verifiedFiltered.length > 0 ? verifiedFiltered : relevantFallback;
     const bestScore = activePool[0]?.score || 0;
     const qualityFiltered =
       bestScore >= 320
@@ -1650,17 +1661,22 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
       .map((pl: any) => ({
         id: pl.id,
         title: cleanHtmlEntities(pl.title),
-        creator: cleanHtmlEntities(pl.subtitle || 'JioSaavn Curated'),
+        creator: cleanHtmlEntities(pl.subtitle || ''),
         coverUrl: getHighResImage(pl.image),
         trackCount: pl.list_count ? Number(pl.list_count) : 0,
       }))
       .filter((pl: any) => {
-        if (!pl.title || isSpamCoverOrKaraoke(pl.title, pl.creator || '', '')) return false;
+        if (!pl.id || !pl.title || !pl.creator || isSpamCoverOrKaraoke(pl.title, pl.creator, '')) return false;
+        // Search results should not promote anonymous/user-made playlist uploads
+        // as if they were official editorial collections.
+        const officialCreator = /jiosaavn|\bsaavn\b|official|editorial|music\s*team|\bcharts?\b/i.test(pl.creator);
+        if (!officialCreator && !VERIFIED_LABEL_RE.test(pl.creator)) return false;
         const k = `${pl.title.toLowerCase()}::${pl.creator.toLowerCase()}`.replace(/[^a-z0-9]/g, '');
         if (seenPlKeys.has(k)) return false;
         seenPlKeys.add(k);
         return true;
       })
+      .sort((a: any, b: any) => (b.trackCount || 0) - (a.trackCount || 0))
       .slice(0, 20);
 
     const payload = {
