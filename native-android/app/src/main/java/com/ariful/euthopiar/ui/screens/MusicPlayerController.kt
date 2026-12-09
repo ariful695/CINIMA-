@@ -74,6 +74,8 @@ class MusicPlayerController(
         private set
     var lyricsLoading by mutableStateOf(false)
         private set
+    var lyricsSyncOffsetMs by mutableLongStateOf(0L)
+        private set
     val lyrics: String?
         get() = lyricsData?.plainLyrics
     var errorMessage by mutableStateOf<String?>(null)
@@ -205,6 +207,7 @@ class MusicPlayerController(
         lastEndedTrackId = null
         errorMessage = null
         lyricsData = null
+        lyricsSyncOffsetMs = 0L
         lyricsLoading = true
         isBuffering = true
         currentPosMs = 0L
@@ -300,6 +303,14 @@ class MusicPlayerController(
     fun togglePlayPause() {
         val mc = mediaController ?: return
         if (mc.isPlaying) mc.pause() else mc.play()
+    }
+
+    fun adjustLyricsSync(deltaMs: Long) {
+        lyricsSyncOffsetMs = (lyricsSyncOffsetMs + deltaMs).coerceIn(-5000L, 5000L)
+    }
+
+    fun resetLyricsSync() {
+        lyricsSyncOffsetMs = 0L
     }
 
     fun seekTo(positionMs: Long) {
