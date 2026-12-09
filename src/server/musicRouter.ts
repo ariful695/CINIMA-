@@ -1348,7 +1348,7 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Missing search query q' });
   }
 
-  const cacheKey = `saavn-v7:${q.toLowerCase()}:${type}`;
+  const cacheKey = `saavn-v8:${q.toLowerCase()}:${type}`;
   const cached = cacheSearch.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000) {
     return res.json(cached.data);

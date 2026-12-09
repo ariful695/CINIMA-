@@ -2102,7 +2102,8 @@ class AvoRepository(private val prefs: AppPreferences) {
     data class MusicSearchPayload(
         val songs: List<MusicTrack> = emptyList(),
         val albums: List<MusicAlbum> = emptyList(),
-        val artists: List<MusicArtist> = emptyList()
+        val artists: List<MusicArtist> = emptyList(),
+        val playlists: List<MusicPlaylist> = emptyList()
     )
 
     private fun parseMusicTracks(arr: JSONArray?): List<MusicTrack> {
@@ -2238,9 +2239,47 @@ class AvoRepository(private val prefs: AppPreferences) {
                     add(MusicArtist(id = id, name = name, imageUrl = a.optString("imageUrl")))
                 }
             }.distinctBy { it.id }
-            MusicSearchPayload(songs, albums, artists)
+            val playlists = buildList {
+                val arr = json.optJSONArray("playlists") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    val id = p.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val title = p.optString("title").ifBlank { p.optString("name") }
+                    if (title.isBlank()) continue
+                    add(
+                        MusicPlaylist(
+                            id = id,
+                            title = title,
+                            creator = p.optString("creator").ifBlank { "Official playlist" },
+                            coverUrl = p.optString("coverUrl"),
+                            trackCount = p.optInt("trackCount")
+                        )
+                    )
+                }
+            }.distinctBy { it.id }
+            MusicSearchPayload(songs, albums, artists, playlists)
         } catch (_: Exception) {
             MusicSearchPayload()
+        }
+    }
+
+    suspend fun getMusicPlaylistDetails(id: String): MusicPlaylist? {
+        val cleanId = id.trim()
+        if (cleanId.isBlank()) return null
+        val body = getText("${baseUrl()}/api/music/playlist?id=${encode(cleanId)}", 20) ?: return null
+        return try {
+            val json = JSONObject(body)
+            val tracks = parseMusicTracks(json.optJSONArray("tracks"))
+            MusicPlaylist(
+                id = json.optString("id").ifBlank { cleanId },
+                title = json.optString("title").ifBlank { "Playlist" },
+                creator = json.optString("creator").ifBlank { "Official playlist" },
+                coverUrl = json.optString("coverUrl"),
+                trackCount = json.optInt("trackCount", tracks.size),
+                tracks = tracks
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 

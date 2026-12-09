@@ -214,6 +214,8 @@ fun MusicScreen(
     var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var searchAlbums by remember { mutableStateOf<List<MusicAlbum>>(emptyList()) }
     var searchArtists by remember { mutableStateOf<List<MusicArtist>>(emptyList()) }
+    var searchPlaylists by remember { mutableStateOf<List<MusicPlaylist>>(emptyList()) }
+    var detailPlaylistId by remember { mutableStateOf<String?>(null) }
     var detailTitle by remember { mutableStateOf("") }
     var detailSubtitle by remember { mutableStateOf("") }
     var detailImageUrl by remember { mutableStateOf("") }
@@ -263,6 +265,7 @@ fun MusicScreen(
             searchResults = emptyList()
             searchAlbums = emptyList()
             searchArtists = emptyList()
+            searchPlaylists = emptyList()
             return@LaunchedEffect
         }
         delay(320L)
@@ -271,6 +274,7 @@ fun MusicScreen(
         searchResults = result.songs
         searchAlbums = result.albums
         searchArtists = result.artists
+        searchPlaylists = result.playlists
         loading = false
     }
 
@@ -283,6 +287,15 @@ fun MusicScreen(
         }
         detailLoading = true
         detailTracks = runCatching { repository.searchMusic(query) }.getOrDefault(emptyList())
+        detailLoading = false
+    }
+
+    LaunchedEffect(detailPlaylistId, musicSubView) {
+        val playlistId = detailPlaylistId ?: return@LaunchedEffect
+        if (musicSubView != "detail") return@LaunchedEffect
+        detailLoading = true
+        val playlist = runCatching { repository.getMusicPlaylistDetails(playlistId) }.getOrNull()
+        detailTracks = playlist?.tracks.orEmpty()
         detailLoading = false
     }
 
@@ -587,7 +600,7 @@ fun MusicScreen(
                 }
 
                 val list = if (searchQuery.isNotBlank()) searchResults else songs
-                if (loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty()) {
+                if (loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty() && searchPlaylists.isEmpty()) {
                     items(5) {
                         ShimmerBox(
                             modifier = Modifier
@@ -621,6 +634,47 @@ fun MusicScreen(
                         onAddToPlaylist = { trackToAddToPlaylist = track }
                         )
                     }
+                    if (searchPlaylists.isNotEmpty()) {
+                        item(key = "searchPlaylistsHeading") {
+                            Text(
+                                "Playlists · ${searchPlaylists.size}",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp)
+                            )
+                        }
+                        items(searchPlaylists, key = { "search-playlist-${it.id}" }) { playlist ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        detailTitle = playlist.title
+                                        detailSubtitle = "${playlist.creator} · ${playlist.trackCount} tracks"
+                                        detailImageUrl = playlist.coverUrl
+                                        detailPlaylistId = playlist.id
+                                        detailQuery = ""
+                                        detailTracks = emptyList()
+                                        musicSubView = "detail"
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(playlist.coverUrl).crossfade(true).build(),
+                                    contentDescription = playlist.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(playlist.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("${playlist.creator} · ${playlist.trackCount} tracks", color = RhythmSubText, fontSize = 11.sp, maxLines = 1)
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                            }
+                        }
+                    }
                     if (searchArtists.isNotEmpty()) {
                         item(key = "searchArtistsHeading") {
                             Text(
@@ -636,6 +690,7 @@ fun MusicScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
+                                        detailPlaylistId = null
                                         detailTitle = artist.name
                                         detailSubtitle = "Artist"
                                         detailImageUrl = artist.imageUrl
@@ -675,6 +730,7 @@ fun MusicScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
+                                        detailPlaylistId = null
                                         detailTitle = album.title
                                         detailSubtitle = album.artist
                                         detailImageUrl = album.coverUrl
@@ -699,7 +755,7 @@ fun MusicScreen(
                             }
                         }
                     }
-                    if (!loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty() && searchQuery.isNotBlank()) {
+                    if (!loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty() && searchPlaylists.isEmpty() && searchQuery.isNotBlank()) {
                         item(key = "searchEmptyState") {
                             Text(
                                 "No songs, artists or albums found.",
