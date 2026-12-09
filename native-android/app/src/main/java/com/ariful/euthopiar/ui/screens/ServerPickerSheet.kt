@@ -88,7 +88,7 @@ private val serverProbeClient = OkHttpClient.Builder()
     .followSslRedirects(true)
     .build()
 
-/** Benchmarks every source with a bounded ranged GET; no full video is downloaded. */
+/** Runs three small ranged probes per source; never downloads a full video. */
 private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<StreamSource> = coroutineScope {
     val gate = Semaphore(4)
     sources.map { source ->
@@ -97,76 +97,104 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                 withContext(Dispatchers.IO) {
                     val cleanUrl = source.url.trim()
                     if (!cleanUrl.startsWith("https://", true) && !cleanUrl.startsWith("http://", true)) {
-                        return@withContext source.copy(isReachable = false, pingMs = null, connectMs = null, responseMs = null, speedKbps = null)
+                        return@withContext source.copy(
+                            isReachable = false, pingMs = null, connectMs = null, responseMs = null,
+                            speedKbps = null, reliabilityScore = null, successfulProbes = 0, totalProbes = 3
+                        )
                     }
-                    try {
-                        val requestBuilder = Request.Builder()
-                            .url(cleanUrl)
-                            .get()
-                            .header("Range", "bytes=0-262143")
-                            .header("Accept", "*/*")
-                            .header("User-Agent", "AVOPLAY-Android/1.2")
-                        source.headers.forEach { (key, value) ->
-                            if (key.isNotBlank() && value.isNotBlank()) requestBuilder.header(key, value)
-                        }
-                        val connectStartedAt = AtomicLong(0L)
-                        val measuredConnectMs = AtomicLong(-1L)
-                        val probeClient = serverProbeClient.newBuilder()
-                            .eventListenerFactory {
-                                object : EventListener() {
-                                    override fun connectStart(call: okhttp3.Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
-                                        connectStartedAt.set(System.nanoTime())
-                                    }
-
-                                    override fun connectEnd(
-                                        call: okhttp3.Call,
-                                        inetSocketAddress: InetSocketAddress,
-                                        proxy: Proxy,
-                                        protocol: okhttp3.Protocol?
-                                    ) {
-                                        val connectedAt = connectStartedAt.get()
-                                        if (connectedAt > 0L) {
-                                            measuredConnectMs.set(((System.nanoTime() - connectedAt) / 1_000_000L).coerceAtLeast(1L))
+                    val responseSamples = mutableListOf<Long>()
+                    val connectSamples = mutableListOf<Long>()
+                    val speedSamples = mutableListOf<Long>()
+                    repeat(3) {
+                        try {
+                            val requestBuilder = Request.Builder()
+                                .url(cleanUrl)
+                                .get()
+                                .header("Range", "bytes=0-32767")
+                                .header("Accept", "*/*")
+                                .header("User-Agent", "AVOPLAY-Android/1.2")
+                            source.headers.forEach { (key, value) ->
+                                if (key.isNotBlank() && value.isNotBlank()) requestBuilder.header(key, value)
+                            }
+                            val connectStartedAt = AtomicLong(0L)
+                            val measuredConnectMs = AtomicLong(-1L)
+                            val probeClient = serverProbeClient.newBuilder()
+                                .eventListenerFactory {
+                                    object : EventListener() {
+                                        override fun connectStart(call: okhttp3.Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                                            connectStartedAt.set(System.nanoTime())
+                                        }
+                                        override fun connectEnd(
+                                            call: okhttp3.Call,
+                                            inetSocketAddress: InetSocketAddress,
+                                            proxy: Proxy,
+                                            protocol: okhttp3.Protocol?
+                                        ) {
+                                            val connectedAt = connectStartedAt.get()
+                                            if (connectedAt > 0L) {
+                                                measuredConnectMs.set(((System.nanoTime() - connectedAt) / 1_000_000L).coerceAtLeast(1L))
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            .build()
-                        val startedAt = System.nanoTime()
-                        probeClient.newCall(requestBuilder.build()).execute().use { response ->
-                            val headerTimeMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
-                            val connectMs = measuredConnectMs.get().takeIf { it >= 0L }
-                            if (!response.isSuccessful) {
-                                return@withContext source.copy(
-                                    pingMs = headerTimeMs,
-                                    connectMs = connectMs,
-                                    responseMs = headerTimeMs,
-                                    isReachable = false
-                                )
-                            }
-                            var bytesRead = 0L
-                            val readStartedAt = System.nanoTime()
-                            response.body?.byteStream()?.use { input ->
-                                val buffer = ByteArray(16 * 1024)
-                                while (bytesRead < 256L * 1024L) {
-                                    val remaining = (256L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
-                                    val count = input.read(buffer, 0, remaining)
-                                    if (count <= 0) break
-                                    bytesRead += count
+                                .build()
+                            val startedAt = System.nanoTime()
+                            probeClient.newCall(requestBuilder.build()).execute().use { response ->
+                                val responseMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
+                                if (response.isSuccessful) {
+                                    responseSamples.add(responseMs)
+                                    measuredConnectMs.get().takeIf { it >= 0L }?.let(connectSamples::add)
+                                    var bytesRead = 0L
+                                    val readStartedAt = System.nanoTime()
+                                    response.body?.byteStream()?.use { input ->
+                                        val buffer = ByteArray(8 * 1024)
+                                        while (bytesRead < 32L * 1024L) {
+                                            val remaining = (32L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
+                                            val count = input.read(buffer, 0, remaining)
+                                            if (count <= 0) break
+                                            bytesRead += count
+                                        }
+                                    }
+                                    if (bytesRead > 0L) {
+                                        val elapsedMs = ((System.nanoTime() - readStartedAt) / 1_000_000L).coerceAtLeast(1L)
+                                        speedSamples.add((bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L))
+                                    }
                                 }
                             }
-                            val elapsedMs = ((System.nanoTime() - readStartedAt) / 1_000_000L).coerceAtLeast(1L)
-                            val speed = if (bytesRead > 0L) (bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L) else 0L
-                            source.copy(pingMs = headerTimeMs, connectMs = connectMs, responseMs = headerTimeMs, speedKbps = speed, isReachable = bytesRead > 0L)
+                        } catch (_: Exception) {
+                            // A single timeout is one failed sample, not an automatic server ban.
                         }
-                    } catch (_: Exception) {
-                        source.copy(isReachable = false, pingMs = null, connectMs = null, responseMs = null, speedKbps = null)
                     }
+                    fun median(values: List<Long>): Long? {
+                        if (values.isEmpty()) return null
+                        val sorted = values.sorted()
+                        return sorted[sorted.size / 2]
+                    }
+                    val successCount = responseSamples.size
+                    val medianResponse = median(responseSamples)
+                    val medianSpeed = median(speedSamples)
+                    val spread = if (responseSamples.size >= 2) responseSamples.maxOrNull()!! - responseSamples.minOrNull()!! else 500L
+                    val availabilityPoints = successCount * 50 / 3
+                    val consistencyPoints = if (successCount >= 2) (30.0 * (1.0 - (spread / 500.0).coerceIn(0.0, 1.0))).toInt() else 0
+                    val speedPoints = medianSpeed?.let { (20.0 * (it / 2048.0).coerceIn(0.0, 1.0)).toInt() } ?: 0
+                    val score = if (successCount == 0) 0 else (availabilityPoints + consistencyPoints + speedPoints).coerceIn(0, 100)
+                    source.copy(
+                        pingMs = medianResponse,
+                        connectMs = median(connectSamples),
+                        responseMs = medianResponse,
+                        speedKbps = medianSpeed,
+                        isReachable = successCount > 0,
+                        reliabilityScore = score,
+                        successfulProbes = successCount,
+                        totalProbes = 3
+                    )
                 }
             }
         }
     }.awaitAll()
 }
+
+private fun isReachabilityPending(source: StreamSource): Boolean = source.isReachable == null
 
 private fun isPlavioHdSource(source: StreamSource): Boolean {
     val hay = "${source.providerName} ${source.id} ${source.label} ${source.url}"
@@ -224,6 +252,7 @@ private fun scoreServerChoice(source: StreamSource, targetTitle: String, preferr
 private fun sortSourcesLikeWebsite(list: List<StreamSource>, title: String, language: String): List<StreamSource> =
     list.sortedWith(compareBy<StreamSource> { when (it.isReachable) { true -> 0; null -> 1; false -> 2 } }
         .thenByDescending { isPlavioHdSource(it) }
+        .thenByDescending { it.reliabilityScore ?: -1 }
         .thenByDescending { scoreServerChoice(it, title, language) }
         .thenBy { it.connectMs ?: Long.MAX_VALUE }
         .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
@@ -692,17 +721,27 @@ private fun ServerSourceCard(
                 if (!source.sizeLabel.isNullOrBlank()) {
                     Text(source.sizeLabel, color = AvoColors.TextMuted, fontSize = 10.sp)
                 }
+                if (source.reliabilityScore != null) {
+                    val score = source.reliabilityScore.coerceIn(0, 100)
+                    Text(
+                        "RELIABILITY $score/100 · ${source.successfulProbes ?: 0}/${source.totalProbes ?: 3}",
+                        color = when { score >= 75 -> Color(0xFF86EFAC); score >= 45 -> Color(0xFFFCD34D); else -> Color(0xFFFCA5A5) },
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else if (isReachabilityPending(source)) {
+                    Text("TESTING", color = AvoColors.TextSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                } else if (source.isReachable == false) {
+                    Text("UNREACHABLE", color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                }
                 if (source.isReachable == true) {
                     Text("RESP ${source.responseMs ?: source.pingMs ?: "—"} ms", color = Color(0xFF86EFAC), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if ((source.speedKbps ?: 0L) >= 1024L) "${"%.1f".format(java.util.Locale.US, (source.speedKbps ?: 0L) / 1024f)} MB/s"
-                        else "${source.speedKbps ?: 0L} KB/s",
+                        source.speedKbps?.let { if (it >= 1024L) "${"%.1f".format(java.util.Locale.US, it / 1024f)} MB/s" else "$it KB/s" } ?: "SPEED N/A",
                         color = Color(0xFF93C5FD),
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold
                     )
-                } else if (source.isReachable == false) {
-                    Text("UNREACHABLE", color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
             if (source.isReachable == true) {
