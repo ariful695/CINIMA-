@@ -1709,16 +1709,6 @@ fun MusicMiniPlayerBar(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                if (controller.isPlaying) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.42f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        MusicBeatVisualizer(controller = controller, modifier = Modifier.fillMaxSize().padding(9.dp))
-                    }
-                }
             }
 
             Column(modifier = Modifier.weight(1f)) {
