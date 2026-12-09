@@ -76,7 +76,7 @@ class NativePlayerActivity : AppCompatActivity() {
             if (::skipIntroButton.isInitialized) {
                 val position = player?.currentPosition ?: 0L
                 val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
-                skipIntroButton.visibility = if (isEpisode && !skipIntroDismissed && !isInPictureInPictureMode && position in 30_000L..180_000L) View.VISIBLE else View.GONE
+                skipIntroButton.visibility = if (prefs.getSettingBoolean("auto_skip_intro", false) && isEpisode && !skipIntroDismissed && !isInPictureInPictureMode && position in 30_000L..180_000L) View.VISIBLE else View.GONE
             }
             if (!isFinishing && !isDestroyed) uiHandler.postDelayed(this, 1_000L)
         }
@@ -150,6 +150,7 @@ class NativePlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         prefs = AppPreferences(this)
+        subtitleScale = (prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32) / 18f)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -676,8 +677,8 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .setLoadControl(loadControl)
-            .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(10_000)
+            .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
+            .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .build()
 
         player = exo
@@ -713,7 +714,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 recordServerResult(currentActiveUrl(), false)
-                advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})")
+                if (prefs.getSettingBoolean("smart_failover", true)) advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})") else showPlaybackError(error.message ?: "Unable to stream source (${error.errorCodeName})")
             }
         })
 
@@ -724,6 +725,12 @@ class NativePlayerActivity : AppCompatActivity() {
                 .build()
         }
         beginServerHealthCheck()
+    }
+
+    private fun showPlaybackError(message: String) {
+        errorText.text = message
+        errorOverlay.visibility = View.VISIBLE
+        loadingIndicator.visibility = View.GONE
     }
 
     private fun beginServerHealthCheck() {

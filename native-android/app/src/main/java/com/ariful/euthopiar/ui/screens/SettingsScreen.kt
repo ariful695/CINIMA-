@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import com.ariful.euthopiar.BuildConfig
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.DefaultProviders
@@ -112,6 +113,13 @@ fun SettingsScreen(
     onCheckForUpdate: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
+    val settingPrefs = remember { com.ariful.euthopiar.data.AppPreferences(LocalContext.current) }
+    var trueBlack by remember { mutableStateOf(settingPrefs.getSettingBoolean("true_black", true)) }
+    var reduceMotion by remember { mutableStateOf(settingPrefs.getSettingBoolean("reduce_motion", false)) }
+    var smartFailover by remember { mutableStateOf(settingPrefs.getSettingBoolean("smart_failover", true)) }
+    var autoSkipIntro by remember { mutableStateOf(settingPrefs.getSettingBoolean("auto_skip_intro", false)) }
+    var seekSeconds by remember { mutableStateOf(settingPrefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)) }
+    var subtitleSize by remember { mutableStateOf(settingPrefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32)) }
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf("settings") } // settings | providers | mylist | history
     var settingsCategory by remember { mutableStateOf("All") }
@@ -156,7 +164,7 @@ fun SettingsScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(AvoColors.BgDark)
+            .background(if (trueBlack) Color.Black else AvoColors.BgDark)
             .rubberPageOverscroll(),
         contentPadding = PaddingValues(bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -252,7 +260,7 @@ fun SettingsScreen(
                         )
                     ) { (id, label, icon) ->
                         val active = subTab == id
-                        val tapMod = rememberSpringTapModifier(onClick = { subTab = id }, scaleDown = 0.94f)
+                        val tapMod = rememberSpringTapModifier(onClick = { subTab = id }, scaleDown = if (reduceMotion) 1f else 0.94f)
                         Row(
                             modifier = Modifier
                                 .height(40.dp)
@@ -939,6 +947,97 @@ fun SettingsScreen(
             }
             }
 
+
+            // Functional controls mirrored from the supplied Appearance reference.
+            if (subTab == "settings" && settingsCategory in listOf("All", "Appearance")) {
+                item(key = "referenceAppearanceControls") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(18.dp)).background(Color(0xFF090909))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp)).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("CARDS & MICRO-INTERACTIONS", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        PreferenceSwitchRow("Reduce motion", "Disables spring-style tap scaling in this settings interface", reduceMotion) {
+                            reduceMotion = it; settingPrefs.setSettingBoolean("reduce_motion", it)
+                        }
+                        PreferenceSwitchRow("AMOLED true black", "Use pure #000000 surfaces to reduce display power on AMOLED screens", trueBlack) {
+                            trueBlack = it; settingPrefs.setSettingBoolean("true_black", it)
+                        }
+                    }
+                }
+            }
+
+            // Playback controls use the same persisted preferences read by NativePlayerActivity.
+            if (subTab == "settings" && settingsCategory in listOf("All", "Playback")) {
+                item(key = "referencePlaybackControls") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(18.dp)).background(Color(0xFF090909))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp)).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("CONTROLS & AUTOMATIONS", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        PreferenceSwitchRow("Smart stream failover", "Try the next compatible server when the current stream fails", smartFailover) {
+                            smartFailover = it; settingPrefs.setSettingBoolean("smart_failover", it)
+                        }
+                        PreferenceSwitchRow("Auto-skip intro", "Show the skip-intro action during supported episodic playback", autoSkipIntro) {
+                            autoSkipIntro = it; settingPrefs.setSettingBoolean("auto_skip_intro", it)
+                        }
+                        PreferenceStepperRow("Seek interval", "Double-tap forward / rewind interval", seekSeconds, "s", 5, 60, 5) {
+                            seekSeconds = it; settingPrefs.setSettingInt("seek_seconds", it)
+                        }
+                        Text("SUBTITLES & CAPTIONS", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(top = 12.dp))
+                        PreferenceStepperRow("Caption font size", "Display scale for dialogue text", subtitleSize, "sp", 12, 32, 2) {
+                            subtitleSize = it; settingPrefs.setSettingInt("subtitle_size", it)
+                        }
+                    }
+                }
+            }
+
+        }
+    }
+}
+
+
+@Composable
+private fun PreferenceSwitchRow(title: String, description: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(description, color = AvoColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 15.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onChecked, colors = SwitchDefaults.colors(
+            checkedThumbColor = Color(0xFF111111), checkedTrackColor = Color.White,
+            uncheckedThumbColor = Color(0xFF999999), uncheckedTrackColor = Color(0xFF202020)
+        ))
+    }
+}
+
+@Composable
+private fun PreferenceStepperRow(title: String, description: String, value: Int, suffix: String, min: Int, max: Int, step: Int, onValue: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(description, color = AvoColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 15.sp)
+        }
+        Row(
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF111111))
+                .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("−", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onValue((value - step).coerceAtLeast(min)) })
+            Text("$value$suffix", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("+", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onValue((value + step).coerceAtMost(max)) })
         }
     }
 }

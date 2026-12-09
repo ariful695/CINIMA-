@@ -239,6 +239,29 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("theme_style", style.key).apply()
     }
 
+
+    // Persisted native settings shared by Compose screens and the Media3 player.
+    fun getSettingBoolean(key: String, defaultValue: Boolean = false): Boolean =
+        prefs.getBoolean("setting_$key", defaultValue)
+
+    fun setSettingBoolean(key: String, value: Boolean) {
+        prefs.edit().putBoolean("setting_$key", value).apply()
+    }
+
+    fun getSettingInt(key: String, defaultValue: Int): Int =
+        prefs.getInt("setting_$key", defaultValue)
+
+    fun setSettingInt(key: String, value: Int) {
+        prefs.edit().putInt("setting_$key", value).apply()
+    }
+
+    fun getSettingString(key: String, defaultValue: String): String =
+        prefs.getString("setting_$key", defaultValue) ?: defaultValue
+
+    fun setSettingString(key: String, value: String) {
+        prefs.edit().putString("setting_$key", value).apply()
+    }
+
     fun getPreferredQuality(): String =
         prefs.getString("preferred_quality", "Auto") ?: "Auto"
 
