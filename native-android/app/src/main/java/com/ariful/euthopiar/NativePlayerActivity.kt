@@ -190,6 +190,18 @@ class NativePlayerActivity : AppCompatActivity() {
         episodeNumber = intent.getIntExtra("EXTRA_EPISODE_NUM", 0)
         episodeTitle = intent.getStringExtra("EXTRA_EPISODE_TITLE")
 
+        // Restore the last saved position when the caller did not provide an explicit seek.
+        if (startPosMs <= 0L && mediaId > 0 && !isLive) {
+            val progressKey = if (MediaType.from(mediaTypeRaw) == MediaType.TV) {
+                "tv:$mediaId:s${seasonNumber.coerceAtLeast(1)}e${episodeNumber.coerceAtLeast(1)}"
+            } else {
+                "movie:$mediaId"
+            }
+            startPosMs = prefs.getContinueWatching()
+                .firstOrNull { it.key == progressKey }
+                ?.currentTimeSec?.coerceAtLeast(0L)?.times(1000L) ?: 0L
+        }
+
         intent.getBundleExtra("EXTRA_HEADERS")?.let { bundle ->
             for (key in bundle.keySet()) {
                 bundle.getString(key)?.let { customHeaders[key] = it }
@@ -420,6 +432,21 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         }
         rightControls.addView(speedBtn)
+
+        val qualityBtn = TextView(this).apply {
+            text = "QUALITY"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            background = makePillBg()
+            setPadding(18, 12, 18, 12)
+            visibility = if (isLive) View.GONE else View.VISIBLE
+            setOnClickListener { showTrackSelection(C.TRACK_TYPE_VIDEO, "Available video qualities") }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = 10 }
+        }
+        rightControls.addView(qualityBtn)
 
         val audioBtn = TextView(this).apply {
             text = "AUDIO"
