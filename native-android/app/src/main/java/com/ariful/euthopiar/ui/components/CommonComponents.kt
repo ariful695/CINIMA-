@@ -901,6 +901,7 @@ private data class DockEntry(
 
 private val DOCK_ENTRIES = listOf(
     DockEntry(NavTab.HOME, "Home", Icons.Rounded.Home),
+    DockEntry(NavTab.SEARCH, "Search", Icons.Rounded.Search),
     DockEntry(NavTab.ANIME, "Anime", Icons.Rounded.LocalFireDepartment),
     DockEntry(NavTab.MUSIC, "Music", Icons.Rounded.MusicNote),
     DockEntry(NavTab.LIVE, "Live TV", Icons.Rounded.LiveTv),
