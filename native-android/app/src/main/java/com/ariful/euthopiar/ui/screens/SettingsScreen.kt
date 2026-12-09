@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -113,6 +114,8 @@ fun SettingsScreen(
     val accent = LocalAccentColor.current
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf("settings") } // settings | providers | mylist | history
+    var settingsCategory by remember { mutableStateOf("All") }
+    var settingsSearch by remember { mutableStateOf("") }
     var serverInput by remember(serverUrl) { mutableStateOf(serverUrl) }
     var healthStatus by remember { mutableStateOf<String?>(null) }
     var customNameInput by remember { mutableStateOf("") }
@@ -167,15 +170,77 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "Library & Settings",
+                    text = if (subTab == "settings") "Settings" else when (subTab) {
+                        "providers" -> "Plugins & Scrapers"
+                        "mylist" -> "My List"
+                        else -> "Watch History"
+                    },
                     color = Color.White,
-                    fontSize = 22.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp)
                 )
 
+                if (subTab == "settings") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(18.dp)).background(Color(0xFF111111))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = AvoColors.TextSecondary, modifier = Modifier.size(19.dp))
+                        BasicTextField(
+                            value = settingsSearch,
+                            onValueChange = { settingsSearch = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(Color.White),
+                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                if (settingsSearch.isEmpty()) Text("Search settings", color = AvoColors.TextMuted, fontSize = 14.sp)
+                                inner()
+                            }
+                        )
+                    }
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("All", "Playback", "Appearance", "Integrations", "Updates")) { category ->
+                            val selected = settingsCategory == category
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (selected) Color.White else Color(0xFF171717))
+                                    .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(50))
+                                    .clickable { settingsCategory = category }
+                                    .padding(horizontal = 15.dp, vertical = 9.dp)
+                            ) {
+                                Text(category, color = if (selected) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(54.dp).clip(CircleShape).background(Color(0xFF202020))
+                                .border(1.dp, AvoColors.GlassBorderStrong, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) { Text("A", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold) }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Cinephile", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("Local viewing profile", color = AvoColors.TextSecondary, fontSize = 12.sp)
+                        }
+                        Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF171717))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 9.dp)) {
+                            Text("Standard", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(
@@ -569,6 +634,7 @@ fun SettingsScreen(
             }
         } else {
             // Theme Accent Card
+            if (settingsCategory in listOf("All", "Appearance") && (settingsSearch.isBlank() || "theme accent appearance color".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "themeCard") {
                 Column(
                     modifier = Modifier
@@ -616,8 +682,11 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+
 
             // App-wide UI theme styles: shape, typography and surface hierarchy.
+            if (settingsCategory in listOf("All", "Appearance") && (settingsSearch.isBlank() || "app theme style appearance".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "themeStyleCard") {
                 Column(
                     modifier = Modifier
@@ -671,8 +740,11 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+
 
             // Playback Quality & Buffer Card
+            if (settingsCategory in listOf("All", "Playback") && (settingsSearch.isBlank() || "playback quality buffer video".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "playbackCard") {
                 Column(
                     modifier = Modifier
@@ -728,8 +800,11 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+
 
             // Stream Backend URL Configuration
+            if (settingsCategory in listOf("All", "Integrations") && (settingsSearch.isBlank() || "stream aggregator server integrations".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "serverCard") {
                 Column(
                     modifier = Modifier
@@ -802,8 +877,11 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+
 
             // App Version & Manual Update Check
+            if (settingsCategory in listOf("All", "Updates") && (settingsSearch.isBlank() || "app updates application update about".contains(settingsSearch.trim(), ignoreCase = true))) {
             item(key = "appUpdateCard") {
                 Column(
                     modifier = Modifier
@@ -859,6 +937,8 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+
         }
     }
 }
