@@ -864,9 +864,13 @@ fun LandscapeContinueCard(
                 modifier = Modifier.weight(1f)
             )
             if (progress.durationSec > 0) {
-                val remMin = ((progress.durationSec - progress.currentTimeSec).coerceAtLeast(60L) / 60L)
+                val remainingSec = (progress.durationSec - progress.currentTimeSec).coerceAtLeast(0L)
                 Text(
-                    text = "${remMin}m left",
+                    text = if (remainingSec == 0L) {
+                        "Completed"
+                    } else {
+                        "${(remainingSec + 59L) / 60L}m left"
+                    },
                     color = AvoColors.TextSecondary,
                     fontSize = 11.sp
                 )
