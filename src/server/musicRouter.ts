@@ -161,7 +161,7 @@ function detectGenreAndMood(input: {
 
   let genre = '';
 
-  if (/\b(phonk|drift phonk|brazilian phonk|aggressive phonk|cowbell phonk|memphis phonk)\b/.test(combined)) {
+  if (/\b(phonk|drift phonk|brazilian phonk|aggressive phonk|cowbell phonk|memphis phonk|kordhell|dvrst|interworld|moondeity|dxrk|playaphonk|pharmacist|hensonn|ghostface playa|lxst cxntury|sxmpra|grioten|shadxwbxrn)\b/.test(combined)) {
     genre = 'Phonk';
   } else if (/\b(lofi|lo-fi|chillhop|study beats)\b/.test(combined)) {
     genre = 'Lo-Fi';
@@ -1348,7 +1348,7 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Missing search query q' });
   }
 
-  const cacheKey = `saavn-v5:${q.toLowerCase()}:${type}`;
+  const cacheKey = `saavn-v6:${q.toLowerCase()}:${type}`;
   const cached = cacheSearch.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000) {
     return res.json(cached.data);
@@ -1363,6 +1363,8 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
       saavnAlbumsRes,
       saavnArtistsRes,
       saavnPlaylistsRes,
+      appleAlbumsRes,
+      appleArtistsRes,
     ] = await Promise.all([
       saavnFetchJson(
         `${SAAVN_BASE}?__call=search.getResults&q=${encodeURIComponent(cleanedQuery)}&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=30&cc=in`,
@@ -1398,6 +1400,21 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
         ? saavnFetchJson(
             `${SAAVN_BASE}?__call=search.getPlaylistResults&q=${encodeURIComponent(cleanedQuery)}&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=20&cc=in`,
             5000,
+            { results: [] }
+          )
+        : Promise.resolve({ results: [] }),
+      type === 'all' || type === 'albums'
+        ? fetchJsonWithRetry(
+            'https://itunes.apple.com/search?term=' + encodeURIComponent(cleanedQuery) + '&entity=album&limit=20',
+            4500,
+            { results: [] }
+          )
+        : Promise.resolve({ results: [] }),
+
+      type === 'all' || type === 'artists'
+        ? fetchJsonWithRetry(
+            'https://itunes.apple.com/search?term=' + encodeURIComponent(cleanedQuery) + '&entity=musicArtist&limit=15',
+            4500,
             { results: [] }
           )
         : Promise.resolve({ results: [] }),
@@ -1555,7 +1572,17 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
       songCount: alb.list_count ? Number(alb.list_count) : 0,
     }));
 
-    const scoredAlbums = saavnAlbums
+    const appleAlbums = (appleAlbumsRes?.results || [])
+      .filter((alb: any) => alb.collectionId && alb.collectionName)
+      .map((alb: any) => ({
+        id: 'itunes-alb-' + alb.collectionId,
+        title: cleanHtmlEntities(alb.collectionName),
+        artist: cleanHtmlEntities(alb.artistName || ''),
+        coverUrl: getHighResImage(alb.artworkUrl100),
+        year: alb.releaseDate ? String(alb.releaseDate).slice(0, 4) : '',
+      }));
+
+    const scoredAlbums = [...saavnAlbums, ...appleAlbums]
       .filter((alb: any) => alb.title && !isSpamCoverOrKaraoke(alb.title, alb.artist || '', ''))
       .map((alb: any) => ({
         alb,
@@ -1580,19 +1607,28 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
     // JioSaavn-only verified Artists
     const qNorm = normalizeForMatch(q);
     const seenArtKeys = new Set<string>();
-    const artists = (saavnArtistsRes?.results || [])
+    const appleArtists = (appleArtistsRes?.results || [])
+      .filter((art: any) => art.artistId && art.artistName)
+      .map((art: any) => ({
+        id: 'itunes-art-' + art.artistId,
+        name: cleanHtmlEntities(art.artistName),
+        imageUrl: '',
+        followers: 'Artist',
+      }));
+
+    const artists = [
+      ...(saavnArtistsRes?.results || []).map((art: any) => ({
+        id: String(art.id || '').split(',')[0].trim(),
+        name: cleanHtmlEntities(art.name || art.title),
+        imageUrl: getHighResImage(art.image),
+        followers: art.followers_count ? String(Number(art.followers_count).toLocaleString()) + ' Followers' : 'Verified Artist',
+      })),
+      ...appleArtists,
+    ]
       .filter((art: any) => {
         const nm = art.name || art.title || '';
         return nm && !isSpamCoverOrKaraoke(nm, nm, '') && !/karaoke|arcade player|backing business|tribute/i.test(nm);
       })
-      .map((art: any) => ({
-        id: String(art.id || '').split(',')[0].trim(),
-        name: cleanHtmlEntities(art.name || art.title),
-        imageUrl: getHighResImage(art.image),
-        followers: art.followers_count
-          ? `${Number(art.followers_count).toLocaleString()} Followers`
-          : 'Verified Artist',
-      }))
       .filter((art: any) => {
         const k = art.name.toLowerCase().replace(/[^a-z0-9]/g, '');
         if (!k || seenArtKeys.has(k)) return false;
@@ -1875,10 +1911,13 @@ musicRouter.get('/radio', async (req: Request, res: Response) => {
         if (seenKeys.has(key)) return { track: t, rScore: -999 };
         seenKeys.add(key);
 
+        // Keep autoplay inside the current genre; mood and artist are secondary.
+        const sameGenre = normalizeForMatch(t.genre) === normalizeForMatch(genre);
+        if (!sameGenre) return { track: t, rScore: -999 };
+
         let rScore = 100;
         if (t.mood === mood) rScore += 130;
-        if (t.genre === genre) rScore += 100;
-        if (t.language === language) rScore += 70;
+        if (t.language === language) rScore += 35;
         const candidateArtist = normalizeForMatch(t.artist.split(/[,&]/)[0]);
         const sourceArtist = normalizeForMatch(primaryArtist);
         if (candidateArtist && sourceArtist && candidateArtist === sourceArtist) rScore += 115;
