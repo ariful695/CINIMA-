@@ -1797,19 +1797,26 @@ private fun LiveChannelCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(tapMod)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (pressed) Color(0xFF131928) else Color(0xFF0B0F1A))
-            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        if (pressed) Color(0xFF202A40) else Color(0xFF151D2E),
+                        Color(0xFF0B101B)
+                    )
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 13.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF141B2D))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                .size(54.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(Color(0xFF1B263A))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(15.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(22.dp))
@@ -1817,8 +1824,8 @@ private fun LiveChannelCard(
                 AsyncImage(
                     model = ImageRequest.Builder(context).data(channel.logo).crossfade(true).build(),
                     contentDescription = channel.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(5.dp).clip(RoundedCornerShape(10.dp))
                 )
             }
         }
@@ -1827,8 +1834,8 @@ private fun LiveChannelCard(
             Text(
                 text = channel.name,
                 color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1839,12 +1846,13 @@ private fun LiveChannelCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFFFF0E3A).copy(alpha = 0.16f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .background(Color(0xFFFF315B).copy(alpha = 0.15f))
+                        .border(1.dp, Color(0xFFFF5274).copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = channel.group.ifBlank { "Live TV" },
-                        color = Color(0xFFFF6B8B),
+                        color = Color(0xFFFF8AA2),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -1863,9 +1871,10 @@ private fun LiveChannelCard(
 
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF141A29))
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF1A2334))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                 .clickable { onToggleFav() },
             contentAlignment = Alignment.Center
         ) {
@@ -1879,10 +1888,10 @@ private fun LiveChannelCard(
 
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .size(40.dp)
+                .clip(RoundedCornerShape(13.dp))
                 .background(
-                    Brush.horizontalGradient(listOf(Color(0xFFFF0E3A), Color(0xFFD90429)))
+                    Brush.linearGradient(listOf(Color(0xFFFF5274), Color(0xFFDC1747)))
                 )
                 .clickable(enabled = !resolving) { onPlay() },
             contentAlignment = Alignment.Center
