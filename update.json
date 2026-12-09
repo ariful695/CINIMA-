@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.136",
-  "latestVersionCode": 136,
+  "latestVersion": "1.2.137",
+  "latestVersionCode": 137,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.136-136/AVOPLAY.apk",
-  "sha256": "740d044a108e37ebcb71079968cd728e34441a833d37bc5fbfe5ba74ba453561",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.137-137/AVOPLAY.apk",
+  "sha256": "339db1da5c52d39c3770378084d79968f5801bfe30a76b2fcc6f6186f2d24fdb",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Polish continue watching image states\n• Fix poster shimmer shape type\n• Polish poster card image loading states",
+  "releaseNotes": "• Correct continue watching remaining time label\n• Polish continue watching image states\n• Fix poster shimmer shape type",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T17:40:42.392Z"
+  "updatedAt": "2026-12-09T17:44:00.843Z"
 }
