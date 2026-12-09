@@ -46,7 +46,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -3071,7 +3073,7 @@ private fun MusicLyricsOverlay(
     )
 
     val lines = lyricsData?.lines.orEmpty()
-    val lyricPositionMs = (controller.currentPosMs - controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
+    val lyricPositionMs = controller.currentPosMs.coerceAtLeast(0L)
     val activeLineIdx = remember(lines, lyricPositionMs) {
         if (lines.isEmpty()) -1
         else lines.indexOfLast { lyricPositionMs + 150L >= it.timeMs }
@@ -3093,7 +3095,7 @@ private fun MusicLyricsOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF101211))
-            .statusBarsPadding()
+            .systemBarsPadding()
     ) {
         // Flower-Clipped Background Cover Silhouette + Radial Emerald-Dark Vignette
         Box(
@@ -3133,7 +3135,7 @@ private fun MusicLyricsOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             // Top Bar matching MusicLyricsModal.tsx
             Row(
@@ -3157,9 +3159,9 @@ private fun MusicLyricsOverlay(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Player", tint = Color.White, modifier = Modifier.size(21.dp))
                     }
                     Text(
-                        text = "Player",
-                        color = Color.White,
-                        fontSize = 20.sp,
+                        text = "Lyrics",
+                            color = Color.White,
+                            fontSize = 18.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -3169,7 +3171,7 @@ private fun MusicLyricsOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(145.dp)) {
+                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 112.dp)) {
                         Text(
                             text = "Now Playing",
                             color = Color.White,
@@ -3217,7 +3219,7 @@ private fun MusicLyricsOverlay(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularProgressIndicator(color = Color(0xFF8DE084), strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
-                            Text("Loading synced lyrics...", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp)
+                            Text("Loading lyrics...", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp)
                         }
                     }
 
@@ -3246,30 +3248,7 @@ private fun MusicLyricsOverlay(
                                     label = "lyricScale"
                                 )
 
-                                val words = remember(line.text) { line.text.trim().split(Regex("\\s+")).filter { it.isNotBlank() } }
-                                val nextLineTime = lines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 4000L)
-                                val lineDuration = (nextLineTime - line.timeMs).coerceAtLeast(500L)
-                                val wordProgress = if (isActive && words.isNotEmpty()) {
-                                    (((lyricPositionMs - line.timeMs).coerceAtLeast(0L).toFloat() / lineDuration) * words.size)
-                                        .toInt().coerceIn(0, words.size - 1)
-                                } else -1
-                                val styledLine = buildAnnotatedString {
-                                    if (isActive && words.isNotEmpty()) {
-                                        words.forEachIndexed { wordIndex, word ->
-                                            if (wordIndex > 0) append(" ")
-                                            val wordColor = when {
-                                                wordIndex < wordProgress -> Color(0xFF78C96B)
-                                                wordIndex == wordProgress -> Color(0xFFD7F5A2)
-                                                else -> Color.White
-                                            }
-                                            withStyle(SpanStyle(color = wordColor, fontWeight = if (wordIndex <= wordProgress) FontWeight.Black else FontWeight.SemiBold)) {
-                                                append(word)
-                                            }
-                                        }
-                                    } else {
-                                        append(line.text)
-                                    }
-                                }
+                                val styledLine = line.text
 
                                 Box(
                                     modifier = Modifier
@@ -3281,24 +3260,14 @@ private fun MusicLyricsOverlay(
                                         }
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(
-                                            brush = Brush.horizontalGradient(
-                                                if (isActive) {
-                                                    listOf(
-                                                        Color(0x001D3A24),
-                                                        Color(0x663D8B4B),
-                                                        Color(0x001D3A24)
-                                                    )
-                                                } else {
-                                                    listOf(Color.Transparent, Color.Transparent)
-                                                }
-                                            )
+                                            brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
                                         )
                                         .border(
-                                            width = if (isActive) 1.dp else 0.dp,
-                                            color = Color(0xFF8DE084).copy(alpha = if (isActive) 0.42f else 0f),
+                                            width = 0.dp,
+                                            color = Color.Transparent,
                                             shape = RoundedCornerShape(16.dp)
                                         )
-                                        .clickable { controller.seekTo((line.timeMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)) }
+                                        .clickable { controller.seekTo(line.timeMs.coerceAtLeast(0L)) }
                                         .padding(vertical = if (isActive) 12.dp else 4.dp, horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -3345,44 +3314,6 @@ private fun MusicLyricsOverlay(
                     .padding(bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Manual lyric timing calibration; positive offset delays lyrics.
-                if (lyricsData?.synced == true && lines.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("SYNC", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "−100",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { controller.adjustLyricsSync(-100L) }.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
-                        Text(
-                            "${if (controller.lyricsSyncOffsetMs > 0) "+" else ""}${controller.lyricsSyncOffsetMs} ms",
-                            color = Color(0xFFD7F5A2),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { controller.resetLyricsSync() }.padding(horizontal = 8.dp)
-                        )
-                        Text(
-                            "+100",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { controller.adjustLyricsSync(100L) }.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
-                        Text(
-                            "RESET",
-                            color = Color.White.copy(alpha = 0.5f),
-                            fontSize = 9.sp,
-                            modifier = Modifier.clickable { controller.resetLyricsSync() }.padding(start = 8.dp)
-                        )
-                    }
-                }
-
-                // Wavy Cubic Sine Progress Bar + #1C3D17/#9BE88D Time Pills
                 WavyEmeraldProgressBar(
                     isPlaying = controller.isPlaying,
                     currentPosMs = controller.currentPosMs,
