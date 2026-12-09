@@ -2099,6 +2099,12 @@ class AvoRepository(private val prefs: AppPreferences) {
         val recentlyPlayed: List<MusicTrack>
     )
 
+    data class MusicSearchPayload(
+        val songs: List<MusicTrack> = emptyList(),
+        val albums: List<MusicAlbum> = emptyList(),
+        val artists: List<MusicArtist> = emptyList()
+    )
+
     private fun parseMusicTracks(arr: JSONArray?): List<MusicTrack> {
         if (arr == null) return emptyList()
         return buildList {
@@ -2196,17 +2202,50 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
-    suspend fun searchMusic(query: String): List<MusicTrack> {
+    suspend fun searchMusicCatalog(query: String): MusicSearchPayload {
         val clean = query.trim()
-        if (clean.isBlank()) return emptyList()
-        val body = getText("${baseUrl()}/api/music/search?q=${encode(clean)}", 15) ?: return emptyList()
+        if (clean.isBlank()) return MusicSearchPayload()
+        val body = getText("${baseUrl()}/api/music/search?q=${encode(clean)}", 18)
+            ?: return MusicSearchPayload()
         return try {
             val json = JSONObject(body)
-            parseMusicTracks(json.optJSONArray("songs"))
+            val songs = parseMusicTracks(json.optJSONArray("songs"))
+            val albums = buildList {
+                val arr = json.optJSONArray("albums") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    val a = arr.optJSONObject(i) ?: continue
+                    val id = a.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val title = a.optString("title").ifBlank { a.optString("name") }
+                    if (title.isBlank()) continue
+                    add(
+                        MusicAlbum(
+                            id = id,
+                            title = title,
+                            artist = a.optString("artist"),
+                            coverUrl = a.optString("coverUrl"),
+                            year = a.optString("year")
+                        )
+                    )
+                }
+            }.distinctBy { it.id }
+            val artists = buildList {
+                val arr = json.optJSONArray("artists") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    val a = arr.optJSONObject(i) ?: continue
+                    val id = a.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val name = a.optString("name").ifBlank { a.optString("title") }
+                    if (name.isBlank()) continue
+                    add(MusicArtist(id = id, name = name, imageUrl = a.optString("imageUrl")))
+                }
+            }.distinctBy { it.id }
+            MusicSearchPayload(songs, albums, artists)
         } catch (_: Exception) {
-            emptyList()
+            MusicSearchPayload()
         }
     }
+
+    suspend fun searchMusic(query: String): List<MusicTrack> =
+        searchMusicCatalog(query).songs
 
     suspend fun getMusicRadioRecommendations(
         track: MusicTrack,

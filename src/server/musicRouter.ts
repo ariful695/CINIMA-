@@ -161,7 +161,9 @@ function detectGenreAndMood(input: {
 
   let genre = '';
 
-  if (/\b(lofi|lo-fi|chillhop|study beats)\b/.test(combined)) {
+  if (/\b(phonk|drift phonk|brazilian phonk|aggressive phonk|cowbell phonk|memphis phonk)\b/.test(combined)) {
+    genre = 'Phonk';
+  } else if (/\b(lofi|lo-fi|chillhop|study beats)\b/.test(combined)) {
     genre = 'Lo-Fi';
   } else if (
     /\b(sufi|qawwali|devotional|bhajan|gurbani|spiritual|nusrat fateh|rahat fateh|kailash kher)\b/.test(metaText)
@@ -1751,6 +1753,11 @@ const GENRE_MOOD_SEEDS: Record<string, Record<string, string[]>> = {
     Party: ['Alan Walker', 'Calvin Harris', 'David Guetta', 'The Chainsmokers', 'Marshmello'],
     Chill: ['Kygo', 'Fred again', 'ODESZA', 'RUFUS DU SOL'],
   },
+  Phonk: {
+    Energetic: ['Kordhell', 'DVRST', 'INTERWORLD', 'MoonDeity', 'Dxrk ダーク', 'Playaphonk'],
+    Party: ['Kordhell', 'DVRST', 'INTERWORLD', 'MoonDeity', 'Pharmacist'],
+    Chill: ['DVRST', 'INTERWORLD', 'Kordhell'],
+  },
   Indie: {
     Chill: ['Prateek Kuhad', 'Anuv Jain', 'Cigarettes After Sex', 'Tame Impala', 'The 1975'],
     Romantic: ['Anuv Jain Husn', 'Lana Del Rey', 'Mitski', 'Laufey', 'Stephen Sanchez'],
@@ -1813,9 +1820,9 @@ musicRouter.get('/radio', async (req: Request, res: Response) => {
     const pickedQueries = seedQueries
       .filter((q) => !normalizeForMatch(q).startsWith(normalizeForMatch(primaryArtist)))
       .slice(0, 3);
-    if (pickedQueries.length < 2 && primaryArtist) {
-      pickedQueries.push(`${primaryArtist} best songs`);
-    }
+    // Always include the current artist so autoplay can continue with the same
+    // artist when suitable, instead of relying only on broad genre seed searches.
+    if (primaryArtist) pickedQueries.push(`${primaryArtist} best songs`);
 
     const useSaavnHeavy = /Hindi|Punjabi|Tamil|Telugu/i.test(language) || genre === 'Bollywood' || genre === 'Punjabi' || genre === 'Sufi & Soul';
 
@@ -1872,6 +1879,10 @@ musicRouter.get('/radio', async (req: Request, res: Response) => {
         if (t.mood === mood) rScore += 130;
         if (t.genre === genre) rScore += 100;
         if (t.language === language) rScore += 70;
+        const candidateArtist = normalizeForMatch(t.artist.split(/[,&]/)[0]);
+        const sourceArtist = normalizeForMatch(primaryArtist);
+        if (candidateArtist && sourceArtist && candidateArtist === sourceArtist) rScore += 115;
+        else if (candidateArtist && sourceArtist && (candidateArtist.includes(sourceArtist) || sourceArtist.includes(candidateArtist))) rScore += 65;
         if (t.sourceType === 'saavn') rScore += 25;
 
         // Avoid spamming 6 tracks from the exact same artist in Radio

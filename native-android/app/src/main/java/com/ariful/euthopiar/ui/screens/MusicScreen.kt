@@ -193,6 +193,8 @@ fun MusicScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var searchAlbums by remember { mutableStateOf<List<MusicAlbum>>(emptyList()) }
+    var searchArtists by remember { mutableStateOf<List<MusicArtist>>(emptyList()) }
     var detailTitle by remember { mutableStateOf("") }
     var detailSubtitle by remember { mutableStateOf("") }
     var detailImageUrl by remember { mutableStateOf("") }
@@ -240,11 +242,16 @@ fun MusicScreen(
         val q = searchQuery.trim()
         if (q.isBlank()) {
             searchResults = emptyList()
+            searchAlbums = emptyList()
+            searchArtists = emptyList()
             return@LaunchedEffect
         }
         delay(320L)
         loading = true
-        searchResults = repository.searchMusic(q)
+        val result = repository.searchMusicCatalog(q)
+        searchResults = result.songs
+        searchAlbums = result.albums
+        searchArtists = result.artists
         loading = false
     }
 
@@ -558,7 +565,7 @@ fun MusicScreen(
                 }
 
                 val list = if (searchQuery.isNotBlank()) searchResults else songs
-                if (loading && list.isEmpty()) {
+                if (loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty()) {
                     items(5) {
                         ShimmerBox(
                             modifier = Modifier
@@ -568,6 +575,17 @@ fun MusicScreen(
                         )
                     }
                 } else {
+                    if (list.isNotEmpty()) {
+                        item(key = "searchSongsHeading") {
+                            Text(
+                                "Songs · ${list.size}",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                            )
+                        }
+                    }
                     items(list, key = { "ms-${it.id}" }) { track ->
                         MusicTrackRow(
                             track = track,
@@ -577,6 +595,94 @@ fun MusicScreen(
                             onClick = { controller.playTrack(track) },
                             onToggleLike = { onToggleLike(track) }
                         )
+                    }
+                    if (searchArtists.isNotEmpty()) {
+                        item(key = "searchArtistsHeading") {
+                            Text(
+                                "Artists · ${searchArtists.size}",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp)
+                            )
+                        }
+                        items(searchArtists, key = { "search-artist-${it.id}" }) { artist ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        detailTitle = artist.name
+                                        detailSubtitle = "Artist"
+                                        detailImageUrl = artist.imageUrl
+                                        detailQuery = artist.name
+                                        musicSubView = "detail"
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(),
+                                    contentDescription = artist.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(54.dp).clip(CircleShape)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(artist.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("Artist", color = RhythmSubText, fontSize = 11.sp)
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                            }
+                        }
+                    }
+                    if (searchAlbums.isNotEmpty()) {
+                        item(key = "searchAlbumsHeading") {
+                            Text(
+                                "Albums · ${searchAlbums.size}",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp)
+                            )
+                        }
+                        items(searchAlbums, key = { "search-album-${it.id}" }) { album ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        detailTitle = album.title
+                                        detailSubtitle = album.artist
+                                        detailImageUrl = album.coverUrl
+                                        detailQuery = "${album.title} ${album.artist}".trim()
+                                        musicSubView = "detail"
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(album.coverUrl).crossfade(true).build(),
+                                    contentDescription = album.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(album.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text(album.artist.ifBlank { "Album" }, color = RhythmSubText, fontSize = 11.sp, maxLines = 1)
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                            }
+                        }
+                    }
+                    if (!loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty() && searchQuery.isNotBlank()) {
+                        item(key = "searchEmptyState") {
+                            Text(
+                                "No songs, artists or albums found.",
+                                color = RhythmSubText,
+                                fontSize = 13.sp,
+                                modifier = Modifier.fillMaxWidth().padding(24.dp)
+                            )
+                        }
                     }
                 }
             } else if (musicSubView == "library") {
