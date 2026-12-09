@@ -522,6 +522,7 @@ fun CarouselRowHeader(
     subtitle: String? = null,
     rightAction: (@Composable () -> Unit)? = null
 ) {
+    val accent = LocalAccentColor.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
