@@ -2175,6 +2175,21 @@ fun MusicNowPlayingSheet(
                         animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse),
                         label = "artworkGlow"
                     )
+                    // Read the existing audio-session waveform data to make the artwork
+                    // react to the actual music without drawing any visualizer bars.
+                    val beatPeak = if (controller.isPlaying) {
+                        ((controller.visualizerLevels.maxOrNull() ?: 0.08f) - 0.08f)
+                            .div(0.92f)
+                            .coerceIn(0f, 1f)
+                    } else 0f
+                    val beatBounce by animateFloatAsState(
+                        targetValue = beatPeak,
+                        animationSpec = spring(
+                            dampingRatio = 0.48f,
+                            stiffness = 520f
+                        ),
+                        label = "artworkBeatBounce"
+                    )
                     val artworkShape = RoundedCornerShape(
                         topStart = 54.dp,
                         topEnd = 22.dp,
@@ -2212,9 +2227,12 @@ fun MusicNowPlayingSheet(
                             modifier = Modifier
                                 .size(width = 218.dp, height = 238.dp)
                                 .graphicsLayer {
-                                    translationY = artworkPhase * 5.dp.toPx()
-                                    rotationZ = artworkPhase * 1.35f
-                                    val breathing = if (controller.isPlaying) 1f + artworkGlow * 0.018f else 1f
+                                    // A short spring pulse follows bass/transient peaks from the
+                                    // currently playing audio session.
+                                    translationY = artworkPhase * 5.dp.toPx() - beatBounce * 8.dp.toPx()
+                                    rotationZ = artworkPhase * 1.35f + beatBounce * 0.9f
+                                    val breathing = (if (controller.isPlaying) 1f + artworkGlow * 0.018f else 1f) +
+                                        beatBounce * 0.055f
                                     scaleX = breathing
                                     scaleY = breathing
                                 }
