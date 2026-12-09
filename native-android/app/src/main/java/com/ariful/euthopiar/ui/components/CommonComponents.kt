@@ -522,7 +522,6 @@ fun CarouselRowHeader(
     subtitle: String? = null,
     rightAction: (@Composable () -> Unit)? = null
 ) {
-    val accent = LocalAccentColor.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -637,44 +636,8 @@ fun PosterMediaCard(
 
         // Ratings are intentionally hidden across all movie, series and anime poster cards.
 
-        // Top-right bookmark button
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(7.dp)
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.72f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                .clickable { onToggleWatchlist() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (isInWatchlist) Icons.Rounded.Check else Icons.Rounded.Bookmark,
-                contentDescription = null,
-                tint = if (isInWatchlist) AvoColors.Emerald else Color.White,
-                modifier = Modifier.size(14.dp)
-            )
-        }
+        // Poster cards open details on tap; no Play or Save buttons here.
 
-        // Bottom quick-play circle
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(8.dp)
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.92f))
-                .clickable { onQuickPlay() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Play",
-                tint = Color.White,
-                modifier = Modifier.size(18.dp)
-            )
-        }
     }
 }
 
