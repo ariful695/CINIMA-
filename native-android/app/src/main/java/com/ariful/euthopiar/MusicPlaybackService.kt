@@ -17,6 +17,9 @@ class MusicPlaybackService : MediaSessionService() {
 
     companion object {
         @Volatile
+        var audioSessionId: Int = 0
+
+        @Volatile
         var onSkipNextRequested: (() -> Unit)? = null
 
         @Volatile
@@ -37,6 +40,8 @@ class MusicPlaybackService : MediaSessionService() {
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+
+        audioSessionId = exoPlayer.audioSessionId
 
         val forwardingPlayer = object : ForwardingPlayer(exoPlayer) {
             override fun isCommandAvailable(command: Int): Boolean {
