@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -39,7 +40,7 @@ class MusicPlayerController(
     private var mediaController: MediaController? = null
     private var pendingMediaItem: MediaItem? = null
 
-    private val scope = CoroutineScope(Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
     private var radioJob: Job? = null
@@ -460,6 +461,7 @@ class MusicPlayerController(
         progressJob?.cancel()
         resolveJob?.cancel()
         radioJob?.cancel()
+        scope.coroutineContext[Job]?.cancel()
         MusicPlaybackService.onSkipNextRequested = null
         MusicPlaybackService.onSkipPreviousRequested = null
         controllerFuture?.let { MediaController.releaseFuture(it) }

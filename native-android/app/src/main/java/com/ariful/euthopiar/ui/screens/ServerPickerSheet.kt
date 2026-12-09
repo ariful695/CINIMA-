@@ -189,9 +189,9 @@ private fun scoreServerChoice(source: StreamSource, targetTitle: String, preferr
     return score
 }
 private fun sortSourcesLikeWebsite(list: List<StreamSource>, title: String, language: String): List<StreamSource> =
-    list.sortedWith(compareByDescending<StreamSource> { isPlavioHdSource(it) }
+    list.sortedWith(compareBy<StreamSource> { when (it.isReachable) { true -> 0; null -> 1; false -> 2 } }
+        .thenByDescending { isPlavioHdSource(it) }
         .thenByDescending { scoreServerChoice(it, title, language) }
-        .thenBy { if (it.isReachable == false) 1 else 0 }
         .thenBy { it.pingMs ?: Long.MAX_VALUE }
         .thenByDescending { it.speedKbps ?: -1L })
 

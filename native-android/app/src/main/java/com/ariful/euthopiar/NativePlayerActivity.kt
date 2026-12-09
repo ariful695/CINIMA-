@@ -117,6 +117,17 @@ class NativePlayerActivity : AppCompatActivity() {
     private var subtitleForeground = Color.WHITE
     private var subtitleBackground = Color.TRANSPARENT
     private var subtitleBottomPadding = 0.08f
+    private val bufferingTimeout = Runnable {
+        val active = player ?: return@Runnable
+        if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
+            if (currentFallbackIdx + 1 < fallbackUrls.size) {
+                advanceToNextFallbackOrError("This server did not start playback within 35 seconds")
+            } else {
+                showPlaybackError("Playback timed out. Check your connection or choose another server.")
+            }
+        }
+    }
+
     private val progressTicker = object : Runnable {
         override fun run() {
             if (!isFinishing && !isDestroyed) {
@@ -690,12 +701,15 @@ class NativePlayerActivity : AppCompatActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> {
+                        uiHandler.removeCallbacks(bufferingTimeout)
+                        uiHandler.postDelayed(bufferingTimeout, 35_000L)
                         if (prebufferOverlay.visibility != View.VISIBLE) {
                             loadingIndicator.visibility = View.VISIBLE
                         }
                         errorOverlay.visibility = View.GONE
                     }
                     Player.STATE_READY -> {
+                        uiHandler.removeCallbacks(bufferingTimeout)
                         recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
                         loadingIndicator.visibility = View.GONE
                         prebufferOverlay.visibility = View.GONE
@@ -713,6 +727,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                uiHandler.removeCallbacks(bufferingTimeout)
                 recordServerResult(currentActiveUrl(), false)
                 if (prefs.getSettingBoolean("smart_failover", true)) advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})") else showPlaybackError(error.message ?: "Unable to stream source (${error.errorCodeName})")
             }
@@ -780,8 +795,10 @@ class NativePlayerActivity : AppCompatActivity() {
                         latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtMost(9_999L)
                     }
                 } else {
-                    reachable = true
-                    latencyMs = 4_000L
+                    // P2P/proxy endpoints cannot be proven healthy by a simple HTTP range probe.
+                    // Keep them as unverified fallbacks; the player will validate the swarm itself.
+                    reachable = false
+                    latencyMs = 30_000L
                 }
                 val key = "server_" + url.hashCode()
                 val successes = streamHealthPrefs.getInt(key + "_ok", 0)
@@ -843,7 +860,7 @@ class NativePlayerActivity : AppCompatActivity() {
         httpSourceFactory?.setDefaultRequestProperties(customHeaders)
         activeServerStartedAt = System.currentTimeMillis()
         exo.setMediaItem(buildMediaItem(url))
-        if (startPosMs > 0L && !isLive && currentFallbackIdx < 0) {
+        if (startPosMs > 0L && !isLive) {
             exo.seekTo(startPosMs)
         }
         exo.prepare()
@@ -974,6 +991,11 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun advanceToNextFallbackOrError(errorMsg: String) {
         prebufferCancelFlag?.set(true)
         prebufferOverlay.visibility = View.GONE
+        player?.let { activePlayer ->
+            if (!isLive && activePlayer.currentPosition > 0L) {
+                startPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
+            }
+        }
         val nextIdx = currentFallbackIdx + 1
         if (nextIdx < fallbackUrls.size) {
             currentFallbackIdx = nextIdx
@@ -1155,6 +1177,7 @@ class NativePlayerActivity : AppCompatActivity() {
         prebufferExecutor.shutdownNow()
         uiHandler.removeCallbacks(skipIntroTicker)
         uiHandler.removeCallbacks(progressTicker)
+        uiHandler.removeCallbacks(bufferingTimeout)
         streamProbeExecutor.shutdownNow()
         saveCurrentProgress()
         super.onDestroy()
