@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.122",
-  "latestVersionCode": 122,
+  "latestVersion": "1.2.125",
+  "latestVersionCode": 125,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.122-122/AVOPLAY.apk",
-  "sha256": "5d9ae67712dbf82ecf065a206a0a6169d0441e40e5a217067ac5cf11529528a4",
-  "fileSizeBytes": 18152203,
-  "releaseNotes": "• Redesign native settings and prevent update dialog overflow\n• Match native server picker to website ranking and polish AVOPLAY branding\n• Refresh AVOPLAY logo, animate opening splash, and improve video source playback",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.125-125/AVOPLAY.apk",
+  "sha256": "99fb88f9e0551e362a4479720864b0d429f279a6657865ea9a69db1b494773cc",
+  "fileSizeBytes": 18168587,
+  "releaseNotes": "• Fix Compose context scope in appearance settings\n• Apply persistent appearance presets across native UI\n• Redesign native settings and wire playback preferences\n• Redesign native settings and prevent update dialog overflow",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T16:09:19.033Z"
+  "updatedAt": "2026-12-09T16:25:21.567Z"
 }
