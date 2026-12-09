@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.98",
-  "latestVersionCode": 98,
+  "latestVersion": "1.2.99",
+  "latestVersionCode": 99,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.98-98/AVOPLAY.apk",
-  "sha256": "68b697d64951d66d79bdbc121f1191d15412846be8261808d4e34cf8ed4246b5",
-  "fileSizeBytes": 18085531,
-  "releaseNotes": "• Remove visualizer overlay from mini player artwork\n• Fix duplicate ContextCompat import in music controller\n• Normalize captured audio waveform around silence midpoint\n• Fix lyrics entrance trigger and add audio waveform visualizer",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.99-99/AVOPLAY.apk",
+  "sha256": "f99937a2a2a1466319c60e331b8367946f41e20ee431f4100f78d8cec205e19a",
+  "fileSizeBytes": 18085527,
+  "releaseNotes": "• Fix movie series and anime detail logo loading fallback\n• Remove visualizer overlay from mini player artwork\n• Fix duplicate ContextCompat import in music controller",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T10:15:04.998Z"
+  "updatedAt": "2026-12-09T10:22:15.296Z"
 }
