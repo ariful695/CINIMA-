@@ -250,14 +250,38 @@ fun HeroCarouselBanner(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Clean banner action: open the full details page (no Play or Save controls).
+            // Hero keeps its primary Play action; Save remains removed.
+            val playTap = rememberSpringTapModifier(onClick = { onPlayClick(currentItem) })
             val detailTap = rememberSpringTapModifier(onClick = { onDetailsClick(currentItem) })
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 76.dp),
-                horizontalArrangement = Arrangement.Start
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .then(playTap)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color(0xFF080B12),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Play",
+                        color = Color(0xFF080B12),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .height(44.dp)
@@ -265,7 +289,7 @@ fun HeroCarouselBanner(
                         .clip(RoundedCornerShape(50))
                         .background(Color.White.copy(alpha = 0.14f))
                         .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
-                        .padding(horizontal = 22.dp),
+                        .padding(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -277,7 +301,7 @@ fun HeroCarouselBanner(
                     )
                     Spacer(modifier = Modifier.width(7.dp))
                     Text(
-                        text = "View Details",
+                        text = "Details",
                         color = Color.White,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
