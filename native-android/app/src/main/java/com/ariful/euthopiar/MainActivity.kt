@@ -40,12 +40,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.AvoUserProfile
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.LiveChannel
 import com.ariful.euthopiar.data.MediaItem
@@ -181,6 +186,10 @@ private fun AvoPlayNativeApp(
     var favoriteChannelIds by remember { mutableStateOf(prefs.getFavoriteChannelIds()) }
     var recentSearches by remember { mutableStateOf(prefs.getRecentSearches()) }
     var likedTracks by remember { mutableStateOf(prefs.getLikedTracks()) }
+    var profiles by remember { mutableStateOf(prefs.getProfiles()) }
+    var activeProfileId by remember { mutableStateOf(prefs.getActiveProfileId()) }
+    var showProfiles by remember { mutableStateOf(false) }
+    var newProfileName by remember { mutableStateOf("") }
     var disabledProviderIds by remember { mutableStateOf(prefs.getDisabledProviderIds()) }
     var customProviders by remember { mutableStateOf(prefs.getCustomProviders()) }
 
@@ -273,6 +282,20 @@ private fun AvoPlayNativeApp(
         val next = if (exists) likedTracks.filterNot { it.id == track.id } else listOf(track) + likedTracks
         likedTracks = next
         prefs.saveLikedTracks(next)
+    }
+
+    fun switchProfile(profileId: String) {
+        if (!prefs.setActiveProfile(profileId)) return
+        activeProfileId = profileId
+        watchlist = prefs.getWatchlist()
+        continueWatching = prefs.getContinueWatching()
+        favoriteChannelIds = prefs.getFavoriteChannelIds()
+        recentSearches = prefs.getRecentSearches()
+        likedTracks = prefs.getLikedTracks()
+        profiles = prefs.getProfiles()
+        detailStack.clear()
+        serverPickerTarget = null
+        showProfiles = false
     }
 
     fun launchStreamPlayer(
@@ -528,7 +551,7 @@ private fun AvoPlayNativeApp(
                 scrolled = isTopBarScrolled,
                 onLogoClick = { activeTab = NavTab.HOME },
                 onSearchClick = { activeTab = NavTab.SEARCH },
-                onProfileClick = { activeTab = NavTab.SETTINGS }
+                onProfileClick = { showProfiles = true }
             )
         }
 
@@ -617,6 +640,63 @@ private fun AvoPlayNativeApp(
                 initialView = nowPlayingInitialView,
                 onToggleLike = ::toggleLikeTrack,
                 onDismiss = { showNowPlayingSheet = false }
+            )
+        }
+
+        if (showProfiles) {
+            AlertDialog(
+                onDismissRequest = { showProfiles = false },
+                title = { Text("Who's watching?") },
+                text = {
+                    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                        profiles.forEach { profile ->
+                            val selected = profile.id == activeProfileId
+                            androidx.compose.foundation.layout.Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${profile.avatar}  ${profile.name}",
+                                    modifier = Modifier.weight(1f),
+                                    color = if (selected) AvoColors.Accent else androidx.compose.ui.graphics.Color.White
+                                )
+                                TextButton(onClick = { switchProfile(profile.id) }) {
+                                    Text(if (selected) "Active" else "Switch")
+                                }
+                                if (profiles.size > 1 && profile.id != "default") {
+                                    TextButton(onClick = {
+                                        profiles = prefs.deleteProfile(profile.id)
+                                        activeProfileId = prefs.getActiveProfileId()
+                                        watchlist = prefs.getWatchlist()
+                                        continueWatching = prefs.getContinueWatching()
+                                        favoriteChannelIds = prefs.getFavoriteChannelIds()
+                                        recentSearches = prefs.getRecentSearches()
+                                        likedTracks = prefs.getLikedTracks()
+                                    }) { Text("Delete") }
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = newProfileName,
+                            onValueChange = { newProfileName = it },
+                            singleLine = true,
+                            label = { Text("New profile name") },
+                            enabled = profiles.size < 6
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = newProfileName.trim().isNotEmpty() && profiles.size < 6,
+                        onClick = {
+                            profiles = prefs.addProfile(newProfileName)
+                            newProfileName = ""
+                        }
+                    ) { Text("Add profile") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showProfiles = false }) { Text("Close") }
+                }
             )
         }
 
