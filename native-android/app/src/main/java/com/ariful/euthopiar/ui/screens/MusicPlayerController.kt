@@ -2,6 +2,10 @@ package com.ariful.euthopiar.ui.screens
 
 import android.content.ComponentName
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.audiofx.Visualizer
+import androidx.core.content.ContextCompat
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -40,6 +44,10 @@ class MusicPlayerController(
     private var resolveJob: Job? = null
     private var radioJob: Job? = null
     private var lastEndedTrackId: String? = null
+    private var audioVisualizer: Visualizer? = null
+
+    var visualizerLevels by mutableStateOf(List(24) { 0.08f })
+        private set
 
     var currentTrack by mutableStateOf<MusicTrack?>(null)
         private set
@@ -134,6 +142,42 @@ class MusicPlayerController(
                 }
             }
         })
+    }
+
+
+    fun startAudioVisualizer() {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        val sessionId = MusicPlaybackService.audioSessionId
+        if (sessionId <= 0 || audioVisualizer != null) return
+        runCatching {
+            val effect = Visualizer(sessionId)
+            effect.captureSize = Visualizer.getCaptureSizeRange()[1]
+            effect.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(visualizer: Visualizer, waveform: ByteArray, samplingRate: Int) {
+                    val bars = List(24) { index ->
+                        val start = index * waveform.size / 24
+                        val end = ((index + 1) * waveform.size / 24).coerceAtLeast(start + 1)
+                        var peak = 0f
+                        for (i in start until end) {
+                            val amplitude = kotlin.math.abs(waveform[i].toInt()).toFloat() / 128f
+                            if (amplitude > peak) peak = amplitude
+                        }
+                        (0.08f + peak * 1.8f).coerceIn(0.08f, 1f)
+                    }
+                    scope.launch { visualizerLevels = bars }
+                }
+                override fun onFftDataCapture(visualizer: Visualizer, fft: ByteArray, samplingRate: Int) = Unit
+            }, (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10000), true, false)
+            effect.enabled = true
+            audioVisualizer = effect
+        }
+    }
+
+    fun stopAudioVisualizer() {
+        runCatching { audioVisualizer?.enabled = false }
+        runCatching { audioVisualizer?.release() }
+        audioVisualizer = null
+        visualizerLevels = List(24) { 0.08f }
     }
 
     fun reloadProfileHistory() {
@@ -328,6 +372,7 @@ class MusicPlayerController(
     }
 
     fun release() {
+        stopAudioVisualizer()
         progressJob?.cancel()
         resolveJob?.cancel()
         radioJob?.cancel()
