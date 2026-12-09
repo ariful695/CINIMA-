@@ -2276,7 +2276,6 @@ class AvoRepository(private val prefs: AppPreferences) {
             !clean.contains("youtube.com/embed", ignoreCase = true) &&
             !clean.contains("youtu.be/", ignoreCase = true)
     }
-    }
 
     suspend fun getMusicLyrics(track: MusicTrack): MusicLyricsData {
         val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}"
