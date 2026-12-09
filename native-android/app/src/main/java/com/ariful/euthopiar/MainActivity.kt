@@ -443,6 +443,7 @@ private fun AvoPlayNativeApp(
                 NavTab.ANIME -> AnimeScreen(
                     repository = repository,
                     listState = animeListState,
+                    continueWatching = continueWatching,
                     isInWatchlist = ::isInWatchlist,
                     onOpenDetails = { detailStack.add(it) },
                     onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
