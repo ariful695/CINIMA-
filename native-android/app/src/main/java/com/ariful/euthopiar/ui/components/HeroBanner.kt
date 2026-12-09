@@ -428,7 +428,7 @@ private fun HeroBannerLoadingSkeleton() {
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Metadata skeletons (Year · Type only).
+            // Match the two metadata chips shown by the loaded hero.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShimmerBox(
                     modifier = Modifier
@@ -442,17 +442,11 @@ private fun HeroBannerLoadingSkeleton() {
                         .height(26.dp),
                     shape = RoundedCornerShape(10.dp)
                 )
-                ShimmerBox(
-                    modifier = Modifier
-                        .width(96.dp)
-                        .height(26.dp),
-                    shape = RoundedCornerShape(10.dp)
-                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // CTA Row Skeletons (Play · Details · +)
+            // Match the loaded hero's Play and Details actions.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -469,10 +463,6 @@ private fun HeroBannerLoadingSkeleton() {
                         .width(114.dp)
                         .height(46.dp),
                     shape = RoundedCornerShape(50)
-                )
-                ShimmerBox(
-                    modifier = Modifier.size(46.dp),
-                    shape = CircleShape
                 )
             }
 
