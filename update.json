@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.79",
-  "latestVersionCode": 79,
+  "latestVersion": "1.2.80",
+  "latestVersionCode": 80,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.79-79/AVOPLAY.apk",
-  "sha256": "3f1df88ec8ebdddddfd18274e71088a0ed7ca0aa8f8f58789eb901c036138038",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.80-80/AVOPLAY.apk",
+  "sha256": "35bd3dfc56ddcc41da371befee8eadb005e15c067bcfa6e4b99ac193910ffdef",
   "fileSizeBytes": 18085503,
-  "releaseNotes": "• Fix unresolved accent in carousel header\n• Fix missing Compose size import for launch screen\n• Remove Play and Save controls from movie series and anime cards\n• Restore Play action on hero banner\n• Polish live TV channel cards and controls",
+  "releaseNotes": "• Add mood metadata to music tracks\n• Fix unresolved accent in carousel header\n• Fix missing Compose size import for launch screen\n• Remove Play and Save controls from movie series and anime cards",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T04:12:48.663Z"
+  "updatedAt": "2026-12-09T04:18:25.069Z"
 }
