@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.ariful.euthopiar.R
 import com.ariful.euthopiar.data.AvoRepository
@@ -580,6 +581,14 @@ fun PosterMediaCard(
     val accent = LocalAccentColor.current
     val context = LocalContext.current
     val posterUrl = AvoRepository.tmdbImageUrl(item.posterPath ?: item.backdropPath, "w500")
+    val posterPainter = posterUrl?.let { url ->
+        rememberAsyncImagePainter(
+            model = ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(220)
+                .build()
+        )
+    }
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
 
     Box(
@@ -592,35 +601,64 @@ fun PosterMediaCard(
             .background(AvoColors.CardDark)
             .border(1.dp, AvoColors.GlassBorder, MaterialTheme.shapes.medium)
     ) {
-        if (posterUrl != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(posterUrl)
-                    .crossfade(220)
-                    .build(),
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF192033), Color(0xFF0A0D16))
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = item.title,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(12.dp)
+        when {
+            posterPainter == null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+            posterPainter.state is coil.compose.AsyncImagePainter.State.Loading ||
+                posterPainter.state is coil.compose.AsyncImagePainter.State.Empty -> {
+                ShimmerBox(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = MaterialTheme.shapes.medium
+                )
+            }
+            posterPainter.state is coil.compose.AsyncImagePainter.State.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+            else -> {
+                Image(
+                    painter = posterPainter,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
