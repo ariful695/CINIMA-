@@ -6,9 +6,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -63,29 +60,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 class NativePlayerActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
-    private val connectivityManager by lazy {
-        getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-    }
-    private var networkCallbackRegistered = false
-    private var networkWasUnavailable = false
-    private var pendingNetworkRetry = false
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onLost(network: Network) {
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) networkWasUnavailable = true
-            }
-        }
-
-        override fun onAvailable(network: Network) {
-            runOnUiThread {
-                if (isFinishing || isDestroyed || !networkWasUnavailable) return@runOnUiThread
-                networkWasUnavailable = false
-                uiHandler.removeCallbacks(networkRecoveryRunnable)
-                uiHandler.postDelayed(networkRecoveryRunnable, 1_200L)
-            }
-        }
-    }
-    private val networkRecoveryRunnable = Runnable { recoverPlaybackAfterNetworkReturn() }
     private lateinit var playerView: PlayerView
     private lateinit var loadingIndicator: ProgressBar
     private lateinit var topBar: FrameLayout
@@ -145,11 +119,6 @@ class NativePlayerActivity : AppCompatActivity() {
     private var subtitleBottomPadding = 0.08f
     private val bufferingTimeout = Runnable {
         val active = player ?: return@Runnable
-        if (!hasInternetConnection()) {
-            networkWasUnavailable = true
-            pendingNetworkRetry = true
-            return@Runnable
-        }
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
             if (currentFallbackIdx + 1 < fallbackUrls.size) {
                 advanceToNextFallbackOrError("This server did not start playback within 35 seconds")
@@ -752,7 +721,6 @@ class NativePlayerActivity : AppCompatActivity() {
 
         player = exo
         playerView.player = exo
-        registerNetworkCallback()
         uiHandler.removeCallbacks(skipIntroTicker)
         uiHandler.postDelayed(skipIntroTicker, 1_000L)
 
@@ -787,13 +755,6 @@ class NativePlayerActivity : AppCompatActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 uiHandler.removeCallbacks(bufferingTimeout)
-                if (!hasInternetConnection()) {
-                    networkWasUnavailable = true
-                    pendingNetworkRetry = true
-                    loadingIndicator.visibility = View.VISIBLE
-                    errorOverlay.visibility = View.GONE
-                    return
-                }
                 recordServerResult(currentActiveUrl(), false)
                 if (prefs.getSettingBoolean("smart_failover", true)) advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})") else showPlaybackError(error.message ?: "Unable to stream source (${error.errorCodeName})")
             }
@@ -806,45 +767,6 @@ class NativePlayerActivity : AppCompatActivity() {
                 .build()
         }
         beginServerHealthCheck()
-    }
-
-    private fun hasInternetConnection(): Boolean {
-        return try {
-            val network = connectivityManager.activeNetwork ?: return false
-            connectivityManager.getNetworkCapabilities(network)
-                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun registerNetworkCallback() {
-        if (networkCallbackRegistered) return
-        try {
-            connectivityManager.registerDefaultNetworkCallback(networkCallback)
-            networkCallbackRegistered = true
-        } catch (_: Exception) {
-            networkCallbackRegistered = false
-        }
-    }
-
-    private fun recoverPlaybackAfterNetworkReturn() {
-        val exo = player ?: return
-        if (isFinishing || isDestroyed) return
-        val needsRecovery = pendingNetworkRetry ||
-            exo.playbackState == Player.STATE_BUFFERING ||
-            exo.playbackState == Player.STATE_IDLE
-        if (!needsRecovery || exo.mediaItemCount == 0) return
-
-        val resumeWhenReady = exo.playWhenReady
-        val resumePosition = exo.currentPosition.coerceAtLeast(0L)
-        pendingNetworkRetry = false
-        uiHandler.removeCallbacks(bufferingTimeout)
-        errorOverlay.visibility = View.GONE
-        loadingIndicator.visibility = View.VISIBLE
-        exo.seekTo(resumePosition)
-        exo.prepare()
-        exo.playWhenReady = resumeWhenReady
     }
 
     private fun showPlaybackError(message: String) {
@@ -1284,11 +1206,6 @@ class NativePlayerActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(progressTicker)
         uiHandler.removeCallbacks(bufferingTimeout)
         streamProbeExecutor.shutdownNow()
-        uiHandler.removeCallbacks(networkRecoveryRunnable)
-        if (networkCallbackRegistered) {
-            runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
-            networkCallbackRegistered = false
-        }
         saveCurrentProgress()
         super.onDestroy()
         player?.release()

@@ -141,12 +141,7 @@ data class StreamSource(
     val isP2P: Boolean = false,
     val pingMs: Long? = null,
     val speedKbps: Long? = null,
-    val isReachable: Boolean? = null,
-    val connectMs: Long? = null,
-    val responseMs: Long? = null,
-    val reliabilityScore: Int? = null,
-    val successfulProbes: Int? = null,
-    val totalProbes: Int? = null
+    val isReachable: Boolean? = null
 )
 
 data class SubtitleTrack(

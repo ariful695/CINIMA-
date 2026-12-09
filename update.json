@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.141",
-  "latestVersionCode": 141,
+  "latestVersion": "1.2.130",
+  "latestVersionCode": 130,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.141-141/AVOPLAY.apk",
-  "sha256": "4b92558d2c5bcd911bfa6f6d39d1a0dadc7ab5c6ffb686352012bfec8b1bcdc4",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.130-130/AVOPLAY.apk",
+  "sha256": "ca6273e3527ef359779d510617d808e7c8f3f8e6bc2501244c53bbdcedc23c45",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Recover video playback after network reconnect\n• Add multi-probe server reliability scoring\n• Remove misleading duplicate ping metric from server picker",
+  "releaseNotes": "• Add supported video track selection and restore watch progress\n• Improve server health ranking and playback recovery stability\n• Make lyrics open instantly and remove heavy entrance motion",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T18:05:36.865Z"
+  "updatedAt": "2026-12-09T17:07:38.372Z"
 }
