@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.135",
-  "latestVersionCode": 135,
+  "latestVersion": "1.2.136",
+  "latestVersionCode": 136,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.135-135/AVOPLAY.apk",
-  "sha256": "fb0b8cacd6cdc9f622b3e6f2af35b162b839a72268fa4a8e1a2ec5a8b321f61f",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.136-136/AVOPLAY.apk",
+  "sha256": "740d044a108e37ebcb71079968cd728e34441a833d37bc5fbfe5ba74ba453561",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Fix poster shimmer shape type\n• Polish poster card image loading states\n• Align hero loading skeleton with banner controls",
+  "releaseNotes": "• Polish continue watching image states\n• Fix poster shimmer shape type\n• Polish poster card image loading states",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T17:37:16.526Z"
+  "updatedAt": "2026-12-09T17:40:42.392Z"
 }
