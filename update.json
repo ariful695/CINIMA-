@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.110",
-  "latestVersionCode": 110,
+  "latestVersion": "1.2.111",
+  "latestVersionCode": 111,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.110-110/AVOPLAY.apk",
-  "sha256": "06a509e198538c4db580995d7b11942ab779aecd6297446c45196344524063e8",
-  "fileSizeBytes": 18101919,
-  "releaseNotes": "• Reduce music artwork beat bounce intensity\n• Improve music artwork FFT beat-reactive animation\n• Improve video server failover and player track controls",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.111-111/AVOPLAY.apk",
+  "sha256": "99a934e093e273b1e715e2b8cb4c3a3c4d466260162c435654473b7d5916ee93",
+  "fileSizeBytes": 18101915,
+  "releaseNotes": "• Fix smart autoplay matching and music search artist/album results\n• Reduce music artwork beat bounce intensity\n• Improve music artwork FFT beat-reactive animation",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T11:52:41.134Z"
+  "updatedAt": "2026-12-09T11:58:21.460Z"
 }
