@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.71",
-  "latestVersionCode": 71,
+  "latestVersion": "1.2.79",
+  "latestVersionCode": 79,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.71-71/AVOPLAY.apk",
-  "sha256": "9037772f840b4254b903a59ebe581df3e64a8dfc47f7f95510bc224999694b74",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.79-79/AVOPLAY.apk",
+  "sha256": "3f1df88ec8ebdddddfd18274e71088a0ed7ca0aa8f8f58789eb901c036138038",
   "fileSizeBytes": 18085503,
-  "releaseNotes": "• Fix movie and series logo loading on banner tap\n• Fix Compose profile dialog weight import\n• Prevent Skip Intro button from reappearing after use\n• Add channel-grouped Live TV schedule guide",
+  "releaseNotes": "• Fix unresolved accent in carousel header\n• Fix missing Compose size import for launch screen\n• Remove Play and Save controls from movie series and anime cards\n• Restore Play action on hero banner\n• Polish live TV channel cards and controls",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T04:02:15.132Z"
+  "updatedAt": "2026-12-09T04:12:48.663Z"
 }
