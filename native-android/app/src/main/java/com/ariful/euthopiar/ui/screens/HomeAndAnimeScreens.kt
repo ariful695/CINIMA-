@@ -66,6 +66,18 @@ fun HomeScreen(
     var selectedGenreId by remember { mutableIntStateOf(878) }
     var genreItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var recommendationReason by remember { mutableStateOf("Based on your recent watch activity") }
+
+    LaunchedEffect(continueWatching) {
+        if (continueWatching.isNotEmpty()) {
+            val result = loadPersonalizedRecommendations(repository, continueWatching, animeOnly = false)
+            pickedForYou = result.first
+            recommendationReason = result.second
+        } else {
+            pickedForYou = emptyList()
+        }
+    }
 
     LaunchedEffect(Unit) {
         isLoading = true
@@ -153,6 +165,21 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (pickedForYou.isNotEmpty()) {
+            item(key = "pickedForYou") {
+                MediaCarouselSection(
+                    title = "Picked for You",
+                    subtitle = recommendationReason,
+                    items = pickedForYou,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
             }
         }
 
@@ -253,6 +280,7 @@ fun HomeScreen(
 fun AnimeScreen(
     repository: AvoRepository,
     listState: LazyListState,
+    continueWatching: List<WatchProgressItem>,
     isInWatchlist: (MediaItem) -> Boolean,
     onOpenDetails: (MediaItem) -> Unit,
     onQuickPlay: (MediaItem) -> Unit,
@@ -265,6 +293,18 @@ fun AnimeScreen(
     var selectedGenreId by remember { mutableIntStateOf(10759) }
     var genreItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var recommendationReason by remember { mutableStateOf("Based on your anime watch activity") }
+
+    LaunchedEffect(continueWatching) {
+        if (continueWatching.isNotEmpty()) {
+            val result = loadPersonalizedRecommendations(repository, continueWatching, animeOnly = true)
+            pickedForYou = result.first
+            recommendationReason = result.second
+        } else {
+            pickedForYou = emptyList()
+        }
+    }
 
     LaunchedEffect(Unit) {
         isLoading = true
@@ -303,6 +343,21 @@ fun AnimeScreen(
                 onDetailsClick = onOpenDetails,
                 onToggleWatchlist = onToggleWatchlist
             )
+        }
+
+        if (pickedForYou.isNotEmpty()) {
+            item(key = "animePickedForYou") {
+                MediaCarouselSection(
+                    title = "Recommended Anime for You",
+                    subtitle = recommendationReason,
+                    items = pickedForYou,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
         }
 
         item(key = "animeTrending") {
@@ -383,6 +438,71 @@ fun AnimeScreen(
             }
         }
     }
+}
+
+
+private suspend fun loadPersonalizedRecommendations(
+    repository: AvoRepository,
+    history: List<WatchProgressItem>,
+    animeOnly: Boolean
+): Pair<List<MediaItem>, String> {
+    val recent = history.sortedByDescending { it.updatedAt }.take(5)
+    if (recent.isEmpty()) return emptyList<MediaItem>() to "Start watching to personalize your feed"
+
+    val seedDetails = recent.mapNotNull { progress ->
+        runCatching {
+            repository.getMediaDetails(
+                progress.mediaId,
+                progress.mediaType,
+                MediaItem(
+                    id = progress.mediaId,
+                    mediaType = progress.mediaType,
+                    title = progress.title,
+                    posterPath = progress.posterPath,
+                    backdropPath = progress.backdropPath
+                )
+            )
+        }.getOrNull()
+    }
+
+    val similar = seedDetails.flatMap { it.similar }
+        .filter { if (animeOnly) it.genreIds.contains(16) || it.originalLanguage.equals("ja", true) else true }
+
+    val genreCounts = seedDetails.flatMap { it.genres }
+        .groupingBy { it.id to it.name }
+        .eachCount()
+    val topGenre = genreCounts.maxByOrNull { it.value }?.key
+
+    val genreMatches = topGenre?.let { (id, _) ->
+        runCatching {
+            if (animeOnly) repository.getAnimeByGenre(id) else repository.getByGenre(id)
+        }.getOrDefault(emptyList())
+    }.orEmpty()
+
+    val language = seedDetails
+        .groupingBy { it.item.originalLanguage }
+        .eachCount()
+        .maxByOrNull { it.value }?.key
+        ?.takeIf { it.isNotBlank() }
+
+    val languageMatches = if (!animeOnly && !language.isNullOrBlank()) {
+        runCatching { repository.getMoviesByLanguage(language) }.getOrDefault(emptyList())
+    } else emptyList()
+
+    val combined = (similar + genreMatches + languageMatches)
+        .filterNot { candidate ->
+            recent.any { it.mediaId == candidate.id && it.mediaType == candidate.mediaType }
+        }
+        .distinctBy { "${it.mediaType.value}:${it.id}" }
+        .sortedByDescending { it.voteAverage }
+        .take(18)
+
+    val reason = buildList {
+        if (topGenre != null) add("Because you watched ${topGenre.second}")
+        if (!language.isNullOrBlank()) add("Language: ${language.uppercase()}")
+    }.joinToString(" · ").ifBlank { "Similar titles based on your recent watch activity" }
+
+    return combined to reason
 }
 
 @Composable
