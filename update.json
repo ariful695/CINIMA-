@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.80",
-  "latestVersionCode": 80,
+  "latestVersion": "1.2.86",
+  "latestVersionCode": 86,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.80-80/AVOPLAY.apk",
-  "sha256": "35bd3dfc56ddcc41da371befee8eadb005e15c067bcfa6e4b99ac193910ffdef",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.86-86/AVOPLAY.apk",
+  "sha256": "9e2f5a28a6b94c1b42a28dd32548c2abe4cb1ae9240a83e5ae254d47daad141c",
   "fileSizeBytes": 18085503,
-  "releaseNotes": "• Add mood metadata to music tracks\n• Fix unresolved accent in carousel header\n• Fix missing Compose size import for launch screen\n• Remove Play and Save controls from movie series and anime cards",
+  "releaseNotes": "• Fix AvoRepository class scope for music helpers\n• Keep shuffle queue ordered without repeating tracks\n• Reject preview and YouTube embed URLs as playable music streams\n• Keep search playback independent from search results queue",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T04:18:25.069Z"
+  "updatedAt": "2026-12-09T04:24:22.290Z"
 }
