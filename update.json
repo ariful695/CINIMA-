@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.121",
-  "latestVersionCode": 121,
+  "latestVersion": "1.2.122",
+  "latestVersionCode": 122,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.121-121/AVOPLAY.apk",
-  "sha256": "c6446d23b5729c5c74c9d704bfc4297cfb043c7fd5ef14b50d3e4a835b64c5fd",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.122-122/AVOPLAY.apk",
+  "sha256": "5d9ae67712dbf82ecf065a206a0a6169d0441e40e5a217067ac5cf11529528a4",
   "fileSizeBytes": 18152203,
-  "releaseNotes": "• Match native server picker to website ranking and polish AVOPLAY branding\n• Refresh AVOPLAY logo, animate opening splash, and improve video source playback\n• Fix server picker ranking with live ping and speed benchmarks",
+  "releaseNotes": "• Redesign native settings and prevent update dialog overflow\n• Match native server picker to website ranking and polish AVOPLAY branding\n• Refresh AVOPLAY logo, animate opening splash, and improve video source playback",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T15:59:54.884Z"
+  "updatedAt": "2026-12-09T16:09:19.033Z"
 }
