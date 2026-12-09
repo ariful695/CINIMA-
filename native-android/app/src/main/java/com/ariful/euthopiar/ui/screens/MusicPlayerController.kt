@@ -159,7 +159,8 @@ class MusicPlayerController(
                         val end = ((index + 1) * waveform.size / 24).coerceAtLeast(start + 1)
                         var peak = 0f
                         for (i in start until end) {
-                            val amplitude = kotlin.math.abs(waveform[i].toInt()).toFloat() / 128f
+                            val sample = waveform[i].toInt() and 0xFF
+                            val amplitude = kotlin.math.abs(sample - 128).toFloat() / 128f
                             if (amplitude > peak) peak = amplitude
                         }
                         (0.08f + peak * 1.8f).coerceIn(0.08f, 1f)
