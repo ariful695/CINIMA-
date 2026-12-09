@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.104",
-  "latestVersionCode": 104,
+  "latestVersion": "1.2.107",
+  "latestVersionCode": 107,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.104-104/AVOPLAY.apk",
-  "sha256": "74b0ecbe9f171c7dc82ca7ac8b2451c01ea1a64eaa5e737f2cf4cc57aafd571f",
-  "fileSizeBytes": 18085535,
-  "releaseNotes": "• Track live audio waveform signal for artwork motion\n• Make music artwork bounce with audio beat\n• Redesign music player artwork with animated asymmetric frame",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.107-107/AVOPLAY.apk",
+  "sha256": "45cd20ee666955a0d8b9a269c0f8b9fe372108f5425150e417aefa5ba6350967",
+  "fileSizeBytes": 18101919,
+  "releaseNotes": "• Add progressive karaoke word highlighting and lyric timing calibration\n• Add lyrics sync offset controls to music player\n• Retry beat signal attachment for artwork bounce\n• Track live audio waveform signal for artwork motion",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T11:18:40.327Z"
+  "updatedAt": "2026-12-09T11:32:19.730Z"
 }
