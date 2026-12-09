@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.108",
-  "latestVersionCode": 108,
+  "latestVersion": "1.2.109",
+  "latestVersionCode": 109,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.108-108/AVOPLAY.apk",
-  "sha256": "ce4b3a78f197f8eec30dd3a97851c93667eee9b4ef9f7c373e48c9b0eef30850",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.109-109/AVOPLAY.apk",
+  "sha256": "498c014c26e8cc915dd68ee0384c495e4c220d2388875d0b24f5dc8a9b4099f4",
   "fileSizeBytes": 18101919,
-  "releaseNotes": "• Improve video server failover and player track controls\n• Add progressive karaoke word highlighting and lyric timing calibration\n• Add lyrics sync offset controls to music player",
+  "releaseNotes": "• Improve music artwork FFT beat-reactive animation\n• Improve video server failover and player track controls\n• Add progressive karaoke word highlighting and lyric timing calibration",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T11:35:38.000Z"
+  "updatedAt": "2026-12-09T11:45:32.516Z"
 }
