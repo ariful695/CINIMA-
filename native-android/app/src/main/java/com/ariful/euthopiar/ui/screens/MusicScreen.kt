@@ -4,6 +4,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -18,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -2544,13 +2546,25 @@ fun MusicNowPlayingSheet(
             onDismissRequest = { activeModalView = "player" },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
-            MusicLyricsOverlay(
-                controller = controller,
-                audioOutput = audioOutput,
-                onBackToPlayer = { activeModalView = "player" },
-                onOpenQuality = { activeModalView = "quality" },
-                onOpenQueue = { activeModalView = "queue" }
-            )
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(animationSpec = tween(300)) +
+                    slideInVertically(
+                        initialOffsetY = { fullHeight -> fullHeight / 5 },
+                        animationSpec = tween(420)
+                    ) + scaleIn(
+                        initialScale = 0.965f,
+                        animationSpec = tween(420)
+                    )
+            ) {
+                MusicLyricsOverlay(
+                    controller = controller,
+                    audioOutput = audioOutput,
+                    onBackToPlayer = { activeModalView = "player" },
+                    onOpenQuality = { activeModalView = "quality" },
+                    onOpenQueue = { activeModalView = "queue" }
+                )
+            }
         }
     }
 }
