@@ -214,6 +214,11 @@ class MusicPlayerController(
 
     fun toggleShuffle() {
         isShuffled = !isShuffled
+        val current = currentTrack ?: return
+        if (isShuffled) {
+            val remaining = queue.filterNot { it.id == current.id }.shuffled()
+            queue = listOf(current) + remaining
+        }
     }
 
     fun toggleRepeat() {
@@ -254,13 +259,8 @@ class MusicPlayerController(
         val cur = currentTrack ?: return
         val idx = queue.indexOfFirst { it.id == cur.id }
 
-        if (isShuffled) {
-            val candidates = queue.filter { it.id != cur.id }
-            if (candidates.isNotEmpty()) {
-                playTrack(candidates.random(), queue)
-                return
-            }
-        } else if (idx >= 0 && idx + 1 < queue.size) {
+        if (idx >= 0 && idx + 1 < queue.size) {
+            // Shuffle is applied to the remaining queue once, so tracks never repeat randomly.
             playTrack(queue[idx + 1], queue)
             return
         }
@@ -284,10 +284,10 @@ class MusicPlayerController(
                 .filterNot { it.id == cur.id }
                 .distinctBy { it.id }
             if (candidates.isNotEmpty()) {
-                val radioQueue = listOf(cur) + candidates
-                val next = if (isShuffled) candidates.random() else candidates.first()
+                val orderedCandidates = if (isShuffled) candidates.shuffled() else candidates
+                val radioQueue = listOf(cur) + orderedCandidates
                 radioJob = null
-                playTrack(next, radioQueue)
+                playTrack(orderedCandidates.first(), radioQueue)
             } else {
                 radioJob = null
                 errorMessage = "No suitable next track found. Try another song."
