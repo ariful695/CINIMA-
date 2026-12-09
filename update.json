@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.115",
-  "latestVersionCode": 115,
+  "latestVersion": "1.2.116",
+  "latestVersionCode": 116,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.115-115/AVOPLAY.apk",
-  "sha256": "4bab09b9fa38edabefa39265a397eaf081c8f2b34842fb9bba1cd4906193804b",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.116-116/AVOPLAY.apk",
+  "sha256": "d4f866ac08a90ca610bdb3824212c1fbe95f6fc2ba2beaee14215c159157587c",
   "fileSizeBytes": 18134687,
-  "releaseNotes": "• Add playlist search results and playable playlist details\n• Improve official music search ranking and filtering\n• Add persistent music library downloads and playlists",
+  "releaseNotes": "• Fix native stream detection and adaptive quality controls\n• Add playlist search results and playable playlist details\n• Improve official music search ranking and filtering",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T12:48:26.733Z"
+  "updatedAt": "2026-12-09T12:56:38.041Z"
 }
