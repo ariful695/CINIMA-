@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.128",
-  "latestVersionCode": 128,
+  "latestVersion": "1.2.129",
+  "latestVersionCode": 129,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.128-128/AVOPLAY.apk",
-  "sha256": "3f5afb9cf224788af3476a31effdfee5172f3a652a2b6203d9a4ad1db8434549",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.129-129/AVOPLAY.apk",
+  "sha256": "2048022c1a6bf6593694e6cbdc8450dfbf9f33b08adf9ce1eac08aba605fa001",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Make lyrics open instantly and remove heavy entrance motion\n• Rebuild settings as separate category pages matching reference\n• Fix lyrics overlay layout and remove karaoke highlighting and sync controls",
+  "releaseNotes": "• Improve server health ranking and playback recovery stability\n• Make lyrics open instantly and remove heavy entrance motion\n• Rebuild settings as separate category pages matching reference",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T16:57:32.737Z"
+  "updatedAt": "2026-12-09T17:03:21.519Z"
 }
