@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.139",
-  "latestVersionCode": 139,
+  "latestVersion": "1.2.140",
+  "latestVersionCode": 140,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.139-139/AVOPLAY.apk",
-  "sha256": "f5a5813b09e8bbbd393b48a7d3ed2af7372d3858e03034733f573a62f20f09dd",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.140-140/AVOPLAY.apk",
+  "sha256": "e16ce866516e935584c4ffa2dced9437e93b277b3ff2e657451014e9ccae5862",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Remove misleading duplicate ping metric from server picker\n• Add separate server connection and response metrics\n• Correct continue watching remaining time label",
+  "releaseNotes": "• Add multi-probe server reliability scoring\n• Remove misleading duplicate ping metric from server picker\n• Add separate server connection and response metrics",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T17:54:13.456Z"
+  "updatedAt": "2026-12-09T18:00:22.106Z"
 }
