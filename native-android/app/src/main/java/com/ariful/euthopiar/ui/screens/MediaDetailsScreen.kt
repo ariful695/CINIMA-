@@ -62,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.decode.SvgDecoder
 import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.Episode
@@ -100,6 +99,7 @@ fun MediaDetailsScreen(
     }
     var isLoadingDetails by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
     var showSplash by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
+    var logoImageFailed by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(false) }
 
     var selectedTab by remember(seedItem.id, seedItem.mediaType) {
         mutableStateOf(if (seedItem.mediaType == MediaType.TV) "episodes" else "info")
@@ -314,16 +314,16 @@ fun MediaDetailsScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         val detailLogoRubber = Modifier.elasticLogoRubber("${activeItem.mediaType.value}:${activeItem.id}")
-                        if (!details.logoUrl.isNullOrBlank()) {
+                        if (!details.logoUrl.isNullOrBlank() && !logoImageFailed) {
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(details.logoUrl)
-                                    .decoderFactory(SvgDecoder.Factory())
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = activeItem.title,
                                 contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart,
+                                onError = { logoImageFailed = true },
                                 modifier = detailLogoRubber
                                     .height(74.dp)
                                     .widthIn(max = 260.dp)
@@ -724,15 +724,15 @@ fun MediaDetailsScreen(
                     .clickable { showSplash = false },
                 contentAlignment = Alignment.Center
             ) {
-                if (!details.logoUrl.isNullOrBlank()) {
+                if (!details.logoUrl.isNullOrBlank() && !logoImageFailed) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(details.logoUrl)
-                            .decoderFactory(SvgDecoder.Factory())
                             .crossfade(true)
                             .build(),
                         contentDescription = activeItem.title,
                         contentScale = ContentScale.Fit,
+                        onError = { logoImageFailed = true },
                         modifier = Modifier
                             .height(92.dp)
                             .widthIn(max = 260.dp)
