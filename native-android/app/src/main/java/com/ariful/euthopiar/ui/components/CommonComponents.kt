@@ -710,13 +710,53 @@ fun LandscapeContinueCard(
                 .background(AvoColors.CardDark)
                 .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(16.dp))
         ) {
-            if (imageUrl != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(imageUrl).crossfade(200).build(),
-                    contentDescription = progress.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+            val backdropPainter = imageUrl?.let { url ->
+                rememberAsyncImagePainter(
+                    model = ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(220)
+                        .build()
                 )
+            }
+            when {
+                backdropPainter == null ||
+                    backdropPainter.state is coil.compose.AsyncImagePainter.State.Error -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = progress.title,
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                        )
+                    }
+                }
+                backdropPainter.state is coil.compose.AsyncImagePainter.State.Loading ||
+                    backdropPainter.state is coil.compose.AsyncImagePainter.State.Empty -> {
+                    ShimmerBox(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                }
+                else -> {
+                    Image(
+                        painter = backdropPainter,
+                        contentDescription = progress.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             Box(
