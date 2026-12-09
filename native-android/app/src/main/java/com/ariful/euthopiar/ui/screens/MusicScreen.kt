@@ -1828,6 +1828,19 @@ fun MusicNowPlayingSheet(
             visualizerPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
+    // The playback service/audio session may become available after this sheet opens.
+    // Retry attaching until real waveform callbacks arrive; this is invisible to the UI.
+    LaunchedEffect(track.id, controller.isPlaying) {
+        if (controller.isPlaying &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            repeat(12) {
+                if (controller.visualizerHasSignal) return@LaunchedEffect
+                controller.startAudioVisualizer()
+                delay(500L)
+            }
+        }
+    }
     LaunchedEffect(activeModalView) {
         if (activeModalView == "lyrics") {
             lyricsAnimationVisible = false
@@ -2177,7 +2190,7 @@ fun MusicNowPlayingSheet(
                     )
                     // Read the existing audio-session waveform data to make the artwork
                     // react to the actual music without drawing any visualizer bars.
-                    val beatPeak = if (controller.isPlaying) {
+                    val beatPeak = if (controller.isPlaying && controller.visualizerHasSignal) {
                         ((controller.visualizerLevels.maxOrNull() ?: 0.08f) - 0.08f)
                             .div(0.92f)
                             .coerceIn(0f, 1f)
