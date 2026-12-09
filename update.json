@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.86",
-  "latestVersionCode": 86,
+  "latestVersion": "1.2.87",
+  "latestVersionCode": 87,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.86-86/AVOPLAY.apk",
-  "sha256": "9e2f5a28a6b94c1b42a28dd32548c2abe4cb1ae9240a83e5ae254d47daad141c",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.87-87/AVOPLAY.apk",
+  "sha256": "3bdf6fe1034d52221f24dacec72c6ca1440d2bca21c0b36f5a5d0306b801747d",
   "fileSizeBytes": 18085503,
-  "releaseNotes": "• Fix AvoRepository class scope for music helpers\n• Keep shuffle queue ordered without repeating tracks\n• Reject preview and YouTube embed URLs as playable music streams\n• Keep search playback independent from search results queue",
+  "releaseNotes": "• Make music autoplay resilient to ended and unavailable tracks\n• Fix AvoRepository class scope for music helpers\n• Keep shuffle queue ordered without repeating tracks",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T04:24:22.290Z"
+  "updatedAt": "2026-12-09T04:34:30.687Z"
 }
