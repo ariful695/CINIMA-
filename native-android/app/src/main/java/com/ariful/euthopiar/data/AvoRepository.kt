@@ -2116,7 +2116,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         audioUrl = o.optString("audioUrl"),
                         releaseYear = o.optString("releaseYear"),
                         language = o.optString("language", "English"),
-                        genre = o.optString("genre")
+                        genre = o.optString("genre"),
+                        mood = o.optString("mood")
                     )
                 )
             }
@@ -2207,8 +2208,45 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    suspend fun getMusicRadioRecommendations(
+        track: MusicTrack,
+        excludeIds: List<String> = emptyList()
+    ): List<MusicTrack> {
+        val params = buildString {
+            append("trackId=${encode(track.id)}")
+            append("&title=${encode(track.title)}")
+            append("&artist=${encode(track.artist)}")
+            append("&album=${encode(track.album)}")
+            append("&language=${encode(track.language)}")
+            if (track.genre.isNotBlank()) append("&genre=${encode(track.genre)}")
+            if (track.mood.isNotBlank()) append("&mood=${encode(track.mood)}")
+            if (excludeIds.isNotEmpty()) append("&excludeIds=${encode(excludeIds.distinct().take(40).joinToString(","))}")
+        }
+        val body = getText("${baseUrl()}/api/music/radio?$params", 22) ?: return emptyList()
+        return try {
+            val json = JSONObject(body)
+            val detectedGenre = json.optString("genre", track.genre)
+            val detectedMood = json.optString("mood", track.mood)
+            parseMusicTracks(json.optJSONArray("tracks")).map { candidate ->
+                candidate.copy(
+                    genre = candidate.genre.ifBlank { detectedGenre },
+                    mood = candidate.mood.ifBlank { detectedMood }
+                )
+            }.filterNot { it.id == track.id }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun resolveMusicAudioUrl(track: MusicTrack): String? {
-        val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}"
+        val exactAudioUrl = track.audioUrl.trim()
+        if (exactAudioUrl.startsWith("http", ignoreCase = true) &&
+            !exactAudioUrl.contains("preview", ignoreCase = true) &&
+            !exactAudioUrl.contains("youtube.com/embed", ignoreCase = true)
+        ) {
+            return exactAudioUrl
+        }
+        val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}&duration=${track.durationSec.coerceAtLeast(0)}"
         val body = getText(url, 15)
         if (!body.isNullOrBlank()) {
             try {
