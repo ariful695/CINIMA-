@@ -47,6 +47,8 @@ class MusicPlayerController(
 
     var visualizerLevels by mutableStateOf(List(24) { 0.08f })
         private set
+    var visualizerHasSignal by mutableStateOf(false)
+        private set
 
     var currentTrack by mutableStateOf<MusicTrack?>(null)
         private set
@@ -164,7 +166,10 @@ class MusicPlayerController(
                         }
                         (0.08f + peak * 1.8f).coerceIn(0.08f, 1f)
                     }
-                    scope.launch { visualizerLevels = bars }
+                    scope.launch {
+                        visualizerLevels = bars
+                        visualizerHasSignal = true
+                    }
                 }
                 override fun onFftDataCapture(visualizer: Visualizer, fft: ByteArray, samplingRate: Int) = Unit
             }, (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10000), true, false)
@@ -178,6 +183,7 @@ class MusicPlayerController(
         runCatching { audioVisualizer?.release() }
         audioVisualizer = null
         visualizerLevels = List(24) { 0.08f }
+        visualizerHasSignal = false
     }
 
     fun reloadProfileHistory() {
