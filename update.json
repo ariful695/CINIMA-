@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.119",
-  "latestVersionCode": 119,
+  "latestVersion": "1.2.120",
+  "latestVersionCode": 120,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.119-119/AVOPLAY.apk",
-  "sha256": "333bec77931e6316191c6050115c2856f0cc932147c807707bc85e4b6aefc6fb",
-  "fileSizeBytes": 18134687,
-  "releaseNotes": "• Fix server picker ranking with live ping and speed benchmarks\n• feat(providers): add CloudStream provider support and enhance audio language detection\n• Add smart stream health, subtitle styling, audio language preferences and playback lifecycle improvements",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.120-120/AVOPLAY.apk",
+  "sha256": "41af93ba12a3a25759eb81fee00aa0c663a0e52faa67131f5c0b4530b92d8d35",
+  "fileSizeBytes": 18152095,
+  "releaseNotes": "• Refresh AVOPLAY logo, animate opening splash, and improve video source playback\n• Fix server picker ranking with live ping and speed benchmarks\n• feat(providers): add CloudStream provider support and enhance audio language detection",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T14:51:47.079Z"
+  "updatedAt": "2026-12-09T15:46:19.913Z"
 }
