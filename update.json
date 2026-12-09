@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.142",
-  "latestVersionCode": 142,
+  "latestVersion": "1.2.144",
+  "latestVersionCode": 144,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.142-142/AVOPLAY.apk",
-  "sha256": "dcc7e9ebb71442496a6fd2349bac9fe71c898cbe35ba867c98109643ea1ded08",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.144-144/AVOPLAY.apk",
+  "sha256": "cba016412c72aa7500dc839dd5bf1079547faeab3569c21fcc8cce65e4c514bf",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Restore complete repository state from Build #121\n• Recover video playback after network reconnect\n• Add multi-probe server reliability scoring",
+  "releaseNotes": "• Fix missing Live TV Event icon import\n• Fix Live TV playback and remove Guide section\n• Restore complete repository state from Build #121",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T18:18:58.137Z"
+  "updatedAt": "2026-12-09T18:27:48.495Z"
 }
