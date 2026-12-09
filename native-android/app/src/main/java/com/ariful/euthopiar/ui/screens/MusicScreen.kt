@@ -2193,14 +2193,14 @@ fun MusicNowPlayingSheet(
                     val beatMotion = remember { androidx.compose.animation.core.Animatable(0f) }
                     LaunchedEffect(controller.beatSequence) {
                         if (controller.beatSequence > 0 && controller.isPlaying) {
-                            beatMotion.snapTo(0.18f)
+                            beatMotion.snapTo(0.04f)
                             beatMotion.animateTo(
-                                1f,
-                                spring(dampingRatio = 0.34f, stiffness = 760f)
+                                0.32f,
+                                spring(dampingRatio = 0.62f, stiffness = 900f)
                             )
                             beatMotion.animateTo(
                                 0f,
-                                tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                             )
                         }
                     }
@@ -2247,10 +2247,10 @@ fun MusicNowPlayingSheet(
                                 .graphicsLayer {
                                     // A short spring pulse follows bass/transient peaks from the
                                     // currently playing audio session.
-                                    translationY = artworkPhase * 5.dp.toPx() - beatBounce * (9f + bassResponse * 5f).dp.toPx()
-                                    rotationZ = artworkPhase * 1.35f + beatBounce * (1.2f + bassResponse * 0.8f)
+                                    translationY = artworkPhase * 2.5.dp.toPx() - beatBounce * (2.2f + bassResponse * 1.2f).dp.toPx()
+                                    rotationZ = artworkPhase * 0.65f + beatBounce * (0.28f + bassResponse * 0.12f)
                                     val breathing = (if (controller.isPlaying) 1f + artworkGlow * 0.018f else 1f) +
-                                        bassResponse * 0.018f + beatBounce * (0.055f + bassResponse * 0.035f)
+                                        bassResponse * 0.006f + beatBounce * (0.014f + bassResponse * 0.008f)
                                     scaleX = breathing
                                     scaleY = breathing
                                 }
