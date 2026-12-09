@@ -38,6 +38,7 @@ class MusicPlayerController(
     private val scope = CoroutineScope(Dispatchers.Main)
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
+    private var radioJob: Job? = null
 
     var currentTrack by mutableStateOf<MusicTrack?>(null)
         private set
@@ -134,10 +135,15 @@ class MusicPlayerController(
     }
 
     fun playTrack(track: MusicTrack, contextQueue: List<MusicTrack> = emptyList()) {
-        if (contextQueue.isNotEmpty()) {
-            queue = contextQueue
-        } else if (queue.none { it.id == track.id }) {
-            queue = listOf(track) + queue
+        radioJob?.cancel()
+        val cleanQueue = contextQueue.distinctBy { it.id }
+        queue = if (cleanQueue.isEmpty()) {
+            // A direct Search tap is a single-track context, never the search result list.
+            listOf(track)
+        } else if (cleanQueue.any { it.id == track.id }) {
+            cleanQueue
+        } else {
+            listOf(track) + cleanQueue
         }
         currentTrack = track
         errorMessage = null
@@ -246,19 +252,47 @@ class MusicPlayerController(
 
     fun playNext() {
         val cur = currentTrack ?: return
-        if (queue.isEmpty()) return
-        if (isShuffled && queue.size > 1) {
+        val idx = queue.indexOfFirst { it.id == cur.id }
+
+        if (isShuffled) {
             val candidates = queue.filter { it.id != cur.id }
-            playTrack(candidates.random(), queue)
+            if (candidates.isNotEmpty()) {
+                playTrack(candidates.random(), queue)
+                return
+            }
+        } else if (idx >= 0 && idx + 1 < queue.size) {
+            playTrack(queue[idx + 1], queue)
             return
         }
-        val idx = queue.indexOfFirst { it.id == cur.id }
-        val nextIdx = if (idx >= 0 && idx + 1 < queue.size) {
-            idx + 1
-        } else {
-            0
+
+        if (repeatMode == "all" && queue.size > 1) {
+            playTrack(queue.first(), queue)
+            return
         }
-        playTrack(queue[nextIdx], queue)
+
+        // Queue finished: continue with the server's Spotify-style genre/mood radio.
+        if (radioJob?.isActive == true) return
+        radioJob = scope.launch {
+            val excluded = (recentTracks.take(12).map { it.id } + queue.map { it.id })
+                .distinct()
+            val recommendations = try {
+                repository.getMusicRadioRecommendations(cur, excluded)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val candidates = recommendations
+                .filterNot { it.id == cur.id }
+                .distinctBy { it.id }
+            if (candidates.isNotEmpty()) {
+                val radioQueue = listOf(cur) + candidates
+                val next = if (isShuffled) candidates.random() else candidates.first()
+                radioJob = null
+                playTrack(next, radioQueue)
+            } else {
+                radioJob = null
+                errorMessage = "No suitable next track found. Try another song."
+            }
+        }
     }
 
     fun playPrevious() {
@@ -267,10 +301,14 @@ class MusicPlayerController(
             return
         }
         val cur = currentTrack ?: return
-        if (queue.isEmpty()) return
         val idx = queue.indexOfFirst { it.id == cur.id }
-        val prevIdx = if (idx > 0) idx - 1 else queue.lastIndex
-        playTrack(queue[prevIdx], queue)
+        if (idx > 0) {
+            playTrack(queue[idx - 1], queue)
+        } else {
+            // Spotify-style: Previous on the first track restarts it instead of jumping to the end.
+            seekTo(0L)
+            mediaController?.play()
+        }
     }
 
     fun pauseForVideoPlayback() {
@@ -282,6 +320,7 @@ class MusicPlayerController(
     fun release() {
         progressJob?.cancel()
         resolveJob?.cancel()
+        radioJob?.cancel()
         MusicPlaybackService.onSkipNextRequested = null
         MusicPlaybackService.onSkipPreviousRequested = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
