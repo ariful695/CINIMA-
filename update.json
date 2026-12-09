@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.112",
-  "latestVersionCode": 112,
+  "latestVersion": "1.2.113",
+  "latestVersionCode": 113,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.112-112/AVOPLAY.apk",
-  "sha256": "679e61a95d9f715af03d08aa8f906f9875d7f891bab81d80f836a27c0d768e7c",
-  "fileSizeBytes": 18101919,
-  "releaseNotes": "• Improve genre-matched autoplay and artist/album search\n• Fix smart autoplay matching and music search artist/album results\n• Reduce music artwork beat bounce intensity",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.113-113/AVOPLAY.apk",
+  "sha256": "da959a967d3b2f3b4ab4d10e011415f34bb6b447391394f82eabde595c368c66",
+  "fileSizeBytes": 18134687,
+  "releaseNotes": "• Add persistent music library downloads and playlists\n• Improve genre-matched autoplay and artist/album search\n• Fix smart autoplay matching and music search artist/album results",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T12:02:53.945Z"
+  "updatedAt": "2026-12-09T12:19:05.916Z"
 }
