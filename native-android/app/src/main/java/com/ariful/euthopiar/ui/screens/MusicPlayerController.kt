@@ -8,6 +8,7 @@ import android.media.audiofx.Visualizer
 import androidx.core.content.ContextCompat
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -48,6 +49,10 @@ class MusicPlayerController(
     var visualizerLevels by mutableStateOf(List(24) { 0.08f })
         private set
     var visualizerHasSignal by mutableStateOf(false)
+        private set
+    var visualizerBassEnergy by mutableStateOf(0f)
+        private set
+    var beatSequence by mutableIntStateOf(0)
         private set
 
     var currentTrack by mutableStateOf<MusicTrack?>(null)
@@ -152,39 +157,101 @@ class MusicPlayerController(
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         val sessionId = MusicPlaybackService.audioSessionId
         if (sessionId <= 0 || audioVisualizer != null) return
+
+        var effect: Visualizer? = null
         runCatching {
-            val effect = Visualizer(sessionId)
-            effect.captureSize = Visualizer.getCaptureSizeRange()[1]
-            effect.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
-                override fun onWaveFormDataCapture(visualizer: Visualizer, waveform: ByteArray, samplingRate: Int) {
-                    val bars = List(24) { index ->
-                        val start = index * waveform.size / 24
-                        val end = ((index + 1) * waveform.size / 24).coerceAtLeast(start + 1)
-                        var peak = 0f
-                        for (i in start until end) {
-                            val sample = waveform[i].toInt() and 0xFF
-                            val amplitude = kotlin.math.abs(sample - 128).toFloat() / 128f
-                            if (amplitude > peak) peak = amplitude
+            var bassFloor = 0.035f
+            var lastBeatAtMs = 0L
+            val captureRange = Visualizer.getCaptureSizeRange()
+            // 1024-point FFT gives useful bass separation without using the maximum
+            // capture size on every device.
+            val captureSize = 1024.coerceIn(captureRange[0], captureRange[1])
+            effect = Visualizer(sessionId).also { visualizer ->
+                visualizer.captureSize = captureSize
+                val captureRate = Visualizer.getMaxCaptureRate().coerceAtMost(30_000).coerceAtLeast(10_000)
+                val listenerResult = visualizer.setDataCaptureListener(
+                    object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(
+                            visualizer: Visualizer,
+                            waveform: ByteArray,
+                            samplingRate: Int
+                        ) = Unit
+
+                        override fun onFftDataCapture(
+                            visualizer: Visualizer,
+                            fft: ByteArray,
+                            samplingRate: Int
+                        ) {
+                            if (!isPlaying || fft.size < 16) return
+                            val binCount = fft.size / 2
+                            val magnitudes = FloatArray(binCount)
+                            for (bin in 1 until binCount) {
+                                val real = fft[bin * 2].toInt()
+                                val imaginary = fft[bin * 2 + 1].toInt()
+                                magnitudes[bin] = kotlin.math.sqrt(
+                                    (real * real + imaginary * imaginary).toFloat()
+                                )
+                            }
+
+                            val bassEnd = minOf(13, binCount)
+                            var bassTotal = 0f
+                            var bassBins = 0
+                            for (bin in 2 until bassEnd) {
+                                bassTotal += magnitudes[bin]
+                                bassBins++
+                            }
+                            val bassEnergy = if (bassBins > 0) {
+                                (bassTotal / bassBins / 72f).coerceIn(0f, 1f)
+                            } else 0f
+
+                            // Build frequency-shaped values for internal motion only.
+                            val levels = List(24) { index ->
+                                val start = (2 + index * 2).coerceAtMost(binCount - 1)
+                                val end = (start + 2).coerceAtMost(binCount)
+                                var peak = 0f
+                                for (bin in start until end) peak = maxOf(peak, magnitudes[bin])
+                                (peak / 92f).coerceIn(0.06f, 1f)
+                            }
+
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            val isBeat = bassEnergy > maxOf(0.14f, bassFloor * 1.34f) &&
+                                now - lastBeatAtMs > 190L
+                            // Adaptive floor follows the song's average bass level.
+                            bassFloor = bassFloor * 0.94f + bassEnergy * 0.06f
+                            if (isBeat) lastBeatAtMs = now
+
+                            scope.launch {
+                                visualizerLevels = levels
+                                visualizerBassEnergy = bassEnergy
+                                visualizerHasSignal = true
+                                if (isBeat) beatSequence++
+                            }
                         }
-                        (0.08f + peak * 1.8f).coerceIn(0.08f, 1f)
-                    }
-                    scope.launch {
-                        visualizerLevels = bars
-                        visualizerHasSignal = true
-                    }
-                }
-                override fun onFftDataCapture(visualizer: Visualizer, fft: ByteArray, samplingRate: Int) = Unit
-            }, (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10000), true, false)
-            effect.enabled = true
+                    },
+                    captureRate,
+                    false,
+                    true
+                )
+                check(listenerResult == Visualizer.SUCCESS) { "Audio FFT listener unavailable: $listenerResult" }
+                visualizer.enabled = true
+            }
             audioVisualizer = effect
+        }.onFailure {
+            runCatching { effect?.enabled = false }
+            runCatching { effect?.release() }
+            audioVisualizer = null
+            visualizerHasSignal = false
+            visualizerBassEnergy = 0f
         }
     }
 
     fun stopAudioVisualizer() {
+        runCatching { audioVisualizer?.setDataCaptureListener(null, 0, false, false) }
         runCatching { audioVisualizer?.enabled = false }
         runCatching { audioVisualizer?.release() }
         audioVisualizer = null
-        visualizerLevels = List(24) { 0.08f }
+        visualizerLevels = List(24) { 0.06f }
+        visualizerBassEnergy = 0f
         visualizerHasSignal = false
     }
 

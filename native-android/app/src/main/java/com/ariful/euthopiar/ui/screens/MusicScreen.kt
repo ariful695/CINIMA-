@@ -2188,21 +2188,26 @@ fun MusicNowPlayingSheet(
                         animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse),
                         label = "artworkGlow"
                     )
-                    // Read the existing audio-session waveform data to make the artwork
-                    // react to the actual music without drawing any visualizer bars.
-                    val beatPeak = if (controller.isPlaying && controller.visualizerHasSignal) {
-                        ((controller.visualizerLevels.maxOrNull() ?: 0.08f) - 0.08f)
-                            .div(0.92f)
-                            .coerceIn(0f, 1f)
+                    // FFT-derived bass energy triggers a distinct spring hit on each beat.
+                    // The artwork is the only visible audio-reactive element.
+                    val beatMotion = remember { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(controller.beatSequence) {
+                        if (controller.beatSequence > 0 && controller.isPlaying) {
+                            beatMotion.snapTo(0.18f)
+                            beatMotion.animateTo(
+                                1f,
+                                spring(dampingRatio = 0.34f, stiffness = 760f)
+                            )
+                            beatMotion.animateTo(
+                                0f,
+                                tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                    val beatBounce = if (controller.isPlaying) beatMotion.value else 0f
+                    val bassResponse = if (controller.isPlaying && controller.visualizerHasSignal) {
+                        controller.visualizerBassEnergy.coerceIn(0f, 1f)
                     } else 0f
-                    val beatBounce by animateFloatAsState(
-                        targetValue = beatPeak,
-                        animationSpec = spring(
-                            dampingRatio = 0.48f,
-                            stiffness = 520f
-                        ),
-                        label = "artworkBeatBounce"
-                    )
                     val artworkShape = RoundedCornerShape(
                         topStart = 54.dp,
                         topEnd = 22.dp,
@@ -2242,10 +2247,10 @@ fun MusicNowPlayingSheet(
                                 .graphicsLayer {
                                     // A short spring pulse follows bass/transient peaks from the
                                     // currently playing audio session.
-                                    translationY = artworkPhase * 5.dp.toPx() - beatBounce * 8.dp.toPx()
-                                    rotationZ = artworkPhase * 1.35f + beatBounce * 0.9f
+                                    translationY = artworkPhase * 5.dp.toPx() - beatBounce * (9f + bassResponse * 5f).dp.toPx()
+                                    rotationZ = artworkPhase * 1.35f + beatBounce * (1.2f + bassResponse * 0.8f)
                                     val breathing = (if (controller.isPlaying) 1f + artworkGlow * 0.018f else 1f) +
-                                        beatBounce * 0.055f
+                                        bassResponse * 0.018f + beatBounce * (0.055f + bassResponse * 0.035f)
                                     scaleX = breathing
                                     scaleY = breathing
                                 }
