@@ -2261,15 +2261,21 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
                 val resolved = resolveServerUrl(direct)
-                if (resolved.isNotBlank() && !resolved.contains("preview", ignoreCase = true)) {
+                if (isPlayableMusicUrl(resolved)) {
                     return resolved
                 }
             } catch (_: Exception) {}
         }
-        if (track.audioUrl.startsWith("http", ignoreCase = true) && !track.audioUrl.contains("preview", ignoreCase = true)) {
-            return track.audioUrl
-        }
-        return track.audioUrl.takeIf { it.isNotBlank() }
+        return track.audioUrl.takeIf { isPlayableMusicUrl(it) }
+    }
+
+    private fun isPlayableMusicUrl(url: String): Boolean {
+        val clean = url.trim()
+        return clean.startsWith("http", ignoreCase = true) &&
+            !clean.contains("preview", ignoreCase = true) &&
+            !clean.contains("youtube.com/embed", ignoreCase = true) &&
+            !clean.contains("youtu.be/", ignoreCase = true)
+    }
     }
 
     suspend fun getMusicLyrics(track: MusicTrack): MusicLyricsData {
