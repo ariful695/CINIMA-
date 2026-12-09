@@ -962,7 +962,7 @@ fun SettingsScreen(
                             reduceMotion = it; settingPrefs.setSettingBoolean("reduce_motion", it)
                         }
                         PreferenceSwitchRow("AMOLED true black", "Use pure #000000 surfaces to reduce display power on AMOLED screens", trueBlack) {
-                            trueBlack = it; settingPrefs.setSettingBoolean("true_black", it)
+                            trueBlack = it; settingPrefs.setSettingBoolean("true_black", it); onSelectThemeStyle(if (it) ThemeStyle.AMOLED else ThemeStyle.CINEMATIC)
                         }
                     }
                 }
@@ -1038,6 +1038,25 @@ private fun PreferenceStepperRow(title: String, description: String, value: Int,
             Text("−", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onValue((value - step).coerceAtLeast(min)) })
             Text("$value$suffix", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Text("+", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onValue((value + step).coerceAtMost(max)) })
+        }
+    }
+}
+
+
+@Composable
+private fun PreferenceChoiceRow(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { option ->
+            val active = selected == option
+            Box(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
+                    .background(if (active) Color.White else Color(0xFF111111))
+                    .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(13.dp))
+                    .clickable { onSelect(option) }.padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(option, color = if (active) Color.Black else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
         }
     }
 }

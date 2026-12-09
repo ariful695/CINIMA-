@@ -295,10 +295,12 @@ fun Modifier.elasticLogoRubber(
 
 @Composable
 fun rememberSpringTapModifier(onClick: () -> Unit, scaleDown: Float = 0.94f): Modifier {
+    val prefs = remember { com.ariful.euthopiar.data.AppPreferences(LocalContext.current) }
+    val effectiveScaleDown = if (prefs.getSettingBoolean("reduce_motion", false)) 1f else scaleDown
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) scaleDown else 1f,
+        targetValue = if (pressed) effectiveScaleDown else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
         label = "tapScale"
     )
