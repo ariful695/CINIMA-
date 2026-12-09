@@ -62,7 +62,7 @@ export function isPlavioHdSource(source: StreamSource): boolean {
 }
 
 const PROVIDER_BRAND_STRIP_REGEX =
-  /\b(?:playfy(?:\s*provider)?|cricify|cricfy|playztv|plavio(?:\s*hd)?|nuvio(?:\s*plugin)?(?:\.com)?|stremio(?:-addons)?(?:\.net)?|cloudstream(?:\s*repo)?|torrentio|torrentsdb|stremthru(?:\s*torz)?|filtorrent|ytztvio|torrentclaw|meteor|knightcrawler|mediafusion|comet|jackettio|(?:the)?piratebay|tpb|il\s*corsaro\s*viola|ilcorsaroviola|peerflix|4khdhub|hdhub(?:4u)?|cncverse|uhdmovies|hdmovie2|vegamovies|moviesdrive|moviesmod|multimovies|desiflix|desicinemas|hindmoviez|netmirror|castle|moviebox|showbox|superstream|redflix|allmovieland|vidrock|vidlink|vixsrc|movix|pikashow|cinefreak|ls2allanimes|animesalt|animelok|animedekho|anikototv|anikoto|toonhub|kurage|reanime|goated|cinemeta|opensubtitles|daddylive|crichd)\b/gi;
+  /\b(?:playfy(?:\s*provider)?|cricify|cricfy|playztv|plavio(?:\s*hd)?|nuvio(?:\s*plugin)?(?:\.com)?|stremio(?:-addons)?(?:\.net)?|cloudstream(?:\s*repo)?|torrentio|torrentsdb|stremthru(?:\s*torz)?|filtorrent|ytztvio|torrentclaw|meteor|knightcrawler|mediafusion|comet|jackettio|(?:the)?piratebay|tpb|il\s*corsaro\s*viola|ilcorsaroviola|peerflix|4khdhub|hdhub(?:4u)?|hdplay4u|cncverse|uhdmovies|hdmovie2|vegamovies|moviesdrive|moviesmod|multimovies|bollyflix|desiflix|desicinemas|hindmoviez|netmirror|castle|moviebox|showbox|superstream|redflix|allmovieland|vidrock|vidlink|vixsrc|movix|pikashow|cinefreak|raghav(?:\s*sources)?|ls2allanimes|animesalt|animelok|animedekho|anikototv|anikoto|anilight|anisu[ge]*|toonhub|kurage|reanime|goated|cinemeta|opensubtitles|daddylive|crichd)\b/gi;
 
 export function sanitizeSourceDisplayName(
   rawName?: string | null,
@@ -120,8 +120,10 @@ const PROVIDER_SHORT_CODE_RULES: Array<{ test: RegExp; code: string }> = [
   { test: /\bcncverse\b/i, code: 'CNC' },
   { test: /\b4khdhub\b/i, code: '4KH' },
   { test: /\bhdhub(?:4u)?\b/i, code: 'HH' },
+  { test: /\bhdplay4u\b/i, code: 'HP4' },
   { test: /\buhdmovies\b/i, code: 'UHD' },
   { test: /\bhdmovie2\b/i, code: 'HM2' },
+  { test: /\bbollyflix\b/i, code: 'BF' },
   { test: /\bnetmirror\b/i, code: 'NM' },
   { test: /\bvegamovies\b/i, code: 'VM' },
   { test: /\bmoviesdrive\b/i, code: 'MD' },
@@ -132,6 +134,7 @@ const PROVIDER_SHORT_CODE_RULES: Array<{ test: RegExp; code: string }> = [
   { test: /\bdesiflix\b/i, code: 'DF' },
   { test: /\bdesicinemas\b/i, code: 'DC' },
   { test: /\bhindmoviez\b/i, code: 'HMZ' },
+  { test: /\braghav\b/i, code: 'RGV' },
   { test: /\beinthusan\b/i, code: 'EIN' },
   { test: /\bcastle\b/i, code: 'CS' },
   { test: /\bmoviebox\b/i, code: 'MB' },

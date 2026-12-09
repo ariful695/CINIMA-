@@ -1243,6 +1243,77 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "hi"
         ],
         "icon": "https://xdmovies.site/assets/logo1.png"
+      },
+      {
+        "id": "phisher98-3-hdhub4u",
+        "name": "HDHub4u",
+        "description": "Hindi dubbed & Dual-Audio direct links",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=hdhub4u.me.uk&sz=128"
+      },
+      {
+        "id": "phisher98-4-castle",
+        "name": "Castle",
+        "description": "Hindi, English & Multi-Audio direct OTT mirrors",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ],
+        "icon": "https://static.hbayy.com/simple-blog-13/prod/_nuxt/big-logo.DESZ4mBj.png"
+      },
+      {
+        "id": "phisher98-5-vidnest-anime",
+        "name": "VidnestAnime",
+        "description": "Hindi & Japanese/English anime streaming",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en",
+          "ja"
+        ],
+        "icon": "https://vidnest.fun/favicon.ico"
+      },
+      {
+        "id": "phisher98-6-streamflix",
+        "name": "StreamFlix",
+        "description": "Hindi & Multi-Audio direct HD streams",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=streamflix.app&sz=128"
+      },
+      {
+        "id": "phisher98-7-moviebox",
+        "name": "MovieBox",
+        "description": "Hindi & Dual-Audio movies and series",
+        "types": [
+          "movie",
+          "tv"
+        ],
+        "languages": [
+          "hi",
+          "en"
+        ],
+        "icon": "https://www.google.com/s2/favicons?domain=moviebox.ph&sz=128"
       }
     ]
   },
@@ -1891,17 +1962,20 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
   },
   {
     "id": "nuvio-yoruix-0",
-    "name": "Yoru",
+    "name": "Yoru (Tapframe Mirror)",
     "author": "yoruix",
-    "description": "The core multi-language provider for Nuvio.",
+    "description": "Hindi, Dual-Audio & Anime multi-language provider for Nuvio (HDHub4u, MoviesDrive, Castle, AllMovieLand, VidnestAnime, HiAnime).",
     "tags": [
-      "Multi language"
+      "Hindi",
+      "Multi language",
+      "Anime"
     ],
     "types": [
       "movie",
       "tv"
     ],
     "languages": [
+      "hi",
       "en"
     ],
     "manifestUrl": "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
@@ -2852,11 +2926,29 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Hindi & Regional"
   },
   {
+    "id": "stremionet-desiflix",
+    "slug": "desiflix",
+    "name": "DesiFlix (Hindi Movies & Series)",
+    "manifestUrl": "https://manifest.desitvhub.eu.org/manifest.json",
+    "description": "Indian serials, Bollywood movies and Hindi web series over direct HTTPS MP4 up to 4K.",
+    "logo": "https://manifest.desitvhub.eu.org/logo.png",
+    "category": "Hindi & Regional"
+  },
+  {
+    "id": "stremionet-raghav-sources",
+    "slug": "raghav-sources",
+    "name": "Raghav Sources (Anime & Multi)",
+    "manifestUrl": "https://raghav-sources.freedomgamingyt-c35.workers.dev/manifest.json",
+    "description": "Direct HLS anime & series sources (Re:ANIME, AniLight, AniKoto, AniSuge, MegaPlay).",
+    "logo": "https://raghav-sources.freedomgamingyt-c35.workers.dev/logo.png",
+    "category": "Anime"
+  },
+  {
     "id": "stremionet-cncverse-bridge",
     "slug": "cncverse-bridge",
     "name": "CNCVerse Bridge (Hindi & Multi)",
-    "manifestUrl": "https://cncverse.dpdns.org/manifest.json",
-    "description": "Requires personal profile configuration at https://cncverse.dpdns.org/configure (unconfigured bare manifest returns 403).",
+    "manifestUrl": "https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu/manifest.json",
+    "description": "Indian OTT, Hindi & multi-audio HLS streams via configured CNCVerse Bridge profile.",
     "logo": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png",
     "category": "Hindi & Regional"
   },
@@ -3089,8 +3181,8 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "id": "stremionet-cncverse-bridge-streams",
     "slug": "cncverse-bridge",
     "name": "CNCVerse Bridge",
-    "manifestUrl": "https://cncverse.dpdns.org/manifest.json",
-    "description": "Requires personal profile configuration at https://cncverse.dpdns.org/configure (unconfigured bare manifest returns 403).",
+    "manifestUrl": "https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu/manifest.json",
+    "description": "Indian OTT, Hindi & multi-audio HLS streams via CNCVerse Bridge.",
     "logo": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png",
     "category": "Hindi & Regional"
   },
@@ -3798,9 +3890,9 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
   {
     "id": "stremionet-torrentio",
     "slug": "torrentio",
-    "name": "Torrentio",
-    "manifestUrl": "https://torrentio.strem.fun/manifest.json",
-    "description": "Provides torrent streams from scraped torrent providers. Currently supports YTS(+), EZTV(+), RARBG(+), 1337x(+), ThePirateBay(+), KickassTorrents(+), TorrentGalaxy(+), MagnetDL(+), HorribleSubs(+), NyaaSi(+), TokyoTosho(",
+    "name": "Torrentio (Hindi & Multi)",
+    "manifestUrl": "https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|language=hindi|sort=seeders/manifest.json",
+    "description": "Hindi, Dual-Audio & multi-resolution torrent streams for movies, series and anime (YTS, EZTV, 1337x, TPB, NyaaSi).",
     "logo": "https://torrentio.strem.fun/images/logo_v1.png",
     "category": "Streams"
   },

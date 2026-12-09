@@ -169,8 +169,11 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 const ESSENTIAL_STREMIO_SLUGS = [
   'plaviohd',
+  'desiflix',
   'hdhub',
+  'cncverse-bridge',
   'bollywood-streams',
+  'raghav-sources',
   'bharat-binge',
   'torrentio',
   'meteor-midnightignite',
@@ -678,12 +681,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // 1. Core built-in providers (Hindi & Indian prioritized first)
       const coreProviders = [
         { key: 'core:plaviohd', url: 'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json', name: 'PlavioHD (Hindi)' },
+        { key: 'core:desiflix', url: 'https://manifest.desitvhub.eu.org/manifest.json', name: 'DesiFlix (Hindi Direct MP4)' },
         { key: 'core:hdhub', url: 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json', name: 'HdHub Multi-Audio (Hindi)' },
+        { key: 'core:cncverse', url: 'https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu/manifest.json', name: 'CNCVerse Bridge (Hindi OTT)' },
         { key: 'core:bollywood', url: 'https://bollywood-streams.onrender.com/manifest.json', name: 'Bollywood Streams (Hindi)' },
+        { key: 'core:raghav', url: 'https://raghav-sources.freedomgamingyt-c35.workers.dev/manifest.json', name: 'Raghav Sources (Anime & Series)' },
         { key: 'core:nuvio', url: 'https://raw.githubusercontent.com/SA7ANI/cb-providers/refs/heads/main/manifest.json', name: 'Nuvio Hindi & Direct Scraper' },
         { key: 'core:cloudstream', url: 'https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json', name: 'CloudStream Plugins (Hindi)' },
         { key: 'core:bengali_serials', url: '/api/bengali/catalog', name: 'Zee Bangla & Bengali Serials' },
-        { key: 'core:torrentio', url: 'https://torrentio.strem.fun/manifest.json', name: 'Torrentio P2P Scraper' },
+        { key: 'core:torrentio', url: 'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|language=hindi|sort=seeders/manifest.json', name: 'Torrentio (Hindi & Multi P2P)' },
         { key: 'core:meteor', url: 'https://meteorfortheweebs.midnightignite.me/stremio/manifest.json', name: 'Meteor P2P Add-on' },
         { key: 'core:torrentsdb', url: 'https://torrentsdb.com/manifest.json', name: 'TorrentsDB Indexer' },
         { key: 'core:pipe', url: 'https://pipe.boringways.workers.dev/manifest.json', name: 'Pipe Streams Add-on' },

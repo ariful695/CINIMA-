@@ -72,11 +72,13 @@ const CB_HINDI_SCRAPER_IDS = new Set([
   'netmirror', 'castle', 'moviebox', 'desiflix', 'vegamovies', 'multimovies',
   'moviesdrive', '4khdhub', 'hdhub4u', 'playimdb', 'moviesmod', 'einthusan',
   'toonstream', 'puretoons', 'animeworld', 'animesalt', 'cinecity', 'allmovieland',
-  'movieblast', 'streamflix', 'nuvio-vegamovies', 'cinemacity', 'flixindia',
+  'movieblast', 'streamflix', 'nuvio-vegamovies', 'cinemacity', 'cinestream', 'flixindia',
   'hdmovie2', 'movies4u', 'hindmoviez', 'uhdmovies', 'zinkmovies', 'xdmovies',
   'dooflix', 'ctgmovies', 'moonflix', 'peachify', 'gramcinema', 'hdghartv',
   'fibwatch', 'xpass', '1shows', 'toonhub', 'animelok', 'ls2allanimes',
-  'animedekho', 'anikototv', 'cinefreak', 'movieshunt', 'goated', 'reanime', 'kurage', 'anikage', 'anizen'
+  'animedekho', 'anikototv', 'anikoto', 'hdplay4u', 'dvdplay', 'mallumv',
+  'vidnest-anime', 'cinefreak', 'movieshunt', 'goated', 'reanime', 'kurage',
+  'anikage', 'anizen', 'animedubhindi', 'bollyflix'
 ]);
 
 const DEFAULT_UA =
@@ -132,6 +134,7 @@ const ANIME_CARTOON_SCRAPER_IDS = new Set([
   'allanime',
   'animepahe',
   'animedekho',
+  'animedubhindi',
   'animetsu',
   'hianime',
   'reanime',
@@ -153,6 +156,8 @@ const ANIME_CARTOON_SCRAPER_IDS = new Set([
   'toonhub',
   'animelok',
   'anikototv',
+  'anikoto',
+  'cb-anikoto',
 ]);
 
 const ASIAN_DRAMA_SCRAPER_IDS = new Set(['onlykdrama', 'kisskh']);
@@ -1667,6 +1672,9 @@ function extractAudioLanguages(raw: NuvioRawStream & { _serverKey?: string }, sc
   }
   if (!isVidrock && langs.length === 1 && (langs.includes('hi') || langs.includes('hin'))) {
     return hasMultiHint ? ['Hindi', 'English'] : ['Hindi'];
+  }
+  if (!isVidrock && hasMultiHint && (langs.includes('hi') || langs.includes('hin'))) {
+    return ['Hindi', 'English'];
   }
   if (langs.length === 1 && (langs.includes('bn') || langs.includes('ba'))) {
     return ['Bengali'];
@@ -6117,6 +6125,7 @@ async function startServer() {
         extraCbScrapers = cbManifest.scrapers
           .filter((s) => {
             if (!CB_HINDI_SCRAPER_IDS.has(s.id) || isLiveTvNuvioScraper(s)) return false;
+            if (!isAnimationOrAnime && ANIME_CARTOON_SCRAPER_IDS.has(s.id)) return false;
             if (claimedCbIds.has(normalizeDedupScraperId(s.id))) return false;
             if (disabledIdsSet && (disabledIdsSet.has(s.id) || disabledIdsSet.has(`cb-${s.id}`))) return false;
             if (s.supportedTypes && s.supportedTypes.length > 0) {
@@ -6154,6 +6163,8 @@ async function startServer() {
         'cb-4khdhub',
         'hdhub4u',
         'cb-hdhub4u',
+        'hdplay4u',
+        'cb-hdplay4u',
         'vegamovies',
         'cb-vegamovies',
         'nuvio-vegamovies',
@@ -6184,6 +6195,9 @@ async function startServer() {
         'anikage',
         'cb-anikage',
         'anikototv',
+        'anikoto',
+        'cb-anikoto',
+        'vidnest-anime',
         'anizen',
         'cb-anizen',
         'kurage',
@@ -7513,7 +7527,9 @@ async function startServer() {
             }
 
             let detailHint = 'Online';
-            if (parsed) {
+            if (Array.isArray(parsed)) {
+              detailHint = `${parsed.length} plugins`;
+            } else if (parsed) {
               if (Array.isArray(parsed.scrapers)) {
                 detailHint = `${parsed.scrapers.length} scrapers`;
               } else if (typeof parsed.version === 'string') {

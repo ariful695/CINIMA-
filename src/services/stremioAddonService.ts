@@ -277,7 +277,7 @@ const STREMIO_NOISE_WORDS = new Set([
   'torrentio', 'mediafusion', 'comet', 'bollystreams', 'cncverse', 'bridge', 'stremify', 'webstreamr',
   'plavio', 'plaviohd', 'hdhub', 'hdhub4u', '4khdhub', 'vegamovies', 'moviesdrive', 'moviesmod', 'desiflix',
   'hindmoviez', 'netmirror', 'cinefreak', 'animelok', 'animesalt', 'animeworld', 'toonhub', 'katmoviehd',
-  'bollyflix', 'mkvcinemas', 'filmyzilla',
+  'bollyflix', 'mkvcinemas', 'filmyzilla', 'raghav', 'anikoto', 'anilight', 'anisu',
   'nf', 'amzn', 'dsnp', 'hbo', 'atvp', 'hulu', 'hdr', 'hdr10', 'dv', 'sdr', 'seeds', 'seed', 'seeders',
   'peers', 'server', 'fast', 'direct', 'stream', 'streams', 'mirror', 'source', 'hubcloud', 'fsl', 'gpdl',
   'gdflix', 'vcloud', 'hubdrive', 'pixeldrain', 'pixel', 'workers', 'cloudflare', 'cdn', 'fourkhdhub',
@@ -618,10 +618,12 @@ export const stremioAddonService = {
     const getAddonLanguagePriority = (addon: { id?: string; manifestUrl?: string; name?: string }) => {
       const hay = `${addon.id || ''} ${addon.manifestUrl || ''} ${addon.name || ''}`.toLowerCase();
       if (hay.includes('plavio')) return 0;
-      if (hay.includes('hdhub')) return 1;
-      if (hay.includes('bollywood')) return 2;
+      if (hay.includes('desiflix') || hay.includes('desitvhub')) return 1;
+      if (hay.includes('hdhub')) return 2;
       if (hay.includes('cncverse')) return 3;
-      return 4;
+      if (hay.includes('bollywood')) return 4;
+      if (hay.includes('raghav')) return 5;
+      return 6;
     };
     const orderedAddons = [...addons].sort((a, b) => {
       const langDiff = getAddonLanguagePriority(a) - getAddonLanguagePriority(b);

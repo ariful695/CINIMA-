@@ -571,20 +571,28 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     private fun detectAudioLanguageLabel(text: String, providerName: String = ""): String {
-        val hay = "$text $providerName"
+        val primary = text.trim()
         val tags = mutableListOf<String>()
-        if (Regex("\\bhindi\\b|\\bhin\\b|\\bbollywood\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Hindi")
-        if (Regex("\\benglish\\b|\\beng\\b|🇬🇧|🇺🇸", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("English")
-        if (Regex("\\btamil\\b|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Tamil")
-        if (Regex("\\btelugu\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Telugu")
-        if (Regex("\\bmalayalam\\b|\\bmal\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Malayalam")
-        if (Regex("\\bkannada\\b|\\bkan\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Kannada")
-        if (Regex("\\bbengali\\b|\\bbangla\\b|\\bben\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Bengali")
-        if (Regex("\\bjapanese\\b|\\bjpn\\b|\\bsub\\b|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Japanese")
-        if (Regex("\\bkorean\\b|\\bkor\\b|🇰🇷", RegexOption.IGNORE_CASE).containsMatchIn(hay)) tags.add("Korean")
+        if (Regex("\\bhindi\\b|\\bhin\\b|\\bbollywood\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Hindi")
+        if (Regex("\\benglish\\b|\\beng\\b|🇬🇧|🇺🇸", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("English")
+        if (Regex("\\btamil\\b|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Tamil")
+        if (Regex("\\btelugu\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Telugu")
+        if (Regex("\\bmalayalam\\b|\\bmal\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Malayalam")
+        if (Regex("\\bkannada\\b|\\bkan\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Kannada")
+        if (Regex("\\bbengali\\b|\\bbangla\\b|\\bben\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Bengali")
+        if (Regex("\\bjapanese\\b|\\bjpn\\b|\\bsub\\b|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Japanese")
+        if (Regex("\\bkorean\\b|\\bkor\\b|🇰🇷", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Korean")
+        val hasDualOrMultiHint = Regex("\\bdual\\s*audio\\b|\\bmulti\\s*audio\\b|\\bdual\\b|\\bmulti\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)
         if (tags.size >= 2) return tags.take(2).joinToString(" / ")
-        if (tags.size == 1) return tags.first()
-        if (Regex("\\bdual\\s*audio\\b|\\bmulti\\s*audio\\b|\\bmulti\\b|\\bdual\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay)) {
+        if (tags.size == 1) {
+            if (hasDualOrMultiHint && tags.first() == "Hindi") return "Dual Audio (Hindi)"
+            return tags.first()
+        }
+        val dedicatedHindiSource = Regex("desiflix|bollywood|hindi-nuvio|hindmovie", RegexOption.IGNORE_CASE).containsMatchIn(providerName)
+        if (dedicatedHindiSource) {
+            return if (hasDualOrMultiHint) "Dual Audio (Hindi)" else "Hindi"
+        }
+        if (hasDualOrMultiHint) {
             return "Dual Audio"
         }
         return "Original"
@@ -752,7 +760,17 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val idCandidates = buildList {
             if (!imdbId.isNullOrBlank() && imdbId.startsWith("tt")) {
-                add(if (target.item.mediaType == MediaType.TV) "$imdbId:$season:$episode" else imdbId)
+                if (target.item.mediaType == MediaType.TV) {
+                    add("$imdbId:$season:$episode")
+                    if (mapping.altSeason != null && mapping.altEpisode != null) {
+                        add("$imdbId:${mapping.altSeason}:${mapping.altEpisode}")
+                    }
+                    if (mapping.absoluteEpisode != null) {
+                        add("$imdbId:1:${mapping.absoluteEpisode}")
+                    }
+                } else {
+                    add(imdbId)
+                }
             }
             val tmdbSeg = if (target.item.mediaType == MediaType.TV) "tmdb:${target.item.id}:$season:$episode" else "tmdb:${target.item.id}"
             add(tmdbSeg)
@@ -943,8 +961,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val allNuvio = (DefaultProviders.NUVIO_REPOS + customProviders.filter { it.kind == ProviderKind.NUVIO })
             .filter { !disabledIds.contains(it.id) }
-        val hindiPriorityUrls = allNuvio.take(4).map { it.manifestUrl }
-        val generalUrls = allNuvio.drop(4).map { it.manifestUrl }
+        val hindiPriorityUrls = allNuvio.take(5).map { it.manifestUrl }
+        val generalUrls = allNuvio.drop(5).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
 
         fun buildNuvioUrl(manifests: List<String>, extra: String): String = buildString {
@@ -2395,6 +2413,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 put("key", p.id)
                 put("kind", when (p.kind) {
                     ProviderKind.NUVIO -> "nuvio"
+                    ProviderKind.CLOUDSTREAM -> "cloudstream"
                     ProviderKind.STREMIO, ProviderKind.LIVE -> "stremio"
                 })
                 put("url", resolveServerUrl(p.manifestUrl))

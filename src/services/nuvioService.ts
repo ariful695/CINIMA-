@@ -147,63 +147,75 @@ export const nuvioService = {
   getInstalledRepos(): InstalledNuvioRepo[] {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.INSTALLED_REPOS);
-      const hindiMigrationKey = 'kinostream_nuvio_hindi_migrated_v4';
+      const hindiMigrationKey = 'kinostream_nuvio_hindi_migrated_v5';
       if (raw) {
         const parsed = JSON.parse(raw) as InstalledNuvioRepo[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           let changed = false;
           const byId = new Map(NUVIO_PLUGIN_REPOS.map((d) => [d.id, d]));
-          let migrated = parsed.map((r) => {
-            const dirMatch = byId.get(r.id);
-            if (dirMatch) {
-              let nextRepo = r;
-              if (dirMatch.manifestUrl && r.manifestUrl !== dirMatch.manifestUrl) {
+          let migrated = parsed
+            .filter((r) => {
+              const u = (r?.manifestUrl || '').toLowerCase();
+              if (u.includes('nvmindl/nuvio-providers') || u.includes('realbestia1/nuvio-providers-it')) {
                 changed = true;
-                nextRepo = { ...nextRepo, manifestUrl: dirMatch.manifestUrl };
+                return false;
               }
-              if ((!nextRepo.plugins || nextRepo.plugins.length === 0) && dirMatch.plugins.length > 0) {
+              return true;
+            })
+            .map((r) => {
+              const dirMatch = byId.get(r.id);
+              if (dirMatch) {
+                let nextRepo = r;
+                if (dirMatch.manifestUrl && r.manifestUrl !== dirMatch.manifestUrl) {
+                  changed = true;
+                  nextRepo = { ...nextRepo, manifestUrl: dirMatch.manifestUrl };
+                }
+                if ((!nextRepo.plugins || nextRepo.plugins.length === 0) && dirMatch.plugins.length > 0) {
+                  changed = true;
+                  nextRepo = { ...nextRepo, plugins: dirMatch.plugins };
+                }
+                return nextRepo;
+              }
+              if (r.manifestUrl.includes('phisher98/phisher-nuvio-providers')) {
                 changed = true;
-                nextRepo = { ...nextRepo, plugins: dirMatch.plugins };
+                return {
+                  ...r,
+                  manifestUrl:
+                    'https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json',
+                };
               }
-              return nextRepo;
-            }
-            if (r.manifestUrl.includes('phisher98/phisher-nuvio-providers')) {
-              changed = true;
-              return {
-                ...r,
-                manifestUrl:
-                  'https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json',
-              };
-            }
-            if (r.manifestUrl.includes('realbestia1/nuvio-providers-it')) {
-              changed = true;
-              return {
-                ...r,
-                manifestUrl:
-                  'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json',
-              };
-            }
-            if (
-              r.manifestUrl.includes('nvmindl/nuvio-providers') ||
-              r.manifestUrl.includes('D3adlyRocket/All-in-One-Nuvio')
-            ) {
-              changed = true;
-              return {
-                ...r,
-                manifestUrl: DEFAULT_NUVIO_REPO_URL,
-              };
-            }
-            return r;
-          });
+              if (r.manifestUrl.includes('D3adlyRocket/All-in-One-Nuvio')) {
+                changed = true;
+                return {
+                  ...r,
+                  manifestUrl: DEFAULT_NUVIO_REPO_URL,
+                };
+              }
+              return r;
+            });
 
           if (localStorage.getItem(hindiMigrationKey) !== '1') {
             localStorage.setItem(hindiMigrationKey, '1');
             localStorage.setItem('kinostream_nuvio_hindi_migrated_v3', '1');
+            localStorage.setItem('kinostream_nuvio_hindi_migrated_v4', '1');
             const existingIds = new Set(migrated.map((m) => m.id));
             const existingUrls = new Set(migrated.map((m) => normalizeRepoUrlKey(m.manifestUrl)));
-            for (const reqId of ['nuvio-phisher98-2', 'nuvio-michat88-3', 'nuvio-abinanthankv-4', 'nuvio-hindi-d3adlyrocket', 'nuvio-cb-providers']) {
+            const requiredHindiRepos = [
+              'nuvio-yoruix-0',
+              'nuvio-phisher98-2',
+              'nuvio-michat88-3',
+              'nuvio-abinanthankv-4',
+              'nuvio-d3adlyrocket-1',
+              'nuvio-hindi-d3adlyrocket',
+              'nuvio-cb-providers',
+            ];
+            for (const reqId of requiredHindiRepos) {
               const dirRepo = byId.get(reqId);
-              if (dirRepo && !existingIds.has(dirRepo.id) && !existingUrls.has(normalizeRepoUrlKey(dirRepo.manifestUrl))) {
+              if (
+                dirRepo &&
+                !existingIds.has(dirRepo.id) &&
+                !existingUrls.has(normalizeRepoUrlKey(dirRepo.manifestUrl))
+              ) {
                 migrated = [toInstalledRepo(dirRepo, true), ...migrated];
                 changed = true;
               }
@@ -217,6 +229,7 @@ export const nuvioService = {
     } catch {}
     localStorage.setItem('kinostream_nuvio_hindi_migrated_v3', '1');
     localStorage.setItem('kinostream_nuvio_hindi_migrated_v4', '1');
+    localStorage.setItem('kinostream_nuvio_hindi_migrated_v5', '1');
     const defaults = getDefaultInstalledRepos();
     this.saveInstalledRepos(defaults);
     return defaults;

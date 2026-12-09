@@ -20,7 +20,15 @@ function inferPluginType(
     name.includes('kaido') ||
     name.includes('kisskh') ||
     name.includes('toon') ||
-    name.includes('anichi')
+    name.includes('anichi') ||
+    name.includes('anikoto') ||
+    name.includes('anikage') ||
+    name.includes('anilight') ||
+    name.includes('anivortex') ||
+    name.includes('dorabash') ||
+    name.includes('kartoons') ||
+    name.includes('piratexplay') ||
+    name.includes('gotaku')
   ) {
     return 'Anime';
   }
@@ -149,7 +157,14 @@ function inferPluginLanguage(
     name.includes('dvdplay') ||
     name.includes('mallumv') ||
     name.includes('bollyflix') ||
-    name.includes('plavio')
+    name.includes('plavio') ||
+    name.includes('animedubhindi') ||
+    name.includes('anivortex') ||
+    name.includes('kartoons') ||
+    name.includes('piratexplay') ||
+    name.includes('toontales') ||
+    name.includes('zdkserials') ||
+    name.includes('microtv')
   ) {
     return 'Hindi';
   }
@@ -377,9 +392,9 @@ export function deduplicateCloudStreamRepos(repos: CloudStreamRepository[]): Clo
   return result;
 }
 
-// Generate the initial default repositories (Popular + Hindi repositories from cloudstreamrepo.com)
+// Generate the initial default repositories focused on Hindi & Dual-Audio (Hindi+Eng/Anime) from cloudstreamrepo.com
 export function getInitialDefaultRepositories(): CloudStreamRepository[] {
-  const defaultIds = ['phisher', 'megix', 'cncverse', 'netmirror', 'redowan', 'cspr', 'mega', 'dogior', 'cskarma'];
+  const defaultIds = ['phisher', 'megix', 'cncverse', 'netmirror', 'redowan'];
   return deduplicateCloudStreamRepos(
     CLOUDSTREAM_DIRECTORY_REPOS.filter((r) => defaultIds.includes(r.id)).map((r) =>
       convertRawToRepository(r, false)
@@ -389,7 +404,7 @@ export function getInitialDefaultRepositories(): CloudStreamRepository[] {
 
 export const cloudStreamRepoService = {
   getRepositories(): CloudStreamRepository[] {
-    const hindiMigrationKey = 'kinostream_cs_hindi_migrated_v4';
+    const hindiMigrationKey = 'kinostream_cs_hindi_migrated_v5';
     const deadRepoIds = new Set(['extcloud', 'sarapcanagii', 'king', 'cuxplug', 'turkish']);
     const deadRepoUrlSnippets = [
       'duro92/extcloud',
@@ -438,6 +453,7 @@ export const cloudStreamRepoService = {
           if (localStorage.getItem(hindiMigrationKey) !== '1') {
             localStorage.setItem(hindiMigrationKey, '1');
             localStorage.setItem('kinostream_cs_hindi_migrated_v3', '1');
+            localStorage.setItem('kinostream_cs_hindi_migrated_v4', '1');
             const existingIds = new Set(migratedRaw.map((r) => r.id.toLowerCase()));
             for (const reqId of ['redowan', 'netmirror', 'cncverse', 'megix', 'phisher']) {
               const dirRepo = byId.get(reqId);
@@ -446,6 +462,13 @@ export const cloudStreamRepoService = {
                 existingIds.add(dirRepo.id.toLowerCase());
                 changed = true;
               }
+            }
+            // Trim non-Hindi default repos unless user has custom entries so default list stays Hindi & Dual-Audio focused
+            const nonHindiDefaultIds = new Set(['cspr', 'mega', 'dogior', 'cskarma']);
+            const trimmed = migratedRaw.filter((r) => !nonHindiDefaultIds.has(r.id.toLowerCase()));
+            if (trimmed.length !== migratedRaw.length && trimmed.length > 0) {
+              migratedRaw = trimmed;
+              changed = true;
             }
             const hindiPriorityRank: Record<string, number> = {
               phisher: 0,

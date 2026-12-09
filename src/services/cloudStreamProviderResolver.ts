@@ -197,7 +197,14 @@ export const cloudStreamProviderResolver = {
       lower.includes('dvdplay') ||
       lower.includes('mallumv') ||
       lower.includes('bollyflix') ||
-      lower.includes('plavio');
+      lower.includes('plavio') ||
+      lower.includes('animedubhindi') ||
+      lower.includes('anivortex') ||
+      lower.includes('kartoons') ||
+      lower.includes('piratexplay') ||
+      lower.includes('toontales') ||
+      lower.includes('zdkserials') ||
+      lower.includes('microtv');
 
     const hasHindiCandidates = allPlayable.some((s) => isHindi(s) || isDualHindi(s));
     const preferHindi = params.originalLanguage === 'hi' || hasHindiCandidates;

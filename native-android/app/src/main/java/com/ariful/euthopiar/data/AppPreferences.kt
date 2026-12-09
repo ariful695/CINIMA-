@@ -181,7 +181,12 @@ class AppPreferences(context: Context) {
         val cleanUrl = manifestUrl.trim()
         if (cleanUrl.isBlank()) return getCustomProviders()
         val cleanName = name.trim().ifBlank {
-            if (kind == ProviderKind.NUVIO) "Custom Nuvio Repo" else "Custom Stremio Addon"
+            when (kind) {
+                ProviderKind.NUVIO -> "Custom Nuvio Repo"
+                ProviderKind.CLOUDSTREAM -> "Custom CloudStream Repo"
+                ProviderKind.STREMIO -> "Custom Stremio Addon"
+                ProviderKind.LIVE -> "Custom Live TV Addon"
+            }
         }
         val existing = getCustomProviders().filterNot { it.manifestUrl.equals(cleanUrl, ignoreCase = true) }
         val newEntry = ProviderConfig(

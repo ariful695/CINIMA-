@@ -120,7 +120,7 @@ fun SettingsScreen(
     var customKind by remember { mutableStateOf(ProviderKind.STREMIO) }
 
     val allProviders = remember(customProviders) {
-        DefaultProviders.NUVIO_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders
+        DefaultProviders.NUVIO_REPOS + DefaultProviders.CLOUDSTREAM_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders
     }
     val providerHealth = remember { mutableStateMapOf<String, ProviderHealthEntry>() }
     var isCheckingProviders by remember { mutableStateOf(false) }
@@ -284,7 +284,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Translate, null, tint = AvoColors.Emerald, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Activate All Hindi, Anime & P2P Providers",
+                            text = "Activate All Hindi, CloudStream & Anime Providers",
                             color = AvoColors.Emerald,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
@@ -306,7 +306,11 @@ fun SettingsScreen(
                 ) {
                     Text("Install Custom Repo / Addon", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(ProviderKind.STREMIO to "Stremio Addon", ProviderKind.NUVIO to "Nuvio Repo").forEach { (k, lbl) ->
+                        listOf(
+                            ProviderKind.STREMIO to "Stremio",
+                            ProviderKind.NUVIO to "Nuvio",
+                            ProviderKind.CLOUDSTREAM to "CloudStream"
+                        ).forEach { (k, lbl) ->
                             val active = customKind == k
                             Box(
                                 modifier = Modifier
@@ -350,7 +354,14 @@ fun SettingsScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         if (customUrlInput.isEmpty()) {
-                            Text("Manifest URL (https://.../manifest.json)", color = AvoColors.TextMuted, fontSize = 12.5.sp)
+                            Text(
+                                text = when (customKind) {
+                                    ProviderKind.CLOUDSTREAM -> "Repo URL (https://.../repo.json or CS.json)"
+                                    else -> "Manifest URL (https://.../manifest.json)"
+                                },
+                                color = AvoColors.TextMuted,
+                                fontSize = 12.5.sp
+                            )
                         }
                         BasicTextField(
                             value = customUrlInput,
@@ -436,6 +447,25 @@ fun SettingsScreen(
             }
 
             items(DefaultProviders.NUVIO_REPOS, key = { it.id }) { p ->
+                ProviderCard(
+                    provider = p,
+                    enabled = !disabledProviderIds.contains(p.id),
+                    health = providerHealth[p.id],
+                    onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                )
+            }
+
+            item(key = "cloudstreamGroupLabel") {
+                Text(
+                    text = "CloudStream Hindi & Anime Repos (${DefaultProviders.CLOUDSTREAM_REPOS.size})",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+
+            items(DefaultProviders.CLOUDSTREAM_REPOS, key = { it.id }) { p ->
                 ProviderCard(
                     provider = p,
                     enabled = !disabledProviderIds.contains(p.id),
@@ -858,6 +888,7 @@ private fun ProviderCard(
     val kindColor = when (provider.kind) {
         ProviderKind.NUVIO -> Color(0xFF818CF8)
         ProviderKind.STREMIO -> Color(0xFF34D399)
+        ProviderKind.CLOUDSTREAM -> Color(0xFFF59E0B)
         ProviderKind.LIVE -> Color(0xFFFB7185)
     }
     val statusColor = when (health?.status) {

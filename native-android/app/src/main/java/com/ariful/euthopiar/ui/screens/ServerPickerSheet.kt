@@ -111,8 +111,11 @@ fun ServerPickerSheet(
         val tags = listOf("Hindi", "English", "Dual Audio", "Tamil", "Telugu", "Bengali", "Japanese", "Korean", "Original")
         tags.forEach { tag ->
             val count = sources.count { s ->
-                s.audioLanguage.contains(tag, true) ||
-                    (tag == "Hindi" && (s.label.contains("Hindi", true) || s.providerName.contains("Hindi", true)))
+                when (tag) {
+                    "Hindi" -> s.audioLanguage.contains("Hindi", true) || s.label.contains("Hindi", true)
+                    "Dual Audio" -> s.audioLanguage.contains("Dual", true) || s.audioLanguage.contains("/", true) || s.label.contains("Dual Audio", true)
+                    else -> s.audioLanguage.contains(tag, true)
+                }
             }
             if (count > 0) counts[tag] = count
         }
@@ -121,11 +124,11 @@ fun ServerPickerSheet(
 
     val filteredSources = remember(sources, selectedLanguage, activeTypeFilter) {
         sources.filter { src ->
-            val langOk = if (selectedLanguage == "All") {
-                true
-            } else {
-                src.audioLanguage.contains(selectedLanguage, true) ||
-                    (selectedLanguage == "Hindi" && (src.label.contains("Hindi", true) || src.providerName.contains("Hindi", true)))
+            val langOk = when (selectedLanguage) {
+                "All" -> true
+                "Hindi" -> src.audioLanguage.contains("Hindi", true) || src.label.contains("Hindi", true)
+                "Dual Audio" -> src.audioLanguage.contains("Dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("Dual Audio", true)
+                else -> src.audioLanguage.contains(selectedLanguage, true)
             }
             val isP2P = src.isP2P || src.url.contains("/api/torrent/stream", true)
             val typeOk = when (activeTypeFilter) {
@@ -543,7 +546,8 @@ private fun sortSourcesByPreference(
             (if (src.isVerified) 80 else 0) +
             (if (isHls) 50 else 0) +
             (if (isRemux) -25 else 0) +
-            (if (src.audioLanguage.contains("Hindi", true)) 35 else 0) +
+            (if (src.audioLanguage.contains("Hindi", true)) 45 else 0) +
+            (if (src.audioLanguage.contains("Dual", true) || src.audioLanguage.contains("/", true)) 15 else 0) +
             ((src.seeders ?: 0).coerceAtMost(200) / 8) +
             when {
                 src.quality.contains("1080", true) -> 20

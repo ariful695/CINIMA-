@@ -654,6 +654,9 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
         "name": "SKTechProvider"
       },
       {
+        "name": "SonyLIVProvider"
+      },
+      {
         "name": "SportzxProvider"
       },
       {

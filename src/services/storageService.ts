@@ -49,13 +49,13 @@ export const DEFAULT_JSON_ENDPOINTS: JsonStreamEndpoint[] = [];
 
 export const DEFAULT_TORRENTIO_ADDON: StremioAddonConfig = {
   id: 'stremio-torrentio',
-  name: 'Torrentio',
+  name: 'Torrentio (Hindi & Multi)',
   manifestUrl:
-    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|sort=seeders/manifest.json',
+    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|language=hindi|sort=seeders/manifest.json',
   baseUrl:
-    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|sort=seeders',
+    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|language=hindi|sort=seeders',
   enabled: true,
-  description: 'Multi-resolution P2P stream provider via BitTorrent',
+  description: 'Hindi, Dual-Audio & multi-resolution BitTorrent streams for movies, series and anime',
   version: '0.0.15',
 };
 
@@ -72,6 +72,15 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     version: '1.0.0',
   },
   {
+    id: 'stremio-desiflix',
+    name: 'DesiFlix (Hindi Movies & Series)',
+    manifestUrl: 'https://manifest.desitvhub.eu.org/manifest.json',
+    baseUrl: 'https://manifest.desitvhub.eu.org',
+    enabled: true,
+    description: 'Direct HTTPS MP4 Hindi movies, web series & Indian originals up to 4K',
+    version: '1.0.0',
+  },
+  {
     id: 'stremio-hdhub',
     name: 'HdHub (Hindi & Multi)',
     manifestUrl:
@@ -79,7 +88,16 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     baseUrl:
       'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9',
     enabled: true,
-    description: 'Direct & multi-audio Hindi/English streams for movies and series',
+    description: 'Direct & multi-audio Hindi/English streams for movies, series and anime',
+    version: '1.0.0',
+  },
+  {
+    id: 'stremio-cncverse-bridge',
+    name: 'CNCVerse Bridge (Hindi & Multi)',
+    manifestUrl: 'https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu/manifest.json',
+    baseUrl: 'https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu',
+    enabled: true,
+    description: 'Indian OTT, Hindi & multi-audio HLS streams via CNCVerse Bridge',
     version: '1.0.0',
   },
   {
@@ -92,12 +110,12 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     version: '1.0.0',
   },
   {
-    id: 'stremio-cncverse-bridge',
-    name: 'CNCVerse Bridge (Requires Personal Profile)',
-    manifestUrl: 'https://cncverse.dpdns.org/manifest.json',
-    baseUrl: 'https://cncverse.dpdns.org',
-    enabled: false,
-    description: 'Requires personal profile configuration at https://cncverse.dpdns.org/configure (bare manifest returns 403 profile_required)',
+    id: 'stremio-raghav-sources',
+    name: 'Raghav Sources (Anime & Multi)',
+    manifestUrl: 'https://raghav-sources.freedomgamingyt-c35.workers.dev/manifest.json',
+    baseUrl: 'https://raghav-sources.freedomgamingyt-c35.workers.dev',
+    enabled: true,
+    description: 'Direct HLS anime & series mirrors (Re:ANIME, AniLight, AniKoto, AniSuge)',
     version: '1.0.0',
   },
   DEFAULT_TORRENTIO_ADDON,
@@ -665,32 +683,66 @@ export const storageService = {
         }
       }
 
-      const hindiFirstMigrationV6 = 'kinostream_hindi_first_stremio_v6';
-      if (localStorage.getItem(hindiFirstMigrationV6) !== '1') {
-        localStorage.setItem(hindiFirstMigrationV6, '1');
-        // Disable bare unconfigured cncverse.dpdns.org/manifest.json (returns HTTP 403 profile_required) while keeping user-configured profile URLs enabled
+      const hindiFirstMigrationV7 = 'kinostream_hindi_first_stremio_v7';
+      if (localStorage.getItem(hindiFirstMigrationV7) !== '1') {
+        localStorage.setItem(hindiFirstMigrationV7, '1');
+        localStorage.setItem('kinostream_hindi_first_stremio_v6', '1');
+        // Upgrade bare unconfigured cncverse.dpdns.org/manifest.json to live configured profile & upgrade Torrentio to Hindi-priority config
         nextList = nextList.map((addon) => {
           const normM = normUrl(addon.manifestUrl);
-          if (normM === 'https://cncverse.dpdns.org/manifest.json' && addon.enabled) {
+          if (normM === 'https://cncverse.dpdns.org/manifest.json' || addon.id === 'stremio-cncverse-bridge') {
             changed = true;
             return {
               ...addon,
-              name: 'CNCVerse Bridge (Requires Personal Profile)',
-              enabled: false,
-              description:
-                'Requires personal profile configuration at https://cncverse.dpdns.org/configure (bare manifest returns 403 profile_required)',
+              name: 'CNCVerse Bridge (Hindi & Multi)',
+              manifestUrl: 'https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu/manifest.json',
+              baseUrl: 'https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu',
+              enabled: true,
+              description: 'Indian OTT, Hindi & multi-audio HLS streams via CNCVerse Bridge',
+            };
+          }
+          if (addon.id === 'stremio-torrentio' && !normM.includes('language=hindi')) {
+            changed = true;
+            return {
+              ...addon,
+              name: DEFAULT_TORRENTIO_ADDON.name,
+              manifestUrl: DEFAULT_TORRENTIO_ADDON.manifestUrl,
+              baseUrl: DEFAULT_TORRENTIO_ADDON.baseUrl,
+              description: DEFAULT_TORRENTIO_ADDON.description,
             };
           }
           return addon;
         });
-        // Ensure PlavioHD, HdHub, and Bollywood Streams sit ahead of English P2P addons
+
+        const existingIds = new Set(nextList.map((a) => a.id));
+        const existingUrls = new Set(nextList.map((a) => normUrl(a.manifestUrl)));
+        const newHindiDefs = DEFAULT_VERIFIED_STREAM_ADDONS.filter((d) =>
+          ['stremio-desiflix', 'stremio-raghav-sources', 'stremio-cncverse-bridge'].includes(d.id)
+        );
+        const addedNew: StremioAddonConfig[] = [];
+        for (const defAddon of newHindiDefs) {
+          const n = normUrl(defAddon.manifestUrl);
+          if (!existingIds.has(defAddon.id) && !existingUrls.has(n)) {
+            addedNew.push({ ...defAddon, addedAt: Date.now() });
+            existingIds.add(defAddon.id);
+            existingUrls.add(n);
+            changed = true;
+          }
+        }
+        if (addedNew.length > 0) {
+          nextList = [...addedNew, ...nextList];
+        }
+
+        // Ensure PlavioHD, DesiFlix, HdHub, CNCVerse, Bollywood Streams & Raghav Sources sit ahead of English P2P addons
         const isHindiAddonRank = (a: StremioAddonConfig): number => {
           const hay = `${a.id || ''} ${a.manifestUrl || ''}`.toLowerCase();
           if (hay.includes('plavio')) return 0;
-          if (hay.includes('hdhub')) return 1;
-          if (hay.includes('bollywood')) return 2;
+          if (hay.includes('desiflix') || hay.includes('desitvhub')) return 1;
+          if (hay.includes('hdhub')) return 2;
           if (hay.includes('cncverse')) return 3;
-          return 4;
+          if (hay.includes('bollywood')) return 4;
+          if (hay.includes('raghav')) return 5;
+          return 6;
         };
         const reordered = [...nextList].sort((a, b) => isHindiAddonRank(a) - isHindiAddonRank(b));
         if (reordered.some((item, idx) => item.id !== nextList[idx]?.id)) {
@@ -715,6 +767,7 @@ export const storageService = {
     localStorage.setItem(liveTvPackMigrationKeyV3, '1');
     localStorage.setItem(liveTvPlayfyMigrationKey, '1');
     localStorage.setItem('kinostream_hindi_first_stremio_v6', '1');
+    localStorage.setItem('kinostream_hindi_first_stremio_v7', '1');
     return window.__KINO_API_CONFIG__?.defaultStremioAddons || DEFAULT_STREMIO_ADDONS;
   },
 
