@@ -105,6 +105,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var isLive: Boolean = false
     private var fallbackUrls: List<String> = emptyList()
     private var currentFallbackIdx: Int = -1
+    private var liveRecoveryAttempts: Int = 0
     private var fallbackHeaderBundles: ArrayList<Bundle> = arrayListOf()
     private var httpSourceFactory: DefaultHttpDataSource.Factory? = null
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
@@ -122,7 +123,7 @@ class NativePlayerActivity : AppCompatActivity() {
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
             if (currentFallbackIdx + 1 < fallbackUrls.size) {
                 advanceToNextFallbackOrError("This server did not start playback within 35 seconds")
-            } else {
+            } else if (!scheduleLiveRetry()) {
                 showPlaybackError("Playback timed out. Check your connection or choose another server.")
             }
         }
@@ -671,6 +672,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 builder.setMimeType(MimeTypes.APPLICATION_MPD)
             probe.substringBefore("?").endsWith(".mp4", ignoreCase = true) ->
                 builder.setMimeType(MimeTypes.VIDEO_MP4)
+            // Many IPTV providers expose extensionless HLS endpoints behind the proxy.
+            isLive -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
         if (isLive && !isRemuxMp4) {
@@ -742,6 +745,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         prebufferOverlay.visibility = View.GONE
                         errorOverlay.visibility = View.GONE
                         applySubtitleStyle()
+                        if (isLive) liveRecoveryAttempts = 0
                         uiHandler.removeCallbacks(progressTicker)
                         uiHandler.postDelayed(progressTicker, 15_000L)
                     }
@@ -756,6 +760,7 @@ class NativePlayerActivity : AppCompatActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 uiHandler.removeCallbacks(bufferingTimeout)
                 recordServerResult(currentActiveUrl(), false)
+                if (isLive && currentFallbackIdx + 1 >= fallbackUrls.size && scheduleLiveRetry()) return
                 if (prefs.getSettingBoolean("smart_failover", true)) advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})") else showPlaybackError(error.message ?: "Unable to stream source (${error.errorCodeName})")
             }
         })
@@ -767,6 +772,19 @@ class NativePlayerActivity : AppCompatActivity() {
                 .build()
         }
         beginServerHealthCheck()
+    }
+
+    private fun scheduleLiveRetry(): Boolean {
+        if (!isLive || liveRecoveryAttempts >= 1 || isFinishing || isDestroyed) return false
+        liveRecoveryAttempts += 1
+        uiHandler.removeCallbacks(bufferingTimeout)
+        errorOverlay.visibility = View.GONE
+        loadingIndicator.visibility = View.VISIBLE
+        android.widget.Toast.makeText(this, "Live stream interrupted · retrying current feed…", android.widget.Toast.LENGTH_SHORT).show()
+        uiHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) startPlaybackUrl(currentActiveUrl())
+        }, 1_200L)
+        return true
     }
 
     private fun showPlaybackError(message: String) {
