@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.util.Rational
 import android.view.Gravity
@@ -61,6 +63,18 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var aspectBtn: TextView
     private lateinit var errorOverlay: FrameLayout
     private lateinit var errorText: TextView
+    private lateinit var skipIntroButton: TextView
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val skipIntroTicker = object : Runnable {
+        override fun run() {
+            if (::skipIntroButton.isInitialized) {
+                val position = player?.currentPosition ?: 0L
+                val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
+                skipIntroButton.visibility = if (isEpisode && position in 30_000L..180_000L) View.VISIBLE else View.GONE
+            }
+            if (!isFinishing && !isDestroyed) uiHandler.postDelayed(this, 1_000L)
+        }
+    }
 
     // P2P Swarm Prebuffer HUD
     private lateinit var prebufferOverlay: FrameLayout
@@ -436,6 +450,32 @@ class NativePlayerActivity : AppCompatActivity() {
         errorOverlay.addView(errorContent)
         root.addView(errorOverlay)
 
+        skipIntroButton = TextView(this).apply {
+            text = "SKIP INTRO  ›"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = makePillBg("#E66D45D9")
+            setPadding(30, 18, 30, 18)
+            visibility = View.GONE
+            elevation = 18f
+            setOnClickListener {
+                val exo = player ?: return@setOnClickListener
+                val target = (exo.currentPosition + 85_000L).coerceAtMost(exo.duration.coerceAtLeast(0L))
+                exo.seekTo(target)
+                visibility = View.GONE
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END
+            ).apply {
+                rightMargin = 36
+                bottomMargin = 150
+            }
+        }
+        root.addView(skipIntroButton)
+
         setContentView(root)
     }
 
@@ -528,6 +568,8 @@ class NativePlayerActivity : AppCompatActivity() {
 
         player = exo
         playerView.player = exo
+        uiHandler.removeCallbacks(skipIntroTicker)
+        uiHandler.postDelayed(skipIntroTicker, 1_000L)
 
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -757,6 +799,7 @@ class NativePlayerActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         topBar.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        if (isInPictureInPictureMode && ::skipIntroButton.isInitialized) skipIntroButton.visibility = View.GONE
         playerView.useController = !isInPictureInPictureMode
     }
 
@@ -778,6 +821,7 @@ class NativePlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()
+        uiHandler.removeCallbacks(skipIntroTicker)
         saveCurrentProgress()
         super.onDestroy()
         player?.release()
