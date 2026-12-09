@@ -39,6 +39,7 @@ class MusicPlayerController(
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
     private var radioJob: Job? = null
+    private var lastEndedTrackId: String? = null
 
     var currentTrack by mutableStateOf<MusicTrack?>(null)
         private set
@@ -119,11 +120,15 @@ class MusicPlayerController(
                 if (playbackState == Player.STATE_READY) {
                     durationMs = controller.duration.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
-                    if (repeatMode == "one") {
-                        controller.seekTo(0L)
-                        controller.play()
-                    } else {
-                        playNext()
+                    val endedId = currentTrack?.id
+                    if (endedId != null && lastEndedTrackId != endedId) {
+                        lastEndedTrackId = endedId
+                        if (repeatMode == "one") {
+                            controller.seekTo(0L)
+                            controller.play()
+                        } else {
+                            playNext()
+                        }
                     }
                 }
             }
@@ -146,6 +151,7 @@ class MusicPlayerController(
             listOf(track) + cleanQueue
         }
         currentTrack = track
+        lastEndedTrackId = null
         errorMessage = null
         lyricsData = null
         lyricsLoading = true
@@ -172,7 +178,10 @@ class MusicPlayerController(
             val audioUrl = repository.resolveMusicAudioUrl(track)
             if (audioUrl.isNullOrBlank()) {
                 isBuffering = false
-                errorMessage = "Audio stream unavailable for this track."
+                errorMessage = "Audio stream unavailable for ${track.title}. Trying the next track…"
+                // A broken/expired provider URL must not silently stop autoplay.
+                delay(450L)
+                if (currentTrack?.id == track.id) playNext()
                 return@launch
             }
 
