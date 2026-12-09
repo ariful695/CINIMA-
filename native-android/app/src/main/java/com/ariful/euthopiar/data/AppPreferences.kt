@@ -6,9 +6,109 @@ import com.ariful.euthopiar.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class AvoUserProfile(
+    val id: String,
+    val name: String,
+    val avatar: String = "🎬"
+)
+
 class AppPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("avoplay_native_prefs", Context.MODE_PRIVATE)
+
+    private val profileDataKeys = listOf(
+        "watchlist_json",
+        "continue_watching_json",
+        "favorite_live_ids",
+        "recent_searches_json",
+        "liked_tracks_json",
+        "recent_music_tracks_json"
+    )
+
+    init {
+        if (prefs.getString("profiles_json", null).isNullOrBlank()) {
+            val defaults = listOf(AvoUserProfile("default", "Main", "🎬"))
+            saveProfilesInternal(defaults)
+            val editor = prefs.edit()
+            profileDataKeys.forEach { key ->
+                val legacyValue = prefs.all[key]
+                if (legacyValue is String) editor.putString("default__$key", legacyValue)
+                if (legacyValue is Set<*>) {
+                    @Suppress("UNCHECKED_CAST")
+                    editor.putStringSet("default__$key", (legacyValue as Set<String>).toSet())
+                }
+            }
+            editor.putString("active_profile_id", "default")
+                .putBoolean("profiles_migrated", true)
+                .apply()
+        }
+    }
+
+    private fun saveProfilesInternal(profiles: List<AvoUserProfile>) {
+        val json = JSONArray()
+        profiles.forEach { profile ->
+            json.put(JSONObject().apply {
+                put("id", profile.id)
+                put("name", profile.name)
+                put("avatar", profile.avatar)
+            })
+        }
+        prefs.edit().putString("profiles_json", json.toString()).apply()
+    }
+
+    fun getProfiles(): List<AvoUserProfile> {
+        val raw = prefs.getString("profiles_json", null) ?: return listOf(AvoUserProfile("default", "Main"))
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val id = item.optString("id").trim()
+                    val name = item.optString("name").trim()
+                    if (id.isNotBlank() && name.isNotBlank()) {
+                        add(AvoUserProfile(id, name, item.optString("avatar", "🎬")))
+                    }
+                }
+            }.ifEmpty { listOf(AvoUserProfile("default", "Main")) }
+        } catch (_: Exception) {
+            listOf(AvoUserProfile("default", "Main"))
+        }
+    }
+
+    fun getActiveProfileId(): String {
+        val saved = prefs.getString("active_profile_id", "default") ?: "default"
+        return if (getProfiles().any { it.id == saved }) saved else "default"
+    }
+
+    fun setActiveProfile(id: String): Boolean {
+        if (getProfiles().none { it.id == id }) return false
+        prefs.edit().putString("active_profile_id", id).apply()
+        return true
+    }
+
+    fun addProfile(name: String): List<AvoUserProfile> {
+        val clean = name.trim().take(24)
+        val current = getProfiles()
+        if (clean.isBlank() || current.size >= 6 || current.any { it.name.equals(clean, true) }) return current
+        val profile = AvoUserProfile("profile-${System.currentTimeMillis()}", clean)
+        return (current + profile).also(::saveProfilesInternal)
+    }
+
+    fun deleteProfile(id: String): List<AvoUserProfile> {
+        val current = getProfiles()
+        if (current.size <= 1 || id == "default") return current
+        val next = current.filterNot { it.id == id }
+        if (getActiveProfileId() == id) {
+            prefs.edit().putString("active_profile_id", next.first().id).apply()
+        }
+        val editor = prefs.edit()
+        profileDataKeys.forEach { editor.remove("${id}__${it}") }
+        editor.apply()
+        saveProfilesInternal(next)
+        return next
+    }
+
+    private fun profileKey(key: String): String = "${getActiveProfileId()}__${key}"
 
     fun getServerBaseUrl(): String {
         val saved = prefs.getString("server_base_url", null)?.trim().orEmpty()
@@ -147,7 +247,7 @@ class AppPreferences(context: Context) {
     }
 
     fun getWatchlist(): List<MediaItem> {
-        val raw = prefs.getString("watchlist_json", null) ?: return emptyList()
+        val raw = prefs.getString(profileKey("watchlist_json"), null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
             buildList {
@@ -190,11 +290,11 @@ class AppPreferences(context: Context) {
                 put("imdbId", item.imdbId ?: "")
             })
         }
-        prefs.edit().putString("watchlist_json", arr.toString()).apply()
+        prefs.edit().putString(profileKey("watchlist_json"), arr.toString()).apply()
     }
 
     fun getContinueWatching(): List<WatchProgressItem> {
-        val raw = prefs.getString("continue_watching_json", null) ?: return emptyList()
+        val raw = prefs.getString(profileKey("continue_watching_json"), null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
             buildList {
@@ -225,7 +325,12 @@ class AppPreferences(context: Context) {
 
     fun saveContinueWatching(items: List<WatchProgressItem>) {
         val arr = JSONArray()
-        items.take(40).forEach { item ->
+        items.asSequence()
+            .filter { it.durationSec <= 0L || it.currentTimeSec < (it.durationSec * 0.95).toLong() }
+            .distinctBy { it.key }
+            .sortedByDescending { it.updatedAt }
+            .take(60)
+            .forEach { item ->
             arr.put(JSONObject().apply {
                 put("key", item.key)
                 put("mediaId", item.mediaId)
@@ -241,25 +346,25 @@ class AppPreferences(context: Context) {
                 put("updatedAt", item.updatedAt)
             })
         }
-        prefs.edit().putString("continue_watching_json", arr.toString()).apply()
+        prefs.edit().putString(profileKey("continue_watching_json"), arr.toString()).apply()
     }
 
     fun upsertWatchProgress(entry: WatchProgressItem) {
         if (entry.mediaId <= 0) return
         val existing = getContinueWatching().filterNot { it.key == entry.key }
-        val updated = listOf(entry) + existing
+        val updated = (listOf(entry) + existing).distinctBy { it.key }.sortedByDescending { it.updatedAt }
         saveContinueWatching(updated)
     }
 
     fun getFavoriteChannelIds(): Set<String> =
-        prefs.getStringSet("favorite_live_ids", emptySet())?.toSet() ?: emptySet()
+        prefs.getStringSet(profileKey("favorite_live_ids"), emptySet())?.toSet() ?: emptySet()
 
     fun saveFavoriteChannelIds(ids: Set<String>) {
-        prefs.edit().putStringSet("favorite_live_ids", ids).apply()
+        prefs.edit().putStringSet(profileKey("favorite_live_ids"), ids).apply()
     }
 
     fun getRecentSearches(): List<String> {
-        val raw = prefs.getString("recent_searches_json", null) ?: return emptyList()
+        val raw = prefs.getString(profileKey("recent_searches_json"), null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
             buildList {
@@ -278,11 +383,11 @@ class AppPreferences(context: Context) {
         if (clean.length < 2) return
         val next = (listOf(clean) + getRecentSearches().filterNot { it.equals(clean, ignoreCase = true) }).take(10)
         val arr = JSONArray().apply { next.forEach { put(it) } }
-        prefs.edit().putString("recent_searches_json", arr.toString()).apply()
+        prefs.edit().putString(profileKey("recent_searches_json"), arr.toString()).apply()
     }
 
     fun clearRecentSearches() {
-        prefs.edit().remove("recent_searches_json").apply()
+        prefs.edit().remove(profileKey("recent_searches_json")).apply()
     }
 
     private fun parseTrackJsonList(raw: String?): List<MusicTrack> {
@@ -334,17 +439,17 @@ class AppPreferences(context: Context) {
         return arr.toString()
     }
 
-    fun getLikedTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString("liked_tracks_json", null))
+    fun getLikedTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString(profileKey("liked_tracks_json"), null))
 
     fun saveLikedTracks(tracks: List<MusicTrack>) {
-        prefs.edit().putString("liked_tracks_json", serializeTrackJsonList(tracks, 150)).apply()
+        prefs.edit().putString(profileKey("liked_tracks_json"), serializeTrackJsonList(tracks, 150)).apply()
     }
 
-    fun getRecentMusicTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString("recent_music_tracks_json", null))
+    fun getRecentMusicTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString(profileKey("recent_music_tracks_json"), null))
 
     fun addRecentMusicTrack(track: MusicTrack): List<MusicTrack> {
         val next = (listOf(track) + getRecentMusicTracks().filterNot { it.id == track.id }).take(25)
-        prefs.edit().putString("recent_music_tracks_json", serializeTrackJsonList(next, 25)).apply()
+        prefs.edit().putString(profileKey("recent_music_tracks_json"), serializeTrackJsonList(next, 25)).apply()
         return next
     }
 }
