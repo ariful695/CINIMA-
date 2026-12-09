@@ -97,7 +97,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                 withContext(Dispatchers.IO) {
                     val cleanUrl = source.url.trim()
                     if (!cleanUrl.startsWith("https://", true) && !cleanUrl.startsWith("http://", true)) {
-                        return@withContext source.copy(isReachable = false, connectMs = null, responseMs = null)
+                        return@withContext source.copy(isReachable = false, pingMs = null, connectMs = null, responseMs = null, speedKbps = null)
                     }
                     try {
                         val requestBuilder = Request.Builder()
@@ -160,7 +160,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                             source.copy(pingMs = headerTimeMs, connectMs = connectMs, responseMs = headerTimeMs, speedKbps = speed, isReachable = bytesRead > 0L)
                         }
                     } catch (_: Exception) {
-                        source.copy(isReachable = false)
+                        source.copy(isReachable = false, pingMs = null, connectMs = null, responseMs = null, speedKbps = null)
                     }
                 }
             }
@@ -480,7 +480,7 @@ fun ServerPickerSheet(
                         Text(
                             text = when {
                                 sources.isEmpty() -> "Searching enabled providers..."
-                                isBenchmarking -> "Testing all servers: ping & link speed..."
+                                isBenchmarking -> "Testing connection, response time & link speed..."
                                 else -> "Scanning extra & P2P providers..."
                             },
                             color = AvoColors.TextSecondary,
@@ -712,11 +712,6 @@ private fun ServerSourceCard(
                         color = Color(0xFFC4B5FD),
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "PING " + (source.pingMs?.toString() ?: "—") + " ms",
-                        color = AvoColors.TextMuted,
-                        fontSize = 9.sp
                     )
                 }
             }
