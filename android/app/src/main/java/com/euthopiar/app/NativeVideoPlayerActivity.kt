@@ -154,11 +154,32 @@ class NativeVideoPlayerActivity : AppCompatActivity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
+    private fun inferStreamMimeType(rawUrl: String): String? {
+        val parsed = Uri.parse(rawUrl)
+        val candidates = listOfNotNull(
+            rawUrl,
+            parsed.getQueryParameter("url"),
+            parsed.getQueryParameter("src")
+        )
+        for (candidate in candidates) {
+            val lower = candidate.lowercase()
+            val path = Uri.parse(candidate).path?.lowercase().orEmpty()
+            when {
+                path.endsWith(".m3u8") || lower.contains(".m3u8%3f") ->
+                    return MimeTypes.APPLICATION_M3U8
+                path.endsWith(".mpd") || lower.contains(".mpd%3f") ->
+                    return MimeTypes.APPLICATION_MPD
+                path.endsWith(".mp4") -> return MimeTypes.VIDEO_MP4
+                path.endsWith(".webm") -> return MimeTypes.VIDEO_WEBM
+                path.endsWith(".ts") -> return MimeTypes.VIDEO_MP2T
+            }
+        }
+        return null
+    }
+
     private fun buildMediaItem(url: String): MediaItem {
         val builder = MediaItem.Builder().setUri(Uri.parse(url))
-        if (url.contains(".m3u8", ignoreCase = true)) {
-            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        }
+        inferStreamMimeType(url)?.let(builder::setMimeType)
         if (isLiveStream) {
             builder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
@@ -247,22 +268,22 @@ class NativeVideoPlayerActivity : AppCompatActivity() {
 
     private fun openTrackSelector() {
         val exo = player ?: return
-        val options = arrayOf("Audio Tracks", "Subtitles (CC)")
+        val options = arrayOf("Video Quality", "Audio Tracks", "Subtitles (CC)")
         AlertDialog.Builder(this)
-            .setTitle("Select Track Type")
+            .setTitle("Playback Tracks & Quality")
             .setItems(options) { _, which ->
-                val trackType = if (which == 0) {
-                    androidx.media3.common.C.TRACK_TYPE_AUDIO
-                } else {
-                    androidx.media3.common.C.TRACK_TYPE_TEXT
+                val trackType = when (which) {
+                    0 -> androidx.media3.common.C.TRACK_TYPE_VIDEO
+                    1 -> androidx.media3.common.C.TRACK_TYPE_AUDIO
+                    else -> androidx.media3.common.C.TRACK_TYPE_TEXT
                 }
                 TrackSelectionDialogBuilder(
                     this,
                     options[which],
                     exo,
                     trackType
-                ).setAllowAdaptiveSelections(true)
-                    .setShowDisableOption(which == 1)
+                ).setAllowAdaptiveSelections(which != 2)
+                    .setShowDisableOption(which == 2)
                     .build()
                     .show()
             }

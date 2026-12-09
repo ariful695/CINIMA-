@@ -2565,6 +2565,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     const video = videoRef.current;
     if (!video || !activeSource) return;
 
+    // Clear adaptive tracks from the previous source so the quality menu never
+    // displays stale HLS/DASH resolutions after switching servers.
+    setHlsLevels([]);
+    setSelectedHlsLevel(-1);
+    setHlsAudioTracks([]);
+    setSelectedAudioTrack(0);
+
     if (activeSource.format === 'youtube' || activeSource.format === 'embed') {
       setIsBuffering(false);
       setIsPlaying(true);
