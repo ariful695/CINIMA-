@@ -1,5 +1,6 @@
 package com.ariful.euthopiar
 
+import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.graphics.Color
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Environment
 import android.os.Bundle
 import android.util.Rational
 import android.view.Gravity
@@ -398,6 +400,21 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         rightControls.addView(aspectBtn)
 
+        val downloadBtn = TextView(this).apply {
+            text = "↓"
+            setTextColor(Color.WHITE)
+            textSize = 19f
+            background = makePillBg()
+            setPadding(22, 10, 22, 10)
+            visibility = if (isLive) View.GONE else View.VISIBLE
+            setOnClickListener { enqueueCurrentDownload() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = 16 }
+        }
+        rightControls.addView(downloadBtn)
+
         topBar.addView(rightControls)
         root.addView(topBar)
 
@@ -461,7 +478,8 @@ class NativePlayerActivity : AppCompatActivity() {
             elevation = 18f
             setOnClickListener {
                 val exo = player ?: return@setOnClickListener
-                val target = (exo.currentPosition + 85_000L).coerceAtMost(exo.duration.coerceAtLeast(0L))
+                val requestedTarget = exo.currentPosition + 85_000L
+                val target = if (exo.duration > 0L) requestedTarget.coerceAtMost(exo.duration) else requestedTarget
                 exo.seekTo(target)
                 visibility = View.GONE
             }
@@ -477,6 +495,36 @@ class NativePlayerActivity : AppCompatActivity() {
         root.addView(skipIntroButton)
 
         setContentView(root)
+    }
+
+    private fun enqueueCurrentDownload() {
+        if (isLive) {
+            android.widget.Toast.makeText(this, "Live streams cannot be saved as a file.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val url = currentActiveUrl()
+        val uri = Uri.parse(url)
+        val path = uri.path.orEmpty().lowercase()
+        val extension = listOf(".mp4", ".mkv", ".webm", ".mp3", ".m4a").firstOrNull { path.endsWith(it) }
+        if (extension == null || url.contains(".m3u8", true) || url.contains(".mpd", true) || url.contains("/api/torrent/stream", true)) {
+            android.widget.Toast.makeText(this, "Offline download is available for direct media files only.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val safeName = streamTitle.replace(Regex("[^A-Za-z0-9._ -]"), "").trim()
+                .replace(Regex("\\s+"), "_").take(70).ifBlank { "AVOPLAY_Download" } + extension
+            val request = DownloadManager.Request(uri)
+                .setTitle(streamTitle)
+                .setDescription("AVOPLAY download")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, safeName)
+            customHeaders.forEach { (key, value) -> request.addRequestHeader(key, value) }
+            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            manager.enqueue(request)
+            android.widget.Toast.makeText(this, "Download added to Android Download Manager.", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "Unable to start this download.", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun currentActiveUrl(): String {
