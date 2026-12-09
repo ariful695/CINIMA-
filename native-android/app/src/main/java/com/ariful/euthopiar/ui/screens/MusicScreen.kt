@@ -565,7 +565,7 @@ fun MusicScreen(
                             isCurrent = controller.currentTrack?.id == track.id,
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
-                            onClick = { controller.playTrack(track, list) },
+                            onClick = { controller.playTrack(track) },
                             onToggleLike = { onToggleLike(track) }
                         )
                     }
