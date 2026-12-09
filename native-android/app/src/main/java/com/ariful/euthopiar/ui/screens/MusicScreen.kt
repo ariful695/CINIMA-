@@ -2808,9 +2808,23 @@ private fun MusicLyricsOverlay(
                                             scaleY = lineScale
                                             alpha = lineAlpha
                                         }
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            if (isActive) Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(0x001D3A24),
+                                                    Color(0x663D8B4B),
+                                                    Color(0x001D3A24)
+                                                )
+                                            ) else Color.Transparent
+                                        )
+                                        .border(
+                                            width = if (isActive) 1.dp else 0.dp,
+                                            color = Color(0xFF8DE084).copy(alpha = if (isActive) 0.42f else 0f),
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
                                         .clickable { controller.seekTo(line.timeMs) }
-                                        .padding(vertical = 4.dp, horizontal = 8.dp),
+                                        .padding(vertical = if (isActive) 12.dp else 4.dp, horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
