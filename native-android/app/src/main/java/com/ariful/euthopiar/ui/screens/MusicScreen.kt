@@ -2,6 +2,8 @@ package com.ariful.euthopiar.ui.screens
 
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -100,6 +102,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -112,6 +117,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -1613,6 +1620,31 @@ private fun MusicTrackRow(
     }
 }
 
+
+@Composable
+private fun MusicBeatVisualizer(
+    controller: MusicPlayerController,
+    modifier: Modifier = Modifier
+) {
+    val levels = controller.visualizerLevels
+    Canvas(modifier = modifier) {
+        val count = levels.size.coerceAtLeast(1)
+        val gap = size.width * 0.035f
+        val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1f)
+        levels.forEachIndexed { index, raw ->
+            val level = if (controller.isPlaying) raw.coerceIn(0.08f, 1f) else 0.08f
+            val barHeight = size.height * level
+            val x = index * (barWidth + gap)
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.55f + level * 0.4f),
+                topLeft = Offset(x, (size.height - barHeight) / 2f),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f)
+            )
+        }
+    }
+}
+
 @Composable
 fun MusicMiniPlayerBar(
     controller: MusicPlayerController,
@@ -1684,7 +1716,7 @@ fun MusicMiniPlayerBar(
                             .background(Color.Black.copy(alpha = 0.42f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        EqualizerBars(color = Color.White)
+                        MusicBeatVisualizer(controller = controller, modifier = Modifier.fillMaxSize().padding(9.dp))
                     }
                 }
             }
@@ -1794,6 +1826,27 @@ fun MusicNowPlayingSheet(
     val liked = likedTracks.any { it.id == track.id }
     val scroll = rememberScrollState()
     var activeModalView by remember(initialView) { mutableStateOf(initialView) } // player | lyrics | queue | quality
+    var lyricsAnimationVisible by remember { mutableStateOf(false) }
+
+    val visualizerPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) controller.startAudioVisualizer()
+    }
+    LaunchedEffect(Unit) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            controller.startAudioVisualizer()
+        } else {
+            visualizerPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    LaunchedEffect(activeModalView) {
+        if (activeModalView == "lyrics") {
+            lyricsAnimationVisible = false
+            delay(40L)
+            lyricsAnimationVisible = true
+        } else {
+            lyricsAnimationVisible = false
+        }
+    }
     var showMoreMenu by remember { mutableStateOf(false) }
 
     // Track skip direction (+1 next / -1 prev) for directional slide+scale animations
@@ -2547,7 +2600,7 @@ fun MusicNowPlayingSheet(
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
             AnimatedVisibility(
-                visible = true,
+                visible = lyricsAnimationVisible,
                 enter = fadeIn(animationSpec = tween(300)) +
                     slideInVertically(
                         initialOffsetY = { fullHeight -> fullHeight / 5 },
