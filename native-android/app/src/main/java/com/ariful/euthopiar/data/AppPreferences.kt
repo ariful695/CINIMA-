@@ -12,6 +12,17 @@ data class AvoUserProfile(
     val avatar: String = "🎬"
 )
 
+
+data class MusicPlaybackSnapshot(
+    val queue: List<MusicTrack>,
+    val currentTrackId: String,
+    val positionMs: Long,
+    val wasPlaying: Boolean,
+    val isShuffled: Boolean,
+    val repeatMode: String,
+    val audioQuality: String
+)
+
 class AppPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("avoplay_native_prefs", Context.MODE_PRIVATE)
@@ -548,6 +559,43 @@ class AppPreferences(context: Context) {
             })
         }
         prefs.edit().putString(profileKey("music_playlists_json"), arr.toString()).apply()
+    }
+
+
+    fun saveMusicPlaybackSnapshot(snapshot: MusicPlaybackSnapshot) {
+        val safeQueue = snapshot.queue.distinctBy { it.id }.take(100)
+        val json = JSONObject().apply {
+            put("queue", JSONArray(serializeTrackJsonList(safeQueue, 100)))
+            put("currentTrackId", snapshot.currentTrackId)
+            put("positionMs", snapshot.positionMs.coerceAtLeast(0L))
+            put("wasPlaying", snapshot.wasPlaying)
+            put("isShuffled", snapshot.isShuffled)
+            put("repeatMode", snapshot.repeatMode)
+            put("audioQuality", snapshot.audioQuality)
+            put("savedAt", System.currentTimeMillis())
+        }
+        prefs.edit().putString(profileKey("music_playback_snapshot"), json.toString()).apply()
+    }
+
+    fun getMusicPlaybackSnapshot(): MusicPlaybackSnapshot? {
+        val raw = prefs.getString(profileKey("music_playback_snapshot"), null) ?: return null
+        return try {
+            val json = JSONObject(raw)
+            val tracks = parseTrackJsonList(json.optJSONArray("queue")?.toString())
+            val currentId = json.optString("currentTrackId")
+            if (tracks.isEmpty() || currentId.isBlank() || tracks.none { it.id == currentId }) return null
+            MusicPlaybackSnapshot(
+                queue = tracks,
+                currentTrackId = currentId,
+                positionMs = json.optLong("positionMs", 0L).coerceAtLeast(0L),
+                wasPlaying = json.optBoolean("wasPlaying", false),
+                isShuffled = json.optBoolean("isShuffled", false),
+                repeatMode = json.optString("repeatMode", "off").takeIf { it in setOf("off", "all", "one") } ?: "off",
+                audioQuality = json.optString("audioQuality", "MAX").takeIf { it in setOf("LOW", "MED", "HIGH", "MAX") } ?: "MAX"
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun getRecentMusicTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString(profileKey("recent_music_tracks_json"), null))

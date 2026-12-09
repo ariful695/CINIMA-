@@ -21,6 +21,7 @@ import com.ariful.euthopiar.MusicPlaybackService
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MusicLyricsData
+import com.ariful.euthopiar.data.MusicPlaybackSnapshot
 import com.ariful.euthopiar.data.MusicTrack
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,10 @@ class MusicPlayerController(
     private var radioJob: Job? = null
     private var lastEndedTrackId: String? = null
     private var audioVisualizer: Visualizer? = null
+    private var pendingRestorePositionMs: Long? = null
+    private var pendingRestoreTrackId: String? = null
+    private var pendingRestoreWasPlaying: Boolean = false
+    private var lastSnapshotWriteAtMs: Long = 0L
 
     var visualizerLevels by mutableStateOf(List(24) { 0.08f })
         private set
@@ -109,7 +114,7 @@ class MusicPlayerController(
                     controller.setMediaItem(item)
                     controller.prepare()
                     controller.play()
-                }
+                } ?: restoreSavedPlayback()
             } catch (_: Exception) {
             }
         }, ContextCompat.getMainExecutor(appContext))
@@ -117,11 +122,16 @@ class MusicPlayerController(
         progressJob = scope.launch {
             while (true) {
                 val mc = mediaController
-                if (mc != null && mc.isPlaying) {
-                    currentPosMs = mc.currentPosition.coerceAtLeast(0L)
+                if (mc != null) {
+                    if (mc.currentPosition >= 0L) currentPosMs = mc.currentPosition
                     if (mc.duration > 0) durationMs = mc.duration
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastSnapshotWriteAtMs >= 1_000L) {
+                        persistPlaybackSnapshot()
+                        lastSnapshotWriteAtMs = now
+                    }
                 }
-                delay(180L)
+                delay(1_000L)
             }
         }
     }
@@ -256,6 +266,36 @@ class MusicPlayerController(
         visualizerHasSignal = false
     }
 
+
+    private fun restoreSavedPlayback() {
+        val saved = prefs?.getMusicPlaybackSnapshot() ?: return
+        val track = saved.queue.firstOrNull { it.id == saved.currentTrackId } ?: return
+        queue = saved.queue
+        isShuffled = saved.isShuffled
+        repeatMode = saved.repeatMode
+        audioQuality = saved.audioQuality
+        pendingRestorePositionMs = saved.positionMs
+        pendingRestoreTrackId = track.id
+        pendingRestoreWasPlaying = saved.wasPlaying
+        playTrack(track, saved.queue)
+    }
+
+    private fun persistPlaybackSnapshot() {
+        val track = currentTrack ?: return
+        if (queue.isEmpty()) return
+        prefs?.saveMusicPlaybackSnapshot(
+            MusicPlaybackSnapshot(
+                queue = queue,
+                currentTrackId = track.id,
+                positionMs = currentPosMs,
+                wasPlaying = mediaController?.isPlaying == true,
+                isShuffled = isShuffled,
+                repeatMode = repeatMode,
+                audioQuality = audioQuality
+            )
+        )
+    }
+
     fun reloadProfileHistory() {
         recentTracks = prefs?.getRecentMusicTracks().orEmpty()
     }
@@ -272,6 +312,7 @@ class MusicPlayerController(
             listOf(track) + cleanQueue
         }
         currentTrack = track
+        persistPlaybackSnapshot()
         lastEndedTrackId = null
         errorMessage = null
         lyricsData = null
@@ -327,8 +368,17 @@ class MusicPlayerController(
             val mc = mediaController
             if (mc != null) {
                 mc.setMediaItem(mediaItem)
+                val restorePosition = if (pendingRestoreTrackId == track.id) pendingRestorePositionMs else null
+                if (restorePosition != null && restorePosition > 0L) mc.seekTo(restorePosition)
                 mc.prepare()
-                mc.play()
+                if (restorePosition != null) {
+                    if (pendingRestoreWasPlaying) mc.play() else mc.pause()
+                    pendingRestorePositionMs = null
+                    pendingRestoreTrackId = null
+                } else {
+                    mc.play()
+                }
+                currentPosMs = restorePosition ?: 0L
             } else {
                 pendingMediaItem = mediaItem
             }
@@ -345,6 +395,7 @@ class MusicPlayerController(
 
     fun toggleShuffle() {
         isShuffled = !isShuffled
+        persistPlaybackSnapshot()
         val current = currentTrack ?: return
         if (isShuffled) {
             val remaining = queue.filterNot { it.id == current.id }.shuffled()
@@ -358,19 +409,23 @@ class MusicPlayerController(
             "all" -> "one"
             else -> "off"
         }
+        persistPlaybackSnapshot()
     }
 
     fun updateAudioQuality(q: String) {
         audioQuality = q
+        persistPlaybackSnapshot()
     }
 
     fun removeFromQueue(trackId: String) {
         queue = queue.filterNot { it.id == trackId }
+        persistPlaybackSnapshot()
     }
 
     fun togglePlayPause() {
         val mc = mediaController ?: return
         if (mc.isPlaying) mc.pause() else mc.play()
+        persistPlaybackSnapshot()
     }
 
     fun adjustLyricsSync(deltaMs: Long) {
@@ -386,6 +441,7 @@ class MusicPlayerController(
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
         mc.seekTo(clamped)
         currentPosMs = clamped
+        persistPlaybackSnapshot()
     }
 
     fun skipBy(deltaMs: Long) {
@@ -457,6 +513,7 @@ class MusicPlayerController(
     }
 
     fun release() {
+        persistPlaybackSnapshot()
         stopAudioVisualizer()
         progressJob?.cancel()
         resolveJob?.cancel()
