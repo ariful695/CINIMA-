@@ -486,6 +486,16 @@ fun LiveTvScreen(
     val upcomingCount = remember(sportFilteredEvents) { sportFilteredEvents.count { it.status == "upcoming" } }
     val recentCount = remember(sportFilteredEvents) { sportFilteredEvents.count { it.status == "recent" } }
 
+    val guideByChannel = remember(events, channels) {
+        channels.mapNotNull { channel ->
+            val programmes = events.filter { event ->
+                event.channels.any { it.id == channel.id } ||
+                    event.channelId.equals(channel.id, ignoreCase = true)
+            }.sortedBy { it.startTimeMs }
+            if (programmes.isEmpty()) null else channel to programmes
+        }.sortedBy { it.first.name.lowercase() }
+    }
+
     val displayedEvents = remember(sportFilteredEvents, selectedStatusFilter) {
         if (selectedStatusFilter == "All") sportFilteredEvents
         else sportFilteredEvents.filter { it.status == selectedStatusFilter }
@@ -552,7 +562,7 @@ fun LiveTvScreen(
                     }
                     Column {
                         Text(
-                            text = if (activeTab == "events") "Live Sports & Events" else "Live TV Channels",
+                            text = when (activeTab) { "events" -> "Live Sports & Events"; "guide" -> "Live TV Guide"; else -> "Live TV Channels" },
                             color = Color.White,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -571,7 +581,7 @@ fun LiveTvScreen(
                             }
                             Text(
                                 text = if (loading) "Syncing live streams & schedules..."
-                                else "$liveCount live now · ${events.size} events · ${channels.size} channels",
+                                else if (activeTab == "guide") "${guideByChannel.size} channels with scheduled events" else "$liveCount live now · ${events.size} events · ${channels.size} channels",
                                 color = AvoColors.TextMuted,
                                 fontSize = 11.sp
                             )
@@ -636,7 +646,7 @@ fun LiveTvScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = if (activeTab == "events") "Search match, team or tournament..." else "Search channel, network or country...",
+                            text = when (activeTab) { "events" -> "Search match, team or tournament..."; "guide" -> "Search channel or programme..."; else -> "Search channel, network or country..." },
                             color = Color.White.copy(alpha = 0.42f),
                             fontSize = 13.sp
                         )
@@ -674,8 +684,9 @@ fun LiveTvScreen(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             listOf(
-                "events" to "Live Events (${events.size})",
-                "channels" to "TV Channels (${channels.size})"
+                "events" to "Live Events",
+                "guide" to "Guide",
+                "channels" to "TV Channels"
             ).forEach { (key, label) ->
                 val selected = activeTab == key
                 Box(
@@ -847,6 +858,84 @@ fun LiveTvScreen(
                                 resolving = resolvingEventId == ev.id,
                                 onWatch = { openEventPlayback(ev) }
                             )
+                        }
+                    }
+                }
+            } else if (mode == "guide") {
+                if (guideByChannel.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier.padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Event, null, tint = AvoColors.TextMuted, modifier = Modifier.size(42.dp))
+                            Text("No channel EPG data available", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "The connected TV provider has not supplied channel programme schedules. Live match schedules remain available in Live Events.",
+                                color = AvoColors.TextMuted,
+                                fontSize = 12.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 165.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(guideByChannel, key = { "epg-${it.first.id}" }) { (channel, programmes) ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFF0E1422))
+                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(channel.logo).crossfade(true).build(),
+                                        contentDescription = channel.name,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp))
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(channel.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${programmes.size} scheduled event(s)", color = AvoColors.TextMuted, fontSize = 11.sp)
+                                    }
+                                    Text("GUIDE", color = Color(0xFFC4B5FD), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                programmes.forEach { programme ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF151D2C))
+                                            .clickable { openEventPlayback(programme) }
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(formatClockTime(programme.startTimeMs), color = Color(0xFFC4B5FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Text(programme.endTimeMs?.let { formatClockTime(it) } ?: programme.status.uppercase(), color = AvoColors.TextMuted, fontSize = 9.sp)
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(programme.title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(programme.league.ifBlank { programme.category }, color = AvoColors.TextMuted, fontSize = 10.5.sp, maxLines = 1)
+                                        }
+                                        if (programme.status == "live") {
+                                            Text("LIVE", color = Color(0xFFFF526F), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        } else {
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
