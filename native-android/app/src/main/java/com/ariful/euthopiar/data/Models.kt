@@ -138,7 +138,10 @@ data class StreamSource(
     val headers: Map<String, String> = emptyMap(),
     val note: String? = null,
     val seeders: Int? = null,
-    val isP2P: Boolean = false
+    val isP2P: Boolean = false,
+    val pingMs: Long? = null,
+    val speedKbps: Long? = null,
+    val isReachable: Boolean? = null
 )
 
 data class SubtitleTrack(

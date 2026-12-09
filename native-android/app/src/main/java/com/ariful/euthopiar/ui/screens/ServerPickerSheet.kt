@@ -55,6 +55,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ServerPickerTarget
@@ -64,6 +74,79 @@ import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+
+
+private val serverProbeClient = OkHttpClient.Builder()
+    .connectTimeout(5, TimeUnit.SECONDS)
+    .readTimeout(5, TimeUnit.SECONDS)
+    .writeTimeout(5, TimeUnit.SECONDS)
+    .followRedirects(true)
+    .followSslRedirects(true)
+    .build()
+
+/** Benchmarks every source with a bounded ranged GET; no full video is downloaded. */
+private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<StreamSource> = coroutineScope {
+    val gate = Semaphore(4)
+    sources.map { source ->
+        async {
+            gate.withPermit {
+                withContext(Dispatchers.IO) {
+                    val cleanUrl = source.url.trim()
+                    if (!cleanUrl.startsWith("https://", true) && !cleanUrl.startsWith("http://", true)) {
+                        return@withContext source.copy(isReachable = false)
+                    }
+                    try {
+                        val requestBuilder = Request.Builder()
+                            .url(cleanUrl)
+                            .get()
+                            .header("Range", "bytes=0-262143")
+                            .header("Accept", "*/*")
+                            .header("User-Agent", "AVOPLAY-Android/1.2")
+                        source.headers.forEach { (key, value) ->
+                            if (key.isNotBlank() && value.isNotBlank()) requestBuilder.header(key, value)
+                        }
+                        val startedAt = System.nanoTime()
+                        serverProbeClient.newCall(requestBuilder.build()).execute().use { response ->
+                            val headerTimeMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
+                            if (!response.isSuccessful) {
+                                return@withContext source.copy(pingMs = headerTimeMs, isReachable = false)
+                            }
+                            var bytesRead = 0L
+                            val readStartedAt = System.nanoTime()
+                            response.body?.byteStream()?.use { input ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (bytesRead < 256L * 1024L) {
+                                    val remaining = (256L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
+                                    val count = input.read(buffer, 0, remaining)
+                                    if (count <= 0) break
+                                    bytesRead += count
+                                }
+                            }
+                            val elapsedMs = ((System.nanoTime() - readStartedAt) / 1_000_000L).coerceAtLeast(1L)
+                            val speed = if (bytesRead > 0L) (bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L) else 0L
+                            source.copy(pingMs = headerTimeMs, speedKbps = speed, isReachable = bytesRead > 0L)
+                        }
+                    } catch (_: Exception) {
+                        source.copy(isReachable = false)
+                    }
+                }
+            }
+        }
+    }.awaitAll()
+}
+
+private fun serverPreferenceScore(source: StreamSource, preferredQuality: String): Int {
+    val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true)
+    val hls = source.format.equals("hls", true) || source.url.contains(".m3u8", true)
+    val preferred = !preferredQuality.equals("Auto", true) &&
+        (source.quality.contains(preferredQuality, true) ||
+            (preferredQuality.equals("4K", true) && source.quality.contains("2160", true)))
+    return (if (preferred) 40 else 0) +
+        (if (!p2p) 30 else 0) +
+        (if (source.isVerified) 20 else 0) +
+        (if (hls) 10 else 0) +
+        (if (source.audioLanguage.contains("Hindi", true)) 8 else 0)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +165,7 @@ fun ServerPickerSheet(
     var subtitles by remember(target) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var isFastLoading by remember(target) { mutableStateOf(true) }
     var isFullScanning by remember(target) { mutableStateOf(true) }
+    var isBenchmarking by remember(target) { mutableStateOf(false) }
     var selectedLanguage by remember(target) { mutableStateOf("All") }
     var activeTypeFilter by remember(target) { mutableStateOf("All") } // All | Instant | P2P | 1080p / 4K | Verified
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
@@ -89,9 +173,9 @@ fun ServerPickerSheet(
     LaunchedEffect(target, refreshSeed) {
         isFastLoading = true
         isFullScanning = true
+        isBenchmarking = false
         sources = emptyList()
         subtitles = emptyList()
-
         try {
             repository.resolveStreamsProgressive(target).collect { batch ->
                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
@@ -104,6 +188,11 @@ fun ServerPickerSheet(
         }
         isFastLoading = false
         isFullScanning = false
+        if (sources.isNotEmpty()) {
+            isBenchmarking = true
+            sources = sortSourcesByPreference(benchmarkServerSources(sources), preferredQuality)
+            isBenchmarking = false
+        }
     }
 
     val languageCounts = remember(sources) {
@@ -300,14 +389,18 @@ fun ServerPickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (isFastLoading || isFullScanning) {
+                    if (isFastLoading || isFullScanning || isBenchmarking) {
                         CircularProgressIndicator(
                             color = accent,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (sources.isEmpty()) "Searching Hindi, Nuvio & Stremio servers..." else "Scanning extra & P2P indexers...",
+                            text = when {
+                                sources.isEmpty() -> "Searching enabled providers..."
+                                isBenchmarking -> "Testing all servers: ping & link speed..."
+                                else -> "Scanning extra & P2P providers..."
+                            },
                             color = AvoColors.TextSecondary,
                             fontSize = 11.5.sp
                         )
@@ -407,6 +500,7 @@ private fun ServerSourceCard(
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.98f)
     val isP2P = source.isP2P || source.url.contains("/api/torrent/stream", true)
+    val providerDisplayName = if (Regex("plavio|palvio|palavio", RegexOption.IGNORE_CASE).containsMatchIn(source.providerName)) "PALVIO HD" else source.providerName
     val qColor = when {
         source.quality.contains("4K", true) || source.quality.contains("2160", true) -> Color(0xFFF59E0B)
         source.quality.contains("1080", true) -> AvoColors.Emerald
@@ -493,7 +587,7 @@ private fun ServerSourceCard(
                 }
 
                 Text(
-                    text = source.providerName,
+                    text = providerDisplayName,
                     color = AvoColors.TextSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -514,6 +608,18 @@ private fun ServerSourceCard(
                 if (!source.sizeLabel.isNullOrBlank()) {
                     Text(source.sizeLabel, color = AvoColors.TextMuted, fontSize = 10.sp)
                 }
+                if (source.isReachable == true) {
+                    Text("PING ${source.pingMs ?: "—"} ms", color = Color(0xFF86EFAC), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if ((source.speedKbps ?: 0L) >= 1024L) "${"%.1f".format(java.util.Locale.US, (source.speedKbps ?: 0L) / 1024f)} MB/s"
+                        else "${source.speedKbps ?: 0L} KB/s",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else if (source.isReachable == false) {
+                    Text("UNREACHABLE", color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -533,27 +639,11 @@ private fun sortSourcesByPreference(
     sources: List<StreamSource>,
     preferredQuality: String
 ): List<StreamSource> {
-    return sources.sortedByDescending { src ->
-        val isP2P = src.isP2P || src.url.contains("/api/torrent/stream", true)
-        val isHls = src.format.equals("hls", true) || src.url.contains(".m3u8", true)
-        val isRemux = src.url.contains("remux=1", true)
-        val matchesPref = !preferredQuality.equals("Auto", true) && (
-            src.quality.contains(preferredQuality, true) ||
-                (preferredQuality == "4K" && src.quality.contains("2160", true))
-            )
-        (if (matchesPref) 300 else 0) +
-            (if (!isP2P) 160 else 0) +
-            (if (src.isVerified) 80 else 0) +
-            (if (isHls) 50 else 0) +
-            (if (isRemux) -25 else 0) +
-            (if (src.audioLanguage.contains("Hindi", true)) 45 else 0) +
-            (if (src.audioLanguage.contains("Dual", true) || src.audioLanguage.contains("/", true)) 15 else 0) +
-            ((src.seeders ?: 0).coerceAtMost(200) / 8) +
-            when {
-                src.quality.contains("1080", true) -> 20
-                src.quality.contains("4K", true) || src.quality.contains("2160", true) -> 18
-                src.quality.contains("720", true) -> 12
-                else -> 4
-            }
-    }
+    return sources.sortedWith(
+        compareByDescending<StreamSource> { it.isReachable == true }
+            .thenByDescending { it.speedKbps ?: -1L }
+            .thenBy { it.pingMs ?: Long.MAX_VALUE }
+            .thenByDescending { serverPreferenceScore(it, preferredQuality) }
+            .thenByDescending { it.seeders ?: 0 }
+    )
 }
