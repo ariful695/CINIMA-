@@ -41,6 +41,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.WatchProgressItem
@@ -100,6 +101,8 @@ class NativePlayerActivity : AppCompatActivity() {
     private var isLive: Boolean = false
     private var fallbackUrls: List<String> = emptyList()
     private var currentFallbackIdx: Int = -1
+    private var fallbackHeaderBundles: ArrayList<Bundle> = arrayListOf()
+    private var httpSourceFactory: DefaultHttpDataSource.Factory? = null
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
     private var subtitleConfigs: List<MediaItem.SubtitleConfiguration> = emptyList()
     private var startPosMs: Long = 0L
@@ -139,7 +142,11 @@ class NativePlayerActivity : AppCompatActivity() {
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
         isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
         startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
-        fallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS")?.filter { it.isNotBlank() } ?: emptyList()
+        fallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS")?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
+        @Suppress("DEPRECATION")
+        run {
+            fallbackHeaderBundles = intent.getParcelableArrayListExtra<Bundle>("EXTRA_FALLBACK_HEADER_BUNDLES") ?: arrayListOf()
+        }
 
         mediaId = intent.getIntExtra("EXTRA_MEDIA_ID", 0)
         mediaTypeRaw = intent.getStringExtra("EXTRA_MEDIA_TYPE") ?: "movie"
@@ -381,6 +388,30 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         rightControls.addView(speedBtn)
 
+        val audioBtn = TextView(this).apply {
+            text = "AUDIO"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            background = makePillBg()
+            setPadding(18, 12, 18, 12)
+            visibility = if (isLive) View.GONE else View.VISIBLE
+            setOnClickListener { showTrackSelection(C.TRACK_TYPE_AUDIO, "Audio language") }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = 10 }
+        }
+        rightControls.addView(audioBtn)
+
+        val subtitleBtn = TextView(this).apply {
+            text = "SUBS"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            background = makePillBg()
+            setPadding(18, 12, 18, 12)
+            visibility = if (isLive) View.GONE else View.VISIBLE
+            setOnClickListener { showTrackSelection(C.TRACK_TYPE_TEXT, "Subtitles") }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = 10 }
+        }
+        rightControls.addView(subtitleBtn)
+
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(16, 1)
         }
@@ -586,15 +617,13 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        val httpSourceFactory = DefaultHttpDataSource.Factory()
+        val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(25_000)
-            .setReadTimeoutMs(60_000)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
-
-        if (customHeaders.isNotEmpty()) {
-            httpSourceFactory.setDefaultRequestProperties(customHeaders)
-        }
+            .setConnectTimeoutMs(18_000)
+            .setReadTimeoutMs(35_000)
+            .setUserAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+        httpSourceFactory = httpFactory
+        if (customHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(customHeaders)
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -610,7 +639,7 @@ class NativePlayerActivity : AppCompatActivity() {
             .build()
 
         val exo = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -665,6 +694,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = player ?: return
         loadingIndicator.visibility = View.VISIBLE
         errorOverlay.visibility = View.GONE
+        httpSourceFactory?.setDefaultRequestProperties(customHeaders)
         exo.setMediaItem(buildMediaItem(url))
         if (startPosMs > 0L && !isLive && currentFallbackIdx < 0) {
             exo.seekTo(startPosMs)
@@ -791,15 +821,30 @@ class NativePlayerActivity : AppCompatActivity() {
         val nextIdx = currentFallbackIdx + 1
         if (nextIdx < fallbackUrls.size) {
             currentFallbackIdx = nextIdx
+            customHeaders.clear()
+            fallbackHeaderBundles.getOrNull(nextIdx)?.let { headers ->
+                headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }
+            }
             val nextUrl = fallbackUrls[nextIdx]
             errorOverlay.visibility = View.GONE
             loadingIndicator.visibility = View.VISIBLE
+            android.widget.Toast.makeText(this, "Server ${nextIdx + 2}/${fallbackUrls.size + 1} failed. Trying next source…", android.widget.Toast.LENGTH_SHORT).show()
             beginLoadUrl(nextUrl)
             return
         }
         loadingIndicator.visibility = View.GONE
-        errorText.text = errorMsg
+        errorText.text = "$errorMsg. All ${fallbackUrls.size + 1} available servers were tried."
         errorOverlay.visibility = View.VISIBLE
+    }
+
+    private fun showTrackSelection(trackType: Int, dialogTitle: String) {
+        val exo = player ?: return
+        val hasTracks = exo.currentTracks.groups.any { group -> group.type == trackType && group.isSupported }
+        if (!hasTracks) {
+            android.widget.Toast.makeText(this, "No alternate $dialogTitle available for this stream.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        TrackSelectionDialogBuilder(this, dialogTitle, exo, trackType).build().show()
     }
 
     private fun saveCurrentProgress() {

@@ -315,7 +315,11 @@ private fun AvoPlayNativeApp(
         subtitles: List<SubtitleTrack>
     ) {
         musicController.pauseForVideoPlayback()
-        val fallbacks = ArrayList(allSources.map { it.url }.filter { it != selected.url && it.isNotBlank() })
+        val fallbackSources = allSources.filter { it.url.isNotBlank() && it.url != selected.url }.distinctBy { it.url }
+        val fallbacks = ArrayList(fallbackSources.map { it.url })
+        val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
+            Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
+        })
         val subUrls = ArrayList(subtitles.map { it.url })
         val subLabels = ArrayList(subtitles.map { it.label })
         val subLangs = ArrayList(subtitles.map { it.language })
@@ -332,6 +336,7 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_IS_LIVE", false)
             putExtra("EXTRA_START_POS_MS", target.initialTimeSec * 1000L)
             putStringArrayListExtra("EXTRA_FALLBACK_URLS", fallbacks)
+            putParcelableArrayListExtra("EXTRA_FALLBACK_HEADER_BUNDLES", fallbackHeaderBundles)
             putStringArrayListExtra("EXTRA_SUBTITLE_URLS", subUrls)
             putStringArrayListExtra("EXTRA_SUBTITLE_LABELS", subLabels)
             putStringArrayListExtra("EXTRA_SUBTITLE_LANGS", subLangs)
