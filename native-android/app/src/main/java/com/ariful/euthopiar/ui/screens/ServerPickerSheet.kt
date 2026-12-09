@@ -135,18 +135,65 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
     }.awaitAll()
 }
 
-private fun serverPreferenceScore(source: StreamSource, preferredQuality: String): Int {
-    val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true)
-    val hls = source.format.equals("hls", true) || source.url.contains(".m3u8", true)
-    val preferred = !preferredQuality.equals("Auto", true) &&
-        (source.quality.contains(preferredQuality, true) ||
-            (preferredQuality.equals("4K", true) && source.quality.contains("2160", true)))
-    return (if (preferred) 40 else 0) +
-        (if (!p2p) 30 else 0) +
-        (if (source.isVerified) 20 else 0) +
-        (if (hls) 10 else 0) +
-        (if (source.audioLanguage.contains("Hindi", true)) 8 else 0)
+private fun isPlavioHdSource(source: StreamSource): Boolean {
+    val hay = "${source.providerName} ${source.id} ${source.label} ${source.url}"
+    return Regex("\\bplavio(?:\\s*hd)?\\b|plavio\\.site|plaviohd", RegexOption.IGNORE_CASE).containsMatchIn(hay)
 }
+private fun websiteLanguageTags(raw: String): Set<String> {
+    val value = raw.lowercase()
+    val rules = linkedMapOf(
+        "Hindi" to "\\b(hindi|hin|bolly|bollywood|hindustani)\\b|\\[hin(?:di)?\\]|\\(hin(?:di)?\\)|hin[\\s._+-]+eng|eng[\\s._+-]+hin|🇮🇳",
+        "Bengali" to "\\b(bengali|bangla|ben)\\b", "Tamil" to "\\b(tamil|tam)\\b",
+        "Telugu" to "\\b(telugu|tel)\\b", "Malayalam" to "\\b(malayalam|mal)\\b",
+        "Kannada" to "\\b(kannada|kan)\\b", "Marathi" to "\\b(marathi|mar)\\b",
+        "Punjabi" to "\\b(punjabi|pan)\\b", "English" to "\\b(english|eng)\\b",
+        "French" to "\\b(french|français|francais|vostfr)\\b", "Japanese" to "\\b(japanese|jpn)\\b",
+        "Korean" to "\\b(korean|kor)\\b", "Spanish" to "\\b(spanish|spa|esp)\\b",
+        "Italian" to "\\b(italian|ita)\\b", "Portuguese" to "\\b(portuguese|por)\\b",
+        "German" to "\\b(german|deu|ger)\\b", "Russian" to "\\b(russian|rus)\\b",
+        "Arabic" to "\\b(arabic|ara)\\b", "Turkish" to "\\b(turkish|tur)\\b",
+        "Indonesian" to "\\b(indonesian|indo)\\b", "Thai" to "\\bthai\\b",
+        "Chinese" to "\\b(chinese|mandarin|cantonese)\\b"
+    )
+    return rules.filterValues { Regex(it, RegexOption.IGNORE_CASE).containsMatchIn(value) }.keys
+        .ifEmpty { setOf(raw.trim().ifBlank { "Original" }) }
+}
+private fun websiteQualityRank(value: String): Int {
+    val q = value.uppercase()
+    return when { q.contains("4K") || q.contains("2160") -> 4; q.contains("1080") || q.contains("FHD") -> 3; q.contains("720") -> 2; q.contains("480") || q.contains("360") -> 1; else -> 2 }
+}
+private fun websiteSourceType(source: StreamSource): String {
+    if (source.isP2P || source.url.contains("/api/torrent/stream", true)) return "P2P"
+    if (source.id.startsWith("cs-", true)) return "CloudStream"
+    if (source.id.startsWith("nuvio-", true)) return "Nuvio"
+    if (source.id.startsWith("stremio-", true)) return "Stremio"
+    return if (!source.url.contains("remux=1", true) && !source.format.equals("embed", true) && !source.format.equals("youtube", true)) "Direct" else "Other"
+}
+private fun scoreServerChoice(source: StreamSource, targetTitle: String, preferredLanguage: String): Int {
+    val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true)
+    val remux = source.url.contains("remux=1", true)
+    val hls = source.format.equals("hls", true) || source.url.contains(".m3u8", true)
+    var score = 0
+    if (isPlavioHdSource(source)) score += if (remux) 700 else 950
+    if (source.isVerified) score += 500
+    if (source.isDirectPlayable && !p2p) score += 300
+    if (hls) score += 200
+    if (remux) score -= 220
+    if (!source.isDirectPlayable) score -= 350
+    if (p2p) score -= 120
+    if (preferredLanguage != "All") score += if (websiteLanguageTags(source.audioLanguage).contains(preferredLanguage)) 450 else -200
+    val words = targetTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").split(Regex("\\s+")).filter { it.length >= 3 }
+    if (words.isNotEmpty() && words.all { source.label.lowercase().contains(it) }) score += 120
+    score += websiteQualityRank(source.quality) * 40
+    if ((source.seeders ?: 0) > 0) score += minOf(60, kotlin.math.round((source.seeders ?: 0) / 8.0).toInt())
+    return score
+}
+private fun sortSourcesLikeWebsite(list: List<StreamSource>, title: String, language: String): List<StreamSource> =
+    list.sortedWith(compareByDescending<StreamSource> { isPlavioHdSource(it) }
+        .thenByDescending { scoreServerChoice(it, title, language) }
+        .thenBy { if (it.isReachable == false) 1 else 0 }
+        .thenBy { it.pingMs ?: Long.MAX_VALUE }
+        .thenByDescending { it.speedKbps ?: -1L })
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -167,7 +214,8 @@ fun ServerPickerSheet(
     var isFullScanning by remember(target) { mutableStateOf(true) }
     var isBenchmarking by remember(target) { mutableStateOf(false) }
     var selectedLanguage by remember(target) { mutableStateOf("All") }
-    var activeTypeFilter by remember(target) { mutableStateOf("All") } // All | Instant | P2P | 1080p / 4K | Verified
+    var activeTypeFilter by remember(target) { mutableStateOf("All") }
+    var activeQualityFilter by remember(target) { mutableStateOf("All") }
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
 
     LaunchedEffect(target, refreshSeed) {
@@ -179,7 +227,7 @@ fun ServerPickerSheet(
         try {
             repository.resolveStreamsProgressive(target).collect { batch ->
                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                    sources = sortSourcesByPreference(batch.sources, preferredQuality)
+                    sources = sortSourcesLikeWebsite(batch.sources, target.item.title, selectedLanguage)
                     subtitles = batch.subtitles
                     isFastLoading = false
                 }
@@ -190,45 +238,46 @@ fun ServerPickerSheet(
         isFullScanning = false
         if (sources.isNotEmpty()) {
             isBenchmarking = true
-            sources = sortSourcesByPreference(benchmarkServerSources(sources), preferredQuality)
+            sources = sortSourcesLikeWebsite(benchmarkServerSources(sources), target.item.title, selectedLanguage)
             isBenchmarking = false
         }
     }
 
     val languageCounts = remember(sources) {
         val counts = linkedMapOf<String, Int>()
-        val tags = listOf("Hindi", "English", "Dual Audio", "Tamil", "Telugu", "Bengali", "Japanese", "Korean", "Original")
+        val tags = listOf("Hindi", "Bengali", "Tamil", "Telugu", "Malayalam", "Kannada", "Punjabi", "Marathi", "English", "French", "Japanese", "Korean", "Spanish", "Italian", "Portuguese", "German", "Russian", "Arabic", "Turkish", "Indonesian", "Thai", "Chinese", "Dual Audio")
         tags.forEach { tag ->
-            val count = sources.count { s ->
-                when (tag) {
-                    "Hindi" -> s.audioLanguage.contains("Hindi", true) || s.label.contains("Hindi", true)
-                    "Dual Audio" -> s.audioLanguage.contains("Dual", true) || s.audioLanguage.contains("/", true) || s.label.contains("Dual Audio", true)
-                    else -> s.audioLanguage.contains(tag, true)
-                }
+            val count = sources.count { source ->
+                if (tag == "Dual Audio") source.audioLanguage.contains("dual", true) || source.audioLanguage.contains("/", true) || source.label.contains("dual audio", true)
+                else websiteLanguageTags(source.audioLanguage + " " + source.label).contains(tag)
             }
             if (count > 0) counts[tag] = count
         }
         counts
     }
-
-    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter) {
+    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter, activeQualityFilter) {
         sources.filter { src ->
             val langOk = when (selectedLanguage) {
                 "All" -> true
-                "Hindi" -> src.audioLanguage.contains("Hindi", true) || src.label.contains("Hindi", true)
-                "Dual Audio" -> src.audioLanguage.contains("Dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("Dual Audio", true)
-                else -> src.audioLanguage.contains(selectedLanguage, true)
+                "Dual Audio" -> src.audioLanguage.contains("dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("dual audio", true)
+                else -> websiteLanguageTags(src.audioLanguage + " " + src.label).contains(selectedLanguage)
             }
-            val isP2P = src.isP2P || src.url.contains("/api/torrent/stream", true)
+            val type = websiteSourceType(src)
             val typeOk = when (activeTypeFilter) {
-                "Instant" -> !isP2P
-                "P2P" -> isP2P
-                "1080p / 4K" -> src.quality.contains("1080", true) || src.quality.contains("4K", true) || src.quality.contains("2160", true)
-                "Verified" -> src.isVerified
+                "All" -> true
+                "Verified" -> src.isVerified && src.isDirectPlayable && type != "P2P"
+                else -> type == activeTypeFilter
+            }
+            val q = src.quality.uppercase()
+            val qualityOk = when (activeQualityFilter) {
+                "4K" -> q.contains("4K") || q.contains("2160")
+                "1080p" -> q.contains("1080") || q.contains("FHD")
+                "720p" -> q.contains("720")
+                "480p" -> q.contains("480") || q.contains("SD")
                 else -> true
             }
-            langOk && typeOk
-        }
+            langOk && typeOk && qualityOk
+        }.let { sortSourcesLikeWebsite(it, target.item.title, selectedLanguage) }
     }
 
     ModalBottomSheet(
@@ -360,24 +409,23 @@ fun ServerPickerSheet(
                 }
             }
 
-            // Stream Type & Quality Pills
             LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                items(listOf("All", "Instant", "P2P", "1080p / 4K", "Verified")) { filter ->
+                items(listOf("All", "Direct", "Nuvio", "Stremio", "CloudStream", "P2P", "Verified")) { filter ->
                     val active = activeTypeFilter == filter
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) Color.White else AvoColors.TileDark)
-                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp))
-                            .clickable { activeTypeFilter = filter }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = filter,
-                            color = if (active) Color(0xFF020617) else Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(if (active) Color.White else AvoColors.TileDark)
+                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp)).clickable { activeTypeFilter = filter }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(filter, color = if (active) Color(0xFF020617) else Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                items(listOf("All", "4K", "1080p", "720p", "480p")) { filter ->
+                    val active = activeQualityFilter == filter
+                    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(if (active) Color(0xFF2563EB) else AvoColors.TileDark)
+                        .border(1.dp, if (active) Color(0xFF60A5FA) else AvoColors.GlassBorder, RoundedCornerShape(10.dp))
+                        .clickable { activeQualityFilter = filter }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(filter, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -471,6 +519,8 @@ fun ServerPickerSheet(
                                     .clickable {
                                         selectedLanguage = "All"
                                         activeTypeFilter = "All"
+                                        activeQualityFilter = "All"
+                                        selectedLanguage = "All"
                                         refreshSeed++
                                     }
                                     .padding(horizontal = 18.dp, vertical = 9.dp)
@@ -500,7 +550,7 @@ private fun ServerSourceCard(
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.98f)
     val isP2P = source.isP2P || source.url.contains("/api/torrent/stream", true)
-    val providerDisplayName = if (Regex("plavio|palvio|palavio", RegexOption.IGNORE_CASE).containsMatchIn(source.providerName)) "PALVIO HD" else source.providerName
+    val providerDisplayName = if (isPlavioHdSource(source)) "PLAVIO HD" else source.providerName
     val qColor = when {
         source.quality.contains("4K", true) || source.quality.contains("2160", true) -> Color(0xFFF59E0B)
         source.quality.contains("1080", true) -> AvoColors.Emerald
@@ -635,15 +685,4 @@ private fun ServerSourceCard(
     }
 }
 
-private fun sortSourcesByPreference(
-    sources: List<StreamSource>,
-    preferredQuality: String
-): List<StreamSource> {
-    return sources.sortedWith(
-        compareByDescending<StreamSource> { it.isReachable == true }
-            .thenByDescending { it.speedKbps ?: -1L }
-            .thenBy { it.pingMs ?: Long.MAX_VALUE }
-            .thenByDescending { serverPreferenceScore(it, preferredQuality) }
-            .thenByDescending { it.seeders ?: 0 }
-    )
-}
+

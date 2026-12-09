@@ -24,6 +24,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -223,7 +225,7 @@ private fun AvoPlayNativeApp(
 
     // Brief branded launch cover while the first screen initializes.
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(1450L)
+        kotlinx.coroutines.delay(2200L)
         showLaunchSplash = false
     }
 
@@ -875,55 +877,44 @@ private fun AvoPlayNativeApp(
 @Composable
 private fun AvoPlayOpeningSplash() {
     val transition = rememberInfiniteTransition(label = "avoplay-opening")
-    val scale by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(1050),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "logo-scale"
-    )
-    val tilt by transition.animateFloat(
-        initialValue = -2.5f,
-        targetValue = 2.5f,
-        animationSpec = infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(1600),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "logo-tilt"
-    )
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(18.dp)
-    ) {
-        Image(
-            painter = painterResource(id = com.ariful.euthopiar.R.drawable.avoplay_mark),
-            contentDescription = "AVOPLAY",
-            modifier = Modifier.size(154.dp).graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                rotationZ = tilt
-            }
-        )
-        Text(
-            text = "AVOPLAY",
-            color = androidx.compose.ui.graphics.Color(0xFF10131C),
-            fontSize = 27.sp,
-            letterSpacing = 4.5.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold
-        )
-        Text(
-            text = "YOUR ENTERTAINMENT, YOUR WORLD",
-            color = androidx.compose.ui.graphics.Color(0xFF697789),
-            fontSize = 9.sp,
-            letterSpacing = 1.7.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-        )
+    val scale by transition.animateFloat(0.96f, 1.035f, infiniteRepeatable(
+        androidx.compose.animation.core.tween(1450), repeatMode = RepeatMode.Reverse
+    ), label = "logo-breathe")
+    val tilt by transition.animateFloat(-1.2f, 1.2f, infiniteRepeatable(
+        androidx.compose.animation.core.tween(2600), repeatMode = RepeatMode.Reverse
+    ), label = "logo-tilt")
+    val haloScale by transition.animateFloat(0.92f, 1.12f, infiniteRepeatable(
+        androidx.compose.animation.core.tween(1900), repeatMode = RepeatMode.Reverse
+    ), label = "halo-pulse")
+    val haloAlpha by transition.animateFloat(0.16f, 0.42f, infiniteRepeatable(
+        androidx.compose.animation.core.tween(1900), repeatMode = RepeatMode.Reverse
+    ), label = "halo-alpha")
+    Column(horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(17.dp)) {
+        Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(206.dp).graphicsLayer {
+                scaleX = haloScale; scaleY = haloScale; alpha = haloAlpha
+            }.background(androidx.compose.ui.graphics.Color(0xFF63C7FF).copy(alpha = 0.18f), CircleShape))
+            Box(Modifier.size(188.dp).border(1.dp,
+                androidx.compose.ui.graphics.Color(0xFF69BFFF).copy(alpha = 0.32f), CircleShape)
+                .graphicsLayer { rotationZ = -8f })
+            Box(Modifier.size(174.dp).border(1.dp,
+                androidx.compose.ui.graphics.Color(0xFFFFB24A).copy(alpha = 0.22f), CircleShape)
+                .graphicsLayer { rotationZ = 8f })
+            Image(painter = painterResource(id = com.ariful.euthopiar.R.drawable.avoplay_mark),
+                contentDescription = "AVOPLAY",
+                modifier = Modifier.size(154.dp).graphicsLayer {
+                    scaleX = scale; scaleY = scale; rotationZ = tilt; shadowElevation = 22.dp.toPx()
+                })
+        }
+        Text("AVOPLAY", color = androidx.compose.ui.graphics.Color(0xFF101827),
+            fontSize = 29.sp, letterSpacing = 5.2.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
+        Text("ENTERTAINMENT WITHOUT LIMITS", color = androidx.compose.ui.graphics.Color(0xFF718096),
+            fontSize = 9.sp, letterSpacing = 2.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         androidx.compose.material3.CircularProgressIndicator(
-            modifier = Modifier.padding(top = 12.dp).size(24.dp),
-            color = androidx.compose.ui.graphics.Color(0xFF1D70D6),
-            strokeWidth = 2.4.dp
-        )
+            modifier = Modifier.padding(top = 9.dp).size(25.dp),
+            color = androidx.compose.ui.graphics.Color(0xFF258AFF), strokeWidth = 2.5.dp)
     }
 }
