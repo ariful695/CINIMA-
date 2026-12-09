@@ -295,7 +295,8 @@ fun Modifier.elasticLogoRubber(
 
 @Composable
 fun rememberSpringTapModifier(onClick: () -> Unit, scaleDown: Float = 0.94f): Modifier {
-    val prefs = remember { com.ariful.euthopiar.data.AppPreferences(LocalContext.current) }
+    val prefsContext = LocalContext.current
+    val prefs = remember(prefsContext) { com.ariful.euthopiar.data.AppPreferences(prefsContext) }
     val effectiveScaleDown = if (prefs.getSettingBoolean("reduce_motion", false)) 1f else scaleDown
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()

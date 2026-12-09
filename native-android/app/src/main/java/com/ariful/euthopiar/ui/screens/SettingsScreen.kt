@@ -113,7 +113,8 @@ fun SettingsScreen(
     onCheckForUpdate: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
-    val settingPrefs = remember { com.ariful.euthopiar.data.AppPreferences(LocalContext.current) }
+    val settingsContext = LocalContext.current
+    val settingPrefs = remember(settingsContext) { com.ariful.euthopiar.data.AppPreferences(settingsContext) }
     var trueBlack by remember { mutableStateOf(settingPrefs.getSettingBoolean("true_black", true)) }
     var reduceMotion by remember { mutableStateOf(settingPrefs.getSettingBoolean("reduce_motion", false)) }
     var smartFailover by remember { mutableStateOf(settingPrefs.getSettingBoolean("smart_failover", true)) }
