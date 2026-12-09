@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.87",
-  "latestVersionCode": 87,
+  "latestVersion": "1.2.91",
+  "latestVersionCode": 91,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.87-87/AVOPLAY.apk",
-  "sha256": "3bdf6fe1034d52221f24dacec72c6ca1440d2bca21c0b36f5a5d0306b801747d",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.91-91/AVOPLAY.apk",
+  "sha256": "ca5e7b7201b11677e720c8ea2beb0e736541c920d5421d65d9163f0881fec6e7",
   "fileSizeBytes": 18085503,
-  "releaseNotes": "• Make music autoplay resilient to ended and unavailable tracks\n• Fix AvoRepository class scope for music helpers\n• Keep shuffle queue ordered without repeating tracks",
+  "releaseNotes": "• Fix lyrics gradient background type mismatch\n• Animate lyrics overlay opening transition\n• Preserve repeat-one playback after end guard\n• Add animated focus styling to synced lyrics",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T04:34:30.687Z"
+  "updatedAt": "2026-12-09T04:42:22.396Z"
 }
