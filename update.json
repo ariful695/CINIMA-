@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.58",
-  "latestVersionCode": 58,
+  "latestVersion": "1.2.60",
+  "latestVersionCode": 60,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.58-58/AVOPLAY.apk",
-  "sha256": "b6bed9f2411db511bf5031c7050fee3bacfd98d9dcbb90df24f8204f0b02274f",
-  "fileSizeBytes": 18052735,
-  "releaseNotes": "• Make Rhythm Studio artwork organic portrait with animated side visualizers\n• Fix missing shadow modifier import in Rhythm Studio player\n• Redesign Rhythm Studio album artwork banner without changing layout",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.60-60/AVOPLAY.apk",
+  "sha256": "1f6a47970a713c1dd3654e7af0b9f2952989ec72698c73cd5157ba56181b3a68",
+  "fileSizeBytes": 18052739,
+  "releaseNotes": "• Fix missing offset layout import in vinyl artwork\n• Redesign Rhythm Studio artwork as animated premium vinyl disc\n• Make Rhythm Studio artwork organic portrait with animated side visualizers",
   "forceUpdate": false,
-  "updatedAt": "2026-12-08T16:40:52.448Z"
+  "updatedAt": "2026-12-09T03:31:48.299Z"
 }
