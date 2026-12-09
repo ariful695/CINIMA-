@@ -100,6 +100,8 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private var streamUrl: String = ""
     private var streamTitle: String = "AVOPLAY Player"
+    private var streamFormatHint: String = ""
+    private var fallbackFormatHints: List<String> = emptyList()
     private var isLive: Boolean = false
     private var fallbackUrls: List<String> = emptyList()
     private var currentFallbackIdx: Int = -1
@@ -157,6 +159,8 @@ class NativePlayerActivity : AppCompatActivity() {
 
         streamUrl = intent.getStringExtra("EXTRA_URL") ?: intent.dataString.orEmpty()
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
+        streamFormatHint = intent.getStringExtra("EXTRA_FORMAT").orEmpty()
+        fallbackFormatHints = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
         isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
         startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
         fallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS")?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
@@ -604,6 +608,7 @@ class NativePlayerActivity : AppCompatActivity() {
             ""
         }
         val probe = "$url $decodedInnerUrl"
+        val format = streamFormatHint.lowercase()
         val isRemuxMp4 = url.contains("remux=1", ignoreCase = true)
 
         val builder = MediaItem.Builder()
@@ -614,21 +619,19 @@ class NativePlayerActivity : AppCompatActivity() {
             builder.setSubtitleConfigurations(subtitleConfigs)
         }
 
+        // Provider format metadata is more reliable than URL suffixes: many providers
+        // hide HLS/DASH/MP4 behind opaque API routes or encoded proxy URLs.
         when {
-            isRemuxMp4 -> {
+            isRemuxMp4 || format in listOf("mp4", "video/mp4", "direct mp4") ->
                 builder.setMimeType(MimeTypes.VIDEO_MP4)
-            }
-            probe.contains(".m3u8", ignoreCase = true) ||
-                probe.contains("/manifest", ignoreCase = true) ||
-                probe.contains("chunklist", ignoreCase = true) -> {
+            format in listOf("hls", "m3u8", "application/vnd.apple.mpegurl", "application/x-mpegurl") ||
+                probe.contains(".m3u8", ignoreCase = true) || probe.contains("chunklist", ignoreCase = true) ->
                 builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            }
-            probe.contains(".mpd", ignoreCase = true) -> {
+            format in listOf("dash", "mpd", "application/dash+xml") ||
+                probe.contains(".mpd", ignoreCase = true) ->
                 builder.setMimeType(MimeTypes.APPLICATION_MPD)
-            }
-            probe.contains(".mp4", ignoreCase = true) -> {
+            probe.substringBefore("?").endsWith(".mp4", ignoreCase = true) ->
                 builder.setMimeType(MimeTypes.VIDEO_MP4)
-            }
         }
 
         if (isLive && !isRemuxMp4) {
@@ -724,6 +727,12 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun beginServerHealthCheck() {
+        val formatsByUrl = buildMap {
+            put(streamUrl, streamFormatHint)
+            fallbackUrls.forEachIndexed { index, url ->
+                put(url, fallbackFormatHints.getOrNull(index).orEmpty())
+            }
+        }
         val candidates = buildList {
             add(streamUrl to Bundle().apply {
                 customHeaders.forEach { (key, value) -> putString(key, value) }
@@ -778,11 +787,13 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (ranked.isNotEmpty()) {
                     val ordered = ranked.map { it.first }
                     streamUrl = ordered.first().first
+                    streamFormatHint = formatsByUrl[streamUrl].orEmpty()
                     customHeaders.clear()
                     ordered.first().second.keySet().forEach { key ->
                         ordered.first().second.getString(key)?.let { customHeaders[key] = it }
                     }
                     fallbackUrls = ordered.drop(1).map { it.first }
+                    fallbackFormatHints = ordered.drop(1).map { formatsByUrl[it.first].orEmpty() }
                     fallbackHeaderBundles = ArrayList(ordered.drop(1).map { it.second })
                     android.widget.Toast.makeText(
                         this,
@@ -915,12 +926,21 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                 }
 
-                if (readyToPlay || elapsed >= 32_000L) {
+                if (readyToPlay || (elapsed >= 32_000L && prebufferedMb > 0.01)) {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
                             prebufferOverlay.visibility = View.GONE
                             startPlaybackUrl(torrentStreamUrl)
+                        }
+                    }
+                    break
+                }
+                if (elapsed >= 32_000L && !readyToPlay && prebufferedMb <= 0.01) {
+                    if (!cancelled.get() && !isDestroyed && !isFinishing) {
+                        cancelled.set(true)
+                        runOnUiThread {
+                            advanceToNextFallbackOrError("P2P source did not deliver playable video data.")
                         }
                     }
                     break
@@ -950,6 +970,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val nextIdx = currentFallbackIdx + 1
         if (nextIdx < fallbackUrls.size) {
             currentFallbackIdx = nextIdx
+            streamFormatHint = fallbackFormatHints.getOrNull(nextIdx).orEmpty()
             customHeaders.clear()
             fallbackHeaderBundles.getOrNull(nextIdx)?.let { headers ->
                 headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }

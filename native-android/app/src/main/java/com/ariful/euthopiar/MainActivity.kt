@@ -50,7 +50,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -427,6 +434,8 @@ private fun AvoPlayNativeApp(
 
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_URL", selected.url)
+            putExtra("EXTRA_FORMAT", selected.format)
+            putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", ArrayList(fallbackSources.map { it.format }))
             putExtra("EXTRA_TITLE", title)
             putExtra("EXTRA_IS_LIVE", false)
             putExtra("EXTRA_START_POS_MS", target.initialTimeSec * 1000L)
@@ -848,60 +857,73 @@ private fun AvoPlayNativeApp(
                     .background(
                         androidx.compose.ui.graphics.Brush.linearGradient(
                             listOf(
-                                androidx.compose.ui.graphics.Color(0xFF090B13),
-                                androidx.compose.ui.graphics.Color(0xFF151126),
-                                androidx.compose.ui.graphics.Color(0xFF080A10)
+                                androidx.compose.ui.graphics.Color(0xFFF1FAFF),
+                                androidx.compose.ui.graphics.Color(0xFFEAF5FF),
+                                androidx.compose.ui.graphics.Color(0xFFF8FCFF)
                             )
                         )
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(78.dp)
-                            .background(
-                                androidx.compose.ui.graphics.Brush.linearGradient(
-                                    listOf(
-                                        androidx.compose.ui.graphics.Color(0xFFFF315B),
-                                        androidx.compose.ui.graphics.Color(0xFF7C3AED)
-                                    )
-                                ),
-                                androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "A",
-                            color = androidx.compose.ui.graphics.Color.White,
-                            fontSize = 43.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black
-                        )
-                    }
-                    Text(
-                        text = "AVOPLAY",
-                        color = androidx.compose.ui.graphics.Color.White,
-                        fontSize = 25.sp,
-                        letterSpacing = 4.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "YOUR ENTERTAINMENT, YOUR WORLD",
-                        color = androidx.compose.ui.graphics.Color(0xFF9CA3AF),
-                        fontSize = 9.sp,
-                        letterSpacing = 1.8.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                    )
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.padding(top = 18.dp).size(22.dp),
-                        color = androidx.compose.ui.graphics.Color(0xFFFF4268),
-                        strokeWidth = 2.dp
-                    )
-                }
+                AvoPlayOpeningSplash()
             }
         }
+    }
+}
+
+
+@Composable
+private fun AvoPlayOpeningSplash() {
+    val transition = rememberInfiniteTransition(label = "avoplay-opening")
+    val scale by transition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1050),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logo-scale"
+    )
+    val tilt by transition.animateFloat(
+        initialValue = -2.5f,
+        targetValue = 2.5f,
+        animationSpec = infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1600),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logo-tilt"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(18.dp)
+    ) {
+        Image(
+            painter = painterResource(id = com.ariful.euthopiar.R.drawable.avoplay_mark),
+            contentDescription = "AVOPLAY",
+            modifier = Modifier.size(154.dp).graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                rotationZ = tilt
+            }
+        )
+        Text(
+            text = "AVOPLAY",
+            color = androidx.compose.ui.graphics.Color(0xFF10131C),
+            fontSize = 27.sp,
+            letterSpacing = 4.5.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold
+        )
+        Text(
+            text = "YOUR ENTERTAINMENT, YOUR WORLD",
+            color = androidx.compose.ui.graphics.Color(0xFF697789),
+            fontSize = 9.sp,
+            letterSpacing = 1.7.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+        )
+        androidx.compose.material3.CircularProgressIndicator(
+            modifier = Modifier.padding(top = 12.dp).size(24.dp),
+            color = androidx.compose.ui.graphics.Color(0xFF1D70D6),
+            strokeWidth = 2.4.dp
+        )
     }
 }
