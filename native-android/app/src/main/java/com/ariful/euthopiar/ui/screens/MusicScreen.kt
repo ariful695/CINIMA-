@@ -2824,13 +2824,17 @@ private fun MusicLyricsOverlay(
                                         }
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(
-                                            if (isActive) Brush.horizontalGradient(
-                                                listOf(
-                                                    Color(0x001D3A24),
-                                                    Color(0x663D8B4B),
-                                                    Color(0x001D3A24)
-                                                )
-                                            ) else Color.Transparent
+                                            brush = Brush.horizontalGradient(
+                                                if (isActive) {
+                                                    listOf(
+                                                        Color(0x001D3A24),
+                                                        Color(0x663D8B4B),
+                                                        Color(0x001D3A24)
+                                                    )
+                                                } else {
+                                                    listOf(Color.Transparent, Color.Transparent)
+                                                }
+                                            )
                                         )
                                         .border(
                                             width = if (isActive) 1.dp else 0.dp,
