@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.133",
-  "latestVersionCode": 133,
+  "latestVersion": "1.2.135",
+  "latestVersionCode": 135,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.133-133/AVOPLAY.apk",
-  "sha256": "adf0f3b9040e731b621c02bbdbcb68b8b711ba166fb9aa49894ce5b7ad2d77b1",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.135-135/AVOPLAY.apk",
+  "sha256": "fb0b8cacd6cdc9f622b3e6f2af35b162b839a72268fa4a8e1a2ec5a8b321f61f",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Align hero loading skeleton with banner controls\n• Add direct search access to native bottom navigation\n• Persist music queue and playback state across app restarts",
+  "releaseNotes": "• Fix poster shimmer shape type\n• Polish poster card image loading states\n• Align hero loading skeleton with banner controls",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T17:31:15.488Z"
+  "updatedAt": "2026-12-09T17:37:16.526Z"
 }
