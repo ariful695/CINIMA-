@@ -177,6 +177,7 @@ private fun AvoPlayNativeApp(
     val updateState by updateManager.uiState.collectAsState()
 
     var activeTab by remember { mutableStateOf(NavTab.HOME) }
+    var showLaunchSplash by remember { mutableStateOf(true) }
     var serverUrl by remember { mutableStateOf(prefs.getServerBaseUrl()) }
     var preferredQuality by remember { mutableStateOf(prefs.getPreferredQuality()) }
     var bufferMb by remember { mutableStateOf(prefs.getPlayerBufferMb()) }
@@ -202,6 +203,12 @@ private fun AvoPlayNativeApp(
     // Check remote update.json automatically on app launch
     LaunchedEffect(Unit) {
         updateManager.checkOnLaunch(serverUrl)
+    }
+
+    // Brief branded launch cover while the first screen initializes.
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1450L)
+        showLaunchSplash = false
     }
 
     // Refresh watch progress whenever user returns from NativePlayerActivity
@@ -717,5 +724,73 @@ private fun AvoPlayNativeApp(
             onDismissLater = { updateManager.dismissOptionalUpdate() },
             onPermissionReturned = { updateManager.onHostResumed() }
         )
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showLaunchSplash,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(360)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(
+                                androidx.compose.ui.graphics.Color(0xFF090B13),
+                                androidx.compose.ui.graphics.Color(0xFF151126),
+                                androidx.compose.ui.graphics.Color(0xFF080A10)
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(78.dp)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(
+                                        androidx.compose.ui.graphics.Color(0xFFFF315B),
+                                        androidx.compose.ui.graphics.Color(0xFF7C3AED)
+                                    )
+                                ),
+                                androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "A",
+                            color = androidx.compose.ui.graphics.Color.White,
+                            fontSize = 43.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black
+                        )
+                    }
+                    Text(
+                        text = "AVOPLAY",
+                        color = androidx.compose.ui.graphics.Color.White,
+                        fontSize = 25.sp,
+                        letterSpacing = 4.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "YOUR ENTERTAINMENT, YOUR WORLD",
+                        color = androidx.compose.ui.graphics.Color(0xFF9CA3AF),
+                        fontSize = 9.sp,
+                        letterSpacing = 1.8.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                    )
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.padding(top = 18.dp).size(22.dp),
+                        color = androidx.compose.ui.graphics.Color(0xFFFF4268),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+        }
     }
 }
