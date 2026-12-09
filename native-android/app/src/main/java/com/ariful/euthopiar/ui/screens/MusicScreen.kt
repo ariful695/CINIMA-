@@ -174,6 +174,7 @@ fun MusicScreen(
     val context = LocalContext.current
     var musicSubView by remember { mutableStateOf("home") } // home | library | search
     var songs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var smartMixTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var serverRecent by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var albums by remember { mutableStateOf<List<MusicAlbum>>(emptyList()) }
     var artists by remember { mutableStateOf<List<MusicArtist>>(emptyList()) }
@@ -206,6 +207,23 @@ fun MusicScreen(
             flixDiscover = flixDef.await()
         }
         loading = false
+    }
+
+    LaunchedEffect(controller.recentTracks) {
+        val history = controller.recentTracks
+        val topGenre = history.asSequence()
+            .map { it.genre.trim() }
+            .filter { it.isNotBlank() }
+            .groupingBy { it.lowercase() }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+        val discovered = if (!topGenre.isNullOrBlank()) {
+            runCatching { repository.searchMusic(topGenre) }.getOrDefault(emptyList())
+        } else emptyList()
+        smartMixTracks = (history + discovered)
+            .distinctBy { it.id }
+            .take(24)
     }
 
     LaunchedEffect(searchQuery, musicSubView) {
@@ -676,6 +694,26 @@ fun MusicScreen(
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold
                                         )
+                                    }
+
+                                    if (smartMixTracks.isNotEmpty()) {
+                                        val mixTap = rememberSpringTapModifier(
+                                            onClick = { controller.playShuffled(smartMixTracks) },
+                                            scaleDown = 0.9f
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .height(38.dp)
+                                                .then(mixTap)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Color(0xFF342A54))
+                                                .padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.GraphicEq, null, tint = RhythmLavenderSoft, modifier = Modifier.size(16.dp))
+                                            Text("Your Mix", color = RhythmLavenderSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
 
                                     val shuffleTap = rememberSpringTapModifier(
