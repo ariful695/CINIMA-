@@ -492,7 +492,7 @@ fun ScallopActionButton(
 @Composable
 fun ShimmerBox(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(16.dp)
+    shape: Shape = RoundedCornerShape(16.dp)
 ) {
     val transition = rememberInfiniteTransition(label = "liquidShimmer")
     val translate by transition.animateFloat(
