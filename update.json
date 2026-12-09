@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.103",
-  "latestVersionCode": 103,
+  "latestVersion": "1.2.104",
+  "latestVersionCode": 104,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.103-103/AVOPLAY.apk",
-  "sha256": "409125ff51117f4ff2fcad050b403140347db1429891fb7cc4816de6c30a4708",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.104-104/AVOPLAY.apk",
+  "sha256": "74b0ecbe9f171c7dc82ca7ac8b2451c01ea1a64eaa5e737f2cf4cc57aafd571f",
   "fileSizeBytes": 18085535,
-  "releaseNotes": "• Make music artwork bounce with audio beat\n• Redesign music player artwork with animated asymmetric frame\n• Pass watch activity into personalized anime recommendations",
+  "releaseNotes": "• Track live audio waveform signal for artwork motion\n• Make music artwork bounce with audio beat\n• Redesign music player artwork with animated asymmetric frame",
   "forceUpdate": false,
-  "updatedAt": "2026-12-09T10:50:43.273Z"
+  "updatedAt": "2026-12-09T11:18:40.327Z"
 }
