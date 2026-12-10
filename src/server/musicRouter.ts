@@ -1823,7 +1823,7 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
     // Continue to the non-direct YouTube lookup only when no verified direct stream exists.
   }
 
-  const ids = await resolveYouTubeVideoIds(cleanTitle, primaryArtist, duration);
+  const ids = await resolveYouTubeVideoIds(title, artist, duration);
   if (ids.length === 0) {
     return res.json({ found: false, youtubeIds: [] });
   }
@@ -3670,7 +3670,7 @@ async function handleFlixMusicStream(req: Request, res: Response) {
           3500,
           { results: [] }
         ),
-        resolveYouTubeVideoIds(cleanTitle, primaryArtist, targetDuration),
+        resolveYouTubeVideoIds(targetTitle, targetArtist, targetDuration),
         fetch(
           `${AUDIUS_BASE}/tracks/search?query=${encodeURIComponent(`${cleanTitle} ${primaryArtist}`)}&app_name=Rhythm&limit=2`,
           { signal: AbortSignal.timeout(3500) }
