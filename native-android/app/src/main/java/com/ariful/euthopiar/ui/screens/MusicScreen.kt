@@ -4505,7 +4505,6 @@ fun MusicNowPlayingSheet(
                                         strokeWidth = 2.5.dp,
                                         modifier = Modifier.size(22.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(10.dp))
                                 } else {
                                     AnimatedContent(
                                         targetState = controller.isPlaying,

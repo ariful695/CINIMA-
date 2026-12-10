@@ -2483,7 +2483,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         val exactAudioUrl = track.audioUrl.trim()
         if (exactAudioUrl.startsWith("http", ignoreCase = true) &&
             !exactAudioUrl.contains("preview", ignoreCase = true) &&
-            !exactAudioUrl.contains("youtube.com/embed", ignoreCase = true)
+            !exactAudioUrl.contains("youtube.com/embed", ignoreCase = true) &&
+            !exactAudioUrl.contains("youtube.com/watch", ignoreCase = true) &&
+            !exactAudioUrl.contains("youtu.be/", ignoreCase = true)
         ) {
             return exactAudioUrl
         }
@@ -2569,6 +2571,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         return clean.startsWith("http", ignoreCase = true) &&
             !clean.contains("preview", ignoreCase = true) &&
             !clean.contains("youtube.com/embed", ignoreCase = true) &&
+            !clean.contains("youtube.com/watch", ignoreCase = true) &&
             !clean.contains("youtu.be/", ignoreCase = true)
     }
 

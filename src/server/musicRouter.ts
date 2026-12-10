@@ -970,10 +970,10 @@ async function resolveYouTubeVideoIds(
           artistHits = targetArtistTokens.filter(
             (t) => vTitleTokens.has(t) || vChannelTokens.has(t) || (t.length >= 4 && (vTitleL.includes(t) || vChannelL.includes(t)))
           ).length;
-          score += Math.round((artistHits / targetArtistTokens.length) * 140);
-          if (artistHits === 0 && !v.isOfficialArtist && !/vevo$/i.test(v.channel)) {
-            score -= 120;
+          if (artistHits === 0 || artistHits / targetArtistTokens.length < 0.5) {
+            return { ...v, score: -999 };
           }
+          score += Math.round((artistHits / targetArtistTokens.length) * 140);
         }
 
         if (v.isOfficialArtist) score += 165;
@@ -1743,7 +1743,10 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
       const svTitleKey = normalizeForMatch(stripTrackSuffixes(sv.title)).replace(/[^a-z0-9]/g, '');
       if (svTitleKey !== targetTitleKey) continue;
       const svArtTokens = new Set(tokenize(sv.artist));
-      if (targetArtTokens.length > 0 && !targetArtTokens.some((t) => svArtTokens.has(t))) continue;
+      const artistOverlap = targetArtTokens.filter((token) => svArtTokens.has(token)).length;
+      if (targetArtTokens.length > 0 &&
+        (artistOverlap === 0 || artistOverlap / targetArtTokens.length < 0.5)
+      ) continue;
       const featuredNames = (raw.more_info?.artistMap?.featured_artists || []).map((a: any) => cleanHtmlEntities(a.name));
       const candidateIdentityTokens = new Set([
         ...tokenize(sv.title),
@@ -1775,6 +1778,49 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
     }
   } catch {
     // Proceed to YouTube verification
+  }
+
+  // Exact-match Audius direct stream fallback. Never accept a same-title result by itself.
+  try {
+    const audQuery = [cleanTitle, primaryArtist, ...featuredArtistTokens].filter(Boolean).join(' ');
+    const audRes = await fetch(
+      `${AUDIUS_BASE}/tracks/search?query=${encodeURIComponent(audQuery)}&app_name=Rhythm&limit=8`,
+      { signal: AbortSignal.timeout(4200) }
+    ).then((r) => (r.ok ? r.json() : { data: [] })).catch(() => ({ data: [] }));
+
+    const targetTitleKey = normalizeForMatch(cleanTitle).replace(/[^a-z0-9]/g, '');
+    const targetArtistTokens = tokenize(primaryArtist);
+    for (const raw of audRes?.data || []) {
+      const aud = normalizeAudiusTrack(raw);
+      if (!aud.audioUrl || isSpamCoverOrKaraoke(aud.title, aud.artist, aud.album)) continue;
+      const audTitleKey = normalizeForMatch(stripTrackSuffixes(aud.title)).replace(/[^a-z0-9]/g, '');
+      if (!targetTitleKey || audTitleKey !== targetTitleKey) continue;
+
+      const candidateTokens = new Set([...tokenize(aud.title), ...tokenize(aud.artist)]);
+      if (featuredArtistTokens.some((token) => !candidateTokens.has(token))) continue;
+
+      const audArtistTokens = new Set(tokenize(aud.artist));
+      const artistOverlap = targetArtistTokens.filter((token) => audArtistTokens.has(token)).length;
+      if (targetArtistTokens.length > 0 &&
+        (artistOverlap === 0 || artistOverlap / targetArtistTokens.length < 0.5)
+      ) continue;
+      if (duration > 30 && aud.duration > 30 && Math.abs(aud.duration - duration) > 15) continue;
+
+      return res.json({
+        found: true,
+        sourceType: 'audius',
+        directAudioUrl: aud.audioUrl,
+        duration: aud.duration,
+        title,
+        artist,
+        matchVerified: true,
+        resolvedTitle: aud.title,
+        resolvedArtist: aud.artist,
+        resolvedDuration: aud.duration,
+      });
+    }
+  } catch {
+    // Continue to the non-direct YouTube lookup only when no verified direct stream exists.
   }
 
   const ids = await resolveYouTubeVideoIds(cleanTitle, primaryArtist, duration);
