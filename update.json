@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.183",
-  "latestVersionCode": 183,
+  "latestVersion": "1.2.185",
+  "latestVersionCode": 185,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.183-183/AVOPLAY.apk",
-  "sha256": "4a0a4863e3b86de416d1d219b7b836f05b3140ffbecfdc03ec2816e44f7378c3",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.185-185/AVOPLAY.apk",
+  "sha256": "38c5bbd885efd28dd5730a4effdc77025e7e7fa5e00f27c509eeacd86838b9af",
   "fileSizeBytes": 18397963,
-  "releaseNotes": "• Restore visualizer player and apply Material 3 colors\n• Show search suggestions before recommended tracks\n• Redesign music search screen to match Metrolist layout\n• Make music navigation responsive on narrow screens",
+  "releaseNotes": "• Fix search tracks heading Kotlin compilation error\n• Use Material 3 tokens across player controls and surfaces\n• Restore visualizer player and apply Material 3 colors\n• Show search suggestions before recommended tracks",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T16:16:51.527Z"
+  "updatedAt": "2026-12-10T16:22:21.519Z"
 }
