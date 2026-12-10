@@ -640,7 +640,7 @@ class MusicPlayerController(
     fun setAutoplayEnabled(enabled: Boolean) {
         autoplayEnabledState = enabled
         prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
-        autoplayHost.queue.autoplayEnabledState = enabled
+        autoplayHost.queue.autoplayEnabled = enabled
         refreshQueueState()
         if (enabled) {
             currentTrack?.let { ensureOnlineCatalogDepth(it) }
