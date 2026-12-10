@@ -284,11 +284,12 @@ fun MusicScreen(
     onCreatePlaylist: (String) -> Unit,
     onAddTrackToPlaylist: (String, MusicTrack) -> Unit,
     onDeletePlaylist: (String) -> Unit,
-    onOpenNowPlaying: () -> Unit
+    onOpenNowPlaying: () -> Unit,
+    startInSearch: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var musicSubView by remember { mutableStateOf("home") } // home | library | search | album | artist | detail
+    var musicSubView by remember(startInSearch) { mutableStateOf(if (startInSearch) "search" else "home") } // home | explore | library | search | album | artist | detail
     var prevSubView by remember { mutableStateOf("home") }
     var libraryFilter by remember { mutableStateOf("liked") }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -635,6 +636,7 @@ fun MusicScreen(
                 ) {
                     listOf(
                         Triple("home", "Home", Icons.Rounded.Home),
+                        Triple("explore", "Explore", Icons.Rounded.AutoAwesome),
                         Triple("library", "Library", Icons.Rounded.LibraryMusic)
                     ).forEach { (id, label, icon) ->
                         val active = musicSubView == id
@@ -1441,28 +1443,12 @@ fun MusicScreen(
                 }
             } else if (musicSubView == "search") {
                 item(key = "musicSearchHeading") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            "FIND YOUR NEXT FAVORITE",
-                            color = RhythmLavenderSoft,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.7.sp
-                        )
-                        Text(
-                            "Search",
-                            color = Color.White,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            if (searchQuery.isBlank()) "Songs, artists, albums and playlists" else "Matching songs, artists, albums and playlists",
-                            color = RhythmSubText,
-                            fontSize = 12.sp
-                        )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("MUSIC SEARCH", color = RhythmLavenderSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                            Text("Search", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Text("YouTube Music", color = RhythmSubText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     }
                 }
                 item(key = "musicSearchBar") {
@@ -1470,14 +1456,14 @@ fun MusicScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 7.dp)
-                            .height(54.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(28.dp))
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(Color(0xFF282239), Color(0xFF1D1B28), Color(0xFF191923))
                                 )
                             )
-                            .border(1.dp, AvoColors.MusicLavender.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
+                            .border(1.dp, AvoColors.MusicLavender.copy(alpha = 0.22f), RoundedCornerShape(28.dp))
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1496,7 +1482,7 @@ fun MusicScreen(
                             textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
                             decorationBox = { inner ->
                                 if (searchQuery.isEmpty()) {
-                                    Text("Search songs, artists, albums (typos OK)...", color = AvoColors.TextMuted, fontSize = 14.sp)
+                                    Text("Songs, artists, albums, playlists...", color = AvoColors.TextMuted, fontSize = 14.sp)
                                 }
                                 inner()
                             },
@@ -2022,6 +2008,71 @@ fun MusicScreen(
                                         Text("${playlist.creator} · ${playlist.trackCount} tracks", color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1)
                                     }
                                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                }
+                            }
+                        }
+                    }
+                }
+
+            } else if (musicSubView == "explore") {
+                item(key = "exploreIntro") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("DISCOVER MUSIC", color = RhythmLavenderSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                        Text("Explore", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Find something new to love.", color = RhythmSubText, fontSize = 13.sp)
+                    }
+                }
+                item(key = "exploreGenres") {
+                    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                        Text("Browse all", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
+                        val genres = listOf("Pop" to Color(0xFF7048A8), "Hip-Hop" to Color(0xFF315C91), "R&B" to Color(0xFF9B4F65), "Electronic" to Color(0xFF286B72), "Rock" to Color(0xFF9A6038), "Lo-Fi" to Color(0xFF586A9C), "Bollywood" to Color(0xFF9A4F83), "Indie" to Color(0xFF4F795A))
+                        genres.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                pair.forEach { (genre, tint) ->
+                                    Box(Modifier.weight(1f).height(76.dp).clip(RoundedCornerShape(13.dp)).background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.58f)))).clickable { searchQuery = genre; musicSubView = "search" }.padding(13.dp), contentAlignment = Alignment.BottomStart) {
+                                        Text(genre, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val exploreTracks = flixDiscover.trendingTracks.ifEmpty { songs }
+                if (exploreTracks.isNotEmpty()) {
+                    item(key = "exploreTrendingTitle") { Text("Trending music", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp)) }
+                    items(exploreTracks.take(12), key = { "explore-track-${it.id}" }) { track ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).clickable { controller.playTrack(track, exploreTracks) }.padding(horizontal = 2.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AsyncImage(model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(), contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(7.dp)).background(RhythmCardBg))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, color = RhythmSubText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Rounded.PlayArrow, null, tint = RhythmLavenderSoft, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+                if (albums.isNotEmpty()) {
+                    item(key = "exploreAlbumsTitle") { Text("New releases & albums", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp)) }
+                    item(key = "exploreAlbumsRow") {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                            items(albums.take(12), key = { "explore-album-${it.id}" }) { album ->
+                                Column(Modifier.width(142.dp).clickable { openAlbumPage(album) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AsyncImage(model = ImageRequest.Builder(context).data(album.coverUrl).crossfade(true).build(), contentDescription = album.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).background(RhythmCardBg))
+                                    Text(album.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(album.artist, color = RhythmSubText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (artists.isNotEmpty()) {
+                    item(key = "exploreArtistsTitle") { Text("Popular artists", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp)) }
+                    item(key = "exploreArtistsRow") {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+                            items(artists.take(14), key = { "explore-artist-${it.id}" }) { artist ->
+                                Column(Modifier.width(88.dp).clickable { openArtistPage(artist) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AsyncImage(model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(), contentDescription = artist.name, contentScale = ContentScale.Crop, modifier = Modifier.size(76.dp).clip(CircleShape).background(RhythmCardBg))
+                                    Text(artist.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -3171,7 +3222,7 @@ private fun RhythmHeroSpotlightBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(360.dp)
+                .height(270.dp)
                 .background(AvoColors.MusicCanvas)
         ) {
             Box(
@@ -3264,7 +3315,7 @@ private fun RhythmHeroSpotlightBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(360.dp)
+            .height(270.dp)
             .background(AvoColors.MusicCanvas)
     ) {
         HorizontalPager(
