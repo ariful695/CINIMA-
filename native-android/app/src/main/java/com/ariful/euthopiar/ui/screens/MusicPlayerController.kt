@@ -106,12 +106,15 @@ class MusicPlayerController(
         private set
     var currentAutoplayReasons by mutableStateOf<List<String>>(emptyList())
         private set
-    var autoplayEnabled by mutableStateOf(prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true)
-        private set
-    var timeOfDayBiasEnabled by mutableStateOf(prefs?.getSettingBoolean("music_time_of_day_bias", true) ?: true)
-        private set
-    var crossfadeSeconds by mutableIntStateOf((prefs?.getSettingInt("music_crossfade_seconds", 0) ?: 0).coerceIn(0, 8))
-        private set
+    private var autoplayEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true)
+    val autoplayEnabled: Boolean
+        get() = autoplayEnabledState
+    private var timeOfDayBiasEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_time_of_day_bias", true) ?: true)
+    val timeOfDayBiasEnabled: Boolean
+        get() = timeOfDayBiasEnabledState
+    private var crossfadeSecondsState by mutableIntStateOf((prefs?.getSettingInt("music_crossfade_seconds", 0) ?: 0).coerceIn(0, 8))
+    val crossfadeSeconds: Int
+        get() = crossfadeSecondsState
     var dislikedTrackIds by mutableStateOf<Set<String>>(emptySet())
         private set
     var excludedTasteIds by mutableStateOf<Set<String>>(prefs?.getExcludedMusicTasteIds().orEmpty())
@@ -167,7 +170,7 @@ class MusicPlayerController(
         val initialSeeds = (prefs?.getRecentMusicTracks().orEmpty() + prefs?.getLikedTracks().orEmpty())
             .distinctBy { it.id }
         autoplayHost.initializeAsync(initialSeeds) {
-            autoplayEnabled = autoplayHost.queue.autoplayEnabled
+            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
             syncEngineDiagnostics()
             refreshQueueState()
             refreshInsights()
@@ -437,7 +440,7 @@ class MusicPlayerController(
         musicRecentSearches = prefs?.getMusicRecentSearches().orEmpty()
         searchClickCounts = prefs?.getMusicSearchClickCounts().orEmpty()
         autoplayHost.reloadProfile {
-            autoplayEnabled = autoplayHost.queue.autoplayEnabled
+            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
             syncEngineDiagnostics()
             refreshQueueState()
             refreshInsights()
@@ -499,7 +502,7 @@ class MusicPlayerController(
     }
 
     fun setTimeOfDayBiasEnabled(enabled: Boolean) {
-        timeOfDayBiasEnabled = enabled
+        timeOfDayBiasEnabledState = enabled
         autoplayHost.setTimeOfDayBiasEnabled(enabled)
         syncEngineDiagnostics()
         refreshQueueState()
@@ -508,7 +511,7 @@ class MusicPlayerController(
 
     fun setCrossfadeSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(0, 8)
-        crossfadeSeconds = clamped
+        crossfadeSecondsState = clamped
         prefs?.setSettingInt("music_crossfade_seconds", clamped)
         if (clamped == 0) {
             fadeInOnCurrentStart = false
@@ -635,9 +638,9 @@ class MusicPlayerController(
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
-        autoplayEnabled = enabled
+        autoplayEnabledState = enabled
         prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
-        autoplayHost.queue.autoplayEnabled = enabled
+        autoplayHost.queue.autoplayEnabledState = enabled
         refreshQueueState()
         if (enabled) {
             currentTrack?.let { ensureOnlineCatalogDepth(it) }
@@ -683,7 +686,7 @@ class MusicPlayerController(
         if (!sameTrack) {
             finishTracking(EndReason.USER_PICKED_OTHER)
         }
-        autoplayEnabled = true
+        autoplayEnabledState = true
         prefs?.setSettingBoolean("music_autoplay_enabled", true)
         isShuffled = false
         fadeInOnCurrentStart = false
