@@ -53,6 +53,22 @@ class Reranker(
 
         if (prev != null) {
             s += cfg.transitionWeight * max(0f, catalog.similarity(prev.id, t.id))
+            val sameAlbum = !prev.albumId.isNullOrBlank() && t.albumId == prev.albumId
+            val sameArtist = t.artistIds.any { it in prev.artistIds }
+            val sameGenre = prev.genres.isNotEmpty() && t.genres.any { it in prev.genres }
+            val sameMood = prev.moods.isNotEmpty() && t.moods.any { it in prev.moods }
+
+            // Do not let diversity penalties push a different artist/genre ahead of
+            // the natural album -> artist -> genre/mood continuation order.
+            s += when {
+                sameAlbum -> 1.15f
+                sameArtist -> 0.75f
+                sameGenre && sameMood -> 0.35f
+                sameGenre -> 0.18f
+                prev.genres.isNotEmpty() && t.genres.isNotEmpty() -> -0.65f
+                else -> 0f
+            }
+
             val dE = abs(t.energy - prev.energy)
             if (dE > cfg.maxEnergyJump) s -= (dE - cfg.maxEnergyJump) * 1.5f
             val dT = tempoGap(prev.tempoBpm, t.tempoBpm)
@@ -63,18 +79,16 @@ class Reranker(
         for (x in trail.takeLast(4)) maxSim = max(maxSim, catalog.similarity(x.id, t.id))
         s -= cfg.diversityLambda * maxSim * maxSim
 
+        val previousArtists = prev?.artistIds.orEmpty().toSet()
+        val sameAsPreviousArtist = t.artistIds.any { it in previousArtists }
         val recentArtists = HashSet<String>()
-        for (x in trail.takeLast(cfg.artistGap)) recentArtists.addAll(x.artistIds)
-        if (t.artistIds.any { it in recentArtists }) s -= 1.5f
+        for (x in trail.dropLast(1).takeLast(cfg.artistGap)) recentArtists.addAll(x.artistIds)
+        if (!sameAsPreviousArtist && t.artistIds.any { it in recentArtists }) s -= 0.35f
 
         val albumId = t.albumId
-        if (albumId != null) {
-            for (x in trail.takeLast(cfg.albumGap)) {
-                if (x.albumId == albumId) {
-                    s -= 0.6f
-                    break
-                }
-            }
+        if (albumId != null && prev?.albumId != albumId) {
+            val recentlyUsedAlbum = trail.dropLast(1).takeLast(cfg.albumGap).any { it.albumId == albumId }
+            if (recentlyUsedAlbum) s -= 0.15f
         }
 
         if (cfg.timeOfDayBiasEnabled) {

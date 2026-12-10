@@ -18,14 +18,35 @@ class Ranker(private val catalog: Catalog, private val model: KeepModel) {
         val out = ArrayList<ScoredCandidate>(candidates.size)
         for (c in candidates) {
             val f = extractor.extract(c.track, ctx)
-            out.add(ScoredCandidate(c, f, model.predict(f), reasonsFor(f, c)))
+            val anchor = ctx.anchor
+            val sameAlbum = !anchor.albumId.isNullOrBlank() && c.track.albumId == anchor.albumId
+            val sameArtist = c.track.artistIds.any { it in anchor.artistIds }
+            val sameGenre = anchor.genres.isNotEmpty() && c.track.genres.any { it in anchor.genres }
+            val sameMood = anchor.moods.isNotEmpty() && c.track.moods.any { it in anchor.moods }
+
+            // Add a deterministic continuity prior on top of the learned listener score.
+            // The ordering is intentional: album > artist > genre + mood.
+            val continuity = when {
+                sameAlbum -> 0.32f
+                sameArtist -> 0.22f
+                sameGenre && sameMood -> 0.12f
+                sameGenre -> 0.06f
+                anchor.genres.isNotEmpty() && c.track.genres.isNotEmpty() -> -0.18f
+                else -> 0f
+            }
+            val probability = (model.predict(f) + continuity).coerceIn(0f, 1f)
+            out.add(ScoredCandidate(c, f, probability, reasonsFor(f, c, anchor)))
         }
         out.sortByDescending { it.keepProbability }
         return out
     }
 
-    private fun reasonsFor(f: FloatArray, c: Candidate): List<String> {
-        val r = ArrayList<String>(3)
+    private fun reasonsFor(f: FloatArray, c: Candidate, anchor: Track): List<String> {
+        val r = ArrayList<String>(4)
+        val sameAlbum = !anchor.albumId.isNullOrBlank() && c.track.albumId == anchor.albumId
+        val sameArtist = c.track.artistIds.any { it in anchor.artistIds }
+        if (sameAlbum) r.add("Same album")
+        else if (sameArtist) r.add("Same artist")
         if (f[F.GENRE_OVERLAP] >= 0.6f) r.add("Same genre")
         if (f[F.LANGUAGE_MATCH] >= 0.6f) r.add("Same language")
         if (f[F.MOOD_OVERLAP] >= 0.5f) r.add("Similar mood")

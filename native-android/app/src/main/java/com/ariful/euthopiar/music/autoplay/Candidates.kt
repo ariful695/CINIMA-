@@ -143,6 +143,23 @@ class CandidateGenerator(
 
         val quotas = allocate(poolSize)
 
+        // Continuity-first candidates: keep an album together, then continue with the
+        // current artist before broad similarity sources are considered.
+        val anchorAlbumId = ctx.anchor.albumId
+        if (!anchorAlbumId.isNullOrBlank()) {
+            val albumTracks = catalog.allTracks()
+                .asSequence()
+                .filter { it.albumId == anchorAlbumId }
+                .sortedByDescending { it.popularity }
+                .map { it.id }
+                .toList()
+            take(CandidateSource.TRACK_NEIGHBORS, albumTracks, minOf(16, poolSize))
+        }
+        val sameArtistTracks = ctx.anchor.artistIds
+            .flatMap { catalog.tracksOfArtist(it) }
+            .distinct()
+        take(CandidateSource.TRACK_NEIGHBORS, sameArtistTracks, minOf(12, poolSize))
+
         // 1. Songs closest to the blended seed vector.
         take(
             CandidateSource.SEED_NEIGHBORS,
