@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.151",
-  "latestVersionCode": 151,
+  "latestVersion": "1.2.153",
+  "latestVersionCode": 153,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.151-151/AVOPLAY.apk",
-  "sha256": "02796304e4375747890f976c33bf2f0f1f2061afe978c9bbe6bdd5ebaa91a59a",
-  "fileSizeBytes": 18168587,
-  "releaseNotes": "• fix(music): prevent lyrics studio clipping on short screens\n• Fit lyrics studio controls to available screen height\n• Match music visualizer color to current artwork",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.153-153/AVOPLAY.apk",
+  "sha256": "0570d9718cefcdad0e5c235f33eea9a06af9cd0600b065f5ae4af3fd753cb7c4",
+  "fileSizeBytes": 18266891,
+  "releaseNotes": "• fix(music): resolve autoplay setter JVM signature clash\n• feat(music): integrate Tuneflow autoplay engine and catalog sync\n• fix(music): prevent lyrics studio clipping on short screens",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T04:47:28.139Z"
+  "updatedAt": "2026-12-10T12:55:23.295Z"
 }
