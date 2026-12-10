@@ -103,8 +103,11 @@ class MusicPlayerController(
         private set
     var currentAutoplayReasons by mutableStateOf<List<String>>(emptyList())
         private set
-    var autoplayEnabled by mutableStateOf(prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true)
-        private set
+    private var autoplayEnabledState by mutableStateOf(
+        prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true
+    )
+    val autoplayEnabled: Boolean
+        get() = autoplayEnabledState
     var dislikedTrackIds by mutableStateOf<Set<String>>(emptySet())
         private set
     var catalogTrackCount by mutableIntStateOf(0)
@@ -150,7 +153,7 @@ class MusicPlayerController(
         val initialSeeds = (prefs?.getRecentMusicTracks().orEmpty() + prefs?.getLikedTracks().orEmpty())
             .distinctBy { it.id }
         autoplayHost.initializeAsync(initialSeeds) {
-            autoplayEnabled = autoplayHost.queue.autoplayEnabled
+            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
             syncEngineDiagnostics()
             refreshQueueState()
             prefetchNextAudioUrl()
@@ -412,7 +415,7 @@ class MusicPlayerController(
     fun reloadProfileHistory() {
         recentTracks = prefs?.getRecentMusicTracks().orEmpty()
         autoplayHost.reloadProfile {
-            autoplayEnabled = autoplayHost.queue.autoplayEnabled
+            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
             syncEngineDiagnostics()
             refreshQueueState()
         }
@@ -528,7 +531,7 @@ class MusicPlayerController(
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
-        autoplayEnabled = enabled
+        autoplayEnabledState = enabled
         prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
         autoplayHost.queue.autoplayEnabled = enabled
         refreshQueueState()
