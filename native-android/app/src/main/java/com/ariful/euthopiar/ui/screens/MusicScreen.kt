@@ -1644,7 +1644,7 @@ private fun RhythmHeroSpotlightBanner(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ShimmerBox(modifier = Modifier.width(108.dp).height(36.dp), shape = RoundedCornerShape(50))
+                    ShimmerBox(modifier = Modifier.width(108.dp).height(42.dp), shape = RoundedCornerShape(50))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         repeat(6) { i ->
                             Box(
@@ -2224,6 +2224,7 @@ fun MusicNowPlayingSheet(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .fillMaxHeight()
                 .background(
                     Brush.radialGradient(
                         colors = listOf(Color(0x3D8C7148), Color(0x265842B8), Color(0xFF100E14)),
@@ -2233,7 +2234,7 @@ fun MusicNowPlayingSheet(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -2516,12 +2517,14 @@ fun MusicNowPlayingSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(208.dp),
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .heightIn(min = 208.dp, max = 274.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             Modifier
-                                .size(width = 188.dp, height = 196.dp)
+                                .size(width = 218.dp, height = 238.dp)
                                 .graphicsLayer {
                                     scaleX = 1f + artworkGlow * 0.035f
                                     scaleY = 1f + artworkGlow * 0.035f
@@ -2656,7 +2659,7 @@ fun MusicNowPlayingSheet(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     NeonAudioVisualizer(
                         controller = controller,
@@ -2665,7 +2668,7 @@ fun MusicNowPlayingSheet(
                             .height(34.dp)
                     )
 
-                    Spacer(modifier = Modifier.height(7.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Title + Artist Left, Lyrics & Like Rounded Square Buttons Right (exact layout + slide meta + heart burst)
                     Row(
@@ -2790,7 +2793,7 @@ fun MusicNowPlayingSheet(
                         Text(controller.errorMessage!!, color = Color(0xFFFCA5A5), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                     }
 
-                    Spacer(modifier = Modifier.height(7.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     // Elevated Control Deck Card (#1D1B22) — Exact Layout + Luminous Beautification
                     Column(
@@ -2803,8 +2806,8 @@ fun MusicNowPlayingSheet(
                                 )
                             )
                             .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         // Top Deck Row: Wide Morphing Purple Play/Pause Pill/RoundedRect + Scallop Next Button
                         Row(
@@ -2815,7 +2818,7 @@ fun MusicNowPlayingSheet(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(54.dp)
+                                    .height(66.dp)
                                     .clip(RoundedCornerShape(playShapeRadius))
                                     .background(
                                         Brush.horizontalGradient(
@@ -2875,7 +2878,7 @@ fun MusicNowPlayingSheet(
                                     trackNavDir = 1
                                     controller.playNext()
                                 },
-                                size = 54.dp,
+                                size = 66.dp,
                                 containerColor = Color(0xFF34303D),
                                 iconTint = Color.White
                             )
@@ -2924,7 +2927,7 @@ fun MusicNowPlayingSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(7.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Bottom Auxiliary Bar: Audio Output Pill + Queue Counter Pill
                     Row(
@@ -2989,7 +2992,7 @@ fun MusicNowPlayingSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(18.dp))
             }
         }
     }
