@@ -31,6 +31,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -613,7 +614,7 @@ fun MusicScreen(
             .fillMaxSize()
             .background(AvoColors.MusicCanvas)
     ) {
-        // Rhythm Top Capsule Header
+        // Metrolist-inspired compact, horizontally scrollable music navigation
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -624,6 +625,7 @@ fun MusicScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
