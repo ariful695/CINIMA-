@@ -181,7 +181,6 @@ object MusicSearchEngine {
         }.sortedByDescending { it.second }
 
         val remotePlaylistRank = remote.playlists.withIndex().associate { (idx, pl) -> pl.id to idx }
-        val remotePlaylistRank = remote.playlists.withIndex().associate { (idx, pl) -> pl.id to idx }
         val scoredPlaylists = mergedPlaylists.mapNotNull { pl ->
             val rel = textRelevance(qNorm, qTokens, pl.title, listOf(pl.creator))
             val remoteIndex = remotePlaylistRank[pl.id]

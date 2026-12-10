@@ -1,5 +1,6 @@
 package com.ariful.euthopiar.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -59,6 +60,8 @@ internal object YouTubeMusicSearchClient {
                 if (!response.isSuccessful) return@withContext null
                 response.body?.string()?.let(::JSONObject)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
