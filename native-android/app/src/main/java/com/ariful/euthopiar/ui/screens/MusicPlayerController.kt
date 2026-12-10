@@ -58,6 +58,9 @@ class MusicPlayerController(
         private set
     var visualizerBassEnergy by mutableStateOf(0f)
         private set
+    var visualizerPhase by androidx.compose.runtime.mutableFloatStateOf(0f)
+        private set
+    private var smoothedVisualizerLevels = FloatArray(24) { 0.06f }
     var beatSequence by mutableIntStateOf(0)
         private set
 
@@ -174,12 +177,11 @@ class MusicPlayerController(
             var bassFloor = 0.035f
             var lastBeatAtMs = 0L
             val captureRange = Visualizer.getCaptureSizeRange()
-            // 1024-point FFT gives useful bass separation without using the maximum
-            // capture size on every device.
-            val captureSize = 1024.coerceIn(captureRange[0], captureRange[1])
+            // A 512-point FFT is sufficient for this 24-band display and lighter on older phones.
+            val captureSize = 512.coerceIn(captureRange[0], captureRange[1])
             effect = Visualizer(sessionId).also { visualizer ->
                 visualizer.captureSize = captureSize
-                val captureRate = Visualizer.getMaxCaptureRate().coerceAtMost(30_000).coerceAtLeast(10_000)
+                val captureRate = Visualizer.getMaxCaptureRate().coerceAtMost(20_000).coerceAtLeast(10_000)
                 val listenerResult = visualizer.setDataCaptureListener(
                     object : Visualizer.OnDataCaptureListener {
                         override fun onWaveFormDataCapture(
@@ -231,9 +233,18 @@ class MusicPlayerController(
                             bassFloor = bassFloor * 0.94f + bassEnergy * 0.06f
                             if (isBeat) lastBeatAtMs = now
 
+                            // Fast attack + slower release keeps bars fluid without synthetic motion.
+                            val smoothed = FloatArray(levels.size) { index ->
+                                val previous = smoothedVisualizerLevels[index]
+                                val target = levels[index]
+                                val response = if (target > previous) 0.48f else 0.20f
+                                (previous + (target - previous) * response).coerceIn(0.04f, 1f)
+                            }
+                            smoothedVisualizerLevels = smoothed
                             scope.launch {
-                                visualizerLevels = levels
+                                visualizerLevels = smoothed.toList()
                                 visualizerBassEnergy = bassEnergy
+                                visualizerPhase = (visualizerPhase + 0.16f) % 6.2831855f
                                 visualizerHasSignal = true
                                 if (isBeat) beatSequence++
                             }
@@ -253,6 +264,8 @@ class MusicPlayerController(
             audioVisualizer = null
             visualizerHasSignal = false
             visualizerBassEnergy = 0f
+            visualizerPhase = 0f
+            smoothedVisualizerLevels = FloatArray(24) { 0.06f }
         }
     }
 
@@ -264,6 +277,8 @@ class MusicPlayerController(
         visualizerLevels = List(24) { 0.06f }
         visualizerBassEnergy = 0f
         visualizerHasSignal = false
+        visualizerPhase = 0f
+        smoothedVisualizerLevels = FloatArray(24) { 0.06f }
     }
 
 

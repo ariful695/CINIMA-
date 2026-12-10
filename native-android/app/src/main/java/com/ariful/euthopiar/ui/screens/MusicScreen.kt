@@ -160,6 +160,7 @@ import com.ariful.euthopiar.data.DownloadedMusicTrack
 import kotlin.math.PI
 import kotlin.math.sin
 import com.ariful.euthopiar.ui.components.EqualizerBars
+import com.ariful.euthopiar.ui.components.NeonAudioVisualizer
 import com.ariful.euthopiar.ui.components.PeanutDoubleShape
 import com.ariful.euthopiar.ui.components.ScallopActionButton
 import com.ariful.euthopiar.ui.components.ScallopCookieShape
@@ -2657,7 +2658,16 @@ fun MusicNowPlayingSheet(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    NeonAudioVisualizer(
+                        controller = controller,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(68.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(18.dp))
 
                     // Title + Artist Left, Lyrics & Like Rounded Square Buttons Right (exact layout + slide meta + heart burst)
                     Row(
