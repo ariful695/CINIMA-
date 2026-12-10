@@ -873,7 +873,7 @@ class MusicPlayerController(
                 val candidateGenre = candidate.genre.trim().lowercase()
                 val genreMatch = seedGenre.isBlank() || candidateGenre.isBlank() ||
                     seedGenre == candidateGenre ||
-                    seedGenre.split(Regex("\\\\s+")).any { it.length > 2 && candidateGenre.contains(it) }
+                    seedGenre.split(Regex("\\s+")).any { it.length > 2 && candidateGenre.contains(it) }
                 val seedMood = seed.mood.trim().lowercase()
                 val candidateMood = candidate.mood.trim().lowercase()
                 val moodMatch = seedMood.isBlank() || candidateMood.isBlank() ||
@@ -1019,7 +1019,8 @@ class MusicPlayerController(
                 val restorePosition = if (isRestoring && pendingRestoreTrackId == track.id) pendingRestorePositionMs else null
                 if (restorePosition != null && restorePosition > 0L) mc.seekTo(restorePosition)
                 mc.prepare()
-                if (restorePosition != null) {
+                if (isRestoring) {
+                    // A restored session is always paused, even if its saved position is 0.
                     if (pendingRestoreWasPlaying) mc.play() else mc.pause()
                     pendingRestorePositionMs = null
                     pendingRestoreTrackId = null

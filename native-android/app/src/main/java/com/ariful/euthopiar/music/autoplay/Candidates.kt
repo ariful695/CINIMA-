@@ -129,11 +129,12 @@ class CandidateGenerator(
             val anchor = ctx.anchor
             val sameAlbum = !anchor.albumId.isNullOrBlank() && t.albumId == anchor.albumId
             val sameArtist = t.artistIds.any { it in anchor.artistIds }
-            val sameGenre = anchor.genres.isEmpty() || t.genres.any { it in anchor.genres }
+            val sameGenre = anchor.genres.isNotEmpty() && t.genres.any { it in anchor.genres }
             val sameMood = anchor.moods.isEmpty() || t.moods.isEmpty() || t.moods.any { it in anchor.moods }
+            val sameGenreAndMood = sameGenre && sameMood
             val contentSimilarity = catalog.similarity(anchor.id, t.id)
             val semanticallyRelated = contentSimilarity >= 0.58f
-            if (!sameAlbum && !sameArtist && !(sameGenre && sameMood) && !semanticallyRelated) return null
+            if (!sameAlbum && !sameArtist && !sameGenreAndMood && !semanticallyRelated) return null
             return t
         }
 
