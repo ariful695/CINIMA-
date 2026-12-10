@@ -1494,18 +1494,19 @@ fun MusicScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
+                            if (searchCommitted) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Search,
+                            contentDescription = if (searchCommitted) "Back to suggestions" else "Search",
                             tint = searchText,
                             modifier = Modifier.size(25.dp).clickable {
-                                searchQuery = ""
-                                musicSubView = "home"
+                                if (searchCommitted) searchCommitted = false else { searchQuery = ""; musicSubView = "home" }
                             }
                         )
                         BasicTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it; searchCommitted = false; searchFilter = "All" },
                             singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (searchQuery.isNotBlank()) { searchCommitted = true; controller.addSearchHistory(searchQuery) } }),
                             cursorBrush = SolidColor(searchAccent),
                             textStyle = TextStyle(
                                 color = searchText,
@@ -1641,7 +1642,7 @@ fun MusicScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Icon(Icons.Rounded.History, null, tint = RhythmSubText, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.History, null, tint = searchMuted, modifier = Modifier.size(18.dp))
                                             Text(q, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Icon(Icons.Rounded.Close, "Remove search", tint = RhythmSubText, modifier = Modifier.size(16.dp).clickable { controller.removeSearchHistory(q) })
                                         }
@@ -1718,14 +1719,18 @@ fun MusicScreen(
                             )
                         }
                     }
-                } else {
+                } else if (searchCommitted) {
                     val hasAnyResults = (searchFilter == "All" && unifiedSearchResults.topResult != null) ||
                         (searchFilter in listOf("All", "Tracks") && unifiedSearchResults.songs.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Artists") && unifiedSearchResults.artists.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Albums") && unifiedSearchResults.albums.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Playlists") && unifiedSearchResults.playlists.isNotEmpty())
 
-                    if (searchLoading && !hasAnyResults) {
+                    if (searchFilter == "Videos") {
+                        item(key = "searchVideosUnavailable") {
+                            Text("Video results are not available in music search.", color = searchMuted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().padding(24.dp))
+                        }
+                    } else if (searchLoading && !hasAnyResults) {
                         items(5, key = { "search-load-$it" }) {
                             ShimmerBox(
                                 modifier = Modifier
@@ -1738,8 +1743,8 @@ fun MusicScreen(
                         item(key = "searchEmptyState") {
                             Text(
                                 "No songs, artists or albums found.",
-                                color = RhythmSubText,
-                                fontSize = 13.sp,
+                                color = searchMuted,
+                                fontSize = 14.sp,
                                 modifier = Modifier.fillMaxWidth().padding(24.dp)
                             )
                         }
@@ -1889,10 +1894,10 @@ fun MusicScreen(
                         if ((searchFilter == "All" || searchFilter == "Artists") && unifiedSearchResults.artists.isNotEmpty()) {
                             item(key = "searchArtistsHeading") {
                                 Text(
-                                    "Artists · ${unifiedSearchResults.artists.size}",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    "Artists",
+                                    color = searchHeading,
+                                    fontSize = 27.sp,
+                                    fontFamily = FontFamily.Serif,
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
@@ -1913,18 +1918,19 @@ fun MusicScreen(
                                         model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(),
                                         contentDescription = artist.name,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(54.dp).clip(CircleShape).background(RhythmCardBg)
+                                        modifier = Modifier.size(54.dp).clip(CircleShape).background(searchCard)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = MusicSearchEngine.highlightMatches(artist.name, searchQuery, RhythmLavenderSoft),
-                                            color = Color.White,
-                                            fontSize = 13.5.sp,
+                                            text = MusicSearchEngine.highlightMatches(artist.name, searchQuery, searchAccent),
+                                            color = searchText,
+                                            fontSize = 16.sp,
+                                            fontFamily = FontFamily.Serif,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("Artist", color = RhythmSubText, fontSize = 11.5.sp)
+                                        Text("Artist", color = searchMuted, fontSize = 12.sp)
                                     }
                                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
                                 }
@@ -1934,10 +1940,10 @@ fun MusicScreen(
                         if ((searchFilter == "All" || searchFilter == "Albums") && unifiedSearchResults.albums.isNotEmpty()) {
                             item(key = "searchAlbumsHeading") {
                                 Text(
-                                    "Albums · ${unifiedSearchResults.albums.size}",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    "Albums",
+                                    color = searchHeading,
+                                    fontSize = 27.sp,
+                                    fontFamily = FontFamily.Serif,
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
@@ -1962,7 +1968,7 @@ fun MusicScreen(
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = MusicSearchEngine.highlightMatches(album.title, searchQuery, RhythmLavenderSoft),
+                                            text = MusicSearchEngine.highlightMatches(album.title, searchQuery, searchAccent),
                                             color = Color.White,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -1980,10 +1986,10 @@ fun MusicScreen(
                         if ((searchFilter == "All" || searchFilter == "Playlists") && unifiedSearchResults.playlists.isNotEmpty()) {
                             item(key = "searchPlaylistsHeading") {
                                 Text(
-                                    "Playlists · ${unifiedSearchResults.playlists.size}",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    "Playlists",
+                                    color = searchHeading,
+                                    fontSize = 27.sp,
+                                    fontFamily = FontFamily.Serif,
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
@@ -2008,7 +2014,7 @@ fun MusicScreen(
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = MusicSearchEngine.highlightMatches(playlist.title, searchQuery, RhythmLavenderSoft),
+                                            text = MusicSearchEngine.highlightMatches(playlist.title, searchQuery, searchAccent),
                                             color = Color.White,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.SemiBold,
