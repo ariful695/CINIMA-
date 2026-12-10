@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.156",
-  "latestVersionCode": 156,
+  "latestVersion": "1.2.157",
+  "latestVersionCode": 157,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.156-156/AVOPLAY.apk",
-  "sha256": "2107caf5c2655d7864e3dd97397578155f3c93c22329e8d841ab983b9ca43cfa",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.157-157/AVOPLAY.apk",
+  "sha256": "de78b47845bc69ddb54bf20dde44b27f2dab59f94b8da8512b15239c2caeef86",
   "fileSizeBytes": 18365195,
-  "releaseNotes": "• fix(music): preserve autoplay queue setting API\n• fix(music): resolve playback settings setter clashes\n• feat(music): expand music models and repository capabilities\n• fix(music): resolve autoplay setter JVM signature clash",
+  "releaseNotes": "• fix(music): tighten autoplay identity and stream matching\n• fix(music): preserve autoplay queue setting API\n• fix(music): resolve playback settings setter clashes\n• feat(music): expand music models and repository capabilities",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T14:01:33.081Z"
+  "updatedAt": "2026-12-10T14:09:27.435Z"
 }
