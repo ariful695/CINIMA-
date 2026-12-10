@@ -34,7 +34,7 @@ class QueueManager(
 ) {
     var autoplayEnabled: Boolean = true
     var repeatMode: RepeatMode = RepeatMode.OFF
-    var shuffle: Boolean = false
+    var shuffle: Boolean = true
         private set
 
     var current: QueueItem? = null
@@ -64,14 +64,15 @@ class QueueManager(
     // ---------------------------------------------------------------- starting playback
 
     /** Play [tracks] (an album, playlist or search result) beginning at [startIndex]. */
-    fun playContext(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false): QueueItem? {
+    fun playContext(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = true): QueueItem? {
         if (tracks.isEmpty()) return null
         val start = startIndex.coerceIn(0, tracks.size - 1)
         engine.clearRadioSeed()
         context = tracks
-        this.shuffle = shuffle
-        order = buildOrder(tracks.size, start, shuffle)
-        cursor = if (shuffle) 0 else start
+        // The selected song stays first; all remaining tracks are shuffled.
+        this.shuffle = true
+        order = buildOrder(tracks.size, start, true)
+        cursor = 0
         autoplay.clear()
         autoplayStarted = false
         played.clear()
@@ -85,7 +86,7 @@ class QueueManager(
     fun startRadioFromTrack(track: Track): QueueItem {
         autoplayEnabled = true
         context = listOf(track)
-        shuffle = false
+        shuffle = true
         order = listOf(0)
         cursor = 0
         played.clear()
@@ -100,14 +101,13 @@ class QueueManager(
     }
 
     fun enableShuffle(on: Boolean) {
-        if (on == shuffle || context.isEmpty()) {
-            shuffle = on
-            return
-        }
-        shuffle = on
+        // OFF is intentionally ignored: AVOPLAY always keeps shuffle enabled.
+        if (shuffle && order.isNotEmpty()) return
+        shuffle = true
+        if (context.isEmpty()) return
         val curIdx = if (cursor in order.indices) order[cursor] else 0
-        order = buildOrder(context.size, curIdx, on)
-        cursor = if (on) 0 else curIdx
+        order = buildOrder(context.size, curIdx, true)
+        cursor = 0
     }
 
     private fun buildOrder(n: Int, start: Int, shuffle: Boolean): List<Int> {
@@ -308,16 +308,22 @@ class QueueManager(
         }
 
         current?.let { block(it.track) }
-        context.forEach(::block)
+        // Only unplayed context items are reserved. Old played tracks can re-enter
+        // after the recent-history window, preventing small libraries from stalling.
+        if (cursor < 0) {
+            context.forEach(::block)
+        } else {
+            order.drop(cursor + 1).forEach { contextIndex -> context.getOrNull(contextIndex)?.let(::block) }
+        }
         userQueue.forEach(::block)
-        played.forEach { block(it.track) }
+        played.toList().takeLast(12).forEach { block(it.track) }
         forward.forEach { block(it.track) }
         autoplay.forEach { block(it.track) }
 
         var attempts = 0
-        while (autoplay.size < cfg.autoplayBatch && attempts < 4) {
+        while (autoplay.size < cfg.autoplayBatch && attempts < 6) {
             val batch = engine.nextBatch(
-                count = (cfg.autoplayBatch * 2).coerceAtLeast(12),
+                count = (cfg.autoplayBatch * 4).coerceAtLeast(24),
                 exclude = excludedIds
             )
             if (batch.isEmpty()) break

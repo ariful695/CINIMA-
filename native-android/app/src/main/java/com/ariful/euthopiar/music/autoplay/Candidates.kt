@@ -129,13 +129,11 @@ class CandidateGenerator(
             val anchor = ctx.anchor
             val sameAlbum = !anchor.albumId.isNullOrBlank() && t.albumId == anchor.albumId
             val sameArtist = t.artistIds.any { it in anchor.artistIds }
-            val sameGenreAndMood = if (anchor.genres.isEmpty()) {
-                true
-            } else {
-                t.genres.any { it in anchor.genres } &&
-                    (anchor.moods.isEmpty() || t.moods.isEmpty() || t.moods.any { it in anchor.moods })
-            }
-            if (!sameAlbum && !sameArtist && !sameGenreAndMood) return null
+            val sameGenre = anchor.genres.isEmpty() || t.genres.any { it in anchor.genres }
+            val sameMood = anchor.moods.isEmpty() || t.moods.isEmpty() || t.moods.any { it in anchor.moods }
+            val contentSimilarity = catalog.similarity(anchor.id, t.id)
+            val semanticallyRelated = contentSimilarity >= 0.58f
+            if (!sameAlbum && !sameArtist && !(sameGenre && sameMood) && !semanticallyRelated) return null
             return t
         }
 
@@ -206,9 +204,9 @@ class CandidateGenerator(
         take(CandidateSource.RELATED_ARTISTS, artistTracks, quotas.getValue(CandidateSource.RELATED_ARTISTS))
 
         // 4. Same genre and language as the seeds, popular first, lightly shuffled.
-        val topGenres = ctx.seedGenres.entries.sortedByDescending { it.value }.take(2).map { it.key }
+        val topGenres = ctx.seedGenres.entries.sortedByDescending { it.value }.take(6).map { it.key }
         val topLangs = ctx.seedLanguages.entries.sortedByDescending { it.value }.take(2).map { it.key }.toSet()
-        val attr = catalog.topByGenres(topGenres, quotas.getValue(CandidateSource.ATTRIBUTE_MATCH) * 6)
+        val attr = catalog.topByGenres(topGenres, max(quotas.getValue(CandidateSource.ATTRIBUTE_MATCH) * 12, 120))
             .filter { id -> topLangs.isEmpty() || catalog.track(id)?.language in topLangs }
             .toMutableList()
         attr.shuffle(rnd)
@@ -244,9 +242,21 @@ class CandidateGenerator(
         fresh.shuffle(rnd)
         take(CandidateSource.EXPLORE, fresh, exploreQuota)
 
-        // Cold-start safety net: if the sources found too little, widen to popular songs.
+        // Last local discovery tier: scan the indexed catalogue by semantic similarity.
+        // This fills sparse radio pools without introducing completely unrelated genres.
+        if (out.size < poolSize) {
+            val semantic = catalog.allTracks()
+                .asSequence()
+                .filterNot { it.id in blocked }
+                .sortedByDescending { catalog.similarity(ctx.anchor.id, it.id) }
+                .map { it.id }
+                .toList()
+            take(CandidateSource.SEED_NEIGHBORS, semantic, poolSize - out.size)
+        }
+
+        // Cold-start safety net remains subject to the same relevance guard.
         if (out.size < 12) {
-            take(CandidateSource.ATTRIBUTE_MATCH, catalog.mostPopular(60).map { it.id }, 30)
+            take(CandidateSource.ATTRIBUTE_MATCH, catalog.mostPopular(120).map { it.id }, 60)
         }
         return out.values.toList()
     }

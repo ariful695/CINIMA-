@@ -138,7 +138,7 @@ class MusicPlayerController(
         private set
     var isBuffering by mutableStateOf(false)
         private set
-    var isShuffled by mutableStateOf(false)
+    var isShuffled by mutableStateOf(true)
         private set
     var repeatMode by mutableStateOf("off") // "off" | "all" | "one"
         private set
@@ -185,6 +185,9 @@ class MusicPlayerController(
             try {
                 val controller = future.get()
                 mediaController = controller
+                // Opening AVOPLAY must never start music by itself. A restored session
+                // remains available in the Music section, but starts paused.
+                controller.pause()
                 attachControllerListener(controller)
                 pendingMediaItem?.let { item ->
                     pendingMediaItem = null
@@ -408,13 +411,16 @@ class MusicPlayerController(
     private fun restoreSavedPlayback() {
         val saved = prefs?.getMusicPlaybackSnapshot() ?: return
         val track = saved.queue.firstOrNull { it.id == saved.currentTrackId } ?: return
-        isShuffled = saved.isShuffled
+        // Shuffle is a permanent playback rule; do not restore an old OFF state.
+        isShuffled = true
+        autoplayHost.queue.enableShuffle(true)
         repeatMode = saved.repeatMode
         autoplayHost.queue.repeatMode = repeatModeFromString(saved.repeatMode)
         audioQuality = saved.audioQuality
         pendingRestorePositionMs = saved.positionMs
         pendingRestoreTrackId = track.id
-        pendingRestoreWasPlaying = saved.wasPlaying
+        // Keep the saved track/position visible, but require an explicit user Play action.
+        pendingRestoreWasPlaying = false
         playTrackInternal(track, saved.queue, isRestoring = true)
     }
 
@@ -656,8 +662,9 @@ class MusicPlayerController(
     }
 
     fun toggleShuffle() {
-        isShuffled = !isShuffled
-        autoplayHost.queue.enableShuffle(isShuffled)
+        // Shuffle is always enabled in AVOPLAY; this remains idempotent for old UI callbacks.
+        isShuffled = true
+        autoplayHost.queue.enableShuffle(true)
         refreshQueueState()
         prefetchNextAudioUrl()
         persistPlaybackSnapshot()
@@ -688,7 +695,8 @@ class MusicPlayerController(
         }
         autoplayEnabledState = true
         prefs?.setSettingBoolean("music_autoplay_enabled", true)
-        isShuffled = false
+        isShuffled = true
+        autoplayHost.queue.enableShuffle(true)
         fadeInOnCurrentStart = false
         val item = autoplayHost.startSongRadio(track)
         if (sameTrack) {
@@ -822,12 +830,7 @@ class MusicPlayerController(
             isBuffering = true
             val excluded = (recentTracks.take(16).map { it.id } + queue.map { it.id } + dislikedTrackIds)
                 .distinct()
-            val recommendations = try {
-                repository.getMusicRadioRecommendations(seed, excluded)
-            } catch (_: Exception) {
-                emptyList()
-            }
-            val fresh = recommendations
+            val fresh = discoverRadioCandidates(seed, excluded.toSet())
                 .filterNot { it.id == seed.id || it.id in dislikedTrackIds }
                 .distinctBy { it.id }
             radioEnrichJob = null
@@ -847,6 +850,65 @@ class MusicPlayerController(
         }
     }
 
+    /**
+     * Expands the radio pool through independent catalogue searches instead of relying
+     * on a single /radio response. Search phrases stay anchored to artist/genre/mood.
+     */
+    private suspend fun discoverRadioCandidates(
+        seed: MusicTrack,
+        excludedIds: Set<String>,
+    ): List<MusicTrack> {
+        val found = LinkedHashMap<String, MusicTrack>()
+        fun addAll(tracks: List<MusicTrack>) {
+            for (candidate in tracks) {
+                if (candidate.id.isBlank() || candidate.id == seed.id) continue
+                if (candidate.id in excludedIds || candidate.id in dislikedTrackIds) continue
+                if (found.containsKey(candidate.id)) continue
+
+                val seedArtist = seed.artist.lowercase().filter { it.isLetterOrDigit() }
+                val candidateArtist = candidate.artist.lowercase().filter { it.isLetterOrDigit() }
+                val artistMatch = seedArtist.isNotBlank() &&
+                    (candidateArtist.contains(seedArtist) || seedArtist.contains(candidateArtist))
+                val seedGenre = seed.genre.trim().lowercase()
+                val candidateGenre = candidate.genre.trim().lowercase()
+                val genreMatch = seedGenre.isBlank() || candidateGenre.isBlank() ||
+                    seedGenre == candidateGenre ||
+                    seedGenre.split(Regex("\\\\s+")).any { it.length > 2 && candidateGenre.contains(it) }
+                val seedMood = seed.mood.trim().lowercase()
+                val candidateMood = candidate.mood.trim().lowercase()
+                val moodMatch = seedMood.isBlank() || candidateMood.isBlank() ||
+                    seedMood == candidateMood || candidateMood.contains(seedMood) || seedMood.contains(candidateMood)
+
+                // Keep a different genre only when artist identity or mood provides a
+                // meaningful continuity link; never fill the queue with random tracks.
+                if (artistMatch || (genreMatch && moodMatch) || (seedGenre.isBlank() && moodMatch)) {
+                    found[candidate.id] = candidate
+                }
+            }
+        }
+
+        runCatching { repository.getMusicRadioRecommendations(seed, excludedIds.toList()) }
+            .getOrNull()?.let(::addAll)
+
+        val artist = seed.artist.trim()
+        val genre = seed.genre.trim()
+        val mood = seed.mood.trim()
+        val queries = listOf(
+            listOf(genre, mood, "music").filter { it.isNotBlank() }.joinToString(" "),
+            listOf(genre, "songs").filter { it.isNotBlank() }.joinToString(" "),
+            listOf(artist, genre).filter { it.isNotBlank() }.joinToString(" "),
+            listOf(artist, "songs").filter { it.isNotBlank() }.joinToString(" "),
+            listOf(mood, genre, "music").filter { it.isNotBlank() }.joinToString(" ")
+        ).filter { it.isNotBlank() }.distinct()
+
+        for (query in queries) {
+            if (found.size >= 100) break
+            val results = runCatching { repository.searchMusic(query) }.getOrDefault(emptyList())
+            addAll(results)
+        }
+        return found.values.take(120)
+    }
+
     private fun ensureOnlineCatalogDepth(seed: MusicTrack) {
         if (!autoplayEnabled) return
         val previewCount = autoplayHost.queue.autoplayPreview().size
@@ -856,11 +918,7 @@ class MusicPlayerController(
 
         scope.launch {
             val excluded = (queue.map { it.id } + recentTracks.take(15).map { it.id } + dislikedTrackIds).distinct()
-            val recommendations = try {
-                repository.getMusicRadioRecommendations(seed, excluded)
-            } catch (_: Exception) {
-                emptyList()
-            }
+            val recommendations = discoverRadioCandidates(seed, excluded.toSet())
             if (recommendations.isNotEmpty()) {
                 autoplayHost.ingestTracks(recommendations) {
                     syncEngineDiagnostics()

@@ -784,7 +784,7 @@ private fun AvoPlayNativeApp(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
             ) {
-                if (musicController.currentTrack != null && (activeTab == NavTab.MUSIC || dockVisible)) {
+                if (musicController.currentTrack != null && activeTab == NavTab.MUSIC) {
                     MusicMiniPlayerBar(
                         controller = musicController,
                         onOpenSheet = {
