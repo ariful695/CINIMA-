@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.175",
-  "latestVersionCode": 175,
+  "latestVersion": "1.2.176",
+  "latestVersionCode": 176,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.175-175/AVOPLAY.apk",
-  "sha256": "9fd1f86be858078b1974ded048a4763cf3f482c323786857aa74410f24429e3f",
-  "fileSizeBytes": 18381579,
-  "releaseNotes": "• Fix search ranking compilation and preserve coroutine cancellation\n• Refine YouTube Music search parsing and preserve server ranking\n• Replace music search with YouTube Music InnerTube search and suggestions\n• Polish music hero with artwork-matched accent lighting",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.176-176/AVOPLAY.apk",
+  "sha256": "3eff6ff43db73c53f90b80fd37bea7fa14b4d9fd9bf5b81ef36200fd428df386",
+  "fileSizeBytes": 18397963,
+  "releaseNotes": "• Refine search suggestions and history to Metrolist-style lists\n• Route Search tab to native music search\n• Add Metrolist-style music Explore and search layout\n• Fix search ranking compilation and preserve coroutine cancellation",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T15:39:34.981Z"
+  "updatedAt": "2026-12-10T15:54:07.566Z"
 }
