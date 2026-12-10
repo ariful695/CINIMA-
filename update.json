@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.198",
-  "latestVersionCode": 198,
+  "latestVersion": "1.2.200",
+  "latestVersionCode": 200,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.198-198/AVOPLAY.apk",
-  "sha256": "47dfde77550bda9b73620d342650b755e4428cd7766873168be8f795b523d4e8",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.200-200/AVOPLAY.apk",
+  "sha256": "e6149a7fecf45d0e3b2f606affa6bae448b0152a81bb50d0107a3e95f2d9dd3b",
   "fileSizeBytes": 18414347,
-  "releaseNotes": "• Fix music search colors to follow active Material dark theme\n• Align music search result typography and light theme colors\n• Fix malformed MusicScreen overlay height arguments",
+  "releaseNotes": "• Fix unresolved music accent references in helper composables\n• Fix search screen accent and surface color consistency\n• Fix music search colors to follow active Material dark theme",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T17:45:26.938Z"
+  "updatedAt": "2026-12-10T18:40:07.204Z"
 }
