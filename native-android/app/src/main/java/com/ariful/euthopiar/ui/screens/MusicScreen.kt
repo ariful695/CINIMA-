@@ -507,32 +507,40 @@ fun MusicScreen(
             .take(24)
     }
 
-    LaunchedEffect(searchQuery, musicSubView) {
-        if (musicSubView != "search") return@LaunchedEffect
+    // Match Metrolist's search flow: fetch lightweight suggestions while typing,
+    // and run the full catalogue search only after the user submits a query.
+    LaunchedEffect(searchQuery, musicSubView, searchCommitted) {
+        if (musicSubView != "search" || !searchCommitted) {
+            remoteSearchPayload = AvoRepository.MusicSearchPayload()
+            searchLoading = false
+            return@LaunchedEffect
+        }
         val q = searchQuery.trim()
         if (q.isBlank()) {
             remoteSearchPayload = AvoRepository.MusicSearchPayload()
-            searchSuggestions = AvoRepository.MusicSearchSuggestions()
             searchLoading = false
             return@LaunchedEffect
         }
         delay(280L)
         searchLoading = true
-        remoteSearchPayload = runCatching { repository.searchMusicCatalog(q) }
+        val result = runCatching { repository.searchMusicCatalog(q) }
             .getOrDefault(AvoRepository.MusicSearchPayload())
+        if (searchQuery.trim() == q && musicSubView == "search" && searchCommitted) {
+            remoteSearchPayload = result
+        }
         searchLoading = false
     }
 
-    LaunchedEffect(searchQuery, musicSubView) {
+    LaunchedEffect(searchQuery, musicSubView, searchCommitted) {
         val q = searchQuery.trim()
-        if (musicSubView != "search" || q.length < 2) {
+        if (musicSubView != "search" || searchCommitted || q.length < 2) {
             searchSuggestions = AvoRepository.MusicSearchSuggestions()
             return@LaunchedEffect
         }
         delay(300L)
         val result = runCatching { repository.getMusicSearchSuggestions(q) }
             .getOrDefault(AvoRepository.MusicSearchSuggestions())
-        if (searchQuery.trim() == q && musicSubView == "search") {
+        if (searchQuery.trim() == q && musicSubView == "search" && !searchCommitted) {
             searchSuggestions = result
         }
     }
