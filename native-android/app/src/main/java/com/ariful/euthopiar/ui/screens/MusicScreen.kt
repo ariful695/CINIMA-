@@ -1622,7 +1622,7 @@ fun MusicScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Rounded.History, null, tint = RhythmLavenderSoft, modifier = Modifier.size(17.dp))
-                                        Text("Recent searches", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text("Recent searches", color = searchText, fontSize = 16.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
                                     }
                                     Text(
                                         text = "Clear all",
@@ -1637,7 +1637,7 @@ fun MusicScreen(
                                         Row(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .clickable { searchQuery = q }
+                                                .clickable { searchQuery = q; searchCommitted = true; searchFilter = "All" }
                                                 .padding(horizontal = 4.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1675,7 +1675,7 @@ fun MusicScreen(
                                                 )
                                             )
                                             .border(1.dp, AvoColors.MusicPurple.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
-                                            .clickable { searchQuery = tag }
+                                            .clickable { searchQuery = tag; searchCommitted = true; searchFilter = "All" }
                                             .padding(horizontal = 14.dp, vertical = 9.dp)
                                     ) {
                                         Text(tag, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1976,7 +1976,7 @@ fun MusicScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val meta = listOfNotNull(album.albumType.takeIf { it.isNotBlank() }, album.artist.takeIf { it.isNotBlank() }, album.year.takeIf { it.isNotBlank() }).joinToString(" · ")
-                                        Text(meta.ifBlank { "Album" }, color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(meta.ifBlank { "Album" }, color = searchMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
                                 }
