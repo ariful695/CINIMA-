@@ -1874,8 +1874,10 @@ fun MusicScreen(
                                 Text(
                                     text = "Tracks",
                                     modifier = Modifier.padding(start = 16.dp, top = 12.dp),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = searchHeading,
+                                    fontSize = 27.sp,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                             items(unifiedSearchResults.songs, key = { "ms-\${it.id}" }) { track ->
@@ -1986,14 +1988,15 @@ fun MusicScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = MusicSearchEngine.highlightMatches(album.title, searchQuery, searchAccent),
-                                            color = Color.White,
-                                            fontSize = 13.5.sp,
+                                            color = searchText,
+                                            fontSize = 16.sp,
+                                            fontFamily = FontFamily.Serif,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val meta = listOfNotNull(album.albumType.takeIf { it.isNotBlank() }, album.artist.takeIf { it.isNotBlank() }, album.year.takeIf { it.isNotBlank() }).joinToString(" · ")
-                                        Text(meta.ifBlank { "Album" }, color = searchMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(meta.ifBlank { "Album" }, color = searchMuted, fontSize = 12.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
                                 }
@@ -2032,13 +2035,14 @@ fun MusicScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = MusicSearchEngine.highlightMatches(playlist.title, searchQuery, searchAccent),
-                                            color = Color.White,
-                                            fontSize = 13.5.sp,
+                                            color = searchText,
+                                            fontSize = 16.sp,
+                                            fontFamily = FontFamily.Serif,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("${playlist.creator} · ${playlist.trackCount} tracks", color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1)
+                                        Text("${playlist.creator} · ${playlist.trackCount} tracks", color = searchMuted, fontSize = 12.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
                                 }
