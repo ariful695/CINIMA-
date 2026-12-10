@@ -234,6 +234,18 @@ private fun AvoPlayNativeApp(
         continueWatching = prefs.getContinueWatching()
     }
 
+    // Feed local library tracks (liked, downloaded, playlists) into Tuneflow's catalog
+    LaunchedEffect(activeProfileId, likedTracks, downloadedMusicTracks, musicPlaylists) {
+        val libraryTracks = (
+            likedTracks +
+                downloadedMusicTracks.map { it.track } +
+                musicPlaylists.flatMap { it.tracks }
+            ).distinctBy { it.id }
+        if (libraryTracks.isNotEmpty()) {
+            musicController.ingestCatalogTracks(libraryTracks)
+        }
+    }
+
     // Per-tab scroll states so scrolling & positions feel smooth and natural
     val homeListState = rememberLazyListState()
     val animeListState = rememberLazyListState()
@@ -307,6 +319,7 @@ private fun AvoPlayNativeApp(
         val next = if (exists) likedTracks.filterNot { it.id == track.id } else listOf(track) + likedTracks
         likedTracks = next
         prefs.saveLikedTracks(next)
+        musicController.onTrackLikeChanged(track, !exists)
     }
 
 

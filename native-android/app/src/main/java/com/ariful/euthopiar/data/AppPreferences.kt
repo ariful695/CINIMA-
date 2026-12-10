@@ -465,7 +465,8 @@ class AppPreferences(context: Context) {
                             audioUrl = o.optString("audioUrl"),
                             releaseYear = o.optString("releaseYear"),
                             language = o.optString("language", "English"),
-                            genre = o.optString("genre")
+                            genre = o.optString("genre"),
+                            mood = o.optString("mood")
                         )
                     )
                 }
@@ -490,6 +491,7 @@ class AppPreferences(context: Context) {
                 put("releaseYear", t.releaseYear)
                 put("language", t.language)
                 put("genre", t.genre)
+                put("mood", t.mood)
             })
         }
         return arr.toString()

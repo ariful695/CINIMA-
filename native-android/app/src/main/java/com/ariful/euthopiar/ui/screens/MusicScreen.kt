@@ -66,7 +66,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -84,6 +87,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -94,6 +98,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -158,6 +163,7 @@ import com.ariful.euthopiar.data.MusicArtist
 import com.ariful.euthopiar.data.MusicTrack
 import com.ariful.euthopiar.data.MusicPlaylist
 import com.ariful.euthopiar.data.DownloadedMusicTrack
+import com.ariful.euthopiar.music.autoplay.Origin
 import kotlin.math.PI
 import kotlin.math.sin
 import com.ariful.euthopiar.ui.components.EqualizerBars
@@ -308,6 +314,23 @@ fun MusicScreen(
 
     val recentlyPlayedList = remember(controller.recentTracks, serverRecent, songs) {
         (controller.recentTracks + serverRecent + songs).distinctBy { it.id }.take(12)
+    }
+
+    LaunchedEffect(songs, serverRecent, smartMixTracks, flixDiscover, searchResults, detailTracks) {
+        val discovered = (
+            songs +
+                serverRecent +
+                smartMixTracks +
+                flixDiscover.topTracks +
+                flixDiscover.trendingTracks +
+                flixDiscover.audiusTracks +
+                flixDiscover.playlists.flatMap { it.tracks } +
+                searchResults +
+                detailTracks
+            ).distinctBy { it.id }
+        if (discovered.isNotEmpty()) {
+            controller.ingestCatalogTracks(discovered)
+        }
     }
 
     Column(
@@ -547,16 +570,21 @@ fun MusicScreen(
                     }
                 } else {
                     items(detailTracks, key = { "detail-${it.id}" }) { track ->
+                        val disliked = controller.isTrackDisliked(track.id)
                         MusicTrackRow(
                             track = track,
                             isCurrent = controller.currentTrack?.id == track.id,
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
+                            isDisliked = disliked,
                             onClick = { controller.playTrack(track, detailTracks) },
                             onToggleLike = { onToggleLike(track) },
-                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
-                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
-                        onAddToPlaylist = { trackToAddToPlaylist = track }
+                            isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                            onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                            onAddToPlaylist = { trackToAddToPlaylist = track },
+                            onPlayNext = { controller.playNextTrack(track) },
+                            onAddToQueue = { controller.enqueueTrack(track) },
+                            onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                         )
                     }
                 }
@@ -625,16 +653,21 @@ fun MusicScreen(
                         }
                     }
                     items(list, key = { "ms-${it.id}" }) { track ->
+                        val disliked = controller.isTrackDisliked(track.id)
                         MusicTrackRow(
                             track = track,
                             isCurrent = controller.currentTrack?.id == track.id,
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
+                            isDisliked = disliked,
                             onClick = { controller.playTrack(track) },
                             onToggleLike = { onToggleLike(track) },
-                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
-                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
-                        onAddToPlaylist = { trackToAddToPlaylist = track }
+                            isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                            onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                            onAddToPlaylist = { trackToAddToPlaylist = track },
+                            onPlayNext = { controller.playNextTrack(track) },
+                            onAddToQueue = { controller.enqueueTrack(track) },
+                            onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                         )
                     }
                     if (searchPlaylists.isNotEmpty()) {
@@ -810,13 +843,18 @@ fun MusicScreen(
                         if (likedTracks.isEmpty()) item(key = "emptyLiked") {
                             Text("Tap the heart on any song to save it here.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                         } else items(likedTracks, key = { "liked-${it.id}" }) { track ->
+                            val disliked = controller.isTrackDisliked(track.id)
                             MusicTrackRow(
                                 track = track, isCurrent = controller.currentTrack?.id == track.id,
                                 isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying, isLiked = true,
+                                isDisliked = disliked,
                                 isDownloaded = downloadedTracks.any { it.track.id == track.id },
                                 onClick = { controller.playTrack(track, likedTracks) }, onToggleLike = { onToggleLike(track) },
                                 onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
-                                onAddToPlaylist = { trackToAddToPlaylist = track }
+                                onAddToPlaylist = { trackToAddToPlaylist = track },
+                                onPlayNext = { controller.playNextTrack(track) },
+                                onAddToQueue = { controller.enqueueTrack(track) },
+                                onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                             )
                         }
                     }
@@ -827,13 +865,18 @@ fun MusicScreen(
                         if (downloadedTracks.isEmpty()) item(key = "emptyDownloads") {
                             Text("Your downloaded songs will appear here. Tap the download icon beside any song.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                         } else items(downloadedTracks, key = { "download-${it.track.id}" }) { saved ->
+                            val disliked = controller.isTrackDisliked(saved.track.id)
                             MusicTrackRow(
                                 track = saved.track, isCurrent = controller.currentTrack?.id == saved.track.id,
                                 isPlaying = controller.currentTrack?.id == saved.track.id && controller.isPlaying,
                                 isLiked = likedTracks.any { it.id == saved.track.id }, isDownloaded = true,
+                                isDisliked = disliked,
                                 onClick = { onPlayDownloaded(saved, downloadedTracks.map { it.track }) },
                                 onToggleLike = { onToggleLike(saved.track) }, onDownload = { onRemoveDownload(saved) },
-                                onAddToPlaylist = { trackToAddToPlaylist = saved.track }
+                                onAddToPlaylist = { trackToAddToPlaylist = saved.track },
+                                onPlayNext = { controller.playNextTrack(saved.track) },
+                                onAddToQueue = { controller.enqueueTrack(saved.track) },
+                                onDislike = { if (disliked) controller.undislikeTrack(saved.track.id) else controller.dislikeTrack(saved.track) }
                             )
                         }
                     }
@@ -855,12 +898,17 @@ fun MusicScreen(
                             if (selectedPlaylist.tracks.isEmpty()) item(key = "emptyPlaylist") {
                                 Text("This playlist is empty. Add songs using the + button beside a track.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
                             } else items(selectedPlaylist.tracks, key = { "playlist-${selectedPlaylist.id}-${it.id}" }) { track ->
+                                val disliked = controller.isTrackDisliked(track.id)
                                 MusicTrackRow(
                                     track = track, isCurrent = controller.currentTrack?.id == track.id,
                                     isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                                     isLiked = likedTracks.any { it.id == track.id }, isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                    isDisliked = disliked,
                                     onClick = { controller.playTrack(track, selectedPlaylist.tracks) }, onToggleLike = { onToggleLike(track) },
-                                    onDownload = { onDownloadTrack(track) }, onAddToPlaylist = { trackToAddToPlaylist = track }
+                                    onDownload = { onDownloadTrack(track) }, onAddToPlaylist = { trackToAddToPlaylist = track },
+                                    onPlayNext = { controller.playNextTrack(track) },
+                                    onAddToQueue = { controller.enqueueTrack(track) },
+                                    onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                                 )
                             }
                         } else if (playlists.isEmpty()) item(key = "emptyPlaylists") {
@@ -1336,16 +1384,21 @@ fun MusicScreen(
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     flixTracks.take(8).forEach { track ->
+                                        val disliked = controller.isTrackDisliked(track.id)
                                         MusicTrackRow(
                                             track = track,
                                             isCurrent = controller.currentTrack?.id == track.id,
                                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                                             isLiked = likedTracks.any { it.id == track.id },
+                                            isDisliked = disliked,
                                             onClick = { controller.playTrack(track, flixTracks) },
                                             onToggleLike = { onToggleLike(track) },
-                                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
-                                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
-                                        onAddToPlaylist = { trackToAddToPlaylist = track }
+                                            isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                            onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                            onAddToPlaylist = { trackToAddToPlaylist = track },
+                                            onPlayNext = { controller.playNextTrack(track) },
+                                            onAddToQueue = { controller.enqueueTrack(track) },
+                                            onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                                         )
                                     }
                                 }
@@ -1376,16 +1429,21 @@ fun MusicScreen(
                     }
                 } else {
                     items(songs, key = { it.id }) { track ->
+                        val disliked = controller.isTrackDisliked(track.id)
                         MusicTrackRow(
                             track = track,
                             isCurrent = controller.currentTrack?.id == track.id,
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
+                            isDisliked = disliked,
                             onClick = { controller.playTrack(track, songs) },
                             onToggleLike = { onToggleLike(track) },
-                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
-                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
-                        onAddToPlaylist = { trackToAddToPlaylist = track }
+                            isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                            onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                            onAddToPlaylist = { trackToAddToPlaylist = track },
+                            onPlayNext = { controller.playNextTrack(track) },
+                            onAddToQueue = { controller.enqueueTrack(track) },
+                            onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                         )
                     }
                 }
@@ -1461,7 +1519,12 @@ fun MusicScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Up Next Queue (${controller.queue.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        text = "Up Next Queue (${controller.queueEntries.size})",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                     Icon(
                         Icons.Rounded.Close,
                         "Close",
@@ -1469,49 +1532,10 @@ fun MusicScreen(
                         modifier = Modifier.size(22.dp).clickable { showQueueSheet = false }
                     )
                 }
-                if (controller.queue.isEmpty()) {
-                    Text("Your playback queue is empty.", color = RhythmSubText, fontSize = 13.sp)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(controller.queue, key = { "q-${it.id}" }) { t ->
-                            val active = controller.currentTrack?.id == t.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (active) Color(0xFF28213B) else RhythmCardBg)
-                                    .clickable { controller.playTrack(t, controller.queue) }
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
-                                    contentDescription = t.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(44.dp).clip(ScallopCookieShape(10))
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(t.title, color = if (active) RhythmLavenderSoft else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(t.artist, color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (active && controller.isPlaying) {
-                                    EqualizerBars(color = RhythmLavenderSoft)
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        "Remove",
-                                        tint = RhythmSubText,
-                                        modifier = Modifier.size(18.dp).clickable { controller.removeFromQueue(t.id) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                RhythmQueueContent(
+                    controller = controller,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp)
+                )
             }
         }
     }
@@ -1838,6 +1862,208 @@ private fun RhythmHeroSpotlightBanner(
 }
 
 @Composable
+private fun RhythmQueueContent(
+    controller: MusicPlayerController,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val entries = controller.queueEntries
+    val hasUserQueue = entries.any { !it.isCurrent && it.origin == Origin.USER_QUEUE }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (controller.autoplayEnabled) AvoColors.MusicPurple.copy(alpha = 0.28f) else RhythmCardBg)
+                        .border(
+                            1.dp,
+                            if (controller.autoplayEnabled) RhythmLavenderSoft.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
+                            RoundedCornerShape(50)
+                        )
+                        .clickable { controller.setAutoplayEnabled(!controller.autoplayEnabled) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (controller.autoplayEnabled) RhythmLavenderSoft else RhythmSubText,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (controller.autoplayEnabled) "Autoplay On" else "Autoplay Off",
+                        color = if (controller.autoplayEnabled) Color.White else RhythmSubText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (hasUserQueue) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { controller.clearUserQueue() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ClearAll,
+                            contentDescription = "Clear queued songs",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Clear",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = if (entries.isEmpty()) "0 songs" else "${entries.size} in queue",
+                color = RhythmSubText,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        if (entries.isEmpty()) {
+            Text(
+                text = "Your playback queue is empty. Tap any song to start listening.",
+                color = RhythmSubText,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(entries, key = { idx, item -> "qe-${item.origin.name}-${item.track.id}-$idx" }) { _, entry ->
+                    val t = entry.track
+                    val active = entry.isCurrent
+                    val badgeLabel = when {
+                        active -> "NOW PLAYING"
+                        entry.origin == Origin.USER_QUEUE -> "QUEUED"
+                        entry.origin == Origin.AUTOPLAY -> "AUTOPLAY"
+                        else -> "UP NEXT"
+                    }
+                    val badgeColor = when {
+                        active -> Color(0xFFDFD7FF)
+                        entry.origin == Origin.USER_QUEUE -> Color(0xFF8DE084)
+                        entry.origin == Origin.AUTOPLAY -> RhythmLavenderSoft
+                        else -> RhythmSubText
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (active) Color(0xFF28213B) else RhythmCardBg)
+                            .border(
+                                1.dp,
+                                if (active) Color(0xFF5842B8).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.05f),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { controller.playQueueEntry(entry) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
+                            contentDescription = t.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(44.dp).clip(ScallopCookieShape(10))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = badgeLabel,
+                                    color = badgeColor,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.5.sp
+                                )
+                                if (entry.origin == Origin.AUTOPLAY && entry.reasons.isNotEmpty()) {
+                                    Text(
+                                        text = "· ${entry.reasons.take(2).joinToString(" · ")}",
+                                        color = RhythmLavenderSoft.copy(alpha = 0.85f),
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Text(
+                                text = t.title,
+                                color = if (active) RhythmLavenderSoft else Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = t.artist,
+                                color = RhythmSubText,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (active && controller.isPlaying) {
+                            EqualizerBars(color = RhythmLavenderSoft)
+                        } else if (!active) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ThumbDown,
+                                    contentDescription = "Don't play this song",
+                                    tint = RhythmSubText,
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .clickable { controller.dislikeTrack(t) }
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove from queue",
+                                    tint = RhythmSubText,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { controller.removeFromQueue(t.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MusicTrackRow(
     track: MusicTrack,
     isCurrent: Boolean,
@@ -1846,11 +2072,18 @@ private fun MusicTrackRow(
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
     isDownloaded: Boolean = false,
+    isDisliked: Boolean = false,
     onDownload: (() -> Unit)? = null,
-    onAddToPlaylist: (() -> Unit)? = null
+    onAddToPlaylist: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null,
+    onDislike: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.97f)
+    var showRowMenu by remember { mutableStateOf(false) }
+    val hasMenuActions = onAddToPlaylist != null || onPlayNext != null || onAddToQueue != null || onDislike != null
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1863,9 +2096,10 @@ private fun MusicTrackRow(
                 if (isCurrent) AvoColors.MusicPurple else Color.White.copy(alpha = 0.06f),
                 RoundedCornerShape(16.dp)
             )
+            .graphicsLayer { alpha = if (isDisliked) 0.56f else 1f }
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         AsyncImage(
             model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
@@ -1886,30 +2120,99 @@ private fun MusicTrackRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${track.artist} · ${track.durationFormatted}",
-                color = RhythmSubText,
+                text = if (isDisliked) "${track.artist} · Hidden from autoplay" else "${track.artist} · ${track.durationFormatted}",
+                color = if (isDisliked) Color(0xFFFCA5A5) else RhythmSubText,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (onAddToPlaylist != null) {
-            Icon(Icons.Rounded.Add, contentDescription = "Add to playlist", tint = RhythmSubText,
-                modifier = Modifier.size(20.dp).clickable { onAddToPlaylist() })
-        }
         if (onDownload != null) {
-            Icon(Icons.Rounded.Download, contentDescription = if (isDownloaded) "Remove download" else "Download",
+            Icon(
+                Icons.Rounded.Download,
+                contentDescription = if (isDownloaded) "Remove download" else "Download",
                 tint = if (isDownloaded) Color(0xFF8DE0B2) else RhythmSubText,
-                modifier = Modifier.size(20.dp).clickable { onDownload() })
+                modifier = Modifier.size(20.dp).clickable { onDownload() }
+            )
         }
         Icon(
             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             contentDescription = "Like",
             tint = if (isLiked) Color(0xFFF43F5E) else RhythmSubText,
             modifier = Modifier
-                .size(22.dp)
+                .size(21.dp)
                 .clickable { onToggleLike() }
         )
+        if (hasMenuActions) {
+            Box {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Track options",
+                    tint = RhythmSubText,
+                    modifier = Modifier
+                        .size(21.dp)
+                        .clickable { showRowMenu = true }
+                )
+                DropdownMenu(
+                    expanded = showRowMenu,
+                    onDismissRequest = { showRowMenu = false },
+                    modifier = Modifier.background(Color(0xFF221F2A))
+                ) {
+                    if (onPlayNext != null) {
+                        DropdownMenuItem(
+                            text = { Text("Play Next", color = Color.White, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = Color(0xFFC9BEFF)) },
+                            onClick = {
+                                showRowMenu = false
+                                onPlayNext()
+                            }
+                        )
+                    }
+                    if (onAddToQueue != null) {
+                        DropdownMenuItem(
+                            text = { Text("Add to Queue", color = Color.White, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = Color(0xFF8DE084)) },
+                            onClick = {
+                                showRowMenu = false
+                                onAddToQueue()
+                            }
+                        )
+                    }
+                    if (onAddToPlaylist != null) {
+                        DropdownMenuItem(
+                            text = { Text("Add to Playlist", color = Color.White, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Add, null, tint = Color.White) },
+                            onClick = {
+                                showRowMenu = false
+                                onAddToPlaylist()
+                            }
+                        )
+                    }
+                    if (onDislike != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (isDisliked) "Allow in Autoplay Again" else "Don't Play This Song",
+                                    color = if (isDisliked) Color(0xFF8DE084) else Color(0xFFFCA5A5),
+                                    fontSize = 13.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    if (isDisliked) Icons.Rounded.AutoAwesome else Icons.Rounded.Block,
+                                    null,
+                                    tint = if (isDisliked) Color(0xFF8DE084) else Color(0xFFFCA5A5)
+                                )
+                            },
+                            onClick = {
+                                showRowMenu = false
+                                onDislike()
+                            }
+                        )
+                    }
+                }
+            }
+        }
         Box(
             modifier = Modifier
                 .size(36.dp)
@@ -2359,6 +2662,14 @@ fun MusicNowPlayingSheet(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Autoplay: ${if (controller.autoplayEnabled) "On" else "Off"}", color = Color.White, fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = if (controller.autoplayEnabled) Color(0xFFC9BEFF) else RhythmSubText) },
+                                    onClick = {
+                                        controller.setAutoplayEnabled(!controller.autoplayEnabled)
+                                        showMoreMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Lyrics", color = Color.White, fontSize = 13.sp) },
                                     leadingIcon = { Icon(Icons.Rounded.Subtitles, null, tint = Color(0xFF8DE084)) },
                                     onClick = {
@@ -2367,11 +2678,19 @@ fun MusicNowPlayingSheet(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Queue (${controller.queue.size})", color = Color.White, fontSize = 13.sp) },
+                                    text = { Text("Queue (${controller.queueEntries.size})", color = Color.White, fontSize = 13.sp) },
                                     leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = Color(0xFFC9BEFF)) },
                                     onClick = {
                                         activeModalView = "queue"
                                         showMoreMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Don't Play This Song", color = Color(0xFFFCA5A5), fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.ThumbDown, null, tint = Color(0xFFFCA5A5)) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        controller.dislikeTrack(track)
                                     }
                                 )
                             }
@@ -2382,59 +2701,10 @@ fun MusicNowPlayingSheet(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 if (activeModalView == "queue") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val queueIdx = controller.queue.indexOfFirst { it.id == track.id }
-                        Text(
-                            text = "Up Next · ${if (controller.queue.isNotEmpty()) "${queueIdx + 1}/${controller.queue.size}" else "0/0"}",
-                            color = Color(0xFFC9BEFF),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        controller.queue.forEach { t ->
-                            val active = controller.currentTrack?.id == t.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (active) Color(0xFF28213B) else Color(0xFF1D1B22))
-                                    .border(
-                                        1.dp,
-                                        if (active) Color(0xFF5842B8).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.05f),
-                                        RoundedCornerShape(16.dp)
-                                    )
-                                    .clickable { controller.playTrack(t, controller.queue) }
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
-                                    contentDescription = t.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(44.dp).clip(ScallopCookieShape(10))
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(t.title, color = if (active) Color(0xFFDFD7FF) else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(t.artist, color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (active && controller.isPlaying) {
-                                    EqualizerBars(color = Color(0xFFC9BEFF))
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Delete,
-                                        contentDescription = "Remove",
-                                        tint = RhythmSubText,
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clickable { controller.removeFromQueue(t.id) }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    RhythmQueueContent(
+                        controller = controller,
+                        modifier = Modifier.fillMaxWidth().weight(1f)
+                    )
                 } else if (activeModalView == "quality") {
                     Column(
                         modifier = Modifier
@@ -2706,7 +2976,8 @@ fun MusicNowPlayingSheet(
                                 )
                                 Row(
                                     modifier = Modifier.padding(top = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (t.language.isNotBlank()) {
                                         Box(
@@ -2729,6 +3000,41 @@ fun MusicNowPlayingSheet(
                                             Text(t.releaseYear, color = Color.White.copy(alpha = 0.80f), fontSize = 10.5.sp)
                                         }
                                     }
+                                    if (controller.currentQueueOrigin == Origin.AUTOPLAY) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Color(0xFF2C2147))
+                                                .border(1.dp, Color(0x4DC9BEFF), RoundedCornerShape(50))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = Color(0xFFC9BEFF),
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = "Autoplay",
+                                                color = Color(0xFFDFD7FF),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                if (controller.currentQueueOrigin == Origin.AUTOPLAY && controller.currentAutoplayReasons.isNotEmpty()) {
+                                    Text(
+                                        text = controller.currentAutoplayReasons.joinToString(" · "),
+                                        color = Color(0xFFC9BEFF).copy(alpha = 0.88f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
                                 }
                             }
                         }
