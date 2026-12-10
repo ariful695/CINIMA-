@@ -1405,20 +1405,54 @@ fun MusicScreen(
                     }
                 }
             } else if (musicSubView == "search") {
+                item(key = "musicSearchHeading") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "FIND YOUR NEXT FAVORITE",
+                            color = RhythmLavenderSoft,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.7.sp
+                        )
+                        Text(
+                            "Search",
+                            color = Color.White,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            if (searchQuery.isBlank()) "Songs, artists, albums and playlists" else "Matching songs, artists, albums and playlists",
+                            color = RhythmSubText,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
                 item(key = "musicSearchBar") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(AvoColors.MusicCapsule)
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 7.dp)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFF282239), Color(0xFF1D1B28), Color(0xFF191923))
+                                )
+                            )
+                            .border(1.dp, AvoColors.MusicLavender.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.Search, null, tint = RhythmSubText)
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(AvoColors.MusicLavender.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = RhythmLavenderSoft, modifier = Modifier.size(19.dp))
+                        }
                         BasicTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
@@ -1459,7 +1493,7 @@ fun MusicScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Rounded.History, null, tint = RhythmLavenderSoft, modifier = Modifier.size(17.dp))
-                                        Text("Recent Searches", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text("Recent searches", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Text(
                                         text = "Clear all",
@@ -1503,7 +1537,7 @@ fun MusicScreen(
                     item(key = "searchBrowseMoods") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "Quick Moods & Genres",
+                                text = "Browse by mood",
                                 color = Color.White,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1517,8 +1551,12 @@ fun MusicScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(AvoColors.MusicCapsule)
-                                            .border(1.dp, AvoColors.MusicPurple.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF302744), Color(0xFF201E2C))
+                                                )
+                                            )
+                                            .border(1.dp, AvoColors.MusicPurple.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                                             .clickable { searchQuery = tag }
                                             .padding(horizontal = 14.dp, vertical = 9.dp)
                                     ) {
