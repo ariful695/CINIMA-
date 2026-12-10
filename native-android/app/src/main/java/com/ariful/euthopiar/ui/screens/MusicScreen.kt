@@ -194,6 +194,7 @@ import com.ariful.euthopiar.ui.components.elasticLogoRubber
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
+import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -290,6 +291,34 @@ fun MusicScreen(
     startInSearch: Boolean = false
 ) {
     val context = LocalContext.current
+    val activeSearchAccent = LocalAccentColor.current
+    val searchAccent = when {
+        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFEF8A00)
+        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFF7657B8)
+        else -> Color(0xFF4E76B8)
+    }
+    val searchCanvas = when {
+        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFFFF5EA)
+        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFFFFF7FF)
+        else -> Color(0xFFF4F7FF)
+    }
+    val searchCard = when {
+        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFF0E9E2)
+        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFFF5EFF9)
+        else -> Color(0xFFEBF0FA)
+    }
+    val searchPill = when {
+        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFFFE2C4)
+        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFFECE5F2)
+        else -> Color(0xFFE5EBF8)
+    }
+    val searchChip = searchCard.copy(alpha = 0.82f)
+    val searchIconBubble = searchAccent.copy(alpha = 0.13f)
+    val searchButtonSecondary = searchAccent.copy(alpha = 0.12f)
+    val searchOutline = searchAccent.copy(alpha = 0.22f)
+    val searchText = Color(0xFF292431)
+    val searchMuted = Color(0xFF756C7B)
+    val searchHeading = searchAccent
     val scope = rememberCoroutineScope()
     var musicSubView by remember(startInSearch) { mutableStateOf(if (startInSearch) "search" else "home") } // home | explore | library | search | album | artist | detail
     var prevSubView by remember { mutableStateOf("home") }
@@ -314,6 +343,7 @@ fun MusicScreen(
     var searchSuggestions by remember { mutableStateOf(AvoRepository.MusicSearchSuggestions()) }
     var searchLoading by remember { mutableStateOf(false) }
     var searchFilter by remember { mutableStateOf("All") }
+    var searchCommitted by remember { mutableStateOf(false) }
 
     // Dedicated Album Page state
     var activeAlbum by remember { mutableStateOf<MusicAlbum?>(null) }
@@ -613,8 +643,9 @@ fun MusicScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AvoColors.MusicCanvas)
+            .background(if (musicSubView == "search") searchCanvas else AvoColors.MusicCanvas)
     ) {
+        if (musicSubView != "search") {
         // Metrolist-inspired compact, horizontally scrollable music navigation
         Row(
             modifier = Modifier
@@ -730,6 +761,8 @@ fun MusicScreen(
                     )
                 }
             }
+        }
+
         }
 
         LazyColumn(
