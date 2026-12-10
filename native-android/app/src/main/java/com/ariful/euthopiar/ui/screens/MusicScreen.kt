@@ -899,7 +899,7 @@ fun MusicScreen(
                                     }
                                     Text(
                                         text = countLabel,
-                                        color = RhythmLavenderSoft,
+                                        color = searchAccent,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -1004,7 +1004,7 @@ fun MusicScreen(
                                 item(key = "album-disc-$d") {
                                     Text(
                                         text = "Disc $d",
-                                        color = RhythmLavenderSoft,
+                                        color = searchAccent,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
@@ -1132,7 +1132,7 @@ fun MusicScreen(
                                     if (statsLine.isNotBlank()) {
                                         Text(
                                             text = statsLine,
-                                            color = RhythmLavenderSoft,
+                                            color = searchAccent,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -1341,7 +1341,7 @@ fun MusicScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     "YOUR COLLECTION",
-                                    color = RhythmLavenderSoft,
+                                    color = searchAccent,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 1.3.sp
@@ -1402,7 +1402,7 @@ fun MusicScreen(
                                 )
                                 Text(
                                     text = if (detailLoading) "Loading tracks..." else "${detailTracks.size} tracks",
-                                    color = RhythmLavenderSoft,
+                                    color = searchAccent,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1623,12 +1623,12 @@ fun MusicScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(Icons.Rounded.History, null, tint = RhythmLavenderSoft, modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Rounded.History, null, tint = searchAccent, modifier = Modifier.size(17.dp))
                                         Text("Recent searches", color = searchText, fontSize = 16.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
                                     }
                                     Text(
                                         text = "Clear all",
-                                        color = RhythmLavenderSoft,
+                                        color = searchAccent,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.clickable { controller.clearSearchHistory() }
@@ -1673,14 +1673,14 @@ fun MusicScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(
                                                 Brush.linearGradient(
-                                                    listOf(Color(0xFF302744), Color(0xFF201E2C))
+                                                    listOf(searchCard, searchPill)
                                                 )
                                             )
-                                            .border(1.dp, AvoColors.MusicPurple.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                            .border(1.dp, searchOutline, RoundedCornerShape(14.dp))
                                             .clickable { searchQuery = tag; searchCommitted = true; searchFilter = "All" }
                                             .padding(horizontal = 14.dp, vertical = 9.dp)
                                     ) {
-                                        Text(tag, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(tag, color = searchText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -2039,7 +2039,7 @@ fun MusicScreen(
             } else if (musicSubView == "explore") {
                 item(key = "exploreIntro") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("DISCOVER MUSIC", color = RhythmLavenderSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                        Text("DISCOVER MUSIC", color = searchAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                         Text("Explore", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
                         Text("Find something new to love.", color = RhythmSubText, fontSize = 13.sp)
                     }
@@ -2069,7 +2069,7 @@ fun MusicScreen(
                                 Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(track.artist, color = RhythmSubText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Icon(Icons.Rounded.PlayArrow, null, tint = RhythmLavenderSoft, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Rounded.PlayArrow, null, tint = searchAccent, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
@@ -2114,7 +2114,7 @@ fun MusicScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     "YOUR COLLECTION",
-                                    color = RhythmLavenderSoft,
+                                    color = searchAccent,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 1.8.sp
@@ -2351,7 +2351,7 @@ fun MusicScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     if (playlist.coverUrl.isBlank() && playlist.tracks.isEmpty()) {
-                                        Icon(Icons.Rounded.MusicNote, null, tint = RhythmLavenderSoft, modifier = Modifier.align(Alignment.Center))
+                                        Icon(Icons.Rounded.MusicNote, null, tint = searchAccent, modifier = Modifier.align(Alignment.Center))
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2446,8 +2446,8 @@ fun MusicScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Icon(Icons.Rounded.GraphicEq, null, tint = RhythmLavenderSoft, modifier = Modifier.size(16.dp))
-                                            Text("Your Mix", color = RhythmLavenderSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Icon(Icons.Rounded.GraphicEq, null, tint = searchAccent, modifier = Modifier.size(16.dp))
+                                            Text("Your Mix", color = searchAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
 
@@ -2531,7 +2531,7 @@ fun MusicScreen(
                                             )
                                         }
                                         if (isPlayingNow) {
-                                            EqualizerBars(color = RhythmLavenderSoft, modifier = Modifier.padding(end = 4.dp))
+                                            EqualizerBars(color = searchAccent, modifier = Modifier.padding(end = 4.dp))
                                         } else {
                                             Icon(
                                                 imageVector = Icons.Rounded.PlayArrow,
@@ -2560,7 +2560,7 @@ fun MusicScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(Icons.Rounded.AutoAwesome, null, tint = RhythmLavenderSoft, modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Rounded.AutoAwesome, null, tint = searchAccent, modifier = Modifier.size(17.dp))
                                         Text(
                                             text = "Made For You",
                                             color = Color.White,
@@ -2752,14 +2752,14 @@ fun MusicScreen(
                             ) {
                                 Text(
                                     text = if (showAllAlbums) "Show Less" else "Explore",
-                                    color = RhythmLavenderSoft,
+                                    color = searchAccent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Icon(
                                     Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                     null,
-                                    tint = RhythmLavenderSoft,
+                                    tint = searchAccent,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -3125,7 +3125,7 @@ fun MusicScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("PLAYING QUEUE", color = RhythmLavenderSoft, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
+                        Text("PLAYING QUEUE", color = searchAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
                         Text("Up next", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
                         Text("${controller.queueEntries.size} tracks in this session", color = RhythmSubText, fontSize = 11.sp)
                     }
@@ -3152,7 +3152,7 @@ fun MusicScreen(
                             modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("NOW PLAYING", color = RhythmLavenderSoft, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                            Text("NOW PLAYING", color = searchAccent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
                             Text(current.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(current.artist, color = RhythmSubText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -3215,7 +3215,7 @@ fun MusicScreen(
                             Text(desc, color = RhythmSubText, fontSize = 12.sp)
                         }
                         if (active) {
-                            Icon(Icons.Rounded.GraphicEq, null, tint = RhythmLavenderSoft)
+                            Icon(Icons.Rounded.GraphicEq, null, tint = searchAccent)
                         }
                     }
                 }
@@ -3278,13 +3278,13 @@ private fun RhythmHeroSpotlightBanner(
                     Icon(
                         imageVector = Icons.Rounded.Album,
                         contentDescription = null,
-                        tint = RhythmLavenderSoft,
+                        tint = searchAccent,
                         modifier = Modifier
                             .size(34.dp)
                             .graphicsLayer { rotationZ = spinAngle }
                     )
                 }
-                Text("Loading Rhythm...", color = RhythmLavenderSoft, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("Loading Rhythm...", color = searchAccent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Column(
@@ -3641,7 +3641,7 @@ private fun RhythmQueueContent(
                                 if (entry.origin == Origin.AUTOPLAY && entry.reasons.isNotEmpty()) {
                                     Text(
                                         text = "· ${entry.reasons.take(2).joinToString(" · ")}",
-                                        color = RhythmLavenderSoft.copy(alpha = 0.85f),
+                                        color = searchAccent.copy(alpha = 0.85f),
                                         fontSize = 10.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -3665,7 +3665,7 @@ private fun RhythmQueueContent(
                             )
                         }
                         if (active && controller.isPlaying) {
-                            EqualizerBars(color = RhythmLavenderSoft)
+                            EqualizerBars(color = searchAccent)
                         } else if (!active) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -3675,7 +3675,7 @@ private fun RhythmQueueContent(
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowUp,
                                         contentDescription = "Move up",
-                                        tint = RhythmLavenderSoft,
+                                        tint = searchAccent,
                                         modifier = Modifier
                                             .size(19.dp)
                                             .clickable { controller.moveQueueEntryUp(t.id) }
@@ -3757,7 +3757,7 @@ private fun MusicTrackRow(
         if (trackNumberBadge != null) {
             Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
                 if (isCurrent && isPlaying) {
-                    EqualizerBars(color = RhythmLavenderSoft)
+                    EqualizerBars(color = searchAccent)
                 } else {
                     Text(
                         text = "$trackNumberBadge",
