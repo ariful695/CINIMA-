@@ -2,6 +2,7 @@ package com.ariful.euthopiar.music.autoplay
 
 import android.content.Context
 import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.MusicListeningInsights
 import com.ariful.euthopiar.data.MusicTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ class TuneflowAutoplayHost(
     private var rebuildPending = false
     private val isRebuilding = AtomicBoolean(false)
     private val isRetraining = AtomicBoolean(false)
+    private var timeOfDayBiasEnabled: Boolean = prefs?.getSettingBoolean("music_time_of_day_bias", true) ?: true
 
     private fun buildConfig(): AutoplayConfig {
         val prefLangs = prefs?.getPreferredAudioLanguages()
@@ -56,7 +58,59 @@ class TuneflowAutoplayHost(
             ?.filter { it != "und" }
             ?.toSet()
             .orEmpty()
-        return AutoplayConfig(preferredLanguages = prefLangs)
+        return AutoplayConfig(
+            preferredLanguages = prefLangs,
+            timeOfDayBiasEnabled = timeOfDayBiasEnabled,
+        )
+    }
+
+    fun setTimeOfDayBiasEnabled(enabled: Boolean) {
+        timeOfDayBiasEnabled = enabled
+        prefs?.setSettingBoolean("music_time_of_day_bias", enabled)
+        engine.config = buildConfig()
+        queue.forceRebuildAutoplay()
+    }
+
+    fun startSongRadio(track: MusicTrack): QueueItem {
+        ensureTracksPresentSynchronously(listOf(track))
+        val tfTrack = trackForMusicTrack(track)
+        return queue.startRadioFromTrack(tfTrack)
+    }
+
+    fun computeInsightsAndMadeForYou(
+        excludedIds: Set<String>,
+        likedIds: Set<String>,
+        onResult: (MusicListeningInsights, List<MusicTrack>) -> Unit,
+    ) {
+        val tracksSnapshot = HashMap(rawTracksById)
+        ioScope.launch {
+            val pair = storage.computeListeningStats(tracksSnapshot, excludedIds, likedIds)
+            withContext(Dispatchers.Main.immediate) {
+                onResult(pair.first, pair.second)
+            }
+        }
+    }
+
+    fun clearListeningHistory(onCleared: () -> Unit) {
+        val curAutoplay = queue.autoplayEnabled
+        val curRepeat = queue.repeatMode
+        cfVectors = emptyMap()
+        eventsSinceSave = 0
+        eventsSinceRetrain = 0
+        ioScope.launch {
+            storage.clearHistoryAndTaste()
+            val mapped = buildMappedTracks()
+            val built = if (mapped.isNotEmpty()) Catalog.build(mapped, emptyMap()) else Catalog.empty()
+            withContext(Dispatchers.Main.immediate) {
+                catalog = built
+                engine = AutoplayEngine(built, buildConfig())
+                queue = QueueManager(engine).apply {
+                    autoplayEnabled = curAutoplay
+                    repeatMode = curRepeat
+                }
+                onCleared()
+            }
+        }
     }
 
     /**
@@ -300,6 +354,7 @@ class TuneflowAutoplayHost(
             try {
                 val since = System.currentTimeMillis() - 120L * 24 * 3_600_000L
                 val qualifying = allEvents.filter { e ->
+                    !e.excludedFromTaste &&
                     e.timestampMs >= since &&
                         (e.reason == EndReason.FINISHED.name ||
                             (e.durationMs > 0 && e.listenedMs.toFloat() / e.durationMs >= 0.5f))
@@ -381,6 +436,11 @@ class TuneflowAutoplayHost(
             },
             genre = incoming.genre.ifBlank { existing.genre },
             mood = incoming.mood.ifBlank { existing.mood },
+            albumId = incoming.albumId.ifBlank { existing.albumId },
+            artistId = incoming.artistId.ifBlank { existing.artistId },
+            trackNumber = if (incoming.trackNumber > 0) incoming.trackNumber else existing.trackNumber,
+            discNumber = if (incoming.discNumber > 1) incoming.discNumber else existing.discNumber,
+            explicit = incoming.explicit || existing.explicit,
         )
     }
 

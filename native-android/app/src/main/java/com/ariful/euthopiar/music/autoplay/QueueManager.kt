@@ -64,6 +64,7 @@ class QueueManager(
     fun playContext(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false): QueueItem? {
         if (tracks.isEmpty()) return null
         val start = startIndex.coerceIn(0, tracks.size - 1)
+        engine.clearRadioSeed()
         context = tracks
         this.shuffle = shuffle
         order = buildOrder(tracks.size, start, shuffle)
@@ -74,6 +75,24 @@ class QueueManager(
         forward.clear()
         val item = QueueItem(tracks[order[cursor]], Origin.CONTEXT, contextPos = cursor)
         current = item
+        return item
+    }
+
+    /** Launch a dedicated Song Radio seeded solely by [track]. */
+    fun startRadioFromTrack(track: Track): QueueItem {
+        autoplayEnabled = true
+        context = listOf(track)
+        shuffle = false
+        order = listOf(0)
+        cursor = 0
+        played.clear()
+        forward.clear()
+        autoplay.clear()
+        engine.startSongRadio(track.id)
+        autoplayStarted = true
+        val item = QueueItem(track, Origin.CONTEXT, contextPos = 0)
+        current = item
+        ensureAutoplay()
         return item
     }
 
@@ -100,6 +119,21 @@ class QueueManager(
     fun addToQueue(track: Track) { userQueue.addLast(track) }
     fun playNext(track: Track) { userQueue.addFirst(track) }
     fun removeFromQueue(index: Int) { if (index in userQueue.indices) userQueue.removeAt(index) }
+    fun moveUpcomingUpById(trackId: String): Boolean {
+        val uqIdx = userQueue.indexOfFirst { it.id == trackId }
+        if (uqIdx > 0) {
+            val item = userQueue.removeAt(uqIdx)
+            userQueue.add(uqIdx - 1, item)
+            return true
+        }
+        val apIdx = autoplay.indexOfFirst { it.track.id == trackId }
+        if (apIdx > 0) {
+            val item = autoplay.removeAt(apIdx)
+            autoplay.add(apIdx - 1, item)
+            return true
+        }
+        return false
+    }
     fun clearQueue() { userQueue.clear() }
     fun queued(): List<Track> = userQueue.toList()
 

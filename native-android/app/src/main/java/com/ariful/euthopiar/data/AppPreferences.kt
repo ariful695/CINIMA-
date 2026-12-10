@@ -35,7 +35,10 @@ class AppPreferences(context: Context) {
         "liked_tracks_json",
         "recent_music_tracks_json",
         "downloaded_music_tracks_json",
-        "music_playlists_json"
+        "music_playlists_json",
+        "music_recent_searches_json",
+        "music_excluded_taste_ids",
+        "music_search_clicks_json"
     )
 
     init {
@@ -466,7 +469,12 @@ class AppPreferences(context: Context) {
                             releaseYear = o.optString("releaseYear"),
                             language = o.optString("language", "English"),
                             genre = o.optString("genre"),
-                            mood = o.optString("mood")
+                            mood = o.optString("mood"),
+                            albumId = o.optString("albumId"),
+                            artistId = o.optString("artistId"),
+                            trackNumber = o.optInt("trackNumber", 0),
+                            discNumber = o.optInt("discNumber", 1).coerceAtLeast(1),
+                            explicit = o.optBoolean("explicit", false)
                         )
                     )
                 }
@@ -492,6 +500,11 @@ class AppPreferences(context: Context) {
                 put("language", t.language)
                 put("genre", t.genre)
                 put("mood", t.mood)
+                put("albumId", t.albumId)
+                put("artistId", t.artistId)
+                put("trackNumber", t.trackNumber)
+                put("discNumber", t.discNumber)
+                put("explicit", t.explicit)
             })
         }
         return arr.toString()
@@ -606,5 +619,80 @@ class AppPreferences(context: Context) {
         val next = (listOf(track) + getRecentMusicTracks().filterNot { it.id == track.id }).take(25)
         prefs.edit().putString(profileKey("recent_music_tracks_json"), serializeTrackJsonList(next, 25)).apply()
         return next
+    }
+
+    fun clearRecentMusicTracks() {
+        prefs.edit().remove(profileKey("recent_music_tracks_json")).apply()
+    }
+
+    fun getMusicRecentSearches(): List<String> {
+        val raw = prefs.getString(profileKey("music_recent_searches_json"), null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addMusicRecentSearch(query: String): List<String> {
+        val clean = query.trim()
+        if (clean.length < 2) return getMusicRecentSearches()
+        val next = (listOf(clean) + getMusicRecentSearches().filterNot { it.equals(clean, ignoreCase = true) }).take(12)
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        prefs.edit().putString(profileKey("music_recent_searches_json"), arr.toString()).apply()
+        return next
+    }
+
+    fun removeMusicRecentSearch(query: String): List<String> {
+        val next = getMusicRecentSearches().filterNot { it.equals(query.trim(), ignoreCase = true) }
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        prefs.edit().putString(profileKey("music_recent_searches_json"), arr.toString()).apply()
+        return next
+    }
+
+    fun clearMusicRecentSearches() {
+        prefs.edit().remove(profileKey("music_recent_searches_json")).apply()
+    }
+
+    fun getExcludedMusicTasteIds(): Set<String> =
+        prefs.getStringSet(profileKey("music_excluded_taste_ids"), emptySet())?.toSet() ?: emptySet()
+
+    fun saveExcludedMusicTasteIds(ids: Set<String>) {
+        prefs.edit().putStringSet(profileKey("music_excluded_taste_ids"), ids).apply()
+    }
+
+    fun getMusicSearchClickCounts(): Map<String, Int> {
+        val raw = prefs.getString(profileKey("music_search_clicks_json"), null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = HashMap<String, Int>(obj.length())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optInt(k, 0)
+                if (v > 0) out[k] = v
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun incrementMusicSearchClick(key: String): Map<String, Int> {
+        val clean = key.trim()
+        if (clean.isBlank()) return getMusicSearchClickCounts()
+        val next = HashMap(getMusicSearchClickCounts())
+        next[clean] = (next[clean] ?: 0) + 1
+        val trimmed = next.entries.sortedByDescending { it.value }.take(250)
+        val obj = JSONObject()
+        trimmed.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(profileKey("music_search_clicks_json"), obj.toString()).apply()
+        return trimmed.associate { it.key to it.value }
     }
 }

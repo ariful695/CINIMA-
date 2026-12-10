@@ -47,6 +47,7 @@ class AutoplayEngine(
     private val served = HashMap<String, Served>()
 
     private var anchor: List<String> = emptyList()
+    private var radioSeedOnlyId: String? = null
     private var autoplayPlayed = 0
     private var refresh = false
 
@@ -54,8 +55,21 @@ class AutoplayEngine(
 
     /** Call when the listener's own selection ends and autoplay takes over. */
     fun startAutoplay(anchorTrackIds: List<String>) {
+        radioSeedOnlyId = null
         anchor = anchorTrackIds.filter { catalog.track(it) != null }.takeLast(5)
         autoplayPlayed = 0
+    }
+
+    /** Dedicated Song Radio anchored strictly on one chosen song. */
+    fun startSongRadio(trackId: String) {
+        radioSeedOnlyId = trackId.takeIf { catalog.track(it) != null }
+        anchor = listOfNotNull(radioSeedOnlyId)
+        autoplayPlayed = 0
+        served.clear()
+    }
+
+    fun clearRadioSeed() {
+        radioSeedOnlyId = null
     }
 
     /** True once after feedback strong enough that songs already lined up should be rebuilt. */
@@ -72,6 +86,7 @@ class AutoplayEngine(
     /** Preserve active session state across a catalog hot-reload. */
     internal fun copyRuntimeSessionFrom(prev: AutoplayEngine) {
         anchor = prev.anchor.filter { catalog.track(it) != null }
+        radioSeedOnlyId = prev.radioSeedOnlyId?.takeIf { catalog.track(it) != null }
         autoplayPlayed = prev.autoplayPlayed
         refresh = prev.refresh
         served.clear()
@@ -123,6 +138,12 @@ class AutoplayEngine(
     /** Report how a song ended. This is the learning step. */
     fun record(e: PlaybackEvent) {
         val track = catalog.track(e.trackId) ?: return
+        if (e.excludedFromTaste) {
+            served.remove(e.trackId)
+            history.add(HistoryEntry(e.trackId, e.timestampMs, -0.5f, false))
+            if (history.size > 400) history.subList(0, history.size - 400).clear()
+            return
+        }
         val fb = FeedbackScorer.score(e)
         val fused = catalog.fused(e.trackId)
         if (fused != null) {
@@ -137,7 +158,7 @@ class AutoplayEngine(
             lastPlayed[e.trackId] = e.timestampMs
         }
 
-        val wasAutoplay = served.containsKey(e.trackId)
+        val wasAutoplay = e.wasAutoplay || served.containsKey(e.trackId)
         history.add(HistoryEntry(e.trackId, e.timestampMs, fb.reward, wasAutoplay))
         if (history.size > 400) history.subList(0, history.size - 400).clear()
         if (wasAutoplay) autoplayPlayed++
@@ -181,6 +202,13 @@ class AutoplayEngine(
     // ---------------------------------------------------------------- seeds and context
 
     private fun buildSeeds(): List<WeightedTrack> {
+        val soloId = radioSeedOnlyId
+        if (soloId != null) {
+            val soloTrack = catalog.track(soloId)
+            if (soloTrack != null) {
+                return listOf(WeightedTrack(soloTrack, 2.0f))
+            }
+        }
         val weights = LinkedHashMap<String, Float>()
 
         var i = 0

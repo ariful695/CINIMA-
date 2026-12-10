@@ -4,8 +4,10 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -79,16 +81,20 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
@@ -100,6 +106,7 @@ import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
@@ -116,6 +123,7 @@ import androidx.compose.runtime.Composable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -142,6 +150,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -155,15 +164,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.FlixMusicDiscover
 import com.ariful.euthopiar.data.MusicAlbum
 import com.ariful.euthopiar.data.MusicArtist
+import com.ariful.euthopiar.data.MusicArtistDetails
 import com.ariful.euthopiar.data.MusicTrack
 import com.ariful.euthopiar.data.MusicPlaylist
 import com.ariful.euthopiar.data.DownloadedMusicTrack
 import com.ariful.euthopiar.music.autoplay.Origin
+import com.ariful.euthopiar.music.search.MusicSearchEngine
+import com.ariful.euthopiar.music.search.TopSearchResult
+import com.ariful.euthopiar.music.search.UnifiedSearchResults
 import kotlin.math.PI
 import kotlin.math.sin
 import com.ariful.euthopiar.ui.components.EqualizerBars
@@ -176,14 +191,80 @@ import com.ariful.euthopiar.ui.components.elasticLogoRubber
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val RhythmCardBg = Color(0xFF1D1B22)
 private val RhythmSubText = Color(0xFFA79FC0)
 private val RhythmLavenderSoft = Color(0xFFC9BEFF)
+
+@Composable
+private fun rememberDominantArtworkColor(
+    imageUrl: String?,
+    fallback: Color = AvoColors.MusicPurple,
+): Color {
+    val context = LocalContext.current
+    var extracted by remember(imageUrl) { mutableStateOf(fallback) }
+    LaunchedEffect(imageUrl) {
+        val url = imageUrl?.trim().orEmpty()
+        if (!url.startsWith("http", ignoreCase = true)) {
+            extracted = fallback
+            return@LaunchedEffect
+        }
+        val color = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .size(48)
+                    .build()
+                val result = context.imageLoader.execute(request) as? SuccessResult
+                val bmp = result?.drawable?.toBitmap(48, 48) ?: return@runCatching fallback
+                val hsv = FloatArray(3)
+                val bucketCounts = HashMap<Int, Pair<Double, Triple<Double, Double, Double>>>()
+                for (y in 0 until bmp.height step 2) {
+                    for (x in 0 until bmp.width step 2) {
+                        val px = bmp.getPixel(x, y)
+                        val alpha = AndroidColor.alpha(px)
+                        if (alpha < 128) continue
+                        AndroidColor.colorToHSV(px, hsv)
+                        val sat = hsv[1]
+                        val bri = hsv[2]
+                        if (bri < 0.14f || bri > 0.94f) continue
+                        val weight = (0.35 + sat * 1.9 + (1.0 - kotlin.math.abs(bri - 0.55))).coerceAtLeast(0.1)
+                        val bucket = ((hsv[0] / 20f).toInt().coerceIn(0, 17)) * 4 + (sat * 3f).toInt().coerceIn(0, 3)
+                        val prev = bucketCounts[bucket]
+                        val r = AndroidColor.red(px).toDouble()
+                        val g = AndroidColor.green(px).toDouble()
+                        val b = AndroidColor.blue(px).toDouble()
+                        if (prev == null) {
+                            bucketCounts[bucket] = weight to Triple(r * weight, g * weight, b * weight)
+                        } else {
+                            bucketCounts[bucket] = (prev.first + weight) to Triple(
+                                prev.second.first + r * weight,
+                                prev.second.second + g * weight,
+                                prev.second.third + b * weight,
+                            )
+                        }
+                    }
+                }
+                val best = bucketCounts.values.maxByOrNull { it.first }
+                if (best != null && best.first > 0.0) {
+                    val r = (best.second.first / best.first).toInt().coerceIn(24, 215)
+                    val g = (best.second.second / best.first).toInt().coerceIn(20, 215)
+                    val b = (best.second.third / best.first).toInt().coerceIn(28, 225)
+                    Color(r, g, b)
+                } else fallback
+            }.getOrDefault(fallback)
+        }
+        extracted = color
+    }
+    return animateColorAsState(targetValue = extracted, animationSpec = tween(420), label = "dominantArtworkColor").value
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -196,6 +277,7 @@ fun MusicScreen(
     playlists: List<MusicPlaylist>,
     onToggleLike: (MusicTrack) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit,
+    onDownloadAlbum: (List<MusicTrack>) -> Unit = { list -> list.forEach(onDownloadTrack) },
     onRemoveDownload: (DownloadedMusicTrack) -> Unit,
     onPlayDownloaded: (DownloadedMusicTrack, List<MusicTrack>) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -204,7 +286,9 @@ fun MusicScreen(
     onOpenNowPlaying: () -> Unit
 ) {
     val context = LocalContext.current
-    var musicSubView by remember { mutableStateOf("home") } // home | library | search
+    val scope = rememberCoroutineScope()
+    var musicSubView by remember { mutableStateOf("home") } // home | library | search | album | artist | detail
+    var prevSubView by remember { mutableStateOf("home") }
     var libraryFilter by remember { mutableStateOf("liked") }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
@@ -218,12 +302,24 @@ fun MusicScreen(
     var flixDiscover by remember { mutableStateOf(FlixMusicDiscover()) }
     var flixTab by remember { mutableStateOf("top") } // top | trending | audius | playlists
     var showAllAlbums by remember { mutableStateOf(false) }
+    var topSongsWindow by remember { mutableStateOf("30d") } // 30d | all
 
+    // Search state (Spotify-style unified + 150ms debounced local+remote index)
     var searchQuery by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
-    var searchAlbums by remember { mutableStateOf<List<MusicAlbum>>(emptyList()) }
-    var searchArtists by remember { mutableStateOf<List<MusicArtist>>(emptyList()) }
-    var searchPlaylists by remember { mutableStateOf<List<MusicPlaylist>>(emptyList()) }
+    var remoteSearchPayload by remember { mutableStateOf(AvoRepository.MusicSearchPayload()) }
+    var searchLoading by remember { mutableStateOf(false) }
+
+    // Dedicated Album Page state
+    var activeAlbum by remember { mutableStateOf<MusicAlbum?>(null) }
+    var albumLoading by remember { mutableStateOf(false) }
+
+    // Dedicated Artist Page state
+    var activeArtist by remember { mutableStateOf<MusicArtist?>(null) }
+    var artistDetails by remember { mutableStateOf<MusicArtistDetails?>(null) }
+    var artistLoading by remember { mutableStateOf(false) }
+    var artistDiscoFilter by remember { mutableStateOf("all") } // all | Album | Single | Compilation
+
+    // Playlist / curated detail state
     var detailPlaylistId by remember { mutableStateOf<String?>(null) }
     var detailTitle by remember { mutableStateOf("") }
     var detailSubtitle by remember { mutableStateOf("") }
@@ -231,9 +327,108 @@ fun MusicScreen(
     var detailQuery by remember { mutableStateOf("") }
     var detailTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
+
     var loading by remember { mutableStateOf(true) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
+
+    fun navigateToSubView(target: String) {
+        if (musicSubView !in listOf("album", "artist", "detail")) {
+            prevSubView = musicSubView
+        }
+        musicSubView = target
+    }
+
+    fun openAlbumPage(album: MusicAlbum) {
+        navigateToSubView("album")
+        activeAlbum = album
+        albumLoading = true
+        scope.launch {
+            val loaded = runCatching {
+                repository.getMusicAlbumDetails(
+                    id = album.id,
+                    titleHint = album.title,
+                    artistHint = album.artist
+                )
+            }.getOrNull()
+            if (loaded != null) {
+                activeAlbum = album.copy(
+                    title = loaded.title.ifBlank { album.title },
+                    artist = loaded.artist.ifBlank { album.artist },
+                    coverUrl = loaded.coverUrl.ifBlank { album.coverUrl },
+                    year = loaded.year.ifBlank { album.year },
+                    artistId = loaded.artistId.ifBlank { album.artistId },
+                    albumType = loaded.albumType.ifBlank { album.albumType },
+                    releaseDate = loaded.releaseDate.ifBlank { album.releaseDate },
+                    songCount = loaded.tracks.size.coerceAtLeast(loaded.songCount),
+                    genre = loaded.genre.ifBlank { album.genre },
+                    tracks = loaded.tracks
+                )
+            }
+            albumLoading = false
+        }
+    }
+
+    fun openAlbumFromTrack(track: MusicTrack) {
+        val seedTitle = track.album.ifBlank { track.title }
+        openAlbumPage(
+            MusicAlbum(
+                id = track.albumId.ifBlank { seedTitle },
+                title = seedTitle,
+                artist = track.artist,
+                coverUrl = track.coverUrl,
+                year = track.releaseYear,
+                artistId = track.artistId,
+                albumType = if (track.album.isBlank()) "Single" else "Album",
+                releaseDate = track.releaseYear,
+                genre = track.genre,
+                tracks = listOf(track)
+            )
+        )
+    }
+
+    fun openArtistPage(artist: MusicArtist) {
+        navigateToSubView("artist")
+        activeArtist = artist
+        artistDetails = null
+        artistDiscoFilter = "all"
+        artistLoading = true
+        scope.launch {
+            val loaded = runCatching {
+                repository.getMusicArtistDetails(id = artist.id, nameHint = artist.name)
+            }.getOrNull()
+            if (loaded != null) {
+                artistDetails = loaded
+                activeArtist = loaded.artist.copy(
+                    imageUrl = loaded.artist.imageUrl.ifBlank { artist.imageUrl }
+                )
+            }
+            artistLoading = false
+        }
+    }
+
+    fun openArtistByName(name: String, idHint: String = "", imageHint: String = "") {
+        val cleanName = name.split(",").firstOrNull()?.trim().orEmpty().ifBlank { name.trim() }
+        if (cleanName.isBlank()) return
+        val matched = artists.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+        openArtistPage(
+            matched ?: MusicArtist(
+                id = idHint.ifBlank { cleanName },
+                name = cleanName,
+                imageUrl = imageHint
+            )
+        )
+    }
+
+    fun openPlaylistDetail(playlist: MusicPlaylist) {
+        navigateToSubView("detail")
+        detailTitle = playlist.title
+        detailSubtitle = "${playlist.creator} · ${playlist.trackCount} tracks"
+        detailImageUrl = playlist.coverUrl
+        detailPlaylistId = playlist.id
+        detailQuery = ""
+        detailTracks = playlist.tracks
+    }
 
     LaunchedEffect(Unit) {
         loading = true
@@ -248,6 +443,7 @@ fun MusicScreen(
             flixDiscover = flixDef.await()
         }
         loading = false
+        controller.refreshInsights()
     }
 
     LaunchedEffect(controller.recentTracks) {
@@ -271,29 +467,21 @@ fun MusicScreen(
         if (musicSubView != "search") return@LaunchedEffect
         val q = searchQuery.trim()
         if (q.isBlank()) {
-            searchResults = emptyList()
-            searchAlbums = emptyList()
-            searchArtists = emptyList()
-            searchPlaylists = emptyList()
+            remoteSearchPayload = AvoRepository.MusicSearchPayload()
+            searchLoading = false
             return@LaunchedEffect
         }
-        delay(320L)
-        loading = true
-        val result = repository.searchMusicCatalog(q)
-        searchResults = result.songs
-        searchAlbums = result.albums
-        searchArtists = result.artists
-        searchPlaylists = result.playlists
-        loading = false
+        delay(150L)
+        searchLoading = true
+        remoteSearchPayload = runCatching { repository.searchMusicCatalog(q) }
+            .getOrDefault(AvoRepository.MusicSearchPayload())
+        searchLoading = false
     }
 
     LaunchedEffect(detailQuery, musicSubView) {
         if (musicSubView != "detail") return@LaunchedEffect
         val query = detailQuery.trim()
-        if (query.isBlank()) {
-            detailTracks = emptyList()
-            return@LaunchedEffect
-        }
+        if (query.isBlank()) return@LaunchedEffect
         detailLoading = true
         detailTracks = runCatching { repository.searchMusic(query) }.getOrDefault(emptyList())
         detailLoading = false
@@ -316,7 +504,73 @@ fun MusicScreen(
         (controller.recentTracks + serverRecent + songs).distinctBy { it.id }.take(12)
     }
 
-    LaunchedEffect(songs, serverRecent, smartMixTracks, flixDiscover, searchResults, detailTracks) {
+    val allTimePlayMap = remember(controller.listeningInsights.allTimeTopTracks) {
+        controller.listeningInsights.allTimeTopTracks.associate { it.first.id to it.second }
+    }
+
+    val localCatalogTracks = remember(
+        songs,
+        serverRecent,
+        smartMixTracks,
+        controller.madeForYouTracks,
+        likedTracks,
+        downloadedTracks,
+        flixDiscover
+    ) {
+        (
+            songs +
+                serverRecent +
+                smartMixTracks +
+                controller.madeForYouTracks +
+                likedTracks +
+                downloadedTracks.map { it.track } +
+                flixDiscover.topTracks +
+                flixDiscover.trendingTracks +
+                flixDiscover.audiusTracks
+            ).distinctBy { it.id }
+    }
+
+    val unifiedSearchResults = remember(
+        searchQuery,
+        remoteSearchPayload,
+        localCatalogTracks,
+        albums,
+        artists,
+        playlists,
+        flixDiscover.playlists,
+        allTimePlayMap,
+        likedTracks,
+        controller.dislikedTrackIds,
+        controller.searchClickCounts
+    ) {
+        if (searchQuery.isBlank()) {
+            UnifiedSearchResults()
+        } else {
+            MusicSearchEngine.rankUnified(
+                query = searchQuery,
+                remote = remoteSearchPayload,
+                localTracks = localCatalogTracks,
+                localAlbums = albums,
+                localArtists = artists,
+                localPlaylists = playlists + flixDiscover.playlists,
+                playCounts = allTimePlayMap,
+                likedIds = likedTracks.map { it.id }.toSet(),
+                dislikedIds = controller.dislikedTrackIds,
+                searchClickCounts = controller.searchClickCounts
+            )
+        }
+    }
+
+    LaunchedEffect(
+        songs,
+        serverRecent,
+        smartMixTracks,
+        flixDiscover,
+        remoteSearchPayload,
+        detailTracks,
+        activeAlbum,
+        artistDetails
+    ) {
         val discovered = (
             songs +
                 serverRecent +
@@ -325,8 +579,10 @@ fun MusicScreen(
                 flixDiscover.trendingTracks +
                 flixDiscover.audiusTracks +
                 flixDiscover.playlists.flatMap { it.tracks } +
-                searchResults +
-                detailTracks
+                remoteSearchPayload.songs +
+                detailTracks +
+                activeAlbum?.tracks.orEmpty() +
+                artistDetails?.popularTracks.orEmpty()
             ).distinctBy { it.id }
         if (discovered.isNotEmpty()) {
             controller.ingestCatalogTracks(discovered)
@@ -338,7 +594,7 @@ fun MusicScreen(
             .fillMaxSize()
             .background(AvoColors.MusicCanvas)
     ) {
-        // Exact Rhythm Top Capsule Header matching Screenshot & MusicHomeScreen.tsx
+        // Rhythm Top Capsule Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -461,7 +717,547 @@ fun MusicScreen(
             contentPadding = PaddingValues(bottom = 175.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            if (musicSubView == "detail") {
+            if (musicSubView == "album") {
+                val album = activeAlbum
+                if (album != null) {
+                    val albumTracks = album.tracks
+                    val totalDurationSec = albumTracks.sumOf { it.durationSec }
+                    val totalMinutes = ((totalDurationSec + 30) / 60).coerceAtLeast(if (albumTracks.isEmpty()) 0 else 1)
+                    val allExcluded = albumTracks.isNotEmpty() && albumTracks.all { controller.isExcludedFromTaste(it.id) }
+                    val allDownloaded = albumTracks.isNotEmpty() && albumTracks.all { t -> downloadedTracks.any { it.track.id == t.id } }
+
+                    item(key = "albumHeroHeader-${album.id}") {
+                        val dominant = rememberDominantArtworkColor(album.coverUrl)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            dominant.copy(alpha = 0.72f),
+                                            dominant.copy(alpha = 0.24f),
+                                            AvoColors.MusicCanvas
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.32f))
+                                        .clickable { musicSubView = prevSubView },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = album.albumType.uppercase(),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.4.sp
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(album.coverUrl).crossfade(true).build(),
+                                    contentDescription = album.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(124.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(AvoColors.MusicCapsule)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = album.title,
+                                        color = Color.White,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (album.artist.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Color.White.copy(alpha = 0.12f))
+                                                .clickable { openArtistByName(album.artist, album.artistId, album.coverUrl) }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Person, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                            Text(
+                                                text = album.artist,
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    val metaParts = buildList {
+                                        add(album.albumType.ifBlank { "Album" })
+                                        val rel = album.releaseDate.ifBlank { album.year }
+                                        if (rel.isNotBlank()) add(rel)
+                                        if (album.genre.isNotBlank()) add(album.genre)
+                                    }
+                                    Text(
+                                        text = metaParts.joinToString(" · "),
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val countLabel = if (albumLoading && albumTracks.isEmpty()) {
+                                        "Loading tracklist..."
+                                    } else {
+                                        val count = albumTracks.size.coerceAtLeast(album.songCount)
+                                        if (totalMinutes > 0) "$count songs · $totalMinutes min" else "$count songs"
+                                    }
+                                    Text(
+                                        text = countLabel,
+                                        color = RhythmLavenderSoft,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            if (albumTracks.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(AvoColors.MusicPurple)
+                                            .clickable {
+                                                controller.playTrack(albumTracks.first(), albumTracks)
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Text("Play", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(AvoColors.MusicLavender)
+                                            .clickable { controller.playShuffled(albumTracks) }
+                                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, null, tint = AvoColors.MusicLavenderText, modifier = Modifier.size(16.dp))
+                                        Text("Shuffle", color = AvoColors.MusicLavenderText, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(if (allDownloaded) Color(0xFF1F3B2E) else Color.White.copy(alpha = 0.1f))
+                                            .clickable { onDownloadAlbum(albumTracks) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Download,
+                                            contentDescription = "Save album offline",
+                                            tint = if (allDownloaded) Color(0xFF8DE0B2) else Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(if (allExcluded) Color(0xFF47253B) else Color.White.copy(alpha = 0.1f))
+                                            .clickable {
+                                                controller.excludeTracksFromTaste(albumTracks.map { it.id }, !allExcluded)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.VisibilityOff,
+                                            contentDescription = if (allExcluded) "Include in taste profile" else "Exclude album from taste profile",
+                                            tint = if (allExcluded) Color(0xFFFCA5A5) else Color.White,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (albumLoading && albumTracks.isEmpty()) {
+                        items(6, key = { "album-shimmer-$it" }) {
+                            ShimmerBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .height(64.dp)
+                            )
+                        }
+                    } else if (albumTracks.isEmpty()) {
+                        item(key = "albumEmpty") {
+                            Text(
+                                text = "No tracks were returned for this release.",
+                                color = RhythmSubText,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                            )
+                        }
+                    } else {
+                        val discNumbers = albumTracks.map { it.discNumber.coerceAtLeast(1) }.distinct()
+                        val showDiscHeaders = discNumbers.size > 1
+                        var lastDisc = -1
+                        albumTracks.forEachIndexed { idx, track ->
+                            val d = track.discNumber.coerceAtLeast(1)
+                            if (showDiscHeaders && d != lastDisc) {
+                                lastDisc = d
+                                item(key = "album-disc-$d") {
+                                    Text(
+                                        text = "Disc $d",
+                                        color = RhythmLavenderSoft,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            item(key = "album-${album.id}-${track.id}-$idx") {
+                                val disliked = controller.isTrackDisliked(track.id)
+                                MusicTrackRow(
+                                    track = track,
+                                    isCurrent = controller.currentTrack?.id == track.id,
+                                    isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                    isLiked = likedTracks.any { it.id == track.id },
+                                    isDisliked = disliked,
+                                    trackNumberBadge = track.trackNumber.takeIf { it > 0 } ?: (idx + 1),
+                                    isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    onClick = { controller.playTrack(track, albumTracks) },
+                                    onToggleLike = { onToggleLike(track) },
+                                    isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                    onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                    onAddToPlaylist = { trackToAddToPlaylist = track },
+                                    onPlayNext = { controller.playNextTrack(track) },
+                                    onAddToQueue = { controller.enqueueTrack(track) },
+                                    onStartSongRadio = { controller.startSongRadio(track) },
+                                    onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                                    onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
+                                    onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (musicSubView == "artist") {
+                val artist = activeArtist
+                if (artist != null) {
+                    val popularTracks = artistDetails?.popularTracks.orEmpty()
+                    val discography = artistDetails?.albums.orEmpty()
+                    val filteredDiscography = discography
+                        .filter { al ->
+                            when (artistDiscoFilter) {
+                                "Album" -> al.albumType.equals("Album", ignoreCase = true)
+                                "Single" -> al.albumType.contains("Single", ignoreCase = true) || al.albumType.contains("EP", ignoreCase = true)
+                                "Compilation" -> al.albumType.contains("Compilation", ignoreCase = true)
+                                else -> true
+                            }
+                        }
+                        .sortedByDescending { it.releaseDate.ifBlank { it.year } }
+
+                    item(key = "artistHeroHeader-${artist.id}") {
+                        val dominant = rememberDominantArtworkColor(artist.imageUrl)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            dominant.copy(alpha = 0.72f),
+                                            dominant.copy(alpha = 0.25f),
+                                            AvoColors.MusicCanvas
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.32f))
+                                        .clickable { musicSubView = prevSubView },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "ARTIST",
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.4.sp
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(),
+                                    contentDescription = artist.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(104.dp)
+                                        .clip(ScallopCookieShape(lobes = 12))
+                                        .background(AvoColors.MusicCapsule)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = artist.name,
+                                        color = Color.White,
+                                        fontSize = 23.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val statsLine = listOfNotNull(
+                                        artist.monthlyListeners.takeIf { it.isNotBlank() },
+                                        artist.followers.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ")
+                                    if (statsLine.isNotBlank()) {
+                                        Text(
+                                            text = statsLine,
+                                            color = RhythmLavenderSoft,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (artist.bio.isNotBlank()) {
+                                        Text(
+                                            text = artist.bio,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            fontSize = 11.5.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (popularTracks.isNotEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(AvoColors.MusicPurple)
+                                            .clickable { controller.playTrack(popularTracks.first(), popularTracks) }
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Text("Play Top Songs", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(AvoColors.MusicLavender)
+                                            .clickable { controller.playShuffled(popularTracks) }
+                                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, null, tint = AvoColors.MusicLavenderText, modifier = Modifier.size(16.dp))
+                                        Text("Shuffle", color = AvoColors.MusicLavenderText, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (artistLoading && popularTracks.isEmpty() && discography.isEmpty()) {
+                        items(5, key = { "artist-shimmer-$it" }) {
+                            ShimmerBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .height(64.dp)
+                            )
+                        }
+                    } else {
+                        if (popularTracks.isNotEmpty()) {
+                            item(key = "artistPopularHeading") {
+                                Text(
+                                    text = "Popular",
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                            itemsIndexed(popularTracks.take(10), key = { idx, t -> "artist-pop-${t.id}-$idx" }) { idx, track ->
+                                val disliked = controller.isTrackDisliked(track.id)
+                                MusicTrackRow(
+                                    track = track,
+                                    isCurrent = controller.currentTrack?.id == track.id,
+                                    isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                    isLiked = likedTracks.any { it.id == track.id },
+                                    isDisliked = disliked,
+                                    trackNumberBadge = idx + 1,
+                                    isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    onClick = { controller.playTrack(track, popularTracks) },
+                                    onToggleLike = { onToggleLike(track) },
+                                    isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                    onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                    onAddToPlaylist = { trackToAddToPlaylist = track },
+                                    onPlayNext = { controller.playNextTrack(track) },
+                                    onAddToQueue = { controller.enqueueTrack(track) },
+                                    onStartSongRadio = { controller.startSongRadio(track) },
+                                    onGoToAlbum = { openAlbumFromTrack(track) },
+                                    onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
+                                    onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
+                                )
+                            }
+                        }
+
+                        if (discography.isNotEmpty()) {
+                            item(key = "artistDiscographyHeader") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "Discography",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items(
+                                            listOf(
+                                                "all" to "All",
+                                                "Album" to "Albums",
+                                                "Single" to "Singles & EPs",
+                                                "Compilation" to "Compilations"
+                                            )
+                                        ) { (key, label) ->
+                                            val active = artistDiscoFilter == key
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(if (active) AvoColors.MusicPurple else RhythmCardBg)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
+                                                    .clickable { artistDiscoFilter = key }
+                                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = if (active) Color.White else RhythmSubText,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            items(filteredDiscography, key = { "disco-${it.id}-${it.title}" }) { rel ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(RhythmCardBg)
+                                        .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+                                        .clickable { openAlbumPage(rel) }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(rel.coverUrl).crossfade(true).build(),
+                                        contentDescription = rel.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(AvoColors.MusicCapsule)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = rel.title,
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val releaseTag = listOfNotNull(
+                                            rel.releaseDate.ifBlank { rel.year }.takeIf { it.isNotBlank() },
+                                            rel.albumType.ifBlank { "Album" }
+                                        ).joinToString(" · ")
+                                        Text(
+                                            text = releaseTag,
+                                            color = RhythmSubText,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (musicSubView == "detail") {
                 item(key = "musicDetailHeader") {
                     Column(
                         modifier = Modifier
@@ -480,10 +1276,10 @@ fun MusicScreen(
                                 tint = Color.White,
                                 modifier = Modifier
                                     .size(28.dp)
-                                    .clickable { musicSubView = "home" }
+                                    .clickable { musicSubView = prevSubView }
                             )
                             Text(
-                                text = "Music details",
+                                text = "Playlist details",
                                 color = Color.White,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
@@ -533,17 +1329,31 @@ fun MusicScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 if (detailTracks.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(AvoColors.MusicPurple)
-                                            .clickable { controller.playTrack(detailTracks.first(), detailTracks) }
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                                        Text("Play all", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(AvoColors.MusicPurple)
+                                                .clickable { controller.playTrack(detailTracks.first(), detailTracks) }
+                                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                            Text("Play all", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(AvoColors.MusicLavender)
+                                                .clickable { controller.playShuffled(detailTracks) }
+                                                .padding(horizontal = 13.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Shuffle, null, tint = AvoColors.MusicLavenderText, modifier = Modifier.size(16.dp))
+                                            Text("Shuffle", color = AvoColors.MusicLavenderText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
@@ -577,6 +1387,7 @@ fun MusicScreen(
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
                             isDisliked = disliked,
+                            isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
                             onClick = { controller.playTrack(track, detailTracks) },
                             onToggleLike = { onToggleLike(track) },
                             isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -584,6 +1395,10 @@ fun MusicScreen(
                             onAddToPlaylist = { trackToAddToPlaylist = track },
                             onPlayNext = { controller.playNextTrack(track) },
                             onAddToQueue = { controller.enqueueTrack(track) },
+                            onStartSongRadio = { controller.startSongRadio(track) },
+                            onGoToAlbum = { openAlbumFromTrack(track) },
+                            onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                            onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
                             onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                         )
                     }
@@ -611,7 +1426,7 @@ fun MusicScreen(
                             textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
                             decorationBox = { inner ->
                                 if (searchQuery.isEmpty()) {
-                                    Text("Search songs, artists, albums...", color = AvoColors.TextMuted, fontSize = 14.sp)
+                                    Text("Search songs, artists, albums (typos OK)...", color = AvoColors.TextMuted, fontSize = 14.sp)
                                 }
                                 inner()
                             },
@@ -630,168 +1445,140 @@ fun MusicScreen(
                     }
                 }
 
-                val list = if (searchQuery.isNotBlank()) searchResults else songs
-                if (loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty() && searchPlaylists.isEmpty()) {
-                    items(5) {
-                        ShimmerBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .height(64.dp)
-                        )
+                if (searchQuery.isBlank()) {
+                    if (controller.musicRecentSearches.isNotEmpty()) {
+                        item(key = "recentSearchesSection") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.History, null, tint = RhythmLavenderSoft, modifier = Modifier.size(17.dp))
+                                        Text("Recent Searches", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(
+                                        text = "Clear all",
+                                        color = RhythmLavenderSoft,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { controller.clearSearchHistory() }
+                                    )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(controller.musicRecentSearches, key = { "mrs-$it" }) { q ->
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(RhythmCardBg)
+                                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
+                                                .clickable { searchQuery = q }
+                                                .padding(start = 13.dp, end = 9.dp, top = 7.dp, bottom = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(q, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Remove search",
+                                                tint = RhythmSubText,
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clickable { controller.removeSearchHistory(q) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "searchBrowseMoods") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Quick Moods & Genres",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(listOf("Bollywood", "Lo-Fi", "Indie", "Late Night", "Workout", "Hip-Hop", "Acoustic")) { tag ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AvoColors.MusicCapsule)
+                                            .border(1.dp, AvoColors.MusicPurple.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                            .clickable { searchQuery = tag }
+                                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(tag, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (songs.isNotEmpty()) {
+                        item(key = "searchSuggestedSongsHeader") {
+                            Text(
+                                text = "Popular Right Now",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                        items(songs.take(12), key = { "search-pop-${it.id}" }) { track ->
+                            val disliked = controller.isTrackDisliked(track.id)
+                            MusicTrackRow(
+                                track = track,
+                                isCurrent = controller.currentTrack?.id == track.id,
+                                isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                isLiked = likedTracks.any { it.id == track.id },
+                                isDisliked = disliked,
+                                isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                onClick = { controller.playTrack(track, songs) },
+                                onToggleLike = { onToggleLike(track) },
+                                isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                onAddToPlaylist = { trackToAddToPlaylist = track },
+                                onPlayNext = { controller.playNextTrack(track) },
+                                onAddToQueue = { controller.enqueueTrack(track) },
+                                onStartSongRadio = { controller.startSongRadio(track) },
+                                onGoToAlbum = { openAlbumFromTrack(track) },
+                                onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                                onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
+                                onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
+                            )
+                        }
                     }
                 } else {
-                    if (list.isNotEmpty()) {
-                        item(key = "searchSongsHeading") {
-                            Text(
-                                "Songs · ${list.size}",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
-                            )
-                        }
-                    }
-                    items(list, key = { "ms-${it.id}" }) { track ->
-                        val disliked = controller.isTrackDisliked(track.id)
-                        MusicTrackRow(
-                            track = track,
-                            isCurrent = controller.currentTrack?.id == track.id,
-                            isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
-                            isLiked = likedTracks.any { it.id == track.id },
-                            isDisliked = disliked,
-                            onClick = { controller.playTrack(track) },
-                            onToggleLike = { onToggleLike(track) },
-                            isDownloaded = downloadedTracks.any { it.track.id == track.id },
-                            onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
-                            onAddToPlaylist = { trackToAddToPlaylist = track },
-                            onPlayNext = { controller.playNextTrack(track) },
-                            onAddToQueue = { controller.enqueueTrack(track) },
-                            onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
-                        )
-                    }
-                    if (searchPlaylists.isNotEmpty()) {
-                        item(key = "searchPlaylistsHeading") {
-                            Text(
-                                "Playlists · ${searchPlaylists.size}",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp)
-                            )
-                        }
-                        items(searchPlaylists, key = { "search-playlist-${it.id}" }) { playlist ->
-                            Row(
+                    val hasAnyResults = unifiedSearchResults.topResult != null ||
+                        unifiedSearchResults.songs.isNotEmpty() ||
+                        unifiedSearchResults.artists.isNotEmpty() ||
+                        unifiedSearchResults.albums.isNotEmpty() ||
+                        unifiedSearchResults.playlists.isNotEmpty()
+
+                    if (searchLoading && !hasAnyResults) {
+                        items(5, key = { "search-load-$it" }) {
+                            ShimmerBox(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        detailTitle = playlist.title
-                                        detailSubtitle = "${playlist.creator} · ${playlist.trackCount} tracks"
-                                        detailImageUrl = playlist.coverUrl
-                                        detailPlaylistId = playlist.id
-                                        detailQuery = ""
-                                        detailTracks = emptyList()
-                                        musicSubView = "detail"
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(playlist.coverUrl).crossfade(true).build(),
-                                    contentDescription = playlist.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(playlist.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text("${playlist.creator} · ${playlist.trackCount} tracks", color = RhythmSubText, fontSize = 11.sp, maxLines = 1)
-                                }
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
-                            }
-                        }
-                    }
-                    if (searchArtists.isNotEmpty()) {
-                        item(key = "searchArtistsHeading") {
-                            Text(
-                                "Artists · ${searchArtists.size}",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp)
+                                    .padding(horizontal = 16.dp)
+                                    .height(64.dp)
                             )
                         }
-                        items(searchArtists, key = { "search-artist-${it.id}" }) { artist ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        detailPlaylistId = null
-                                        detailTitle = artist.name
-                                        detailSubtitle = "Artist"
-                                        detailImageUrl = artist.imageUrl
-                                        detailQuery = artist.name
-                                        musicSubView = "detail"
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(),
-                                    contentDescription = artist.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(54.dp).clip(CircleShape)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(artist.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text("Artist", color = RhythmSubText, fontSize = 11.sp)
-                                }
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
-                            }
-                        }
-                    }
-                    if (searchAlbums.isNotEmpty()) {
-                        item(key = "searchAlbumsHeading") {
-                            Text(
-                                "Albums · ${searchAlbums.size}",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp)
-                            )
-                        }
-                        items(searchAlbums, key = { "search-album-${it.id}" }) { album ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        detailPlaylistId = null
-                                        detailTitle = album.title
-                                        detailSubtitle = album.artist
-                                        detailImageUrl = album.coverUrl
-                                        detailQuery = "${album.title} ${album.artist}".trim()
-                                        musicSubView = "detail"
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(album.coverUrl).crossfade(true).build(),
-                                    contentDescription = album.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(album.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text(album.artist.ifBlank { "Album" }, color = RhythmSubText, fontSize = 11.sp, maxLines = 1)
-                                }
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
-                            }
-                        }
-                    }
-                    if (!loading && list.isEmpty() && searchAlbums.isEmpty() && searchArtists.isEmpty() && searchPlaylists.isEmpty() && searchQuery.isNotBlank()) {
+                    } else if (!hasAnyResults) {
                         item(key = "searchEmptyState") {
                             Text(
                                 "No songs, artists or albums found.",
@@ -799,6 +1586,314 @@ fun MusicScreen(
                                 fontSize = 13.sp,
                                 modifier = Modifier.fillMaxWidth().padding(24.dp)
                             )
+                        }
+                    } else {
+                        // Top Result Hero Card
+                        unifiedSearchResults.topResult?.let { top ->
+                            item(key = "searchTopResult") {
+                                val topTitle: String
+                                val topSub: String
+                                val topImg: String
+                                val topIsCircle: Boolean
+                                when (top) {
+                                    is TopSearchResult.Song -> {
+                                        topTitle = top.track.title
+                                        topSub = "Song · ${top.track.artist}"
+                                        topImg = top.track.coverUrl
+                                        topIsCircle = false
+                                    }
+                                    is TopSearchResult.Artist -> {
+                                        topTitle = top.artist.name
+                                        topSub = "Artist"
+                                        topImg = top.artist.imageUrl
+                                        topIsCircle = true
+                                    }
+                                    is TopSearchResult.Album -> {
+                                        topTitle = top.album.title
+                                        topSub = "${top.album.albumType} · ${top.album.artist}"
+                                        topImg = top.album.coverUrl
+                                        topIsCircle = false
+                                    }
+                                    is TopSearchResult.Playlist -> {
+                                        topTitle = top.playlist.title
+                                        topSub = "Playlist · ${top.playlist.creator}"
+                                        topImg = top.playlist.coverUrl
+                                        topIsCircle = false
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color(0xFF231D34))
+                                        .border(1.dp, AvoColors.MusicPurple.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                                        .clickable {
+                                            controller.addSearchHistory(searchQuery)
+                                            when (top) {
+                                                is TopSearchResult.Song -> {
+                                                    controller.recordSearchClick("song", top.track.id)
+                                                    controller.playTrack(top.track, unifiedSearchResults.songs)
+                                                }
+                                                is TopSearchResult.Artist -> {
+                                                    controller.recordSearchClick("artist", top.artist.id)
+                                                    openArtistPage(top.artist)
+                                                }
+                                                is TopSearchResult.Album -> {
+                                                    controller.recordSearchClick("album", top.album.id)
+                                                    openAlbumPage(top.album)
+                                                }
+                                                is TopSearchResult.Playlist -> {
+                                                    controller.recordSearchClick("playlist", top.playlist.id)
+                                                    openPlaylistDetail(top.playlist)
+                                                }
+                                            }
+                                        }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "TOP RESULT",
+                                        color = RhythmLavenderSoft,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.3.sp
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context).data(topImg).crossfade(true).build(),
+                                            contentDescription = topTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(68.dp)
+                                                .clip(if (topIsCircle) CircleShape else RoundedCornerShape(14.dp))
+                                                .background(AvoColors.MusicCapsule)
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = MusicSearchEngine.highlightMatches(topTitle, searchQuery, RhythmLavenderSoft),
+                                                color = Color.White,
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = topSub,
+                                                color = RhythmSubText,
+                                                fontSize = 12.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(AvoColors.MusicPurple),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                if (top is TopSearchResult.Song) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (unifiedSearchResults.songs.isNotEmpty()) {
+                            item(key = "searchSongsHeading") {
+                                Text(
+                                    "Songs · ${unifiedSearchResults.songs.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 16.dp, top = 6.dp)
+                                )
+                            }
+                            items(unifiedSearchResults.songs, key = { "ms-${it.id}" }) { track ->
+                                val disliked = controller.isTrackDisliked(track.id)
+                                val hlTitle = remember(track.title, searchQuery) {
+                                    MusicSearchEngine.highlightMatches(track.title, searchQuery, RhythmLavenderSoft)
+                                }
+                                MusicTrackRow(
+                                    track = track,
+                                    isCurrent = controller.currentTrack?.id == track.id,
+                                    isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                    isLiked = likedTracks.any { it.id == track.id },
+                                    isDisliked = disliked,
+                                    isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    highlightedTitle = hlTitle,
+                                    onClick = {
+                                        controller.addSearchHistory(searchQuery)
+                                        controller.recordSearchClick("song", track.id)
+                                        controller.playTrack(track, unifiedSearchResults.songs)
+                                    },
+                                    onToggleLike = { onToggleLike(track) },
+                                    isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                    onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                    onAddToPlaylist = { trackToAddToPlaylist = track },
+                                    onPlayNext = { controller.playNextTrack(track) },
+                                    onAddToQueue = { controller.enqueueTrack(track) },
+                                    onStartSongRadio = {
+                                        controller.addSearchHistory(searchQuery)
+                                        controller.startSongRadio(track)
+                                    },
+                                    onGoToAlbum = {
+                                        controller.addSearchHistory(searchQuery)
+                                        openAlbumFromTrack(track)
+                                    },
+                                    onGoToArtist = {
+                                        controller.addSearchHistory(searchQuery)
+                                        openArtistByName(track.artist, track.artistId, track.coverUrl)
+                                    },
+                                    onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
+                                    onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
+                                )
+                            }
+                        }
+
+                        if (unifiedSearchResults.artists.isNotEmpty()) {
+                            item(key = "searchArtistsHeading") {
+                                Text(
+                                    "Artists · ${unifiedSearchResults.artists.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                )
+                            }
+                            items(unifiedSearchResults.artists, key = { "search-artist-${it.id}-${it.name}" }) { artist ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            controller.addSearchHistory(searchQuery)
+                                            controller.recordSearchClick("artist", artist.id)
+                                            openArtistPage(artist)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(),
+                                        contentDescription = artist.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(54.dp).clip(CircleShape).background(RhythmCardBg)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = MusicSearchEngine.highlightMatches(artist.name, searchQuery, RhythmLavenderSoft),
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text("Artist", color = RhythmSubText, fontSize = 11.5.sp)
+                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                }
+                            }
+                        }
+
+                        if (unifiedSearchResults.albums.isNotEmpty()) {
+                            item(key = "searchAlbumsHeading") {
+                                Text(
+                                    "Albums · ${unifiedSearchResults.albums.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                )
+                            }
+                            items(unifiedSearchResults.albums, key = { "search-album-${it.id}-${it.title}" }) { album ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            controller.addSearchHistory(searchQuery)
+                                            controller.recordSearchClick("album", album.id)
+                                            openAlbumPage(album)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(album.coverUrl).crossfade(true).build(),
+                                        contentDescription = album.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(RhythmCardBg)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = MusicSearchEngine.highlightMatches(album.title, searchQuery, RhythmLavenderSoft),
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val meta = listOfNotNull(album.albumType.takeIf { it.isNotBlank() }, album.artist.takeIf { it.isNotBlank() }, album.year.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                        Text(meta.ifBlank { "Album" }, color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                }
+                            }
+                        }
+
+                        if (unifiedSearchResults.playlists.isNotEmpty()) {
+                            item(key = "searchPlaylistsHeading") {
+                                Text(
+                                    "Playlists · ${unifiedSearchResults.playlists.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                )
+                            }
+                            items(unifiedSearchResults.playlists, key = { "search-playlist-${it.id}" }) { playlist ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            controller.addSearchHistory(searchQuery)
+                                            controller.recordSearchClick("playlist", playlist.id)
+                                            openPlaylistDetail(playlist)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(playlist.coverUrl).crossfade(true).build(),
+                                        contentDescription = playlist.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(RhythmCardBg)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = MusicSearchEngine.highlightMatches(playlist.title, searchQuery, RhythmLavenderSoft),
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text("${playlist.creator} · ${playlist.trackCount} tracks", color = RhythmSubText, fontSize = 11.5.sp, maxLines = 1)
+                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                }
+                            }
                         }
                     }
                 }
@@ -845,15 +1940,23 @@ fun MusicScreen(
                         } else items(likedTracks, key = { "liked-${it.id}" }) { track ->
                             val disliked = controller.isTrackDisliked(track.id)
                             MusicTrackRow(
-                                track = track, isCurrent = controller.currentTrack?.id == track.id,
-                                isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying, isLiked = true,
+                                track = track,
+                                isCurrent = controller.currentTrack?.id == track.id,
+                                isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                isLiked = true,
                                 isDisliked = disliked,
+                                isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
                                 isDownloaded = downloadedTracks.any { it.track.id == track.id },
-                                onClick = { controller.playTrack(track, likedTracks) }, onToggleLike = { onToggleLike(track) },
+                                onClick = { controller.playTrack(track, likedTracks) },
+                                onToggleLike = { onToggleLike(track) },
                                 onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
                                 onAddToPlaylist = { trackToAddToPlaylist = track },
                                 onPlayNext = { controller.playNextTrack(track) },
                                 onAddToQueue = { controller.enqueueTrack(track) },
+                                onStartSongRadio = { controller.startSongRadio(track) },
+                                onGoToAlbum = { openAlbumFromTrack(track) },
+                                onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                                onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
                                 onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                             )
                         }
@@ -867,15 +1970,23 @@ fun MusicScreen(
                         } else items(downloadedTracks, key = { "download-${it.track.id}" }) { saved ->
                             val disliked = controller.isTrackDisliked(saved.track.id)
                             MusicTrackRow(
-                                track = saved.track, isCurrent = controller.currentTrack?.id == saved.track.id,
+                                track = saved.track,
+                                isCurrent = controller.currentTrack?.id == saved.track.id,
                                 isPlaying = controller.currentTrack?.id == saved.track.id && controller.isPlaying,
-                                isLiked = likedTracks.any { it.id == saved.track.id }, isDownloaded = true,
+                                isLiked = likedTracks.any { it.id == saved.track.id },
+                                isDownloaded = true,
                                 isDisliked = disliked,
+                                isExcludedFromTaste = controller.isExcludedFromTaste(saved.track.id),
                                 onClick = { onPlayDownloaded(saved, downloadedTracks.map { it.track }) },
-                                onToggleLike = { onToggleLike(saved.track) }, onDownload = { onRemoveDownload(saved) },
+                                onToggleLike = { onToggleLike(saved.track) },
+                                onDownload = { onRemoveDownload(saved) },
                                 onAddToPlaylist = { trackToAddToPlaylist = saved.track },
                                 onPlayNext = { controller.playNextTrack(saved.track) },
                                 onAddToQueue = { controller.enqueueTrack(saved.track) },
+                                onStartSongRadio = { controller.startSongRadio(saved.track) },
+                                onGoToAlbum = { openAlbumFromTrack(saved.track) },
+                                onGoToArtist = { openArtistByName(saved.track.artist, saved.track.artistId, saved.track.coverUrl) },
+                                onToggleExcludeTaste = { controller.toggleExcludeFromTaste(saved.track.id) },
                                 onDislike = { if (disliked) controller.undislikeTrack(saved.track.id) else controller.dislikeTrack(saved.track) }
                             )
                         }
@@ -883,12 +1994,27 @@ fun MusicScreen(
                     "playlists" -> {
                         val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
                         if (selectedPlaylist != null) {
+                            val plExcluded = selectedPlaylist.tracks.isNotEmpty() && selectedPlaylist.tracks.all { controller.isExcludedFromTaste(it.id) }
                             item(key = "playlistDetailHeader") {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.clickable { selectedPlaylistId = null }.padding(end = 12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(selectedPlaylist.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                                         Text("${selectedPlaylist.tracks.size} songs", color = RhythmSubText, fontSize = 11.sp)
+                                    }
+                                    if (selectedPlaylist.tracks.isNotEmpty()) {
+                                        Icon(
+                                            Icons.Rounded.VisibilityOff,
+                                            contentDescription = if (plExcluded) "Include playlist in taste" else "Exclude playlist from taste",
+                                            tint = if (plExcluded) Color(0xFFFCA5A5) else RhythmSubText,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clickable {
+                                                    controller.excludeTracksFromTaste(selectedPlaylist.tracks.map { it.id }, !plExcluded)
+                                                }
+                                                .padding(end = 4.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                     }
                                     Text("PLAY", color = AvoColors.MusicLavender, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
                                         selectedPlaylist.tracks.firstOrNull()?.let { controller.playTrack(it, selectedPlaylist.tracks) }
@@ -900,14 +2026,23 @@ fun MusicScreen(
                             } else items(selectedPlaylist.tracks, key = { "playlist-${selectedPlaylist.id}-${it.id}" }) { track ->
                                 val disliked = controller.isTrackDisliked(track.id)
                                 MusicTrackRow(
-                                    track = track, isCurrent = controller.currentTrack?.id == track.id,
+                                    track = track,
+                                    isCurrent = controller.currentTrack?.id == track.id,
                                     isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
-                                    isLiked = likedTracks.any { it.id == track.id }, isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                    isLiked = likedTracks.any { it.id == track.id },
+                                    isDownloaded = downloadedTracks.any { it.track.id == track.id },
                                     isDisliked = disliked,
-                                    onClick = { controller.playTrack(track, selectedPlaylist.tracks) }, onToggleLike = { onToggleLike(track) },
-                                    onDownload = { onDownloadTrack(track) }, onAddToPlaylist = { trackToAddToPlaylist = track },
+                                    isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    onClick = { controller.playTrack(track, selectedPlaylist.tracks) },
+                                    onToggleLike = { onToggleLike(track) },
+                                    onDownload = { onDownloadTrack(track) },
+                                    onAddToPlaylist = { trackToAddToPlaylist = track },
                                     onPlayNext = { controller.playNextTrack(track) },
                                     onAddToQueue = { controller.enqueueTrack(track) },
+                                    onStartSongRadio = { controller.startSongRadio(track) },
+                                    onGoToAlbum = { openAlbumFromTrack(track) },
+                                    onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                                    onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
                                     onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                                 )
                             }
@@ -932,7 +2067,7 @@ fun MusicScreen(
                     }
                 }
             } else {
-                // 1. Edge-to-Edge Faded Hero Spotlight Banner (with matching Hero Loading state!)
+                // 1. Edge-to-Edge Faded Hero Spotlight Banner
                 item(key = "rhythmHero") {
                     RhythmHeroSpotlightBanner(
                         tracks = heroTracks,
@@ -941,7 +2076,7 @@ fun MusicScreen(
                     )
                 }
 
-                // 2. Recently Played ("Continue your musical journey" + Play / Shuffle + Scalloped Cards)
+                // 2. Recently Played
                 if (recentlyPlayedList.isNotEmpty()) {
                     item(key = "recentlyPlayedSection") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1114,7 +2249,186 @@ fun MusicScreen(
                     }
                 }
 
-                // 3. Featured Albums — Exact 2-column Grid of 6 Cards with Explore >
+                // 2.5 Made For You (Hybrid CF + Tag/Artist Content + 20% Exploration Shelf)
+                if (controller.madeForYouTracks.isNotEmpty()) {
+                    item(key = "madeForYouSection") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.AutoAwesome, null, tint = RhythmLavenderSoft, modifier = Modifier.size(17.dp))
+                                        Text(
+                                            text = "Made For You",
+                                            color = Color.White,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                    Text(
+                                        text = "Familiar favourites mixed with fresh discovery",
+                                        color = RhythmSubText,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(AvoColors.MusicPurple)
+                                        .clickable {
+                                            controller.playTrack(controller.madeForYouTracks.first(), controller.madeForYouTracks)
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Text("Play Mix", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(controller.madeForYouTracks, key = { "mfy-${it.id}" }) { track ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(138.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(RhythmCardBg)
+                                            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+                                            .clickable { controller.playTrack(track, controller.madeForYouTracks) }
+                                            .padding(10.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                                            contentDescription = track.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(AvoColors.MusicCapsule)
+                                        )
+                                        Spacer(modifier = Modifier.height(7.dp))
+                                        Text(
+                                            text = track.title,
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = track.artist,
+                                            color = RhythmSubText,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2.6 Your Top Songs (30-Day Half-Life Decayed vs All-Time Play Counts)
+                val topDecayed = controller.listeningInsights.decayedTopTracks
+                val topAllTime = controller.listeningInsights.allTimeTopTracks
+                if (topDecayed.isNotEmpty() || topAllTime.isNotEmpty()) {
+                    item(key = "yourTopSongsSection") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Your Top Songs",
+                                        color = Color.White,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = if (topSongsWindow == "30d") "Weighted with 30-day recency decay" else "All-time counted plays",
+                                        color = RhythmSubText,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(AvoColors.MusicCapsule)
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    listOf("30d" to "30 Days", "all" to "All Time").forEach { (id, lbl) ->
+                                        val active = topSongsWindow == id
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (active) AvoColors.MusicPurple else Color.Transparent)
+                                                .clickable { topSongsWindow = id }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = lbl,
+                                                color = if (active) Color.White else RhythmSubText,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            val displayedTop = if (topSongsWindow == "30d") {
+                                topDecayed.map { it to null }.ifEmpty { topAllTime.map { it.first to it.second } }
+                            } else {
+                                topAllTime.map { it.first to it.second }.ifEmpty { topDecayed.map { it to null } }
+                            }.take(8)
+                            val topQueue = displayedTop.map { it.first }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                displayedTop.forEachIndexed { idx, (track, playsCount) ->
+                                    val disliked = controller.isTrackDisliked(track.id)
+                                    MusicTrackRow(
+                                        track = track,
+                                        isCurrent = controller.currentTrack?.id == track.id,
+                                        isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                        isLiked = likedTracks.any { it.id == track.id },
+                                        isDisliked = disliked,
+                                        trackNumberBadge = idx + 1,
+                                        subtitleOverride = if (playsCount != null) "${track.artist} · $playsCount plays" else null,
+                                        isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                        onClick = { controller.playTrack(track, topQueue) },
+                                        onToggleLike = { onToggleLike(track) },
+                                        isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                        onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                        onAddToPlaylist = { trackToAddToPlaylist = track },
+                                        onPlayNext = { controller.playNextTrack(track) },
+                                        onAddToQueue = { controller.enqueueTrack(track) },
+                                        onStartSongRadio = { controller.startSongRadio(track) },
+                                        onGoToAlbum = { openAlbumFromTrack(track) },
+                                        onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                                        onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
+                                        onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Featured Albums — 2-column Grid
                 if (albums.isNotEmpty()) {
                     val displayedAlbums = if (showAllAlbums) albums else albums.take(6)
                     item(key = "featuredAlbumsHeader") {
@@ -1165,14 +2479,7 @@ fun MusicScreen(
                         ) {
                             pair.forEach { album ->
                                 val albumTap = rememberSpringTapModifier(
-                                    onClick = {
-                                        detailTitle = album.title
-                                        detailSubtitle = album.artist
-                                        detailImageUrl = album.coverUrl
-                                        detailQuery = "${album.title} ${album.artist}"
-                                        detailTracks = emptyList()
-                                        musicSubView = "detail"
-                                    },
+                                    onClick = { openAlbumPage(album) },
                                     scaleDown = 0.96f
                                 )
                                 Column(
@@ -1204,7 +2511,7 @@ fun MusicScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = album.artist,
+                                        text = listOfNotNull(album.artist.takeIf { it.isNotBlank() }, album.year.takeIf { it.isNotBlank() }).joinToString(" · "),
                                         color = RhythmSubText,
                                         fontSize = 11.5.sp,
                                         maxLines = 1,
@@ -1236,14 +2543,7 @@ fun MusicScreen(
                             ) {
                                 items(artists, key = { it.id }) { artist ->
                                     val artistTap = rememberSpringTapModifier(
-                                        onClick = {
-                                            detailTitle = artist.name
-                                            detailSubtitle = "Artist"
-                                            detailImageUrl = artist.imageUrl
-                                            detailQuery = artist.name
-                                            detailTracks = emptyList()
-                                            musicSubView = "detail"
-                                        },
+                                        onClick = { openArtistPage(artist) },
                                         scaleDown = 0.94f
                                     )
                                     Column(
@@ -1278,7 +2578,7 @@ fun MusicScreen(
                     }
                 }
 
-                // 5. Flix-Music Showcase (Global Top / Trending Mix / Audius Direct / Playlists)
+                // 5. Flix-Music Showcase
                 val hasFlix = flixDiscover.topTracks.isNotEmpty() ||
                     flixDiscover.trendingTracks.isNotEmpty() ||
                     flixDiscover.audiusTracks.isNotEmpty() ||
@@ -1354,10 +2654,7 @@ fun MusicScreen(
                                                 .width(142.dp)
                                                 .clip(RoundedCornerShape(16.dp))
                                                 .background(RhythmCardBg)
-                                                .clickable {
-                                                    musicSubView = "search"
-                                                    searchQuery = pl.title
-                                                }
+                                                .clickable { openPlaylistDetail(pl) }
                                                 .padding(10.dp)
                                         ) {
                                             AsyncImage(
@@ -1391,6 +2688,7 @@ fun MusicScreen(
                                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                                             isLiked = likedTracks.any { it.id == track.id },
                                             isDisliked = disliked,
+                                            isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
                                             onClick = { controller.playTrack(track, flixTracks) },
                                             onToggleLike = { onToggleLike(track) },
                                             isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -1398,6 +2696,10 @@ fun MusicScreen(
                                             onAddToPlaylist = { trackToAddToPlaylist = track },
                                             onPlayNext = { controller.playNextTrack(track) },
                                             onAddToQueue = { controller.enqueueTrack(track) },
+                                            onStartSongRadio = { controller.startSongRadio(track) },
+                                            onGoToAlbum = { openAlbumFromTrack(track) },
+                                            onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                                            onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
                                             onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                                         )
                                     }
@@ -1436,6 +2738,7 @@ fun MusicScreen(
                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
                             isLiked = likedTracks.any { it.id == track.id },
                             isDisliked = disliked,
+                            isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
                             onClick = { controller.playTrack(track, songs) },
                             onToggleLike = { onToggleLike(track) },
                             isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -1443,6 +2746,10 @@ fun MusicScreen(
                             onAddToPlaylist = { trackToAddToPlaylist = track },
                             onPlayNext = { controller.playNextTrack(track) },
                             onAddToQueue = { controller.enqueueTrack(track) },
+                            onStartSongRadio = { controller.startSongRadio(track) },
+                            onGoToAlbum = { openAlbumFromTrack(track) },
+                            onGoToArtist = { openArtistByName(track.artist, track.artistId, track.coverUrl) },
+                            onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
                             onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
                         )
                     }
@@ -2036,8 +3343,18 @@ private fun RhythmQueueContent(
                         } else if (!active) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                if (entry.origin == Origin.USER_QUEUE || entry.origin == Origin.AUTOPLAY) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Move up",
+                                        tint = RhythmLavenderSoft,
+                                        modifier = Modifier
+                                            .size(19.dp)
+                                            .clickable { controller.moveQueueEntryUp(t.id) }
+                                    )
+                                }
                                 Icon(
                                     imageVector = Icons.Rounded.ThumbDown,
                                     contentDescription = "Don't play this song",
@@ -2073,16 +3390,26 @@ private fun MusicTrackRow(
     onToggleLike: () -> Unit,
     isDownloaded: Boolean = false,
     isDisliked: Boolean = false,
+    trackNumberBadge: Int? = null,
+    subtitleOverride: String? = null,
+    isExcludedFromTaste: Boolean = false,
+    highlightedTitle: AnnotatedString? = null,
     onDownload: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
     onAddToQueue: (() -> Unit)? = null,
+    onStartSongRadio: (() -> Unit)? = null,
+    onGoToAlbum: (() -> Unit)? = null,
+    onGoToArtist: (() -> Unit)? = null,
+    onToggleExcludeTaste: (() -> Unit)? = null,
     onDislike: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.97f)
     var showRowMenu by remember { mutableStateOf(false) }
-    val hasMenuActions = onAddToPlaylist != null || onPlayNext != null || onAddToQueue != null || onDislike != null
+    val hasMenuActions = onAddToPlaylist != null || onPlayNext != null || onAddToQueue != null ||
+        onDislike != null || onStartSongRadio != null || onGoToAlbum != null ||
+        onGoToArtist != null || onToggleExcludeTaste != null
 
     Row(
         modifier = Modifier
@@ -2101,6 +3428,20 @@ private fun MusicTrackRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (trackNumberBadge != null) {
+            Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                if (isCurrent && isPlaying) {
+                    EqualizerBars(color = RhythmLavenderSoft)
+                } else {
+                    Text(
+                        text = "$trackNumberBadge",
+                        color = if (isCurrent) RhythmLavenderSoft else RhythmSubText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
         AsyncImage(
             model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
             contentDescription = track.title,
@@ -2111,21 +3452,54 @@ private fun MusicTrackRow(
                 .background(AvoColors.MusicCanvas)
         )
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                color = if (isCurrent) RhythmLavenderSoft else Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (isDisliked) "${track.artist} · Hidden from autoplay" else "${track.artist} · ${track.durationFormatted}",
-                color = if (isDisliked) Color(0xFFFCA5A5) else RhythmSubText,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (highlightedTitle != null) {
+                Text(
+                    text = highlightedTitle,
+                    color = if (isCurrent) RhythmLavenderSoft else Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = track.title,
+                    color = if (isCurrent) RhythmLavenderSoft else Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (track.explicit) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("E", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+                val baseSub = subtitleOverride ?: "${track.artist} · ${track.durationFormatted}"
+                val statusSub = when {
+                    isDisliked -> "${track.artist} · Hidden from autoplay"
+                    isExcludedFromTaste -> "$baseSub · Taste excluded"
+                    else -> baseSub
+                }
+                Text(
+                    text = statusSub,
+                    color = if (isDisliked) Color(0xFFFCA5A5) else RhythmSubText,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (onDownload != null) {
             Icon(
@@ -2178,6 +3552,36 @@ private fun MusicTrackRow(
                             }
                         )
                     }
+                    if (onStartSongRadio != null) {
+                        DropdownMenuItem(
+                            text = { Text("Start Song Radio", color = Color(0xFFC9BEFF), fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Radio, null, tint = Color(0xFFC9BEFF)) },
+                            onClick = {
+                                showRowMenu = false
+                                onStartSongRadio()
+                            }
+                        )
+                    }
+                    if (onGoToAlbum != null) {
+                        DropdownMenuItem(
+                            text = { Text("Go to Album", color = Color.White, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Album, null, tint = Color.White) },
+                            onClick = {
+                                showRowMenu = false
+                                onGoToAlbum()
+                            }
+                        )
+                    }
+                    if (onGoToArtist != null) {
+                        DropdownMenuItem(
+                            text = { Text("Go to Artist", color = Color.White, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Person, null, tint = Color.White) },
+                            onClick = {
+                                showRowMenu = false
+                                onGoToArtist()
+                            }
+                        )
+                    }
                     if (onAddToPlaylist != null) {
                         DropdownMenuItem(
                             text = { Text("Add to Playlist", color = Color.White, fontSize = 13.sp) },
@@ -2185,6 +3589,28 @@ private fun MusicTrackRow(
                             onClick = {
                                 showRowMenu = false
                                 onAddToPlaylist()
+                            }
+                        )
+                    }
+                    if (onToggleExcludeTaste != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (isExcludedFromTaste) "Include in Taste Profile" else "Exclude from Taste Profile",
+                                    color = if (isExcludedFromTaste) Color(0xFF8DE084) else Color.White,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.VisibilityOff,
+                                    null,
+                                    tint = if (isExcludedFromTaste) Color(0xFF8DE084) else RhythmSubText
+                                )
+                            },
+                            onClick = {
+                                showRowMenu = false
+                                onToggleExcludeTaste()
                             }
                         )
                     }
@@ -2667,6 +4093,35 @@ fun MusicNowPlayingSheet(
                                     onClick = {
                                         controller.setAutoplayEnabled(!controller.autoplayEnabled)
                                         showMoreMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Start Song Radio", color = Color(0xFFC9BEFF), fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Radio, null, tint = Color(0xFFC9BEFF)) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        controller.startSongRadio(track)
+                                    }
+                                )
+                                val trackTasteExcluded = controller.isExcludedFromTaste(track.id)
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (trackTasteExcluded) "Include in Taste Profile" else "Exclude from Taste Profile",
+                                            color = if (trackTasteExcluded) Color(0xFF8DE084) else Color.White,
+                                            fontSize = 13.sp
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.VisibilityOff,
+                                            null,
+                                            tint = if (trackTasteExcluded) Color(0xFF8DE084) else RhythmSubText
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        controller.toggleExcludeFromTaste(track.id)
                                     }
                                 )
                                 DropdownMenuItem(

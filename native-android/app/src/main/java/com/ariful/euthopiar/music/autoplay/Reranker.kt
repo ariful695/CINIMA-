@@ -1,5 +1,6 @@
 package com.ariful.euthopiar.music.autoplay
 
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -19,6 +20,7 @@ class Reranker(
         val remaining = ranked.take(cfg.rerankPool).toMutableList()
         val chosen = ArrayList<ScoredCandidate>()
         val trail = ArrayList<Track>(recent.takeLast(6))
+        val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 
         for (slot in 0 until count) {
             if (remaining.isEmpty()) break
@@ -27,7 +29,7 @@ class Reranker(
                 slot % cfg.exploreEvery == cfg.exploreEvery - 1 &&
                 rnd.nextFloat() < cfg.exploreProbability
             val scored = remaining
-                .map { it to adjusted(it, prev, trail, explore, cfg) }
+                .map { it to adjusted(it, prev, trail, explore, hourOfDay, cfg) }
                 .sortedByDescending { it.second }
                 .take(max(1, cfg.samplePool))
             val pick = sample(scored, cfg.temperature)
@@ -43,6 +45,7 @@ class Reranker(
         prev: Track?,
         trail: List<Track>,
         explore: Boolean,
+        hourOfDay: Int,
         cfg: AutoplayConfig,
     ): Float {
         val t = sc.candidate.track
@@ -74,8 +77,35 @@ class Reranker(
             }
         }
 
+        if (cfg.timeOfDayBiasEnabled) {
+            s += timeOfDayBias(t, hourOfDay)
+        }
+
         if (explore && CandidateSource.EXPLORE in sc.candidate.sources) s += 0.25f
         return s
+    }
+
+    private fun timeOfDayBias(t: Track, hour: Int): Float = when (hour) {
+        in 22..23, in 0..5 -> {
+            val calmMood = t.moods.any { it in setOf("chill", "melancholy", "romantic", "focus", "devotional") }
+            val gentleGenre = t.genres.any { it in setOf("lofi", "sufi", "jazz", "indie", "classical", "folk") }
+            when {
+                t.energy <= 0.52f || calmMood || gentleGenre -> 0.14f
+                t.energy >= 0.80f -> -0.14f
+                else -> 0f
+            }
+        }
+        in 6..11 -> {
+            val freshMood = t.moods.any { it in setOf("happy", "energetic", "chill", "focus") }
+            if (t.valence >= 0.52f || freshMood) 0.10f else 0f
+        }
+        in 18..21 -> {
+            val eveningMood = t.moods.any { it in setOf("romantic", "party", "happy") }
+            if (t.valence >= 0.48f || eveningMood) 0.08f else 0f
+        }
+        else -> {
+            if (t.energy in 0.45f..0.85f) 0.05f else 0f
+        }
     }
 
     /** Smallest bpm difference allowing for half-time and double-time matches. */

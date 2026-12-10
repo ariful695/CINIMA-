@@ -120,9 +120,10 @@ object MusicTrackMapper {
         }
 
         val parsedYear = src.releaseYear.trim().take(4).toIntOrNull()?.coerceIn(1950, 2030) ?: 2022
-        val albumId = src.album.trim()
-            .takeIf { it.isNotBlank() && !it.equals(src.title, ignoreCase = true) }
-            ?.let { "${artistIds.first()}:${slug(it)}" }
+        val albumId = src.albumId.trim().takeIf { it.isNotBlank() }
+            ?: src.album.trim()
+                .takeIf { it.isNotBlank() && !it.equals(src.title, ignoreCase = true) }
+                ?.let { "${artistIds.first()}:${slug(it)}" }
 
         val durationMs = if (src.durationSec > 0) {
             (src.durationSec.toLong() * 1000L).coerceIn(45_000L, 14 * 60_000L)
@@ -131,7 +132,8 @@ object MusicTrackMapper {
         }
 
         val basePop = popularityHint ?: (0.45f + abs(unitJitter(12)) * 0.7f).coerceIn(0.15f, 0.95f)
-        val explicitFlag = src.title.contains("explicit", ignoreCase = true) ||
+        val explicitFlag = src.explicit ||
+            src.title.contains("explicit", ignoreCase = true) ||
             src.genre.contains("explicit", ignoreCase = true)
 
         return Track(

@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material3.AlertDialog
@@ -98,7 +99,10 @@ import com.ariful.euthopiar.update.UpdateAvailableBanner
 import com.ariful.euthopiar.update.UpdateDialog
 import com.ariful.euthopiar.update.UpdateManager
 import com.ariful.euthopiar.update.UpdatePhase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -190,6 +194,7 @@ private fun AvoPlayNativeApp(
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val updateState by updateManager.uiState.collectAsState()
 
     var activeTab by remember { mutableStateOf(NavTab.HOME) }
@@ -323,32 +328,78 @@ private fun AvoPlayNativeApp(
     }
 
 
-    fun downloadMusicTrack(track: MusicTrack) {
-        if (track.audioUrl.isBlank()) {
-            Toast.makeText(context, "This track has no downloadable audio URL.", Toast.LENGTH_SHORT).show()
+    fun enqueueTrackDownload(resolvedTrack: MusicTrack, showToast: Boolean = true) {
+        if (resolvedTrack.audioUrl.isBlank()) {
+            if (showToast) Toast.makeText(context, "This track has no downloadable audio URL.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (downloadedMusicTracks.any { it.track.id == track.id }) {
-            Toast.makeText(context, "This song is already in Downloads.", Toast.LENGTH_SHORT).show()
+        if (downloadedMusicTracks.any { it.track.id == resolvedTrack.id }) {
+            if (showToast) Toast.makeText(context, "This song is already in Downloads.", Toast.LENGTH_SHORT).show()
             return
         }
         runCatching {
-            val safeName = track.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "AVOPLAY_Track" }
-            val request = DownloadManager.Request(Uri.parse(track.audioUrl))
-                .setTitle(track.title)
-                .setDescription("Downloading ${track.artist} · AVOPLAY")
+            val safeName = resolvedTrack.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "AVOPLAY_Track" }
+            val request = DownloadManager.Request(Uri.parse(resolvedTrack.audioUrl))
+                .setTitle(resolvedTrack.title)
+                .setDescription("Downloading ${resolvedTrack.artist} · AVOPLAY")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setAllowedOverMetered(true)
                 .setAllowedOverRoaming(false)
                 .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MUSIC, "AVOPLAY_$safeName.mp3")
             val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
             val downloadId = manager.enqueue(request)
-            val next = listOf(DownloadedMusicTrack(track, downloadId)) + downloadedMusicTracks
+            val next = listOf(DownloadedMusicTrack(resolvedTrack, downloadId)) + downloadedMusicTracks
             downloadedMusicTracks = next
             prefs.saveDownloadedMusicTracks(next)
-            Toast.makeText(context, "Download started: ${track.title}", Toast.LENGTH_SHORT).show()
+            if (showToast) Toast.makeText(context, "Download started: ${resolvedTrack.title}", Toast.LENGTH_SHORT).show()
         }.onFailure {
-            Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
+            if (showToast) Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun downloadMusicTrack(track: MusicTrack) {
+        if (downloadedMusicTracks.any { it.track.id == track.id }) {
+            Toast.makeText(context, "This song is already in Downloads.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (track.audioUrl.isNotBlank()) {
+            enqueueTrackDownload(track, showToast = true)
+            return
+        }
+        scope.launch {
+            val resolvedUrl = withContext(Dispatchers.IO) {
+                runCatching { repository.resolveMusicAudioUrl(track) }.getOrNull()
+            }
+            if (resolvedUrl.isNullOrBlank()) {
+                Toast.makeText(context, "This track has no downloadable audio URL.", Toast.LENGTH_SHORT).show()
+            } else {
+                enqueueTrackDownload(track.copy(audioUrl = resolvedUrl), showToast = true)
+            }
+        }
+    }
+
+    fun downloadMusicAlbum(tracks: List<MusicTrack>) {
+        val pending = tracks.filter { t -> downloadedMusicTracks.none { it.track.id == t.id } }
+        if (pending.isEmpty()) {
+            Toast.makeText(context, "All tracks from this album are already saved.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(context, "Saving ${pending.size} album tracks offline...", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            var started = 0
+            for (t in pending) {
+                val url = t.audioUrl.takeIf { it.isNotBlank() }
+                    ?: withContext(Dispatchers.IO) { runCatching { repository.resolveMusicAudioUrl(t) }.getOrNull() }
+                if (!url.isNullOrBlank()) {
+                    enqueueTrackDownload(t.copy(audioUrl = url), showToast = false)
+                    started++
+                }
+            }
+            Toast.makeText(
+                context,
+                if (started > 0) "Queued $started songs for offline playback" else "No downloadable tracks available for this album",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -583,6 +634,7 @@ private fun AvoPlayNativeApp(
                     playlists = musicPlaylists,
                     onToggleLike = ::toggleLikeTrack,
                     onDownloadTrack = ::downloadMusicTrack,
+                    onDownloadAlbum = ::downloadMusicAlbum,
                     onRemoveDownload = ::removeMusicDownload,
                     onPlayDownloaded = ::playDownloadedMusic,
                     onCreatePlaylist = ::createMusicPlaylist,
@@ -622,6 +674,7 @@ private fun AvoPlayNativeApp(
                 NavTab.SETTINGS -> SettingsScreen(
                     repository = repository,
                     listState = settingsListState,
+                    musicController = musicController,
                     currentAccent = currentAccent,
                     onSelectAccent = onAccentChange,
                     currentThemeStyle = currentThemeStyle,

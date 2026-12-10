@@ -315,6 +315,7 @@ interface RawSaavnTrack {
   language?: string;
   year?: string;
   play_count?: string;
+  explicit_content?: string;
   more_info?: {
     music?: string;
     album?: string;
@@ -323,6 +324,7 @@ interface RawSaavnTrack {
     copyright_text?: string;
     duration?: string | number;
     encrypted_media_url?: string;
+    is_explicit?: string;
     artistMap?: {
       primary_artists?: Array<{ id: string; name: string }>;
       featured_artists?: Array<{ id: string; name: string }>;
@@ -386,6 +388,8 @@ function normalizeTrack(raw: RawSaavnTrack, index?: number) {
     genre,
     mood,
     trackNumber: typeof index === 'number' ? index + 1 : undefined,
+    discNumber: 1,
+    explicit: raw.explicit_content === '1' || raw.more_info?.is_explicit === '1' || raw.more_info?.is_explicit === 'true',
   };
 }
 
@@ -425,6 +429,8 @@ function normalizeItunesTrack(it: any) {
     genre,
     mood,
     trackNumber: typeof it.trackNumber === 'number' ? it.trackNumber : undefined,
+    discNumber: typeof it.discNumber === 'number' && it.discNumber > 0 ? it.discNumber : 1,
+    explicit: it.trackExplicitness === 'explicit',
   };
 }
 
@@ -2104,7 +2110,16 @@ musicRouter.get('/album', async (req: Request, res: Response) => {
         artistId: col.artistId ? `itunes-art-${col.artistId}` : undefined,
         coverUrl: getHighResImage(col.artworkUrl100),
         year: col.releaseDate ? String(new Date(col.releaseDate).getFullYear()) : undefined,
+        releaseDate: col.releaseDate ? String(col.releaseDate).slice(0, 10) : undefined,
+        albumType: /\s-\s*single$/i.test(col.collectionName || '') || tracks.length <= 2
+          ? 'Single'
+          : /\s-\s*ep$/i.test(col.collectionName || '') || tracks.length <= 5
+            ? 'EP'
+            : /various artists/i.test(col.artistName || '')
+              ? 'Compilation'
+              : 'Album',
         songCount: tracks.length,
+        totalMinutes: Math.max(1, Math.round(tracks.reduce((acc: number, t: any) => acc + (t.duration || 0), 0) / 60)),
         genre: col.primaryGenreName,
         songs: tracks,
       };
@@ -2122,14 +2137,19 @@ musicRouter.get('/album', async (req: Request, res: Response) => {
         .map((raw: RawSaavnTrack, idx: number) => normalizeTrack(raw, idx))
         .filter((t: any) => Boolean(t.audioUrl));
 
+      const albTitle = cleanHtmlEntities(data.title);
+      const albArtist = cleanHtmlEntities(data.subtitle || data.primary_artists || 'Various Artists');
       const payload = {
         id: data.id || id,
-        title: cleanHtmlEntities(data.title),
-        artist: cleanHtmlEntities(data.subtitle || data.primary_artists || 'Various Artists'),
+        title: albTitle,
+        artist: albArtist,
         artistId: String(data.primary_artists_id || '').split(',')[0].trim() || undefined,
         coverUrl: getHighResImage(data.image),
         year: data.year,
+        releaseDate: data.release_date || data.year,
+        albumType: tracks.length <= 2 ? 'Single' : tracks.length <= 5 ? 'EP' : /various artists/i.test(albArtist) ? 'Compilation' : 'Album',
         songCount: tracks.length,
+        totalMinutes: Math.max(1, Math.round(tracks.reduce((acc: number, t: any) => acc + (t.duration || 0), 0) / 60)),
         genre: tracks[0]?.genre,
         songs: tracks,
       };

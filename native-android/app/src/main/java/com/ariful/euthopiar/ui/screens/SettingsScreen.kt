@@ -40,11 +40,13 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +89,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     repository: AvoRepository,
     listState: LazyListState,
+    musicController: MusicPlayerController? = null,
     currentAccent: ThemeAccent,
     onSelectAccent: (ThemeAccent) -> Unit,
     currentThemeStyle: ThemeStyle,
@@ -132,6 +135,7 @@ fun SettingsScreen(
     var customNameInput by remember { mutableStateOf("") }
     var customUrlInput by remember { mutableStateOf("") }
     var customKind by remember { mutableStateOf(ProviderKind.STREMIO) }
+    var showClearMusicConfirm by remember { mutableStateOf(false) }
 
     val allProviders = remember(customProviders) {
         DefaultProviders.NUVIO_REPOS + DefaultProviders.CLOUDSTREAM_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders
@@ -251,6 +255,7 @@ fun SettingsScreen(
 
                     SettingsSectionLabel("GENERAL")
                     SettingsDestinationRow("Playback", "Quality, auto-skip, buffer and captions", "▶") { settingsCategory = "Playback" }
+                    SettingsDestinationRow("Music & Privacy", "Autoplay, time-of-day mood, crossfade & history", "♫") { settingsCategory = "Music" }
                     SettingsDestinationRow("Appearance", "Card scale, top 10 look, long-press sheets", "☷") { settingsCategory = "Appearance" }
                     SettingsSectionLabel("ECOSYSTEM & PLUGINS")
                     SettingsDestinationRow("Integrations", "Stream server and playback integrations", "↔") { settingsCategory = "Integrations" }
@@ -1000,7 +1005,152 @@ fun SettingsScreen(
                 }
             }
 
+            if (subTab == "settings" && settingsCategory == "Music" && musicController != null) {
+                item(key = "musicSettingsAutoplayCard") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(18.dp)).background(Color(0xFF090909))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp)).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("PLAYBACK & AUTOPLAY", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        PreferenceSwitchRow(
+                            title = "Autoplay similar music",
+                            description = "Automatically continue with Song Radio tracks after an album or playlist ends",
+                            checked = musicController.autoplayEnabled
+                        ) { musicController.setAutoplayEnabled(it) }
+                        PreferenceSwitchRow(
+                            title = "Time-of-day mood bias",
+                            description = "Favor calmer tracks late at night and upbeat tracks during daytime",
+                            checked = musicController.timeOfDayBiasEnabled
+                        ) { musicController.setTimeOfDayBiasEnabled(it) }
+                        PreferenceStepperRow(
+                            title = "Crossfade transitions",
+                            description = "Smoothly blend ending and incoming music tracks",
+                            value = musicController.crossfadeSeconds,
+                            suffix = "s",
+                            min = 0,
+                            max = 8,
+                            step = 1
+                        ) { musicController.setCrossfadeSeconds(it) }
+                    }
+                }
+
+                item(key = "musicPrivacyInsightsCard") {
+                    val insights = musicController.listeningInsights
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(18.dp)).background(Color(0xFF090909))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(18.dp)).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("PRIVACY & LISTENING STATS", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        Text(
+                            text = "Your listening history, search clicks, and taste model stay stored locally on this device for your active profile and are never shared off-device.",
+                            color = AvoColors.TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HealthCountChip("Counted: ${insights.countedPlays}", AvoColors.Emerald, Modifier.weight(1f))
+                            HealthCountChip("Autoplay hit: ${insights.recommendedHitRatePct}%", accent, Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HealthCountChip("Auto skips: ${insights.recommendedSkips}", Color(0xFFF59E0B), Modifier.weight(1f))
+                            HealthCountChip("Normal skips: ${insights.normalSkips}", Color(0xFF94A3B8), Modifier.weight(1f))
+                        }
+                        Text(
+                            text = "Taste-excluded tracks: ${musicController.excludedTasteIds.size} · Catalog indexed: ${musicController.catalogTrackCount} tracks",
+                            color = AvoColors.TextMuted,
+                            fontSize = 11.5.sp
+                        )
+
+                        if (musicController.excludedTasteIds.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF171717))
+                                    .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(12.dp))
+                                    .clickable { musicController.clearExcludedTasteIds() }
+                                    .padding(13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "Re-include ${musicController.excludedTasteIds.size} taste-excluded tracks",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (musicController.musicRecentSearches.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF171717))
+                                    .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(12.dp))
+                                    .clickable { musicController.clearSearchHistory() }
+                                    .padding(13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "Clear music search history",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0x28E50914))
+                                .border(1.dp, Color(0x55F87171), RoundedCornerShape(12.dp))
+                                .clickable { showClearMusicConfirm = true }
+                                .padding(13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Clear listening history & reset taste",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
         }
+    }
+
+    if (showClearMusicConfirm && musicController != null) {
+        AlertDialog(
+            onDismissRequest = { showClearMusicConfirm = false },
+            containerColor = AvoColors.TileDark,
+            title = { Text("Reset music history & taste?", color = Color.White) },
+            text = {
+                Text(
+                    "This removes all locally recorded music plays, search click boosts, and personalized recommendations for this profile.",
+                    color = AvoColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    musicController.clearListeningHistory()
+                    showClearMusicConfirm = false
+                }) { Text("Delete", color = Color(0xFFFCA5A5)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearMusicConfirm = false }) { Text("Cancel", color = Color.White) }
+            }
+        )
     }
 }
 

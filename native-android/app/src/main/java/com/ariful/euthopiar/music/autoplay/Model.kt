@@ -55,6 +55,8 @@ data class PlaybackEvent(
     val durationMs: Long,
     val reason: EndReason,
     val timestampMs: Long,
+    val wasAutoplay: Boolean = false,
+    val excludedFromTaste: Boolean = false,
 )
 
 enum class ExplicitFeedback { LIKE, UNLIKE, DISLIKE }

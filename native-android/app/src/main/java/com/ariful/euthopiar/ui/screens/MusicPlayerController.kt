@@ -23,6 +23,7 @@ import androidx.media3.session.SessionToken
 import com.ariful.euthopiar.MusicPlaybackService
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.MusicListeningInsights
 import com.ariful.euthopiar.data.MusicLyricsData
 import com.ariful.euthopiar.data.MusicPlaybackSnapshot
 import com.ariful.euthopiar.data.MusicTrack
@@ -75,11 +76,13 @@ class MusicPlayerController(
     private val autoplayHost = TuneflowAutoplayHost(appContext, prefs)
     private val preResolvedUrls = ConcurrentHashMap<String, String>()
     private var trackingId: String? = null
+    private var trackingWasAutoplay: Boolean = false
     private var trackingDurationMs: Long = 0L
     private var listenedMs: Long = 0L
     private var playingSince: Long = -1L
     private var consecutiveErrors: Int = 0
     private var lastRadioSeedId: String? = null
+    private var fadeInOnCurrentStart: Boolean = false
 
     var visualizerLevels by mutableStateOf(List(24) { 0.02f })
         private set
@@ -103,16 +106,27 @@ class MusicPlayerController(
         private set
     var currentAutoplayReasons by mutableStateOf<List<String>>(emptyList())
         private set
-    private var autoplayEnabledState by mutableStateOf(
-        prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true
-    )
-    val autoplayEnabled: Boolean
-        get() = autoplayEnabledState
+    var autoplayEnabled by mutableStateOf(prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true)
+        private set
+    var timeOfDayBiasEnabled by mutableStateOf(prefs?.getSettingBoolean("music_time_of_day_bias", true) ?: true)
+        private set
+    var crossfadeSeconds by mutableIntStateOf((prefs?.getSettingInt("music_crossfade_seconds", 0) ?: 0).coerceIn(0, 8))
+        private set
     var dislikedTrackIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var excludedTasteIds by mutableStateOf<Set<String>>(prefs?.getExcludedMusicTasteIds().orEmpty())
         private set
     var catalogTrackCount by mutableIntStateOf(0)
         private set
     var engineObservations by mutableIntStateOf(0)
+        private set
+    var listeningInsights by mutableStateOf(MusicListeningInsights())
+        private set
+    var madeForYouTracks by mutableStateOf<List<MusicTrack>>(emptyList())
+        private set
+    var musicRecentSearches by mutableStateOf<List<String>>(prefs?.getMusicRecentSearches().orEmpty())
+        private set
+    var searchClickCounts by mutableStateOf<Map<String, Int>>(prefs?.getMusicSearchClickCounts().orEmpty())
         private set
 
     var recentTracks by mutableStateOf<List<MusicTrack>>(prefs?.getRecentMusicTracks().orEmpty())
@@ -153,9 +167,10 @@ class MusicPlayerController(
         val initialSeeds = (prefs?.getRecentMusicTracks().orEmpty() + prefs?.getLikedTracks().orEmpty())
             .distinctBy { it.id }
         autoplayHost.initializeAsync(initialSeeds) {
-            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
+            autoplayEnabled = autoplayHost.queue.autoplayEnabled
             syncEngineDiagnostics()
             refreshQueueState()
+            refreshInsights()
             prefetchNextAudioUrl()
         }
 
@@ -184,13 +199,14 @@ class MusicPlayerController(
                 if (mc != null) {
                     if (mc.currentPosition >= 0L) currentPosMs = mc.currentPosition
                     if (mc.duration > 0) durationMs = mc.duration
+                    updateCrossfadeVolume(mc)
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastSnapshotWriteAtMs >= 1_000L) {
                         persistPlaybackSnapshot()
                         lastSnapshotWriteAtMs = now
                     }
                 }
-                delay(1_000L)
+                delay(250L)
             }
         }
     }
@@ -261,12 +277,15 @@ class MusicPlayerController(
             return
         }
         if (repeatMode == "one" && nextItem.track.id == cur.id) {
-            beginTracking(cur)
+            fadeInOnCurrentStart = false
+            controller.volume = 1f
+            beginTracking(cur, wasAutoplay = false)
             controller.seekTo(0L)
             controller.play()
             refreshQueueState()
             return
         }
+        fadeInOnCurrentStart = crossfadeSeconds > 0
         val nextMusic = autoplayHost.resolveMusicTrack(nextItem.track)
         loadQueueItem(nextItem, nextMusic, isRestoring = false)
     }
@@ -414,14 +433,26 @@ class MusicPlayerController(
 
     fun reloadProfileHistory() {
         recentTracks = prefs?.getRecentMusicTracks().orEmpty()
+        excludedTasteIds = prefs?.getExcludedMusicTasteIds().orEmpty()
+        musicRecentSearches = prefs?.getMusicRecentSearches().orEmpty()
+        searchClickCounts = prefs?.getMusicSearchClickCounts().orEmpty()
         autoplayHost.reloadProfile {
-            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
+            autoplayEnabled = autoplayHost.queue.autoplayEnabled
             syncEngineDiagnostics()
             refreshQueueState()
+            refreshInsights()
         }
     }
 
     // ---------------------------------------------------------------- Tuneflow Catalog & Feedback
+
+    fun refreshInsights() {
+        val likedIds = prefs?.getLikedTracks().orEmpty().map { it.id }.toSet()
+        autoplayHost.computeInsightsAndMadeForYou(excludedTasteIds, likedIds) { insights, recs ->
+            listeningInsights = insights
+            madeForYouTracks = recs
+        }
+    }
 
     /** Feed newly fetched trending/search/playlist tracks into Tuneflow's semantic index. */
     fun ingestCatalogTracks(tracks: Collection<MusicTrack>, popularityBoost: Float? = null) {
@@ -429,6 +460,7 @@ class MusicPlayerController(
         autoplayHost.ingestTracks(tracks, popularityBoost = popularityBoost) {
             syncEngineDiagnostics()
             refreshQueueState()
+            refreshInsights()
         }
     }
 
@@ -439,6 +471,77 @@ class MusicPlayerController(
         )
         syncEngineDiagnostics()
         refreshQueueState()
+        refreshInsights()
+    }
+
+    fun isExcludedFromTaste(trackId: String): Boolean = trackId in excludedTasteIds
+
+    fun toggleExcludeFromTaste(trackId: String) {
+        val next = excludedTasteIds.toMutableSet()
+        if (!next.add(trackId)) next.remove(trackId)
+        excludedTasteIds = next
+        prefs?.saveExcludedMusicTasteIds(next)
+        refreshInsights()
+    }
+
+    fun excludeTracksFromTaste(trackIds: List<String>, exclude: Boolean) {
+        val next = excludedTasteIds.toMutableSet()
+        if (exclude) next.addAll(trackIds) else next.removeAll(trackIds.toSet())
+        excludedTasteIds = next
+        prefs?.saveExcludedMusicTasteIds(next)
+        refreshInsights()
+    }
+
+    fun clearExcludedTasteIds() {
+        excludedTasteIds = emptySet()
+        prefs?.saveExcludedMusicTasteIds(emptySet())
+        refreshInsights()
+    }
+
+    fun setTimeOfDayBiasEnabled(enabled: Boolean) {
+        timeOfDayBiasEnabled = enabled
+        autoplayHost.setTimeOfDayBiasEnabled(enabled)
+        syncEngineDiagnostics()
+        refreshQueueState()
+        prefetchNextAudioUrl()
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 8)
+        crossfadeSeconds = clamped
+        prefs?.setSettingInt("music_crossfade_seconds", clamped)
+        if (clamped == 0) {
+            fadeInOnCurrentStart = false
+            mediaController?.volume = 1f
+        }
+    }
+
+    fun addSearchHistory(query: String) {
+        musicRecentSearches = prefs?.addMusicRecentSearch(query) ?: musicRecentSearches
+    }
+
+    fun removeSearchHistory(query: String) {
+        musicRecentSearches = prefs?.removeMusicRecentSearch(query) ?: musicRecentSearches
+    }
+
+    fun clearSearchHistory() {
+        prefs?.clearMusicRecentSearches()
+        musicRecentSearches = emptyList()
+    }
+
+    fun recordSearchClick(kind: String, id: String) {
+        if (id.isBlank()) return
+        searchClickCounts = prefs?.incrementMusicSearchClick("$kind:$id") ?: searchClickCounts
+    }
+
+    fun clearListeningHistory() {
+        prefs?.clearRecentMusicTracks()
+        recentTracks = emptyList()
+        autoplayHost.clearListeningHistory {
+            syncEngineDiagnostics()
+            refreshQueueState()
+            refreshInsights()
+        }
     }
 
     fun dislikeTrack(track: MusicTrack) {
@@ -476,6 +579,7 @@ class MusicPlayerController(
         isRestoring: Boolean,
     ) {
         radioEnrichJob?.cancel()
+        fadeInOnCurrentStart = false
         if (!isRestoring) {
             finishTracking(EndReason.USER_PICKED_OTHER)
         }
@@ -531,7 +635,7 @@ class MusicPlayerController(
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
-        autoplayEnabledState = enabled
+        autoplayEnabled = enabled
         prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
         autoplayHost.queue.autoplayEnabled = enabled
         refreshQueueState()
@@ -573,6 +677,37 @@ class MusicPlayerController(
         persistPlaybackSnapshot()
     }
 
+    fun startSongRadio(track: MusicTrack) {
+        radioEnrichJob?.cancel()
+        val sameTrack = currentTrack?.id == track.id
+        if (!sameTrack) {
+            finishTracking(EndReason.USER_PICKED_OTHER)
+        }
+        autoplayEnabled = true
+        prefs?.setSettingBoolean("music_autoplay_enabled", true)
+        isShuffled = false
+        fadeInOnCurrentStart = false
+        val item = autoplayHost.startSongRadio(track)
+        if (sameTrack) {
+            currentQueueOrigin = Origin.CONTEXT
+            currentAutoplayReasons = listOf("Song Radio")
+            syncEngineDiagnostics()
+            refreshQueueState()
+            ensureOnlineCatalogDepth(track)
+            prefetchNextAudioUrl()
+        } else {
+            loadQueueItem(item, track, isRestoring = false)
+        }
+    }
+
+    fun moveQueueEntryUp(trackId: String) {
+        if (autoplayHost.queue.moveUpcomingUpById(trackId)) {
+            refreshQueueState()
+            prefetchNextAudioUrl()
+            persistPlaybackSnapshot()
+        }
+    }
+
     fun removeFromQueue(trackId: String) {
         if (trackId == currentTrack?.id) return
         autoplayHost.queue.removeUpcomingById(trackId)
@@ -583,7 +718,13 @@ class MusicPlayerController(
 
     fun togglePlayPause() {
         val mc = mediaController ?: return
-        if (mc.isPlaying) mc.pause() else mc.play()
+        if (mc.isPlaying) {
+            mc.pause()
+        } else {
+            mc.volume = 1f
+            fadeInOnCurrentStart = false
+            mc.play()
+        }
         persistPlaybackSnapshot()
     }
 
@@ -597,6 +738,8 @@ class MusicPlayerController(
 
     fun seekTo(positionMs: Long) {
         val mc = mediaController ?: return
+        fadeInOnCurrentStart = false
+        mc.volume = 1f
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
         mc.seekTo(clamped)
         currentPosMs = clamped
@@ -747,7 +890,10 @@ class MusicPlayerController(
             (listOf(track) + recentTracks.filterNot { it.id == track.id }).take(25)
         }
 
-        beginTracking(track)
+        beginTracking(track, item.origin == Origin.AUTOPLAY)
+        if (!fadeInOnCurrentStart) {
+            mediaController?.volume = 1f
+        }
 
         resolveJob?.cancel()
         resolveJob = scope.launch {
@@ -877,8 +1023,36 @@ class MusicPlayerController(
         engineObservations = autoplayHost.engine.keepModelObservations()
     }
 
-    private fun beginTracking(track: MusicTrack) {
+    private fun updateCrossfadeVolume(mc: MediaController) {
+        val cfMs = crossfadeSeconds * 1000L
+        if (cfMs <= 0L || repeatMode == "one" || !mc.isPlaying) {
+            if (!fadeInOnCurrentStart) mc.volume = 1f
+            return
+        }
+        val pos = mc.currentPosition.coerceAtLeast(0L)
+        val dur = mc.duration
+        val fadeInMs = (cfMs * 0.65f).toLong().coerceAtLeast(800L)
+        if (fadeInOnCurrentStart && pos < fadeInMs) {
+            val frac = (pos.toFloat() / fadeInMs).coerceIn(0f, 1f)
+            mc.volume = (0.28f + 0.72f * frac).coerceIn(0.28f, 1f)
+            return
+        }
+        fadeInOnCurrentStart = false
+        val hasNext = autoplayEnabled || queueEntries.size > 1
+        if (hasNext && dur > cfMs + 4_000L) {
+            val remaining = dur - pos
+            if (remaining in 1L..cfMs) {
+                val frac = (remaining.toFloat() / cfMs).coerceIn(0f, 1f)
+                mc.volume = (0.18f + 0.82f * frac).coerceIn(0.18f, 1f)
+                return
+            }
+        }
+        mc.volume = 1f
+    }
+
+    private fun beginTracking(track: MusicTrack, wasAutoplay: Boolean) {
         trackingId = track.id
+        trackingWasAutoplay = wasAutoplay
         trackingDurationMs = if (track.durationSec > 0) {
             track.durationSec.toLong() * 1000L
         } else {
@@ -902,11 +1076,15 @@ class MusicPlayerController(
             durationMs = effectiveDuration,
             reason = reason,
             timestampMs = System.currentTimeMillis(),
+            wasAutoplay = trackingWasAutoplay,
+            excludedFromTaste = isExcludedFromTaste(id),
         )
         trackingId = null
+        trackingWasAutoplay = false
         listenedMs = 0L
         autoplayHost.recordPlaybackEvent(event)
         syncEngineDiagnostics()
+        refreshInsights()
     }
 
     private fun repeatModeFromString(raw: String): RepeatMode = when (raw) {

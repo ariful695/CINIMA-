@@ -35,6 +35,7 @@ data class AutoplayConfig(
     val preferredLanguages: Set<String> = emptySet(),
     /** When true, only preferredLanguages are ever suggested. */
     val strictLanguages: Boolean = false,
+    val timeOfDayBiasEnabled: Boolean = true,
     val minDurationMs: Long = 45_000L,
     val maxDurationMs: Long = 15 * 60_000L,
 )

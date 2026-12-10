@@ -221,7 +221,12 @@ data class MusicTrack(
     val releaseYear: String = "",
     val language: String = "English",
     val genre: String = "",
-    val mood: String = ""
+    val mood: String = "",
+    val albumId: String = "",
+    val artistId: String = "",
+    val trackNumber: Int = 0,
+    val discNumber: Int = 1,
+    val explicit: Boolean = false
 )
 
 data class MusicAlbum(
@@ -229,14 +234,43 @@ data class MusicAlbum(
     val title: String,
     val artist: String,
     val coverUrl: String,
-    val year: String = ""
+    val year: String = "",
+    val artistId: String = "",
+    val albumType: String = "Album",
+    val releaseDate: String = "",
+    val songCount: Int = 0,
+    val genre: String = "",
+    val tracks: List<MusicTrack> = emptyList()
 )
 
 data class MusicArtist(
     val id: String,
     val name: String,
-    val imageUrl: String
+    val imageUrl: String,
+    val followers: String = "",
+    val monthlyListeners: String = "",
+    val bio: String = ""
 )
+
+data class MusicArtistDetails(
+    val artist: MusicArtist,
+    val popularTracks: List<MusicTrack> = emptyList(),
+    val albums: List<MusicAlbum> = emptyList()
+)
+
+data class MusicListeningInsights(
+    val totalPlays: Int = 0,
+    val countedPlays: Int = 0,
+    val recommendedPlays: Int = 0,
+    val recommendedHits: Int = 0,
+    val recommendedSkips: Int = 0,
+    val normalSkips: Int = 0,
+    val decayedTopTracks: List<MusicTrack> = emptyList(),
+    val allTimeTopTracks: List<Pair<MusicTrack, Int>> = emptyList()
+) {
+    val recommendedHitRatePct: Int
+        get() = if (recommendedPlays <= 0) 0 else ((recommendedHits * 100f) / recommendedPlays).toInt().coerceIn(0, 100)
+}
 
 data class MusicPlaylist(
     val id: String,

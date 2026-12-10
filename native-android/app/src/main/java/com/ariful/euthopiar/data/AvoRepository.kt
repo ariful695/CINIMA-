@@ -2146,11 +2146,49 @@ class AvoRepository(private val prefs: AppPreferences) {
                         releaseYear = o.optString("releaseYear"),
                         language = o.optString("language", "English"),
                         genre = o.optString("genre"),
-                        mood = o.optString("mood")
+                        mood = o.optString("mood"),
+                        albumId = o.optString("albumId"),
+                        artistId = o.optString("artistId"),
+                        trackNumber = o.optInt("trackNumber", i + 1),
+                        discNumber = o.optInt("discNumber", 1).coerceAtLeast(1),
+                        explicit = o.optBoolean("explicit", false)
                     )
                 )
             }
         }.distinctBy { it.id }
+    }
+
+    private fun inferAlbumType(title: String, artist: String, songCount: Int, explicitType: String = ""): String {
+        val cleanExplicit = explicitType.trim()
+        if (cleanExplicit.isNotBlank()) return cleanExplicit
+        return when {
+            title.contains(" - Single", ignoreCase = true) || (songCount in 1..2) -> "Single"
+            title.contains(" - EP", ignoreCase = true) || (songCount in 3..5) -> "EP"
+            artist.equals("Various Artists", ignoreCase = true) -> "Compilation"
+            else -> "Album"
+        }
+    }
+
+    private fun parseMusicAlbumObject(a: JSONObject): MusicAlbum? {
+        val id = a.optString("id").trim()
+        val title = a.optString("title").ifBlank { a.optString("name") }.trim()
+        if (id.isBlank() || title.isBlank()) return null
+        val artist = a.optString("artist")
+        val songCount = a.optInt("songCount", 0)
+        val year = a.optString("year")
+        return MusicAlbum(
+            id = id,
+            title = title,
+            artist = artist,
+            coverUrl = a.optString("coverUrl"),
+            year = year,
+            artistId = a.optString("artistId"),
+            albumType = inferAlbumType(title, artist, songCount, a.optString("albumType")),
+            releaseDate = a.optString("releaseDate").ifBlank { year },
+            songCount = songCount,
+            genre = a.optString("genre"),
+            tracks = parseMusicTracks(a.optJSONArray("songs"))
+        )
     }
 
     suspend fun getMusicTrending(): MusicTrendingPayload {
@@ -2164,15 +2202,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 json.optJSONArray("featuredAlbums")?.let { arr ->
                     for (i in 0 until arr.length()) {
                         val a = arr.optJSONObject(i) ?: continue
-                        add(
-                            MusicAlbum(
-                                id = a.optString("id"),
-                                title = a.optString("title").ifBlank { a.optString("name") },
-                                artist = a.optString("artist"),
-                                coverUrl = a.optString("coverUrl"),
-                                year = a.optString("year")
-                            )
-                        )
+                        parseMusicAlbumObject(a)?.let { add(it) }
                     }
                 }
             }
@@ -2184,7 +2214,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             MusicArtist(
                                 id = ar.optString("id"),
                                 name = ar.optString("name"),
-                                imageUrl = ar.optString("imageUrl").ifBlank { ar.optString("image") }
+                                imageUrl = ar.optString("imageUrl").ifBlank { ar.optString("image") },
+                                followers = ar.optString("followers"),
+                                monthlyListeners = ar.optString("monthlyListeners"),
+                                bio = ar.optString("bio")
                             )
                         )
                     }
@@ -2237,18 +2270,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val arr = json.optJSONArray("albums") ?: return@buildList
                 for (i in 0 until arr.length()) {
                     val a = arr.optJSONObject(i) ?: continue
-                    val id = a.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val title = a.optString("title").ifBlank { a.optString("name") }
-                    if (title.isBlank()) continue
-                    add(
-                        MusicAlbum(
-                            id = id,
-                            title = title,
-                            artist = a.optString("artist"),
-                            coverUrl = a.optString("coverUrl"),
-                            year = a.optString("year")
-                        )
-                    )
+                    parseMusicAlbumObject(a)?.let { add(it) }
                 }
             }.distinctBy { it.id }
             val artists = buildList {
@@ -2258,7 +2280,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val id = a.optString("id").takeIf { it.isNotBlank() } ?: continue
                     val name = a.optString("name").ifBlank { a.optString("title") }
                     if (name.isBlank()) continue
-                    add(MusicArtist(id = id, name = name, imageUrl = a.optString("imageUrl")))
+                    add(
+                        MusicArtist(
+                            id = id,
+                            name = name,
+                            imageUrl = a.optString("imageUrl"),
+                            followers = a.optString("followers"),
+                            monthlyListeners = a.optString("monthlyListeners"),
+                            bio = a.optString("bio")
+                        )
+                    )
                 }
             }.distinctBy { it.id }
             val playlists = buildList {
@@ -2283,6 +2314,116 @@ class AvoRepository(private val prefs: AppPreferences) {
         } catch (_: Exception) {
             MusicSearchPayload()
         }
+    }
+
+    suspend fun getMusicAlbumDetails(
+        id: String,
+        titleHint: String = "",
+        artistHint: String = ""
+    ): MusicAlbum? {
+        val cleanId = id.trim()
+        val effectiveId = cleanId.ifBlank { titleHint.trim() }
+        if (effectiveId.isBlank()) return null
+        val url = buildString {
+            append("${baseUrl()}/api/music/album?id=${encode(effectiveId)}")
+            if (titleHint.isNotBlank()) append("&title=${encode(titleHint.trim())}")
+            if (artistHint.isNotBlank()) append("&artist=${encode(artistHint.trim())}")
+        }
+        val body = getText(url, 20)
+        if (!body.isNullOrBlank()) {
+            val parsed = runCatching {
+                val json = JSONObject(body)
+                parseMusicAlbumObject(json)
+            }.getOrNull()
+            if (parsed != null && (parsed.tracks.isNotEmpty() || parsed.title.isNotBlank())) {
+                return parsed.copy(
+                    tracks = parsed.tracks.sortedWith(
+                        compareBy<MusicTrack> { it.discNumber.coerceAtLeast(1) }
+                            .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+                    )
+                )
+            }
+        }
+        // Fallback: search album title + artist if /api/music/album couldn't resolve synthetic ID
+        val q = "$titleHint $artistHint".trim()
+        if (q.isNotBlank()) {
+            val fallbackSongs = searchMusicCatalog(q).songs
+            if (fallbackSongs.isNotEmpty()) {
+                return MusicAlbum(
+                    id = effectiveId,
+                    title = titleHint.ifBlank { fallbackSongs.first().album.ifBlank { "Album" } },
+                    artist = artistHint.ifBlank { fallbackSongs.first().artist },
+                    coverUrl = fallbackSongs.first().coverUrl,
+                    year = fallbackSongs.first().releaseYear,
+                    artistId = fallbackSongs.first().artistId,
+                    albumType = inferAlbumType(titleHint, artistHint, fallbackSongs.size),
+                    releaseDate = fallbackSongs.first().releaseYear,
+                    songCount = fallbackSongs.size,
+                    genre = fallbackSongs.first().genre,
+                    tracks = fallbackSongs
+                )
+            }
+        }
+        return null
+    }
+
+    suspend fun getMusicArtistDetails(id: String, nameHint: String = ""): MusicArtistDetails? {
+        val cleanId = id.trim()
+        val cleanName = nameHint.trim()
+        if (cleanId.isBlank() && cleanName.isBlank()) return null
+        val url = buildString {
+            append("${baseUrl()}/api/music/artist?")
+            if (cleanId.isNotBlank()) append("id=${encode(cleanId)}")
+            if (cleanName.isNotBlank()) {
+                if (cleanId.isNotBlank()) append("&")
+                append("name=${encode(cleanName)}")
+            }
+        }
+        val body = getText(url, 20)
+        if (!body.isNullOrBlank()) {
+            val parsed = runCatching {
+                val json = JSONObject(body)
+                val artistObj = MusicArtist(
+                    id = json.optString("id").ifBlank { cleanId.ifBlank { cleanName } },
+                    name = json.optString("name").ifBlank { cleanName.ifBlank { "Artist" } },
+                    imageUrl = json.optString("imageUrl"),
+                    followers = json.optString("followers"),
+                    monthlyListeners = json.optString("monthlyListeners"),
+                    bio = json.optString("bio")
+                )
+                val tracks = parseMusicTracks(json.optJSONArray("popularTracks"))
+                val albums = buildList {
+                    val arr = json.optJSONArray("albums")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val a = arr.optJSONObject(i) ?: continue
+                            parseMusicAlbumObject(a)?.let { add(it) }
+                        }
+                    }
+                }
+                MusicArtistDetails(artist = artistObj, popularTracks = tracks, albums = albums)
+            }.getOrNull()
+            if (parsed != null && (parsed.popularTracks.isNotEmpty() || parsed.albums.isNotEmpty())) {
+                return parsed
+            }
+        }
+        if (cleanName.isNotBlank()) {
+            val cat = searchMusicCatalog(cleanName)
+            if (cat.songs.isNotEmpty() || cat.albums.isNotEmpty()) {
+                return MusicArtistDetails(
+                    artist = MusicArtist(
+                        id = cleanId.ifBlank { cleanName },
+                        name = cleanName,
+                        imageUrl = cat.artists.firstOrNull()?.imageUrl ?: cat.songs.firstOrNull()?.coverUrl.orEmpty(),
+                        followers = "Artist Catalog",
+                        monthlyListeners = "Curated Selection"
+                    ),
+                    popularTracks = cat.songs,
+                    albums = cat.albums
+                )
+            }
+        }
+        return null
     }
 
     suspend fun getMusicPlaylistDetails(id: String): MusicPlaylist? {
