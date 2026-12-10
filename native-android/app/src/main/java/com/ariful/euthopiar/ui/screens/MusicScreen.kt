@@ -3080,7 +3080,7 @@ private fun MusicLyricsOverlay(
             .systemBarsPadding()
     ) {
         // Preserve the full-screen layout while tightening fixed controls on short displays.
-        val compactLyricsLayout = maxHeight < 680.dp
+        val compactLyricsLayout = maxHeight < 760.dp
         // Flower-Clipped Background Cover Silhouette + Radial Emerald-Dark Vignette
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -3119,7 +3119,7 @@ private fun MusicLyricsOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = if (compactLyricsLayout) 4.dp else 8.dp)
+                .padding(horizontal = 16.dp, vertical = if (compactLyricsLayout) 2.dp else 8.dp)
         ) {
             // Top Bar matching MusicLyricsModal.tsx
             Row(
@@ -3211,8 +3211,8 @@ private fun MusicLyricsOverlay(
                         LazyColumn(
                             state = lyricsListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 24.dp else 52.dp, horizontal = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 12.dp else 20.dp)
+                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 16.dp else 52.dp, horizontal = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 9.dp else 20.dp)
                         ) {
                             itemsIndexed(lines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
                                 val isActive = idx == activeLineIdx
@@ -3295,8 +3295,8 @@ private fun MusicLyricsOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (compactLyricsLayout) 4.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 8.dp else 14.dp)
+                    .padding(bottom = if (compactLyricsLayout) 2.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 6.dp else 14.dp)
             ) {
                 WavyEmeraldProgressBar(
                     isPlaying = controller.isPlaying,
