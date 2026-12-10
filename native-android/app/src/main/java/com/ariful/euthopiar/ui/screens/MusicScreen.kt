@@ -297,33 +297,18 @@ fun MusicScreen(
     bottomOverlayHeight: Dp = 175.dp
 ) {
     val context = LocalContext.current
-    val activeSearchAccent = LocalAccentColor.current
-    val searchAccent = when {
-        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFEF8A00)
-        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFF7657B8)
-        else -> Color(0xFF4E76B8)
-    }
-    val searchCanvas = when {
-        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFFFF5EA)
-        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFFFFF7FF)
-        else -> Color(0xFFF4F7FF)
-    }
-    val searchCard = when {
-        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFF0E9E2)
-        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFFF5EFF9)
-        else -> Color(0xFFEBF0FA)
-    }
-    val searchPill = when {
-        activeSearchAccent.red > activeSearchAccent.blue * 1.25f -> Color(0xFFFFE2C4)
-        activeSearchAccent.blue > activeSearchAccent.red * 1.25f -> Color(0xFFECE5F2)
-        else -> Color(0xFFE5EBF8)
-    }
-    val searchChip = searchCard.copy(alpha = 0.82f)
-    val searchIconBubble = searchAccent.copy(alpha = 0.13f)
-    val searchButtonSecondary = searchAccent.copy(alpha = 0.12f)
-    val searchOutline = searchAccent.copy(alpha = 0.22f)
-    val searchText = Color(0xFF292431)
-    val searchMuted = Color(0xFF756C7B)
+    // Keep search surfaces and text in sync with AVOPLAY's active Material theme.
+    // The previous fixed pastel palette caused light cards/text to clash with the dark app.
+    val searchAccent = LocalAccentColor.current
+    val searchCanvas = AvoColors.BgDark
+    val searchCard = AvoColors.CardDark
+    val searchPill = AvoColors.TileDark
+    val searchChip = AvoColors.TileDark
+    val searchIconBubble = searchAccent.copy(alpha = 0.18f)
+    val searchButtonSecondary = AvoColors.TileDark
+    val searchOutline = AvoColors.GlassBorder
+    val searchText = AvoColors.TextPrimary
+    val searchMuted = AvoColors.TextSecondary
     val searchHeading = searchAccent
     val scope = rememberCoroutineScope()
     var musicSubView by remember(startInSearch) { mutableStateOf(if (startInSearch) "search" else "home") } // home | explore | library | search | album | artist | detail
