@@ -859,36 +859,46 @@ class MusicPlayerController(
         excludedIds: Set<String>,
     ): List<MusicTrack> {
         val found = LinkedHashMap<String, MusicTrack>()
-        fun addAll(tracks: List<MusicTrack>) {
+        val seedArtist = seed.artist.lowercase().filter { it.isLetterOrDigit() }
+        val seedGenre = seed.genre.trim().lowercase()
+        val seedMood = seed.mood.trim().lowercase()
+
+        fun addAll(tracks: List<MusicTrack>, queryContext: String = "") {
+            val normalizedQuery = queryContext.lowercase().filter { it.isLetterOrDigit() }
+            val queryHasArtist = seedArtist.length > 2 && normalizedQuery.contains(seedArtist)
+            val queryHasGenre = seedGenre.length > 2 &&
+                normalizedQuery.contains(seedGenre.filter { it.isLetterOrDigit() })
             for (candidate in tracks) {
                 if (candidate.id.isBlank() || candidate.id == seed.id) continue
                 if (candidate.id in excludedIds || candidate.id in dislikedTrackIds) continue
                 if (found.containsKey(candidate.id)) continue
 
-                val seedArtist = seed.artist.lowercase().filter { it.isLetterOrDigit() }
                 val candidateArtist = candidate.artist.lowercase().filter { it.isLetterOrDigit() }
-                val artistMatch = seedArtist.isNotBlank() &&
+                val artistMatch = seedArtist.isNotBlank() && candidateArtist.isNotBlank() &&
                     (candidateArtist.contains(seedArtist) || seedArtist.contains(candidateArtist))
-                val seedGenre = seed.genre.trim().lowercase()
                 val candidateGenre = candidate.genre.trim().lowercase()
-                val genreMatch = seedGenre.isBlank() || candidateGenre.isBlank() ||
-                    seedGenre == candidateGenre ||
-                    seedGenre.split(Regex("\\s+")).any { it.length > 2 && candidateGenre.contains(it) }
-                val seedMood = seed.mood.trim().lowercase()
+                val genreMatch = seedGenre.isNotBlank() && candidateGenre.isNotBlank() &&
+                    (seedGenre == candidateGenre ||
+                        seedGenre.split(Regex("\\s+")).any { it.length > 2 && candidateGenre.contains(it) })
                 val candidateMood = candidate.mood.trim().lowercase()
-                val moodMatch = seedMood.isBlank() || candidateMood.isBlank() ||
-                    seedMood == candidateMood || candidateMood.contains(seedMood) || seedMood.contains(candidateMood)
+                val moodMatch = seedMood.isNotBlank() && candidateMood.isNotBlank() &&
+                    (seedMood == candidateMood || candidateMood.contains(seedMood) || seedMood.contains(candidateMood))
 
-                // Keep a different genre only when artist identity or mood provides a
-                // meaningful continuity link; never fill the queue with random tracks.
-                if (artistMatch || (genreMatch && moodMatch) || (seedGenre.isBlank() && moodMatch)) {
+                // Missing metadata may inherit relevance only from a search explicitly
+                // built around this seed's artist or genre. A known different genre is rejected.
+                val inferredFromQuery =
+                    (candidateGenre.isBlank() && queryHasGenre) ||
+                    (candidateArtist.isBlank() && queryHasArtist)
+                val sameGenreAndMood = genreMatch &&
+                    (seedMood.isBlank() || candidateMood.isBlank() || moodMatch)
+                if (artistMatch || sameGenreAndMood || (seedGenre.isBlank() && moodMatch) || inferredFromQuery) {
                     found[candidate.id] = candidate
                 }
             }
         }
 
         runCatching { repository.getMusicRadioRecommendations(seed, excludedIds.toList()) }
-            .getOrNull()?.let(::addAll)
+            .getOrNull()?.let { addAll(it, "${seed.artist} ${seed.genre} ${seed.mood}") }
 
         val artist = seed.artist.trim()
         val genre = seed.genre.trim()
@@ -904,7 +914,7 @@ class MusicPlayerController(
         for (query in queries) {
             if (found.size >= 100) break
             val results = runCatching { repository.searchMusic(query) }.getOrDefault(emptyList())
-            addAll(results)
+            addAll(results, query)
         }
         return found.values.take(120)
     }
