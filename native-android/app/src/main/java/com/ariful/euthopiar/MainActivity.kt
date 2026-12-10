@@ -651,7 +651,7 @@ private fun AvoPlayNativeApp(
                         (context as? ComponentActivity)?.window?.let { activityWindow ->
                             WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).isAppearanceLightStatusBars = isSearch
                         }
-                    }
+                    },
                     bottomOverlayHeight = bottomOverlayHeight
                 )
 
@@ -687,7 +687,7 @@ private fun AvoPlayNativeApp(
                         (context as? ComponentActivity)?.window?.let { activityWindow ->
                             WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).isAppearanceLightStatusBars = isSearch
                         }
-                    }
+                    },
                     bottomOverlayHeight = bottomOverlayHeight
                 )
 
