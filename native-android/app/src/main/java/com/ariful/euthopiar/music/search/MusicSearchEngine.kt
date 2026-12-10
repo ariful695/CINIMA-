@@ -141,7 +141,7 @@ object MusicSearchEngine {
 
             val plays = playCounts[t.id] ?: 0
             val clicks = searchClickCounts["song:${t.id}"] ?: 0
-            val remoteBonus = remoteSongRank[t.id]?.let { max(0.0, 2.2 - it * 0.08) } ?: 0.0
+            val remoteBonus = remoteSongRank[t.id]?.let { max(0.0, 30.0 - it * 0.01) } ?: 0.0
             val exactBonus = if (normalize(t.title) == qNorm) 4.2 else 0.0
             val likedBonus = if (t.id in likedIds) 1.15 else 0.0
             val penalty = if (t.id in skipPenalties) 3.5 else 0.0
@@ -162,7 +162,7 @@ object MusicSearchEngine {
             val isRemote = a.id in remoteArtistRank
             if (rel <= 0.0 && !isRemote) return@mapNotNull null
             val clicks = searchClickCounts["artist:${a.id}"] ?: 0
-            val remoteBonus = remoteArtistRank[a.id]?.let { max(0.0, 2.0 - it * 0.12) } ?: 0.0
+            val remoteBonus = remoteArtistRank[a.id]?.let { max(0.0, 30.0 - it * 0.01) } ?: 0.0
             val exactBonus = if (normalize(a.name) == qNorm) 4.8 else 0.0
             val totalScore = (if (rel > 0.0) rel else 1.0) + remoteBonus + exactBonus + 0.35 * ln(1.0 + clicks)
             a to totalScore
@@ -174,19 +174,21 @@ object MusicSearchEngine {
             val isRemote = al.id in remoteAlbumRank
             if (rel <= 0.0 && !isRemote) return@mapNotNull null
             val clicks = searchClickCounts["album:${al.id}"] ?: 0
-            val remoteBonus = remoteAlbumRank[al.id]?.let { max(0.0, 1.8 - it * 0.1) } ?: 0.0
+            val remoteBonus = remoteAlbumRank[al.id]?.let { max(0.0, 30.0 - it * 0.01) } ?: 0.0
             val exactBonus = if (normalize(al.title) == qNorm) 4.0 else 0.0
             val totalScore = (if (rel > 0.0) rel else 1.0) + remoteBonus + exactBonus + 0.35 * ln(1.0 + clicks)
             al to totalScore
         }.sortedByDescending { it.second }
 
         val remotePlaylistRank = remote.playlists.withIndex().associate { (idx, pl) -> pl.id to idx }
+        val remotePlaylistRank = remote.playlists.withIndex().associate { (idx, pl) -> pl.id to idx }
         val scoredPlaylists = mergedPlaylists.mapNotNull { pl ->
             val rel = textRelevance(qNorm, qTokens, pl.title, listOf(pl.creator))
-            val isRemote = pl.id in remotePlaylistRank
-            if (rel <= 0.0 && !isRemote) return@mapNotNull null
-            val clicks = searchClickCounts["playlist:${pl.id}"] ?: 0
-            val totalScore = (if (rel > 0.0) rel else 0.9) + 0.35 * ln(1.0 + clicks)
+            val remoteIndex = remotePlaylistRank[pl.id]
+            if (rel <= 0.0 && remoteIndex == null) return@mapNotNull null
+            val clicks = searchClickCounts["playlist:" + pl.id] ?: 0
+            val remoteBonus = remoteIndex?.let { max(0.0, 30.0 - it * 0.01) } ?: 0.0
+            val totalScore = (if (rel > 0.0) rel else 1.0) + remoteBonus + 0.35 * ln(1.0 + clicks)
             pl to totalScore
         }.sortedByDescending { it.second }
 

@@ -1515,6 +1515,31 @@ fun MusicScreen(
                     }
                 }
 
+                if (searchSuggestions.recommendedTracks.isNotEmpty()) {
+                    item(key = "youtubeMusicRecommendedSuggestions") {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("Recommended while typing", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                items(searchSuggestions.recommendedTracks, key = { "yt-suggest-track-${it.id}" }) { track ->
+                                    Column(
+                                        modifier = Modifier.width(116.dp).clip(RoundedCornerShape(14.dp)).background(RhythmCardBg)
+                                            .clickable { controller.playTrack(track, searchSuggestions.recommendedTracks) }.padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                                            contentDescription = track.title, contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(10.dp))
+                                        )
+                                        Text(track.title, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist, color = RhythmSubText, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (searchSuggestions.queries.isNotEmpty()) {
                     item(key = "youtubeMusicSearchSuggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {

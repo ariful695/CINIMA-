@@ -217,7 +217,7 @@ internal object YouTubeMusicSearchClient {
                     )
                 )
             type.contains("album") || type.contains("single") || type.contains("ep") || browseId.startsWith("MPRE") || browseId.startsWith("OLAK") ->
-                ParsedMusic.Album(MusicAlbum(browseId, title, artistName, image, year, artistId, type = ""))
+                ParsedMusic.Album(MusicAlbum(browseId, title, artistName, image, year, artistId, albumType = "Album"))
             else -> null
         }
     }

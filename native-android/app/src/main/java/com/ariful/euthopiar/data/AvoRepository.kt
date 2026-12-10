@@ -2267,7 +2267,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         val clean = query.trim()
         if (clean.isBlank()) return MusicSearchPayload()
         val youtubeResults = YouTubeMusicSearchClient.search(clean)
-        if (youtubeResults.hasResults()) return youtubeResults
+        if (youtubeResults.songs.isNotEmpty() || youtubeResults.albums.isNotEmpty() || youtubeResults.artists.isNotEmpty() || youtubeResults.playlists.isNotEmpty()) return youtubeResults
         return searchMusicCatalogLegacy(clean)
     }
 
