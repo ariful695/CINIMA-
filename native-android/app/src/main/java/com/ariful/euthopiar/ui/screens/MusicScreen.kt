@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -3072,12 +3073,14 @@ private fun MusicLyricsOverlay(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF101211))
             .systemBarsPadding()
     ) {
+        // Preserve the full-screen layout while tightening fixed controls on short displays.
+        val compactLyricsLayout = maxHeight < 680.dp
         // Flower-Clipped Background Cover Silhouette + Radial Emerald-Dark Vignette
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -3116,7 +3119,7 @@ private fun MusicLyricsOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = if (compactLyricsLayout) 4.dp else 8.dp)
         ) {
             // Top Bar matching MusicLyricsModal.tsx
             Row(
@@ -3130,7 +3133,7 @@ private fun MusicLyricsOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(if (compactLyricsLayout) 40.dp else 44.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF242725))
                             .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
@@ -3170,7 +3173,7 @@ private fun MusicLyricsOverlay(
                     }
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(if (compactLyricsLayout) 40.dp else 44.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF3A7D25))
                             .border(1.dp, Color(0x668DE084), CircleShape)
@@ -3190,7 +3193,7 @@ private fun MusicLyricsOverlay(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = if (compactLyricsLayout) 4.dp else 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 when {
@@ -3208,8 +3211,8 @@ private fun MusicLyricsOverlay(
                         LazyColumn(
                             state = lyricsListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = 52.dp, horizontal = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 24.dp else 52.dp, horizontal = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 12.dp else 20.dp)
                         ) {
                             itemsIndexed(lines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
                                 val isActive = idx == activeLineIdx
@@ -3255,9 +3258,9 @@ private fun MusicLyricsOverlay(
                                     Text(
                                         text = styledLine,
                                         color = Color.White,
-                                        fontSize = if (isActive) 22.5.sp else 18.sp,
+                                        fontSize = if (isActive) { if (compactLyricsLayout) 20.sp else 22.5.sp } else 18.sp,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                        lineHeight = if (isActive) 30.sp else 24.sp,
+                                        lineHeight = if (isActive) { if (compactLyricsLayout) 26.sp else 30.sp } else 24.sp,
                                         textAlign = TextAlign.Center
                                     )
                                 }
@@ -3292,8 +3295,8 @@ private fun MusicLyricsOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(bottom = if (compactLyricsLayout) 4.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 8.dp else 14.dp)
             ) {
                 WavyEmeraldProgressBar(
                     isPlaying = controller.isPlaying,
@@ -3309,14 +3312,14 @@ private fun MusicLyricsOverlay(
                         .clip(RoundedCornerShape(32.dp))
                         .background(Color(0xFF1C1E1C))
                         .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(32.dp))
-                        .padding(10.dp),
+                        .padding(if (compactLyricsLayout) 7.dp else 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // 1. Lime #D7E56C Previous
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFD7E56C))
                             .clickable { controller.playPrevious() },
@@ -3328,7 +3331,7 @@ private fun MusicLyricsOverlay(
                     // 2. #282B28 -10s Rewind
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF282B28))
                             .clickable {
@@ -3350,8 +3353,8 @@ private fun MusicLyricsOverlay(
                     // 3. Morphing #8DE084 Play/Pause
                     Box(
                         modifier = Modifier
-                            .width(84.dp)
-                            .height(54.dp)
+                            .width(if (compactLyricsLayout) 72.dp else 84.dp)
+                            .height(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(RoundedCornerShape(emeraldPlayRadius))
                             .background(Color(0xFF8DE084))
                             .clickable { controller.togglePlayPause() },
@@ -3377,7 +3380,7 @@ private fun MusicLyricsOverlay(
                     // 4. #282B28 +10s Forward
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF282B28))
                             .clickable {
@@ -3399,7 +3402,7 @@ private fun MusicLyricsOverlay(
                     // 5. Lime #D7E56C Next
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFD7E56C))
                             .clickable { controller.playNext() },
@@ -3417,7 +3420,7 @@ private fun MusicLyricsOverlay(
                 ) {
                     Row(
                         modifier = Modifier
-                            .height(42.dp)
+                            .height(if (compactLyricsLayout) 36.dp else 42.dp)
                             .clip(RoundedCornerShape(50))
                             .background(if (controller.isShuffled) Color(0xFF2C4B24) else Color(0xFF232623))
                             .border(
@@ -3444,11 +3447,11 @@ private fun MusicLyricsOverlay(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(14.dp))
+                    Spacer(modifier = Modifier.width(if (compactLyricsLayout) 8.dp else 14.dp))
 
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFECEEE9))
                             .clickable { onBackToPlayer() },
@@ -3457,12 +3460,12 @@ private fun MusicLyricsOverlay(
                         Icon(Icons.Rounded.Subtitles, "Close Lyrics", tint = Color(0xFF121411), modifier = Modifier.size(21.dp))
                     }
 
-                    Spacer(modifier = Modifier.width(14.dp))
+                    Spacer(modifier = Modifier.width(if (compactLyricsLayout) 8.dp else 14.dp))
 
                     val repActive = controller.repeatMode != "off"
                     Row(
                         modifier = Modifier
-                            .height(42.dp)
+                            .height(if (compactLyricsLayout) 36.dp else 42.dp)
                             .clip(RoundedCornerShape(50))
                             .background(if (repActive) Color(0xFF2C4B24) else Color(0xFF232623))
                             .border(
@@ -3509,7 +3512,7 @@ private fun MusicLyricsOverlay(
                                 onBackToPlayer()
                                 onOpenQuality()
                             }
-                            .padding(8.dp),
+                            .padding(if (compactLyricsLayout) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -3520,7 +3523,7 @@ private fun MusicLyricsOverlay(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(if (compactLyricsLayout) 30.dp else 34.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFA5EB9B)),
                                 contentAlignment = Alignment.Center
@@ -3566,7 +3569,7 @@ private fun MusicLyricsOverlay(
                                 onBackToPlayer()
                                 onOpenQueue()
                             }
-                            .padding(8.dp),
+                            .padding(if (compactLyricsLayout) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -3577,7 +3580,7 @@ private fun MusicLyricsOverlay(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(if (compactLyricsLayout) 30.dp else 34.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFA5EB9B)),
                                 contentAlignment = Alignment.Center
