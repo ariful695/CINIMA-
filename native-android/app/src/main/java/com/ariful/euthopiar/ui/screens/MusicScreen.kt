@@ -1519,6 +1519,29 @@ fun MusicScreen(
                     }
                 }
 
+                if (searchSuggestions.queries.isNotEmpty()) {
+                    item(key = "youtubeMusicSearchSuggestions") {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Search suggestions", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                            searchSuggestions.queries.distinct().take(7).forEach { suggestion ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(AvoColors.MusicCapsule)
+                                        .clickable { searchQuery = suggestion }
+                                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Search, null, tint = RhythmSubText, modifier = Modifier.size(19.dp))
+                                    Text(suggestion, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (searchSuggestions.recommendedTracks.isNotEmpty()) {
                     item(key = "youtubeMusicRecommendedSuggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1543,29 +1566,6 @@ fun MusicScreen(
                                         Text(track.artist, color = RhythmSubText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Icon(Icons.Rounded.PlayArrow, null, tint = RhythmLavenderSoft, modifier = Modifier.size(21.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (searchSuggestions.queries.isNotEmpty()) {
-                    item(key = "youtubeMusicSearchSuggestions") {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Search suggestions", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
-                            searchSuggestions.queries.distinct().take(7).forEach { suggestion ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(AvoColors.MusicCapsule)
-                                        .clickable { searchQuery = suggestion }
-                                        .padding(horizontal = 14.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Search, null, tint = RhythmSubText, modifier = Modifier.size(19.dp))
-                                    Text(suggestion, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
