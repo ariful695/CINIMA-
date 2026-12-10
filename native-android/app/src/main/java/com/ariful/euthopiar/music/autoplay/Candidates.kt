@@ -123,6 +123,19 @@ class CandidateGenerator(
             if (!cfg.allowExplicit && t.explicit) return null
             if (t.durationMs < cfg.minDurationMs || t.durationMs > cfg.maxDurationMs) return null
             if (cfg.strictLanguages && cfg.preferredLanguages.isNotEmpty() && t.language !in cfg.preferredLanguages) return null
+
+            // Hard continuity guard: do not let the taste model jump to an unrelated
+            // genre. Same album and same artist remain valid higher-priority exceptions.
+            val anchor = ctx.anchor
+            val sameAlbum = !anchor.albumId.isNullOrBlank() && t.albumId == anchor.albumId
+            val sameArtist = t.artistIds.any { it in anchor.artistIds }
+            val sameGenreAndMood = if (anchor.genres.isEmpty()) {
+                true
+            } else {
+                t.genres.any { it in anchor.genres } &&
+                    (anchor.moods.isEmpty() || t.moods.isEmpty() || t.moods.any { it in anchor.moods })
+            }
+            if (!sameAlbum && !sameArtist && !sameGenreAndMood) return null
             return t
         }
 
