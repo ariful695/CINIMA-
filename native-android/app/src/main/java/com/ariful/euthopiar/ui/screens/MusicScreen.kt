@@ -123,6 +123,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -289,7 +291,8 @@ fun MusicScreen(
     onAddTrackToPlaylist: (String, MusicTrack) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onOpenNowPlaying: () -> Unit,
-    startInSearch: Boolean = false
+    startInSearch: Boolean = false,
+    onSearchModeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activeSearchAccent = LocalAccentColor.current
@@ -322,6 +325,10 @@ fun MusicScreen(
     val searchHeading = searchAccent
     val scope = rememberCoroutineScope()
     var musicSubView by remember(startInSearch) { mutableStateOf(if (startInSearch) "search" else "home") } // home | explore | library | search | album | artist | detail
+    SideEffect { onSearchModeChanged(musicSubView == "search") }
+    DisposableEffect(Unit) {
+        onDispose { onSearchModeChanged(false) }
+    }
     var prevSubView by remember { mutableStateOf("home") }
     var libraryFilter by remember { mutableStateOf("liked") }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -1643,8 +1650,8 @@ fun MusicScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
                                             Icon(Icons.Rounded.History, null, tint = searchMuted, modifier = Modifier.size(18.dp))
-                                            Text(q, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Icon(Icons.Rounded.Close, "Remove search", tint = RhythmSubText, modifier = Modifier.size(16.dp).clickable { controller.removeSearchHistory(q) })
+                                            Text(q, color = searchText, fontSize = 14.sp, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(Icons.Rounded.Close, "Remove search", tint = searchMuted, modifier = Modifier.size(16.dp).clickable { controller.removeSearchHistory(q) })
                                         }
                                     }
                                 }
@@ -1656,7 +1663,7 @@ fun MusicScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "Browse by mood",
-                                color = Color.White,
+                                color = searchHeading,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -1689,7 +1696,7 @@ fun MusicScreen(
                         item(key = "searchSuggestedSongsHeader") {
                             Text(
                                 text = "Popular Right Now",
-                                color = Color.White,
+                                color = searchHeading,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 16.dp)

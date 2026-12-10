@@ -642,6 +642,9 @@ private fun AvoPlayNativeApp(
                     onOpenNowPlaying = {
                         nowPlayingInitialView = "player"
                         showNowPlayingSheet = true
+                    },
+                    onSearchModeChanged = { isSearch ->
+                        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = isSearch
                     }
                 )
 
@@ -672,7 +675,10 @@ private fun AvoPlayNativeApp(
                         nowPlayingInitialView = "player"
                         showNowPlayingSheet = true
                     },
-                    startInSearch = true
+                    startInSearch = true,
+                    onSearchModeChanged = { isSearch ->
+                        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = isSearch
+                    }
                 )
 
                 NavTab.SETTINGS -> SettingsScreen(
