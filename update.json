@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.172",
-  "latestVersionCode": 172,
+  "latestVersion": "1.2.175",
+  "latestVersionCode": 175,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.172-172/AVOPLAY.apk",
-  "sha256": "6c2c09d56a313d18790b1c43711dd8b5315b51eb5046b3cf728b30c9f8f775cf",
-  "fileSizeBytes": 18365195,
-  "releaseNotes": "• Polish music hero with artwork-matched accent lighting\n• Refine playlist detail screen styling\n• Polish music discovery search screen UI",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.175-175/AVOPLAY.apk",
+  "sha256": "9fd1f86be858078b1974ded048a4763cf3f482c323786857aa74410f24429e3f",
+  "fileSizeBytes": 18381579,
+  "releaseNotes": "• Fix search ranking compilation and preserve coroutine cancellation\n• Refine YouTube Music search parsing and preserve server ranking\n• Replace music search with YouTube Music InnerTube search and suggestions\n• Polish music hero with artwork-matched accent lighting",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T15:26:49.102Z"
+  "updatedAt": "2026-12-10T15:39:34.981Z"
 }
