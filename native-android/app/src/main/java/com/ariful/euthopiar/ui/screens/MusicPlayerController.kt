@@ -1,0 +1,1098 @@
+package com.ariful.euthopiar.ui.screens
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.audiofx.Visualizer
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.ariful.euthopiar.MusicPlaybackService
+import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.MusicListeningInsights
+import com.ariful.euthopiar.data.MusicLyricsData
+import com.ariful.euthopiar.data.MusicPlaybackSnapshot
+import com.ariful.euthopiar.data.MusicTrack
+import com.ariful.euthopiar.music.autoplay.EndReason
+import com.ariful.euthopiar.music.autoplay.ExplicitFeedback
+import com.ariful.euthopiar.music.autoplay.Origin
+import com.ariful.euthopiar.music.autoplay.PlaybackEvent
+import com.ariful.euthopiar.music.autoplay.QueueItem
+import com.ariful.euthopiar.music.autoplay.RepeatMode
+import com.ariful.euthopiar.music.autoplay.TuneflowAutoplayHost
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+data class MusicQueueEntry(
+    val track: MusicTrack,
+    val origin: Origin,
+    val reasons: List<String> = emptyList(),
+    val isCurrent: Boolean = false,
+)
+
+class MusicPlayerController(
+    context: Context,
+    private val repository: AvoRepository,
+    private val prefs: AppPreferences? = null,
+) {
+    private val appContext = context.applicationContext
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var pendingMediaItem: MediaItem? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var progressJob: Job? = null
+    private var resolveJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var radioEnrichJob: Job? = null
+    private var audioVisualizer: Visualizer? = null
+
+    private var pendingRestorePositionMs: Long? = null
+    private var pendingRestoreTrackId: String? = null
+    private var pendingRestoreWasPlaying: Boolean = false
+    private var lastSnapshotWriteAtMs: Long = 0L
+
+    // Tuneflow autoplay coordinator state (wall-clock playback tracking & pre-resolved stream cache)
+    private val autoplayHost = TuneflowAutoplayHost(appContext, prefs)
+    private val preResolvedUrls = ConcurrentHashMap<String, String>()
+    private var trackingId: String? = null
+    private var trackingWasAutoplay: Boolean = false
+    private var trackingDurationMs: Long = 0L
+    private var listenedMs: Long = 0L
+    private var playingSince: Long = -1L
+    private var consecutiveErrors: Int = 0
+    private var lastRadioSeedId: String? = null
+    private var fadeInOnCurrentStart: Boolean = false
+
+    var visualizerLevels by mutableStateOf(List(24) { 0.02f })
+        private set
+    var visualizerHasSignal by mutableStateOf(false)
+        private set
+    var visualizerBassEnergy by mutableFloatStateOf(0f)
+        private set
+    var visualizerPhase by mutableFloatStateOf(0f)
+        private set
+    private var smoothedVisualizerLevels = FloatArray(24) { 0.02f }
+    var beatSequence by mutableIntStateOf(0)
+        private set
+
+    var currentTrack by mutableStateOf<MusicTrack?>(null)
+        private set
+    var queue by mutableStateOf<List<MusicTrack>>(emptyList())
+        private set
+    var queueEntries by mutableStateOf<List<MusicQueueEntry>>(emptyList())
+        private set
+    var currentQueueOrigin by mutableStateOf(Origin.CONTEXT)
+        private set
+    var currentAutoplayReasons by mutableStateOf<List<String>>(emptyList())
+        private set
+    private var autoplayEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true)
+    val autoplayEnabled: Boolean
+        get() = autoplayEnabledState
+    private var timeOfDayBiasEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_time_of_day_bias", true) ?: true)
+    val timeOfDayBiasEnabled: Boolean
+        get() = timeOfDayBiasEnabledState
+    private var crossfadeSecondsState by mutableIntStateOf((prefs?.getSettingInt("music_crossfade_seconds", 0) ?: 0).coerceIn(0, 8))
+    val crossfadeSeconds: Int
+        get() = crossfadeSecondsState
+    var dislikedTrackIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var excludedTasteIds by mutableStateOf<Set<String>>(prefs?.getExcludedMusicTasteIds().orEmpty())
+        private set
+    var catalogTrackCount by mutableIntStateOf(0)
+        private set
+    var engineObservations by mutableIntStateOf(0)
+        private set
+    var listeningInsights by mutableStateOf(MusicListeningInsights())
+        private set
+    var madeForYouTracks by mutableStateOf<List<MusicTrack>>(emptyList())
+        private set
+    var musicRecentSearches by mutableStateOf<List<String>>(prefs?.getMusicRecentSearches().orEmpty())
+        private set
+    var searchClickCounts by mutableStateOf<Map<String, Int>>(prefs?.getMusicSearchClickCounts().orEmpty())
+        private set
+
+    var recentTracks by mutableStateOf<List<MusicTrack>>(prefs?.getRecentMusicTracks().orEmpty())
+        private set
+    var isPlaying by mutableStateOf(false)
+        private set
+    var isBuffering by mutableStateOf(false)
+        private set
+    var isShuffled by mutableStateOf(false)
+        private set
+    var repeatMode by mutableStateOf("off") // "off" | "all" | "one"
+        private set
+    var audioQuality by mutableStateOf("MAX") // "LOW" | "MED" | "HIGH" | "MAX"
+        private set
+    var currentPosMs by mutableLongStateOf(0L)
+        private set
+    var durationMs by mutableLongStateOf(0L)
+        private set
+    var lyricsData by mutableStateOf<MusicLyricsData?>(null)
+        private set
+    var lyricsLoading by mutableStateOf(false)
+        private set
+    var lyricsSyncOffsetMs by mutableLongStateOf(0L)
+        private set
+    val lyrics: String?
+        get() = lyricsData?.plainLyrics
+    var errorMessage by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        MusicPlaybackService.onSkipNextRequested = {
+            scope.launch { playNext() }
+        }
+        MusicPlaybackService.onSkipPreviousRequested = {
+            scope.launch { playPrevious() }
+        }
+
+        val initialSeeds = (prefs?.getRecentMusicTracks().orEmpty() + prefs?.getLikedTracks().orEmpty())
+            .distinctBy { it.id }
+        autoplayHost.initializeAsync(initialSeeds) {
+            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
+            syncEngineDiagnostics()
+            refreshQueueState()
+            refreshInsights()
+            prefetchNextAudioUrl()
+        }
+
+        val sessionToken = SessionToken(appContext, ComponentName(appContext, MusicPlaybackService::class.java))
+        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+        controllerFuture = future
+
+        future.addListener({
+            try {
+                val controller = future.get()
+                mediaController = controller
+                attachControllerListener(controller)
+                pendingMediaItem?.let { item ->
+                    pendingMediaItem = null
+                    controller.setMediaItem(item)
+                    controller.prepare()
+                    controller.play()
+                } ?: restoreSavedPlayback()
+            } catch (_: Exception) {
+            }
+        }, ContextCompat.getMainExecutor(appContext))
+
+        progressJob = scope.launch {
+            while (true) {
+                val mc = mediaController
+                if (mc != null) {
+                    if (mc.currentPosition >= 0L) currentPosMs = mc.currentPosition
+                    if (mc.duration > 0) durationMs = mc.duration
+                    updateCrossfadeVolume(mc)
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastSnapshotWriteAtMs >= 1_000L) {
+                        persistPlaybackSnapshot()
+                        lastSnapshotWriteAtMs = now
+                    }
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private fun attachControllerListener(controller: MediaController) {
+        controller.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                val id = trackingId ?: return
+                val now = SystemClock.elapsedRealtime()
+                if (playing) {
+                    if (playingSince < 0L) playingSince = now
+                } else if (playingSince >= 0L) {
+                    listenedMs += now - playingSince
+                    playingSince = -1L
+                }
+                if (trackingDurationMs <= 0L && controller.duration > 0L) {
+                    trackingDurationMs = controller.duration
+                }
+                // Keep snapshot accurate when pausing/resuming
+                if (id == currentTrack?.id) persistPlaybackSnapshot()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    durationMs = controller.duration.coerceAtLeast(0L)
+                    if (trackingDurationMs <= 0L && durationMs > 0L) {
+                        trackingDurationMs = durationMs
+                    }
+                } else if (playbackState == Player.STATE_ENDED) {
+                    handleNaturalTrackEnd(controller)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val cur = currentTrack ?: return
+                preResolvedUrls.remove(cur.id)
+                finishTracking(EndReason.ERROR)
+                consecutiveErrors++
+                if (consecutiveErrors < 5) {
+                    errorMessage = "Audio stream unavailable for ${cur.title}. Trying the next track…"
+                    scope.launch {
+                        delay(350L)
+                        if (currentTrack?.id == cur.id) {
+                            advanceQueue(naturalEnd = false, reasonOnEmpty = EndReason.ERROR)
+                        }
+                    }
+                } else {
+                    isBuffering = false
+                    errorMessage = "Playback failed after multiple tracks. Check your connection and try again."
+                }
+            }
+        })
+    }
+
+    private fun handleNaturalTrackEnd(controller: MediaController) {
+        val cur = currentTrack ?: return
+        finishTracking(EndReason.FINISHED)
+        val nextItem = autoplayHost.queue.next(naturalEnd = true)
+        if (nextItem == null) {
+            if (autoplayEnabled) {
+                fetchOnlineRadioFallbackAndPlay(cur)
+            } else {
+                isPlaying = false
+                refreshQueueState()
+            }
+            return
+        }
+        if (repeatMode == "one" && nextItem.track.id == cur.id) {
+            fadeInOnCurrentStart = false
+            controller.volume = 1f
+            beginTracking(cur, wasAutoplay = false)
+            controller.seekTo(0L)
+            controller.play()
+            refreshQueueState()
+            return
+        }
+        fadeInOnCurrentStart = crossfadeSeconds > 0
+        val nextMusic = autoplayHost.resolveMusicTrack(nextItem.track)
+        loadQueueItem(nextItem, nextMusic, isRestoring = false)
+    }
+
+    // ---------------------------------------------------------------- Audio Visualizer
+
+    fun startAudioVisualizer() {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        val sessionId = MusicPlaybackService.audioSessionId
+        if (sessionId <= 0 || audioVisualizer != null) return
+
+        var effect: Visualizer? = null
+        runCatching {
+            var bassFloor = 0.035f
+            var lastBeatAtMs = 0L
+            val captureRange = Visualizer.getCaptureSizeRange()
+            val captureSize = 512.coerceIn(captureRange[0], captureRange[1])
+            effect = Visualizer(sessionId).also { visualizer ->
+                visualizer.captureSize = captureSize
+                val captureRate = Visualizer.getMaxCaptureRate().coerceAtMost(20_000).coerceAtLeast(10_000)
+                val listenerResult = visualizer.setDataCaptureListener(
+                    object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(
+                            visualizer: Visualizer,
+                            waveform: ByteArray,
+                            samplingRate: Int
+                        ) = Unit
+
+                        override fun onFftDataCapture(
+                            visualizer: Visualizer,
+                            fft: ByteArray,
+                            samplingRate: Int
+                        ) {
+                            if (!isPlaying || fft.size < 16) return
+                            val binCount = fft.size / 2
+                            if (binCount < 8) return
+                            val magnitudes = FloatArray(binCount)
+                            var strongestBin = 0f
+                            for (bin in 1 until binCount) {
+                                val real = fft[bin * 2].toInt()
+                                val imaginary = fft[bin * 2 + 1].toInt()
+                                val magnitude = kotlin.math.sqrt(
+                                    (real * real + imaginary * imaginary).toFloat()
+                                )
+                                magnitudes[bin] = magnitude
+                                strongestBin = maxOf(strongestBin, magnitude)
+                            }
+
+                            val logMax = kotlin.math.ln((binCount - 1).toFloat().coerceAtLeast(2f))
+                            val levels = List(24) { index ->
+                                val first = kotlin.math.exp(logMax * (index.toFloat() / 24f))
+                                    .toInt().coerceIn(1, binCount - 1)
+                                val last = kotlin.math.exp(logMax * ((index + 1).toFloat() / 24f))
+                                    .toInt().coerceIn(first + 1, binCount)
+                                var peak = 0f
+                                for (bin in first until last) peak = maxOf(peak, magnitudes[bin])
+                                ((peak - 3.5f) / 105f).coerceIn(0f, 1f)
+                            }
+                            val bassEnergy = levels.take(5).average().toFloat().coerceIn(0f, 1f)
+                            val hasSignal = strongestBin > 5f && levels.any { it > 0.025f }
+
+                            val now = SystemClock.elapsedRealtime()
+                            val isBeat = bassEnergy > maxOf(0.14f, bassFloor * 1.34f) &&
+                                now - lastBeatAtMs > 190L
+                            bassFloor = bassFloor * 0.94f + bassEnergy * 0.06f
+                            if (isBeat) lastBeatAtMs = now
+
+                            val smoothed = FloatArray(levels.size) { index ->
+                                val previous = smoothedVisualizerLevels[index]
+                                val target = levels[index]
+                                val response = if (target > previous) 0.48f else 0.20f
+                                (previous + (target - previous) * response).coerceIn(0.04f, 1f)
+                            }
+                            smoothedVisualizerLevels = smoothed
+                            scope.launch {
+                                visualizerLevels = smoothed.toList()
+                                visualizerBassEnergy = bassEnergy
+                                visualizerPhase = (visualizerPhase + 0.16f) % 6.2831855f
+                                visualizerHasSignal = hasSignal
+                                if (isBeat) beatSequence++
+                            }
+                        }
+                    },
+                    captureRate,
+                    false,
+                    true
+                )
+                check(listenerResult == Visualizer.SUCCESS) { "Audio FFT listener unavailable: $listenerResult" }
+                visualizer.enabled = true
+            }
+            audioVisualizer = effect
+        }.onFailure {
+            runCatching { effect?.enabled = false }
+            runCatching { effect?.release() }
+            audioVisualizer = null
+            visualizerHasSignal = false
+            visualizerBassEnergy = 0f
+            visualizerPhase = 0f
+            smoothedVisualizerLevels = FloatArray(24) { 0.06f }
+        }
+    }
+
+    fun stopAudioVisualizer() {
+        runCatching { audioVisualizer?.setDataCaptureListener(null, 0, false, false) }
+        runCatching { audioVisualizer?.enabled = false }
+        runCatching { audioVisualizer?.release() }
+        audioVisualizer = null
+        visualizerLevels = List(24) { 0.02f }
+        visualizerBassEnergy = 0f
+        visualizerHasSignal = false
+        visualizerPhase = 0f
+        smoothedVisualizerLevels = FloatArray(24) { 0.06f }
+    }
+
+    // ---------------------------------------------------------------- Snapshot & Profile
+
+    private fun restoreSavedPlayback() {
+        val saved = prefs?.getMusicPlaybackSnapshot() ?: return
+        val track = saved.queue.firstOrNull { it.id == saved.currentTrackId } ?: return
+        isShuffled = saved.isShuffled
+        repeatMode = saved.repeatMode
+        autoplayHost.queue.repeatMode = repeatModeFromString(saved.repeatMode)
+        audioQuality = saved.audioQuality
+        pendingRestorePositionMs = saved.positionMs
+        pendingRestoreTrackId = track.id
+        pendingRestoreWasPlaying = saved.wasPlaying
+        playTrackInternal(track, saved.queue, isRestoring = true)
+    }
+
+    private fun persistPlaybackSnapshot() {
+        val track = currentTrack ?: return
+        if (queue.isEmpty()) return
+        prefs?.saveMusicPlaybackSnapshot(
+            MusicPlaybackSnapshot(
+                queue = queue,
+                currentTrackId = track.id,
+                positionMs = currentPosMs,
+                wasPlaying = mediaController?.isPlaying == true,
+                isShuffled = isShuffled,
+                repeatMode = repeatMode,
+                audioQuality = audioQuality
+            )
+        )
+    }
+
+    fun reloadProfileHistory() {
+        recentTracks = prefs?.getRecentMusicTracks().orEmpty()
+        excludedTasteIds = prefs?.getExcludedMusicTasteIds().orEmpty()
+        musicRecentSearches = prefs?.getMusicRecentSearches().orEmpty()
+        searchClickCounts = prefs?.getMusicSearchClickCounts().orEmpty()
+        autoplayHost.reloadProfile {
+            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
+            syncEngineDiagnostics()
+            refreshQueueState()
+            refreshInsights()
+        }
+    }
+
+    // ---------------------------------------------------------------- Tuneflow Catalog & Feedback
+
+    fun refreshInsights() {
+        val likedIds = prefs?.getLikedTracks().orEmpty().map { it.id }.toSet()
+        autoplayHost.computeInsightsAndMadeForYou(excludedTasteIds, likedIds) { insights, recs ->
+            listeningInsights = insights
+            madeForYouTracks = recs
+        }
+    }
+
+    /** Feed newly fetched trending/search/playlist tracks into Tuneflow's semantic index. */
+    fun ingestCatalogTracks(tracks: Collection<MusicTrack>, popularityBoost: Float? = null) {
+        if (tracks.isEmpty()) return
+        autoplayHost.ingestTracks(tracks, popularityBoost = popularityBoost) {
+            syncEngineDiagnostics()
+            refreshQueueState()
+            refreshInsights()
+        }
+    }
+
+    fun onTrackLikeChanged(track: MusicTrack, liked: Boolean) {
+        autoplayHost.recordExplicitFeedback(
+            track = track,
+            kind = if (liked) ExplicitFeedback.LIKE else ExplicitFeedback.UNLIKE
+        )
+        syncEngineDiagnostics()
+        refreshQueueState()
+        refreshInsights()
+    }
+
+    fun isExcludedFromTaste(trackId: String): Boolean = trackId in excludedTasteIds
+
+    fun toggleExcludeFromTaste(trackId: String) {
+        val next = excludedTasteIds.toMutableSet()
+        if (!next.add(trackId)) next.remove(trackId)
+        excludedTasteIds = next
+        prefs?.saveExcludedMusicTasteIds(next)
+        refreshInsights()
+    }
+
+    fun excludeTracksFromTaste(trackIds: List<String>, exclude: Boolean) {
+        val next = excludedTasteIds.toMutableSet()
+        if (exclude) next.addAll(trackIds) else next.removeAll(trackIds.toSet())
+        excludedTasteIds = next
+        prefs?.saveExcludedMusicTasteIds(next)
+        refreshInsights()
+    }
+
+    fun clearExcludedTasteIds() {
+        excludedTasteIds = emptySet()
+        prefs?.saveExcludedMusicTasteIds(emptySet())
+        refreshInsights()
+    }
+
+    fun setTimeOfDayBiasEnabled(enabled: Boolean) {
+        timeOfDayBiasEnabledState = enabled
+        autoplayHost.setTimeOfDayBiasEnabled(enabled)
+        syncEngineDiagnostics()
+        refreshQueueState()
+        prefetchNextAudioUrl()
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 8)
+        crossfadeSecondsState = clamped
+        prefs?.setSettingInt("music_crossfade_seconds", clamped)
+        if (clamped == 0) {
+            fadeInOnCurrentStart = false
+            mediaController?.volume = 1f
+        }
+    }
+
+    fun addSearchHistory(query: String) {
+        musicRecentSearches = prefs?.addMusicRecentSearch(query) ?: musicRecentSearches
+    }
+
+    fun removeSearchHistory(query: String) {
+        musicRecentSearches = prefs?.removeMusicRecentSearch(query) ?: musicRecentSearches
+    }
+
+    fun clearSearchHistory() {
+        prefs?.clearMusicRecentSearches()
+        musicRecentSearches = emptyList()
+    }
+
+    fun recordSearchClick(kind: String, id: String) {
+        if (id.isBlank()) return
+        searchClickCounts = prefs?.incrementMusicSearchClick("$kind:$id") ?: searchClickCounts
+    }
+
+    fun clearListeningHistory() {
+        prefs?.clearRecentMusicTracks()
+        recentTracks = emptyList()
+        autoplayHost.clearListeningHistory {
+            syncEngineDiagnostics()
+            refreshQueueState()
+            refreshInsights()
+        }
+    }
+
+    fun dislikeTrack(track: MusicTrack) {
+        val isCurrentlyPlaying = currentTrack?.id == track.id
+        autoplayHost.recordExplicitFeedback(track, ExplicitFeedback.DISLIKE)
+        syncEngineDiagnostics()
+        refreshQueueState()
+        if (isCurrentlyPlaying) {
+            playNext()
+        } else {
+            prefetchNextAudioUrl()
+        }
+    }
+
+    fun undislikeTrack(trackId: String) {
+        autoplayHost.engine.unban(trackId)
+        autoplayHost.queue.forceRebuildAutoplay()
+        autoplayHost.saveSnapshotNow()
+        syncEngineDiagnostics()
+        refreshQueueState()
+    }
+
+    fun isTrackDisliked(trackId: String): Boolean = trackId in dislikedTrackIds
+
+    // ---------------------------------------------------------------- Queue Commands
+
+    fun playTrack(track: MusicTrack, contextQueue: List<MusicTrack> = emptyList()) {
+        consecutiveErrors = 0
+        playTrackInternal(track, contextQueue, isRestoring = false)
+    }
+
+    private fun playTrackInternal(
+        track: MusicTrack,
+        contextQueue: List<MusicTrack>,
+        isRestoring: Boolean,
+    ) {
+        radioEnrichJob?.cancel()
+        fadeInOnCurrentStart = false
+        if (!isRestoring) {
+            finishTracking(EndReason.USER_PICKED_OTHER)
+        }
+        val cleanQueue = contextQueue.distinctBy { it.id }
+        val contextMusicTracks = if (cleanQueue.isEmpty()) {
+            listOf(track)
+        } else if (cleanQueue.any { it.id == track.id }) {
+            cleanQueue
+        } else {
+            listOf(track) + cleanQueue
+        }
+        val startIdx = contextMusicTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+
+        autoplayHost.ensureTracksPresentSynchronously(contextMusicTracks)
+        val tfContext = contextMusicTracks.map { autoplayHost.trackForMusicTrack(it) }
+        val item = autoplayHost.queue.playContext(tfContext, startIndex = startIdx, shuffle = isShuffled) ?: return
+        loadQueueItem(item, track, isRestoring = isRestoring)
+    }
+
+    fun playQueueEntry(entry: MusicQueueEntry) {
+        if (entry.track.id == currentTrack?.id) return
+        if (entry.origin == Origin.CONTEXT) {
+            val contextTracks = queueEntries
+                .filter { it.origin == Origin.CONTEXT }
+                .map { it.track }
+            val startList = if (contextTracks.any { it.id == entry.track.id }) contextTracks else listOf(entry.track)
+            playTrack(entry.track, startList)
+        } else {
+            playTrack(entry.track)
+        }
+    }
+
+    fun enqueueTrack(track: MusicTrack) {
+        autoplayHost.ensureTracksPresentSynchronously(listOf(track))
+        autoplayHost.queue.addToQueue(autoplayHost.trackForMusicTrack(track))
+        syncEngineDiagnostics()
+        refreshQueueState()
+        prefetchNextAudioUrl()
+    }
+
+    fun playNextTrack(track: MusicTrack) {
+        autoplayHost.ensureTracksPresentSynchronously(listOf(track))
+        autoplayHost.queue.playNext(autoplayHost.trackForMusicTrack(track))
+        syncEngineDiagnostics()
+        refreshQueueState()
+        prefetchNextAudioUrl()
+    }
+
+    fun clearUserQueue() {
+        autoplayHost.queue.clearQueue()
+        refreshQueueState()
+        prefetchNextAudioUrl()
+    }
+
+    fun setAutoplayEnabled(enabled: Boolean) {
+        autoplayEnabledState = enabled
+        prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
+        autoplayHost.queue.autoplayEnabled = enabled
+        refreshQueueState()
+        if (enabled) {
+            currentTrack?.let { ensureOnlineCatalogDepth(it) }
+            prefetchNextAudioUrl()
+        }
+    }
+
+    fun playShuffled(list: List<MusicTrack>) {
+        if (list.isEmpty()) return
+        isShuffled = true
+        val start = list.random()
+        playTrack(start, list)
+    }
+
+    fun toggleShuffle() {
+        isShuffled = !isShuffled
+        autoplayHost.queue.enableShuffle(isShuffled)
+        refreshQueueState()
+        prefetchNextAudioUrl()
+        persistPlaybackSnapshot()
+    }
+
+    fun toggleRepeat() {
+        repeatMode = when (repeatMode) {
+            "off" -> "all"
+            "all" -> "one"
+            else -> "off"
+        }
+        autoplayHost.queue.repeatMode = repeatModeFromString(repeatMode)
+        refreshQueueState()
+        prefetchNextAudioUrl()
+        persistPlaybackSnapshot()
+    }
+
+    fun updateAudioQuality(q: String) {
+        audioQuality = q
+        persistPlaybackSnapshot()
+    }
+
+    fun startSongRadio(track: MusicTrack) {
+        radioEnrichJob?.cancel()
+        val sameTrack = currentTrack?.id == track.id
+        if (!sameTrack) {
+            finishTracking(EndReason.USER_PICKED_OTHER)
+        }
+        autoplayEnabledState = true
+        prefs?.setSettingBoolean("music_autoplay_enabled", true)
+        isShuffled = false
+        fadeInOnCurrentStart = false
+        val item = autoplayHost.startSongRadio(track)
+        if (sameTrack) {
+            currentQueueOrigin = Origin.CONTEXT
+            currentAutoplayReasons = listOf("Song Radio")
+            syncEngineDiagnostics()
+            refreshQueueState()
+            ensureOnlineCatalogDepth(track)
+            prefetchNextAudioUrl()
+        } else {
+            loadQueueItem(item, track, isRestoring = false)
+        }
+    }
+
+    fun moveQueueEntryUp(trackId: String) {
+        if (autoplayHost.queue.moveUpcomingUpById(trackId)) {
+            refreshQueueState()
+            prefetchNextAudioUrl()
+            persistPlaybackSnapshot()
+        }
+    }
+
+    fun removeFromQueue(trackId: String) {
+        if (trackId == currentTrack?.id) return
+        autoplayHost.queue.removeUpcomingById(trackId)
+        refreshQueueState()
+        prefetchNextAudioUrl()
+        persistPlaybackSnapshot()
+    }
+
+    fun togglePlayPause() {
+        val mc = mediaController ?: return
+        if (mc.isPlaying) {
+            mc.pause()
+        } else {
+            mc.volume = 1f
+            fadeInOnCurrentStart = false
+            mc.play()
+        }
+        persistPlaybackSnapshot()
+    }
+
+    fun adjustLyricsSync(deltaMs: Long) {
+        lyricsSyncOffsetMs = (lyricsSyncOffsetMs + deltaMs).coerceIn(-5000L, 5000L)
+    }
+
+    fun resetLyricsSync() {
+        lyricsSyncOffsetMs = 0L
+    }
+
+    fun seekTo(positionMs: Long) {
+        val mc = mediaController ?: return
+        fadeInOnCurrentStart = false
+        mc.volume = 1f
+        val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
+        mc.seekTo(clamped)
+        currentPosMs = clamped
+        persistPlaybackSnapshot()
+    }
+
+    fun skipBy(deltaMs: Long) {
+        val total = durationMs.coerceAtLeast(1L)
+        val next = (currentPosMs + deltaMs).coerceIn(0L, total)
+        seekTo(next)
+    }
+
+    fun playNext() {
+        consecutiveErrors = 0
+        finishTracking(EndReason.USER_SKIP_NEXT)
+        advanceQueue(naturalEnd = false, reasonOnEmpty = EndReason.USER_SKIP_NEXT)
+    }
+
+    fun playPrevious() {
+        val cur = currentTrack ?: return
+        val before = autoplayHost.queue.current
+        val prevItem = autoplayHost.queue.previous(currentPosMs) ?: return
+        if (prevItem === before || prevItem.track.id == cur.id) {
+            seekTo(0L)
+            mediaController?.play()
+            return
+        }
+        finishTracking(EndReason.USER_PICKED_OTHER)
+        val prevMusic = autoplayHost.resolveMusicTrack(prevItem.track)
+        loadQueueItem(prevItem, prevMusic, isRestoring = false)
+    }
+
+    fun pauseForVideoPlayback() {
+        if (mediaController?.isPlaying == true) {
+            mediaController?.pause()
+        }
+    }
+
+    fun release() {
+        finishTracking(EndReason.USER_STOPPED)
+        persistPlaybackSnapshot()
+        autoplayHost.release()
+        stopAudioVisualizer()
+        progressJob?.cancel()
+        resolveJob?.cancel()
+        prefetchJob?.cancel()
+        radioEnrichJob?.cancel()
+        scope.coroutineContext[Job]?.cancel()
+        MusicPlaybackService.onSkipNextRequested = null
+        MusicPlaybackService.onSkipPreviousRequested = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        mediaController = null
+    }
+
+    // ---------------------------------------------------------------- Internal Playback & Engine Sync
+
+    private fun advanceQueue(naturalEnd: Boolean, reasonOnEmpty: EndReason) {
+        val cur = currentTrack ?: return
+        val nextItem = autoplayHost.queue.next(naturalEnd = naturalEnd)
+        if (nextItem != null) {
+            val nextMusic = autoplayHost.resolveMusicTrack(nextItem.track)
+            loadQueueItem(nextItem, nextMusic, isRestoring = false)
+            return
+        }
+        if (autoplayEnabled) {
+            fetchOnlineRadioFallbackAndPlay(cur, reasonOnEmpty)
+        } else {
+            refreshQueueState()
+            errorMessage = null
+        }
+    }
+
+    private fun fetchOnlineRadioFallbackAndPlay(seed: MusicTrack, @Suppress("UNUSED_PARAMETER") reason: EndReason = EndReason.FINISHED) {
+        if (radioEnrichJob?.isActive == true) return
+        radioEnrichJob = scope.launch {
+            isBuffering = true
+            val excluded = (recentTracks.take(16).map { it.id } + queue.map { it.id } + dislikedTrackIds)
+                .distinct()
+            val recommendations = try {
+                repository.getMusicRadioRecommendations(seed, excluded)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val fresh = recommendations
+                .filterNot { it.id == seed.id || it.id in dislikedTrackIds }
+                .distinctBy { it.id }
+            radioEnrichJob = null
+            if (fresh.isNotEmpty()) {
+                autoplayHost.ensureTracksPresentSynchronously(fresh)
+                autoplayHost.queue.forceRebuildAutoplay()
+                val nextItem = autoplayHost.queue.next(naturalEnd = false)
+                if (nextItem != null) {
+                    loadQueueItem(nextItem, autoplayHost.resolveMusicTrack(nextItem.track), isRestoring = false)
+                } else {
+                    playTrackInternal(fresh.first(), listOf(seed) + fresh, isRestoring = false)
+                }
+            } else {
+                isBuffering = false
+                errorMessage = "No suitable next track found. Try another song."
+            }
+        }
+    }
+
+    private fun ensureOnlineCatalogDepth(seed: MusicTrack) {
+        if (!autoplayEnabled) return
+        val previewCount = autoplayHost.queue.autoplayPreview().size
+        if (autoplayHost.catalog.size >= 80 && previewCount >= 4) return
+        if (lastRadioSeedId == seed.id && autoplayHost.catalog.size >= 40) return
+        lastRadioSeedId = seed.id
+
+        scope.launch {
+            val excluded = (queue.map { it.id } + recentTracks.take(15).map { it.id } + dislikedTrackIds).distinct()
+            val recommendations = try {
+                repository.getMusicRadioRecommendations(seed, excluded)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (recommendations.isNotEmpty()) {
+                autoplayHost.ingestTracks(recommendations) {
+                    syncEngineDiagnostics()
+                    refreshQueueState()
+                    prefetchNextAudioUrl()
+                }
+            }
+        }
+    }
+
+    private fun loadQueueItem(item: QueueItem, track: MusicTrack, isRestoring: Boolean) {
+        currentTrack = track
+        currentQueueOrigin = item.origin
+        currentAutoplayReasons = item.pick?.reasons.orEmpty()
+        errorMessage = null
+        lyricsData = null
+        lyricsSyncOffsetMs = 0L
+        lyricsLoading = true
+        isBuffering = true
+        currentPosMs = 0L
+        durationMs = (track.durationSec.toLong() * 1000L).coerceAtLeast(0L)
+
+        refreshQueueState()
+        syncEngineDiagnostics()
+        persistPlaybackSnapshot()
+
+        recentTracks = if (prefs != null) {
+            prefs.addRecentMusicTrack(track)
+        } else {
+            (listOf(track) + recentTracks.filterNot { it.id == track.id }).take(25)
+        }
+
+        beginTracking(track, item.origin == Origin.AUTOPLAY)
+        if (!fadeInOnCurrentStart) {
+            mediaController?.volume = 1f
+        }
+
+        resolveJob?.cancel()
+        resolveJob = scope.launch {
+            val lyrJob = launch {
+                lyricsData = try {
+                    repository.getMusicLyrics(track)
+                } catch (_: Exception) {
+                    MusicLyricsData()
+                }
+                lyricsLoading = false
+            }
+
+            val cachedUrl = preResolvedUrls.remove(track.id)
+            val audioUrl = cachedUrl ?: if (track.audioUrl.startsWith("content://", ignoreCase = true) ||
+                track.audioUrl.startsWith("file://", ignoreCase = true)
+            ) {
+                track.audioUrl
+            } else {
+                repository.resolveMusicAudioUrl(track)
+            }
+
+            if (currentTrack?.id != track.id) return@launch
+
+            if (audioUrl.isNullOrBlank()) {
+                isBuffering = false
+                finishTracking(EndReason.ERROR)
+                consecutiveErrors++
+                if (consecutiveErrors < 5) {
+                    errorMessage = "Audio stream unavailable for ${track.title}. Trying the next track…"
+                    delay(450L)
+                    if (currentTrack?.id == track.id) {
+                        advanceQueue(naturalEnd = false, reasonOnEmpty = EndReason.ERROR)
+                    }
+                } else {
+                    errorMessage = "Audio unavailable right now. Please try another song."
+                }
+                return@launch
+            }
+
+            consecutiveErrors = 0
+
+            val metadata = MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album.ifBlank { "Rhythm Music" })
+                .apply {
+                    if (track.coverUrl.startsWith("http", ignoreCase = true)) {
+                        setArtworkUri(Uri.parse(track.coverUrl))
+                    }
+                }
+                .build()
+
+            val mediaItem = MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(audioUrl)
+                .setMediaMetadata(metadata)
+                .build()
+
+            val mc = mediaController
+            if (mc != null) {
+                mc.setMediaItem(mediaItem)
+                val restorePosition = if (isRestoring && pendingRestoreTrackId == track.id) pendingRestorePositionMs else null
+                if (restorePosition != null && restorePosition > 0L) mc.seekTo(restorePosition)
+                mc.prepare()
+                if (restorePosition != null) {
+                    if (pendingRestoreWasPlaying) mc.play() else mc.pause()
+                    pendingRestorePositionMs = null
+                    pendingRestoreTrackId = null
+                } else {
+                    mc.play()
+                }
+                currentPosMs = restorePosition ?: 0L
+            } else {
+                pendingMediaItem = mediaItem
+            }
+
+            ensureOnlineCatalogDepth(track)
+            prefetchNextAudioUrl()
+            lyrJob.join()
+        }
+    }
+
+    private fun prefetchNextAudioUrl() {
+        val nextItem = autoplayHost.queue.lookahead(1).firstOrNull() ?: return
+        val nextTrack = autoplayHost.resolveMusicTrack(nextItem.track)
+        if (nextTrack.id == currentTrack?.id) return
+        if (preResolvedUrls.containsKey(nextTrack.id)) return
+        if (nextTrack.audioUrl.startsWith("content://", ignoreCase = true) ||
+            nextTrack.audioUrl.startsWith("file://", ignoreCase = true)
+        ) {
+            preResolvedUrls[nextTrack.id] = nextTrack.audioUrl
+            return
+        }
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            delay(400L)
+            val resolved = runCatching { repository.resolveMusicAudioUrl(nextTrack) }.getOrNull()
+            if (!resolved.isNullOrBlank()) {
+                if (preResolvedUrls.size > 16) preResolvedUrls.clear()
+                preResolvedUrls[nextTrack.id] = resolved
+            }
+        }
+    }
+
+    private fun refreshQueueState() {
+        val curItem = autoplayHost.queue.current
+        val curMusic = curItem?.let { autoplayHost.resolveMusicTrack(it.track) } ?: currentTrack
+        val lookaheadItems = autoplayHost.queue.lookahead(25)
+
+        val entries = ArrayList<MusicQueueEntry>(1 + lookaheadItems.size)
+        if (curMusic != null) {
+            val curOrigin = curItem?.origin ?: currentQueueOrigin
+            val curReasons = curItem?.pick?.reasons ?: currentAutoplayReasons
+            entries.add(MusicQueueEntry(curMusic, curOrigin, curReasons, isCurrent = true))
+        }
+        for (item in lookaheadItems) {
+            val music = autoplayHost.resolveMusicTrack(item.track)
+            entries.add(MusicQueueEntry(music, item.origin, item.pick?.reasons.orEmpty(), isCurrent = false))
+        }
+        queueEntries = entries
+        queue = entries.map { it.track }.distinctBy { it.id }
+    }
+
+    private fun syncEngineDiagnostics() {
+        dislikedTrackIds = autoplayHost.engine.bannedIds()
+        catalogTrackCount = autoplayHost.catalog.size
+        engineObservations = autoplayHost.engine.keepModelObservations()
+    }
+
+    private fun updateCrossfadeVolume(mc: MediaController) {
+        val cfMs = crossfadeSeconds * 1000L
+        if (cfMs <= 0L || repeatMode == "one" || !mc.isPlaying) {
+            if (!fadeInOnCurrentStart) mc.volume = 1f
+            return
+        }
+        val pos = mc.currentPosition.coerceAtLeast(0L)
+        val dur = mc.duration
+        val fadeInMs = (cfMs * 0.65f).toLong().coerceAtLeast(800L)
+        if (fadeInOnCurrentStart && pos < fadeInMs) {
+            val frac = (pos.toFloat() / fadeInMs).coerceIn(0f, 1f)
+            mc.volume = (0.28f + 0.72f * frac).coerceIn(0.28f, 1f)
+            return
+        }
+        fadeInOnCurrentStart = false
+        val hasNext = autoplayEnabled || queueEntries.size > 1
+        if (hasNext && dur > cfMs + 4_000L) {
+            val remaining = dur - pos
+            if (remaining in 1L..cfMs) {
+                val frac = (remaining.toFloat() / cfMs).coerceIn(0f, 1f)
+                mc.volume = (0.18f + 0.82f * frac).coerceIn(0.18f, 1f)
+                return
+            }
+        }
+        mc.volume = 1f
+    }
+
+    private fun beginTracking(track: MusicTrack, wasAutoplay: Boolean) {
+        trackingId = track.id
+        trackingWasAutoplay = wasAutoplay
+        trackingDurationMs = if (track.durationSec > 0) {
+            track.durationSec.toLong() * 1000L
+        } else {
+            durationMs.coerceAtLeast(200_000L)
+        }
+        listenedMs = 0L
+        playingSince = if (mediaController?.isPlaying == true) SystemClock.elapsedRealtime() else -1L
+    }
+
+    private fun finishTracking(reason: EndReason) {
+        val id = trackingId ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (playingSince >= 0L) {
+            listenedMs += now - playingSince
+            playingSince = -1L
+        }
+        val effectiveDuration = if (durationMs > 0L) durationMs else trackingDurationMs
+        val event = PlaybackEvent(
+            trackId = id,
+            listenedMs = listenedMs,
+            durationMs = effectiveDuration,
+            reason = reason,
+            timestampMs = System.currentTimeMillis(),
+            wasAutoplay = trackingWasAutoplay,
+            excludedFromTaste = isExcludedFromTaste(id),
+        )
+        trackingId = null
+        trackingWasAutoplay = false
+        listenedMs = 0L
+        autoplayHost.recordPlaybackEvent(event)
+        syncEngineDiagnostics()
+        refreshInsights()
+    }
+
+    private fun repeatModeFromString(raw: String): RepeatMode = when (raw) {
+        "all" -> RepeatMode.ALL
+        "one" -> RepeatMode.ONE
+        else -> RepeatMode.OFF
+    }
+}
