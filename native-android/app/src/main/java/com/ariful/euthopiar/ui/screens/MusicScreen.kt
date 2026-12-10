@@ -2663,6 +2663,7 @@ fun MusicNowPlayingSheet(
 
                     NeonAudioVisualizer(
                         controller = controller,
+                        artworkUrl = track.coverUrl,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(34.dp)
