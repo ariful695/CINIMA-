@@ -1260,6 +1260,7 @@ fun MusicScreen(
                 }
             } else if (musicSubView == "detail") {
                 item(key = "musicDetailHeader") {
+                    val detailAccent = rememberDominantArtworkColor(detailImageUrl)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1279,18 +1280,36 @@ fun MusicScreen(
                                     .size(28.dp)
                                     .clickable { musicSubView = prevSubView }
                             )
-                            Text(
-                                text = "Playlist details",
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "YOUR COLLECTION",
+                                    color = RhythmLavenderSoft,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.3.sp
+                                )
+                                Text(
+                                    text = "Playlist details",
+                                    color = Color.White,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(RhythmCardBg)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            detailAccent.copy(alpha = 0.30f),
+                                            Color(0xFF211D2B),
+                                            Color(0xFF191821)
+                                        )
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
                                 .padding(14.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically
