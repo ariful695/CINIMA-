@@ -52,6 +52,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -193,6 +195,7 @@ private fun AvoPlayNativeApp(
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val updateState by updateManager.uiState.collectAsState()
 
@@ -268,6 +271,7 @@ private fun AvoPlayNativeApp(
 
     var isTopBarScrolled by remember { mutableStateOf(false) }
     var dockVisible by remember { mutableStateOf(true) }
+    var bottomOverlayHeight by remember { mutableStateOf(80.dp) }
 
     LaunchedEffect(activeTab, currentListState) {
         dockVisible = true
@@ -648,6 +652,7 @@ private fun AvoPlayNativeApp(
                             WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).isAppearanceLightStatusBars = isSearch
                         }
                     }
+                    bottomOverlayHeight = bottomOverlayHeight
                 )
 
                 NavTab.LIVE -> LiveTvScreen(
@@ -683,6 +688,7 @@ private fun AvoPlayNativeApp(
                             WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).isAppearanceLightStatusBars = isSearch
                         }
                     }
+                    bottomOverlayHeight = bottomOverlayHeight
                 )
 
                 NavTab.SETTINGS -> SettingsScreen(
@@ -797,6 +803,9 @@ private fun AvoPlayNativeApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .onGloballyPositioned { coordinates ->
+                        bottomOverlayHeight = with(density) { coordinates.size.height.toDp() }
+                    }
             ) {
                 if (musicController.currentTrack != null && (activeTab == NavTab.MUSIC || activeTab == NavTab.SEARCH)) {
                     MusicMiniPlayerBar(

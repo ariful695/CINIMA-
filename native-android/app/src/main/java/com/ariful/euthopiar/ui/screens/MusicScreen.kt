@@ -165,6 +165,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -292,7 +293,8 @@ fun MusicScreen(
     onDeletePlaylist: (String) -> Unit,
     onOpenNowPlaying: () -> Unit,
     startInSearch: Boolean = false,
-    onSearchModeChanged: (Boolean) -> Unit = {}
+    onSearchModeChanged: (Boolean) -> Unit = {},
+    bottomOverlayHeight: Dp = 175.dp
 ) {
     val context = LocalContext.current
     val activeSearchAccent = LocalAccentColor.current
@@ -786,7 +788,7 @@ fun MusicScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .rubberPageOverscroll(),
-            contentPadding = PaddingValues(bottom = 175.dp),
+            contentPadding = PaddingValues(bottom = bottomOverlayHeight + 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             if (musicSubView == "album") {
