@@ -3997,42 +3997,6 @@ fun MusicNowPlayingSheet(
                         )
                     }
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.07f))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = when (activeModalView) {
-                                    "queue" -> "PLAYBACK QUEUE"
-                                    "quality" -> "AUDIO OUTPUT & QUALITY"
-                                    else -> "RHYTHM STUDIO"
-                                },
-                                color = Color(0xFFC9BEFF),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                        }
-                        Text(
-                            text = track.album.ifBlank { track.title },
-                            color = Color.White.copy(alpha = 0.88f),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 3.dp)
-                        )
-                    }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
@@ -4171,7 +4135,6 @@ fun MusicNowPlayingSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Streaming Audio Bitrate", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("Select preferred Rhythm audio bitrate & output", color = RhythmSubText, fontSize = 12.5.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("LOW", "MED", "HIGH", "MAX").forEach { q ->
                                 val selected = controller.audioQuality == q
@@ -4429,68 +4392,7 @@ fun MusicNowPlayingSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
-                                Row(
-                                    modifier = Modifier.padding(top = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (t.language.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(Color(0xFF2A243D))
-                                                .border(1.dp, Color(0x33C9BEFF), RoundedCornerShape(50))
-                                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                                        ) {
-                                            Text(t.language, color = Color(0xFFC9BEFF), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                    if (t.releaseYear.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(Color.White.copy(alpha = 0.08f))
-                                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                                        ) {
-                                            Text(t.releaseYear, color = Color.White.copy(alpha = 0.80f), fontSize = 10.5.sp)
-                                        }
-                                    }
-                                    if (controller.currentQueueOrigin == Origin.AUTOPLAY) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(Color(0xFF2C2147))
-                                                .border(1.dp, Color(0x4DC9BEFF), RoundedCornerShape(50))
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AutoAwesome,
-                                                contentDescription = null,
-                                                tint = Color(0xFFC9BEFF),
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Text(
-                                                text = "Autoplay",
-                                                color = Color(0xFFDFD7FF),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                                if (controller.currentQueueOrigin == Origin.AUTOPLAY && controller.currentAutoplayReasons.isNotEmpty()) {
-                                    Text(
-                                        text = controller.currentAutoplayReasons.joinToString(" · "),
-                                        color = Color(0xFFC9BEFF).copy(alpha = 0.88f),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                }
+
                             }
                         }
 
@@ -4604,7 +4506,6 @@ fun MusicNowPlayingSheet(
                                         modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
-                                    Text("Loading", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 } else {
                                     AnimatedContent(
                                         targetState = controller.isPlaying,
@@ -4614,21 +4515,12 @@ fun MusicNowPlayingSheet(
                                         },
                                         label = "playIconTextMorph"
                                     ) { playing ->
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = "Play/Pause",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = if (playing) "Pause" else "Play",
-                                                color = Color.White,
-                                                fontSize = 19.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (playing) "Pause" else "Play",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp)
+                                        )
                                     }
                                 }
                             }

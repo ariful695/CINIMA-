@@ -2502,12 +2502,66 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
                 val resolved = resolveServerUrl(direct)
-                if (isPlayableMusicUrl(resolved)) {
+                val verified = json.optBoolean("matchVerified", false) &&
+                    isResolvedMusicMatch(
+                        track = track,
+                        resolvedTitle = json.optString("resolvedTitle"),
+                        resolvedArtist = json.optString("resolvedArtist"),
+                        resolvedDurationSec = json.optInt("resolvedDuration", json.optInt("duration", 0))
+                    )
+                if (verified && isPlayableMusicUrl(resolved)) {
                     return resolved
                 }
             } catch (_: Exception) {}
         }
         return track.audioUrl.takeIf { isPlayableMusicUrl(it) }
+    }
+
+    private fun isResolvedMusicMatch(
+        track: MusicTrack,
+        resolvedTitle: String,
+        resolvedArtist: String,
+        resolvedDurationSec: Int,
+    ): Boolean {
+        if (resolvedTitle.isBlank() || resolvedArtist.isBlank()) return false
+
+        fun baseTitle(value: String): String = value
+            .replace(
+                Regex("""\s*[\(\[]\s*(?:feat\.?|ft\.?|with)\s+[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""[^\p{L}\p{N}]"""), "")
+
+        fun tokens(value: String): Set<String> = value.lowercase(Locale.ROOT)
+            .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+            .split(Regex("""\s+"""))
+            .filter { it.length > 1 && it !in setOf("the", "and", "with", "feat", "ft") }
+            .toSet()
+
+        if (baseTitle(track.title).isBlank() || baseTitle(track.title) != baseTitle(resolvedTitle)) {
+            return false
+        }
+
+        val expectedPrimaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty()
+        val expectedArtistTokens = tokens(expectedPrimaryArtist)
+        val actualIdentityTokens = tokens("$resolvedArtist $resolvedTitle")
+        if (expectedArtistTokens.isNotEmpty()) {
+            val overlap = expectedArtistTokens.count { it in actualIdentityTokens }
+            if (overlap == 0 || overlap.toFloat() / expectedArtistTokens.size.toFloat() < 0.5f) return false
+        }
+
+        val expectedFeatures = Regex("""\b(?:feat\.?|ft\.?|with)\s+([^\)\]]+)""", RegexOption.IGNORE_CASE)
+            .findAll(track.title)
+            .flatMap { tokens(it.groupValues[1]).asSequence() }
+            .toSet()
+        if (expectedFeatures.any { it !in actualIdentityTokens }) return false
+
+        if (track.durationSec > 30 && resolvedDurationSec > 30 &&
+            kotlin.math.abs(track.durationSec - resolvedDurationSec) > 15
+        ) return false
+
+        return true
     }
 
     private fun isPlayableMusicUrl(url: String): Boolean {

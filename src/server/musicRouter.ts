@@ -572,6 +572,12 @@ function tokenizeAll(str: string): string[] {
     .filter((w) => w.length > 0);
 }
 
+
+function extractFeaturedArtistTokens(title: string): string[] {
+  const matches = Array.from((title || '').matchAll(/\b(?:feat\.?|ft\.?|with)\s+([^\)\]]+)/gi));
+  return Array.from(new Set(matches.flatMap((match) => tokenize(match[1]))));
+}
+
 function parseNaturalQuery(raw: string): { targetTitle: string; targetArtist: string; cleanedQuery: string } {
   const q = raw.trim();
   const byMatch = q.match(/^(.+?)\s+(?:by|-)\s+(.+)$/i);
@@ -901,7 +907,8 @@ async function resolveYouTubeVideoIds(
 ): Promise<string[]> {
   const cleanTitle = stripTrackSuffixes(title);
   const primaryArtist = artist.split(',')[0].trim();
-  const fullQuery = `${cleanTitle} ${primaryArtist}`.trim();
+  const featuredArtistTokens = extractFeaturedArtistTokens(title);
+  const fullQuery = [cleanTitle, primaryArtist, ...featuredArtistTokens].filter(Boolean).join(' ').trim();
   const normKey = `${fullQuery.toLowerCase().replace(/[^a-z0-9]/g, '')}:${expectedDurationSec > 0 ? Math.round(expectedDurationSec / 10) : 0}`;
 
   const cached = cacheYouTubeVideoIds.get(normKey);
@@ -940,6 +947,10 @@ async function resolveYouTubeVideoIds(
         const vChannelL = normalizeForMatch(v.channel);
         const vTitleTokens = new Set(tokenizeAll(v.title));
         const vChannelTokens = new Set(tokenizeAll(v.channel));
+        const candidateIdentityTokens = new Set([...vTitleTokens, ...vChannelTokens]);
+        if (featuredArtistTokens.some((token) => !candidateIdentityTokens.has(token))) {
+          return { ...v, score: -999 };
+        }
 
         const titleHits = targetTitleTokens.filter(
           (t) => vTitleTokens.has(t) || (t.length >= 4 && vTitleL.includes(t))
@@ -1712,11 +1723,12 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
 
   const cleanTitle = stripTrackSuffixes(title);
   const primaryArtist = artist.split(/[,&]/)[0].trim();
+  const featuredArtistTokens = extractFeaturedArtistTokens(title);
 
   // Check if JioSaavn has an authentic studio release with matching artist & duration (enables direct <audio> background play)
   try {
     const svRes = await saavnFetchJson(
-      `${SAAVN_BASE}?__call=search.getResults&q=${encodeURIComponent(`${cleanTitle} ${primaryArtist}`)}&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=10&cc=in`,
+      `${SAAVN_BASE}?__call=search.getResults&q=${encodeURIComponent([cleanTitle, primaryArtist, ...featuredArtistTokens].filter(Boolean).join(' '))}&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=10&cc=in`,
       3500,
       { results: [] }
     );
@@ -1732,8 +1744,15 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
       if (svTitleKey !== targetTitleKey) continue;
       const svArtTokens = new Set(tokenize(sv.artist));
       if (targetArtTokens.length > 0 && !targetArtTokens.some((t) => svArtTokens.has(t))) continue;
+      const featuredNames = (raw.more_info?.artistMap?.featured_artists || []).map((a: any) => cleanHtmlEntities(a.name));
+      const candidateIdentityTokens = new Set([
+        ...tokenize(sv.title),
+        ...tokenize(sv.artist),
+        ...tokenize(featuredNames.join(' ')),
+      ]);
+      if (featuredArtistTokens.some((token) => !candidateIdentityTokens.has(token))) continue;
       if (duration > 30 && sv.duration > 30 && Math.abs(sv.duration - duration) > 15) continue;
-      matches.push(sv);
+      matches.push({ ...sv, resolvedFeaturedArtists: featuredNames });
     }
 
     matches.sort((a, b) => (b.playCount || 0) - (a.playCount || 0));
@@ -1748,6 +1767,10 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
         duration: best.duration,
         title,
         artist,
+        matchVerified: true,
+        resolvedTitle: best.title,
+        resolvedArtist: [best.artist, ...(best.resolvedFeaturedArtists || [])].filter(Boolean).join(', '),
+        resolvedDuration: best.duration,
       });
     }
   } catch {

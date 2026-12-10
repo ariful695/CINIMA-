@@ -1,5 +1,8 @@
 package com.ariful.euthopiar.music.autoplay
 
+import java.text.Normalizer
+import java.util.Locale
+
 enum class Origin { USER_QUEUE, CONTEXT, AUTOPLAY }
 
 enum class RepeatMode { OFF, ALL, ONE }
@@ -294,12 +297,59 @@ class QueueManager(
             autoplayStarted = true
         }
         if (autoplay.size >= cfg.refillBelow) return
-        val exclude = HashSet<String>()
-        current?.let { exclude.add(it.track.id) }
-        for (t in userQueue) exclude.add(t.id)
-        for (t in context) exclude.add(t.id)
-        for (p in autoplay) exclude.add(p.track.id)
-        autoplay.addAll(engine.nextBatch(cfg.autoplayBatch, exclude))
+
+        // IDs differ across providers for the same recording. Block title duplicates too.
+        val excludedIds = HashSet<String>()
+        val excludedTitles = HashSet<String>()
+        fun block(track: Track) {
+            if (track.id.isNotBlank()) excludedIds.add(track.id)
+            val key = duplicateTitleKey(track.title)
+            if (key.isNotBlank()) excludedTitles.add(key)
+        }
+
+        current?.let { block(it.track) }
+        context.forEach(::block)
+        userQueue.forEach(::block)
+        played.forEach { block(it.track) }
+        forward.forEach { block(it.track) }
+        autoplay.forEach { block(it.track) }
+
+        var attempts = 0
+        while (autoplay.size < cfg.autoplayBatch && attempts < 4) {
+            val batch = engine.nextBatch(
+                count = (cfg.autoplayBatch * 2).coerceAtLeast(12),
+                exclude = excludedIds
+            )
+            if (batch.isEmpty()) break
+
+            var accepted = 0
+            for (pick in batch) {
+                excludedIds.add(pick.track.id)
+                val titleKey = duplicateTitleKey(pick.track.title)
+                if (titleKey.isBlank() || excludedTitles.add(titleKey)) {
+                    autoplay.addLast(pick)
+                    accepted++
+                }
+            }
+            if (accepted == 0) break
+            attempts++
+        }
+    }
+
+    private fun duplicateTitleKey(raw: String): String {
+        val baseTitle = raw.trim()
+            .replace(
+                Regex("""\s*[\(\[]\s*(?:feat\.?|ft\.?|with)\s+[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .replace(
+                Regex("""\s*[-–—]\s*(?:remaster(?:ed)?|radio edit|single version|live version|acoustic version)$""", RegexOption.IGNORE_CASE),
+                ""
+            )
+        return Normalizer.normalize(baseTitle, Normalizer.Form.NFD)
+            .replace(Regex("""\p{M}+"""), "")
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""[^\p{L}\p{N}]"""), "")
     }
 
     /** The end of the listener's own selection, which autoplay should continue from. */
