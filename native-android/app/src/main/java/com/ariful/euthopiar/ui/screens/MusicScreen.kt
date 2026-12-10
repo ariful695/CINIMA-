@@ -311,6 +311,7 @@ fun MusicScreen(
     var remoteSearchPayload by remember { mutableStateOf(AvoRepository.MusicSearchPayload()) }
     var searchSuggestions by remember { mutableStateOf(AvoRepository.MusicSearchSuggestions()) }
     var searchLoading by remember { mutableStateOf(false) }
+    var searchFilter by remember { mutableStateOf("All") }
 
     // Dedicated Album Page state
     var activeAlbum by remember { mutableStateOf<MusicAlbum?>(null) }
@@ -1501,6 +1502,25 @@ fun MusicScreen(
                     }
                 }
 
+                if (searchQuery.isNotBlank()) {
+                    item(key = "searchTypeFilters") {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf("All", "Songs", "Artists", "Albums", "Playlists")) { filter ->
+                                val selected = searchFilter == filter
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50.dp))
+                                        .background(if (selected) AvoColors.MusicLavender else RhythmCardBg)
+                                        .border(1.dp, if (selected) AvoColors.MusicLavender else Color.White.copy(alpha = 0.09f), RoundedCornerShape(50.dp))
+                                        .clickable { searchFilter = filter }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                ) {
+                                    Text(filter, color = if (selected) AvoColors.MusicLavenderText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (searchSuggestions.recommendedTracks.isNotEmpty()) {
                     item(key = "youtubeMusicRecommendedSuggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1663,11 +1683,11 @@ fun MusicScreen(
                         }
                     }
                 } else {
-                    val hasAnyResults = unifiedSearchResults.topResult != null ||
-                        unifiedSearchResults.songs.isNotEmpty() ||
-                        unifiedSearchResults.artists.isNotEmpty() ||
-                        unifiedSearchResults.albums.isNotEmpty() ||
-                        unifiedSearchResults.playlists.isNotEmpty()
+                    val hasAnyResults = (searchFilter == "All" && unifiedSearchResults.topResult != null) ||
+                        (searchFilter in listOf("All", "Songs") && unifiedSearchResults.songs.isNotEmpty()) ||
+                        (searchFilter in listOf("All", "Artists") && unifiedSearchResults.artists.isNotEmpty()) ||
+                        (searchFilter in listOf("All", "Albums") && unifiedSearchResults.albums.isNotEmpty()) ||
+                        (searchFilter in listOf("All", "Playlists") && unifiedSearchResults.playlists.isNotEmpty())
 
                     if (searchLoading && !hasAnyResults) {
                         items(5, key = { "search-load-$it" }) {
@@ -1689,7 +1709,7 @@ fun MusicScreen(
                         }
                     } else {
                         // Top Result Hero Card
-                        unifiedSearchResults.topResult?.let { top ->
+                        if (searchFilter == "All") unifiedSearchResults.topResult?.let { top ->
                             item(key = "searchTopResult") {
                                 val topTitle: String
                                 val topSub: String
@@ -1808,7 +1828,7 @@ fun MusicScreen(
                             }
                         }
 
-                        if (unifiedSearchResults.songs.isNotEmpty()) {
+                        if ((searchFilter == "All" || searchFilter == "Songs") && unifiedSearchResults.songs.isNotEmpty()) {
                             item(key = "searchSongsHeading") {
                                 Text(
                                     "Songs · ${unifiedSearchResults.songs.size}",
@@ -1860,7 +1880,7 @@ fun MusicScreen(
                             }
                         }
 
-                        if (unifiedSearchResults.artists.isNotEmpty()) {
+                        if ((searchFilter == "All" || searchFilter == "Artists") && unifiedSearchResults.artists.isNotEmpty()) {
                             item(key = "searchArtistsHeading") {
                                 Text(
                                     "Artists · ${unifiedSearchResults.artists.size}",
@@ -1905,7 +1925,7 @@ fun MusicScreen(
                             }
                         }
 
-                        if (unifiedSearchResults.albums.isNotEmpty()) {
+                        if ((searchFilter == "All" || searchFilter == "Albums") && unifiedSearchResults.albums.isNotEmpty()) {
                             item(key = "searchAlbumsHeading") {
                                 Text(
                                     "Albums · ${unifiedSearchResults.albums.size}",
@@ -1951,7 +1971,7 @@ fun MusicScreen(
                             }
                         }
 
-                        if (unifiedSearchResults.playlists.isNotEmpty()) {
+                        if ((searchFilter == "All" || searchFilter == "Playlists") && unifiedSearchResults.playlists.isNotEmpty()) {
                             item(key = "searchPlaylistsHeading") {
                                 Text(
                                     "Playlists · ${unifiedSearchResults.playlists.size}",
