@@ -90,7 +90,6 @@ import com.ariful.euthopiar.ui.screens.MusicMiniPlayerBar
 import com.ariful.euthopiar.ui.screens.MusicNowPlayingSheet
 import com.ariful.euthopiar.ui.screens.MusicPlayerController
 import com.ariful.euthopiar.ui.screens.MusicScreen
-import com.ariful.euthopiar.ui.screens.SearchScreen
 import com.ariful.euthopiar.ui.screens.ServerPickerSheet
 import com.ariful.euthopiar.ui.screens.SettingsScreen
 import com.ariful.euthopiar.ui.theme.AvoColors
@@ -654,21 +653,26 @@ private fun AvoPlayNativeApp(
                     onPlayLiveChannel = ::launchLivePlayer
                 )
 
-                NavTab.SEARCH -> SearchScreen(
+                NavTab.SEARCH -> MusicScreen(
                     repository = repository,
-                    recentSearches = recentSearches,
-                    onAddRecentSearch = { q ->
-                        prefs.addRecentSearch(q)
-                        recentSearches = prefs.getRecentSearches()
+                    controller = musicController,
+                    listState = musicListState,
+                    likedTracks = likedTracks,
+                    downloadedTracks = downloadedMusicTracks,
+                    playlists = musicPlaylists,
+                    onToggleLike = ::toggleLikeTrack,
+                    onDownloadTrack = ::downloadMusicTrack,
+                    onDownloadAlbum = ::downloadMusicAlbum,
+                    onRemoveDownload = ::removeMusicDownload,
+                    onPlayDownloaded = ::playDownloadedMusic,
+                    onCreatePlaylist = ::createMusicPlaylist,
+                    onAddTrackToPlaylist = ::addTrackToMusicPlaylist,
+                    onDeletePlaylist = ::deleteMusicPlaylist,
+                    onOpenNowPlaying = {
+                        nowPlayingInitialView = "player"
+                        showNowPlayingSheet = true
                     },
-                    onClearRecentSearches = {
-                        prefs.clearRecentSearches()
-                        recentSearches = emptyList()
-                    },
-                    isInWatchlist = ::isInWatchlist,
-                    onOpenDetails = { detailStack.add(it) },
-                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
-                    onToggleWatchlist = ::toggleWatchlist
+                    startInSearch = true
                 )
 
                 NavTab.SETTINGS -> SettingsScreen(
@@ -784,7 +788,7 @@ private fun AvoPlayNativeApp(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
             ) {
-                if (musicController.currentTrack != null && activeTab == NavTab.MUSIC) {
+                if (musicController.currentTrack != null && (activeTab == NavTab.MUSIC || activeTab == NavTab.SEARCH)) {
                     MusicMiniPlayerBar(
                         controller = musicController,
                         onOpenSheet = {
