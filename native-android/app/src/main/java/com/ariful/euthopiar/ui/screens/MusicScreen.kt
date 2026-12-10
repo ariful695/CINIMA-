@@ -4231,19 +4231,52 @@ fun MusicNowPlayingSheet(
                         )
                     }
 
+                    Column(
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(50.dp))
+                                .padding(horizontal = 13.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                "RHYTHM STUDIO",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.25.sp,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            track.title,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                                 .clickable {
                                     activeModalView = if (activeModalView == "quality") "player" else "quality"
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Info, "Audio Info", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.Info, "Audio Info", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                         }
 
                         Box {
@@ -4252,11 +4285,11 @@ fun MusicNowPlayingSheet(
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                                     .clickable { showMoreMenu = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.MoreVert, "More", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.MoreVert, "More", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                             }
                             DropdownMenu(
                                 expanded = showMoreMenu,
@@ -4704,7 +4737,7 @@ fun MusicNowPlayingSheet(
                                     listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surface)
                                 )
                             )
-                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f), RoundedCornerShape(28.dp))
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -4735,9 +4768,9 @@ fun MusicNowPlayingSheet(
                             ) {
                                 if (controller.isBuffering) {
                                     CircularProgressIndicator(
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.onPrimary,
                                         strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 } else {
                                     AnimatedContent(
@@ -4748,12 +4781,24 @@ fun MusicNowPlayingSheet(
                                         },
                                         label = "playIconTextMorph"
                                     ) { playing ->
-                                        Icon(
-                                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (playing) "Pause" else "Play",
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(30.dp)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (playing) "Pause" else "Play",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(27.dp)
+                                            )
+                                            Text(
+                                                text = if (playing) "Pause" else "Play",
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                fontSize = 19.sp,
+                                                fontFamily = FontFamily.Serif,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
