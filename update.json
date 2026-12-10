@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.186",
-  "latestVersionCode": 186,
+  "latestVersion": "1.2.191",
+  "latestVersionCode": 191,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.186-186/AVOPLAY.apk",
-  "sha256": "01e009337c89e2e080ba554b7e564f532dcd8bd0dc0701ce1b095063bbeb6bdc",
-  "fileSizeBytes": 18397963,
-  "releaseNotes": "• Add screenshot-matched light Material You search palette\n• Fix search tracks heading Kotlin compilation error\n• Use Material 3 tokens across player controls and surfaces",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.191-191/AVOPLAY.apk",
+  "sha256": "69fe79858cc25b47ab0fc8dc0d8ca9bf504dfe88f59c19adafee0fa708db0c7f",
+  "fileSizeBytes": 18414347,
+  "releaseNotes": "• Restore classic Rhythm Studio player header and labeled Material play controls\n• Polish search history and browse interactions\n• Complete Metrolist-style search interactions and category filters\n• Build screenshot-style top result card and track rows",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T16:34:40.289Z"
+  "updatedAt": "2026-12-10T16:45:06.640Z"
 }
