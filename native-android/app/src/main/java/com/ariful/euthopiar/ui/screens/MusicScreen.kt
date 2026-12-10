@@ -1901,27 +1901,65 @@ fun MusicScreen(
             } else if (musicSubView == "library") {
                 item(key = "libraryHeader") {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Column {
-                                Text("Your Library", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
-                                Text("Your music, saved your way", color = RhythmSubText, fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "YOUR COLLECTION",
+                                    color = RhythmLavenderSoft,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.8.sp
+                                )
+                                Text("Library", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    when (libraryFilter) {
+                                        "liked" -> "${likedTracks.size} liked tracks"
+                                        "downloads" -> "${downloadedTracks.size} offline tracks"
+                                        else -> "${playlists.size} personal playlists"
+                                    },
+                                    color = RhythmSubText,
+                                    fontSize = 12.sp
+                                )
                             }
                             if (libraryFilter == "playlists" && selectedPlaylistId == null) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Create playlist", tint = AvoColors.MusicLavender, modifier = Modifier.size(28.dp).clickable { showCreatePlaylist = true })
+                                Box(
+                                    Modifier.size(48.dp).clip(CircleShape)
+                                        .background(AvoColors.MusicLavender)
+                                        .clickable { showCreatePlaylist = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Add, "Create playlist", tint = AvoColors.MusicLavenderText, modifier = Modifier.size(25.dp))
+                                }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.055f))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             listOf("liked" to "Liked", "downloads" to "Downloads", "playlists" to "Playlists").forEach { (key, label) ->
+                                val selected = libraryFilter == key
                                 Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(50))
-                                        .background(if (libraryFilter == key) AvoColors.MusicLavender else Color.White.copy(alpha = 0.07f))
+                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) AvoColors.MusicLavender else Color.Transparent)
                                         .clickable { libraryFilter = key; selectedPlaylistId = null }
-                                        .padding(horizontal = 15.dp, vertical = 9.dp)
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(label, color = if (libraryFilter == key) AvoColors.MusicLavenderText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        label,
+                                        color = if (selected) AvoColors.MusicLavenderText else Color.White.copy(alpha = 0.72f),
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
@@ -1930,10 +1968,39 @@ fun MusicScreen(
                 when (libraryFilter) {
                     "liked" -> {
                         item(key = "likedSummary") {
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("${likedTracks.size} liked songs", color = RhythmSubText, fontSize = 12.sp)
-                                if (likedTracks.isNotEmpty()) Text("PLAY ALL", color = AvoColors.MusicLavender, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clickable { controller.playTrack(likedTracks.first(), likedTracks) }.padding(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF4A2C67), Color(0xFF28223B), Color(0xFF1B1B28))
+                                        )
+                                    )
+                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(18.dp))
+                                    .padding(15.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFFB68AE8)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Favorite, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Liked songs", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("${likedTracks.size} tracks saved", color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp)
+                                }
+                                if (likedTracks.isNotEmpty()) {
+                                    Box(
+                                        Modifier.size(42.dp).clip(CircleShape).background(AvoColors.MusicLavender)
+                                            .clickable { controller.playTrack(likedTracks.first(), likedTracks) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, "Play liked songs", tint = AvoColors.MusicLavenderText, modifier = Modifier.size(25.dp))
+                                    }
+                                }
                             }
                         }
                         if (likedTracks.isEmpty()) item(key = "emptyLiked") {
@@ -1964,7 +2031,23 @@ fun MusicScreen(
                     }
                     "downloads" -> {
                         item(key = "downloadsSummary") {
-                            Text("${downloadedTracks.size} saved downloads · available offline after completion", color = RhythmSubText, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF245B51), Color(0xFF1D3436), Color(0xFF1A202A))))
+                                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                                    .padding(15.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF72D6B5)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.DownloadDone, null, tint = Color(0xFF102923), modifier = Modifier.size(24.dp))
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Offline downloads", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("${downloadedTracks.size} saved · ready when offline", color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp)
+                                }
+                            }
                         }
                         if (downloadedTracks.isEmpty()) item(key = "emptyDownloads") {
                             Text("Your downloaded songs will appear here. Tap the download icon beside any song.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
@@ -2052,17 +2135,29 @@ fun MusicScreen(
                         } else items(playlists, key = { "saved-playlist-${it.id}" }) { playlist ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
-                                    .clip(RoundedCornerShape(16.dp)).background(RhythmCardBg)
-                                    .clickable { selectedPlaylistId = playlist.id }.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color.White.copy(alpha = 0.055f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(18.dp))
+                                    .clickable { selectedPlaylistId = playlist.id }.padding(13.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)
                             ) {
-                                AsyncImage(model = playlist.coverUrl.ifBlank { playlist.tracks.firstOrNull()?.coverUrl }, contentDescription = playlist.title,
-                                    contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(AvoColors.MusicCanvas))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(playlist.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text("${playlist.tracks.size} songs · Created by you", color = RhythmSubText, fontSize = 11.sp)
+                                Box(Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)).background(AvoColors.MusicCanvas)) {
+                                    AsyncImage(
+                                        model = playlist.coverUrl.ifBlank { playlist.tracks.firstOrNull()?.coverUrl },
+                                        contentDescription = playlist.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (playlist.coverUrl.isBlank() && playlist.tracks.isEmpty()) {
+                                        Icon(Icons.Rounded.MusicNote, null, tint = RhythmLavenderSoft, modifier = Modifier.align(Alignment.Center))
+                                    }
                                 }
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete playlist", tint = RhythmSubText, modifier = Modifier.size(20.dp).clickable { onDeletePlaylist(playlist.id) })
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(playlist.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${playlist.tracks.size} songs · Your playlist", color = RhythmSubText, fontSize = 11.sp)
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Open playlist", tint = RhythmSubText, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete playlist", tint = RhythmSubText, modifier = Modifier.size(19.dp).clickable { onDeletePlaylist(playlist.id) })
                             }
                         }
                     }
@@ -2827,18 +2922,45 @@ fun MusicScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Up Next Queue (${controller.queueEntries.size})",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("PLAYING QUEUE", color = RhythmLavenderSoft, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
+                        Text("Up next", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("${controller.queueEntries.size} tracks in this session", color = RhythmSubText, fontSize = 11.sp)
+                    }
                     Icon(
                         Icons.Rounded.Close,
                         "Close",
                         tint = Color.White,
                         modifier = Modifier.size(22.dp).clickable { showQueueSheet = false }
                     )
+                }
+                controller.currentTrack?.let { current ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF29223B))
+                            .border(1.dp, AvoColors.MusicLavender.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                            .padding(11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(current.coverUrl).crossfade(true).build(),
+                            contentDescription = current.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("NOW PLAYING", color = RhythmLavenderSoft, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                            Text(current.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(current.artist, color = RhythmSubText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(
+                            if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            "Play/Pause",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp).clickable { controller.togglePlayPause() }
+                        )
+                    }
                 }
                 RhythmQueueContent(
                     controller = controller,
@@ -3299,7 +3421,7 @@ private fun RhythmQueueContent(
                             model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
                             contentDescription = t.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(ScallopCookieShape(10))
+                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
