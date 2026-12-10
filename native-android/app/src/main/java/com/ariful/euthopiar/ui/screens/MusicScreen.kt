@@ -4449,8 +4449,8 @@ fun MusicNowPlayingSheet(
                                 .background(
                                     Brush.radialGradient(
                                         listOf(
-                                            Color(0x887C5CFF),
-                                            Color(0x443F70D8),
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.53f),
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.27f),
                                             Color.Transparent
                                         )
                                     ),
@@ -4471,7 +4471,7 @@ fun MusicNowPlayingSheet(
                                     scaleX = breathing
                                     scaleY = breathing
                                 }
-                                .shadow(26.dp, artworkShape, spotColor = Color(0x887C5CFF))
+                                .shadow(26.dp, artworkShape, spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.53f))
                                 .background(
                                     Brush.linearGradient(
                                         listOf(
@@ -4540,7 +4540,7 @@ fun MusicNowPlayingSheet(
                                             .padding(12.dp)
                                             .size(30.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xAA171522))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f))
                                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f), CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -4663,13 +4663,13 @@ fun MusicNowPlayingSheet(
                                                 scaleY = s
                                                 alpha = (1f - bp).coerceIn(0f, 1f)
                                             }
-                                            .border(2.dp, Color(0xFFF43F5E), CircleShape)
+                                            .border(2.dp, MaterialTheme.colorScheme.error, CircleShape)
                                     )
                                 }
                                 Icon(
                                     imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = "Like",
-                                    tint = if (liked) Color(0xFFF43F5E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                    tint = if (liked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                     modifier = Modifier
                                         .size(20.dp)
                                         .graphicsLayer {
@@ -4694,7 +4694,7 @@ fun MusicNowPlayingSheet(
                             .clip(RoundedCornerShape(28.dp))
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color(0xFF221F29), Color(0xFF1A1721))
+                                    listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surface)
                                 )
                             )
                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
@@ -4715,13 +4715,13 @@ fun MusicNowPlayingSheet(
                                     .background(
                                         Brush.horizontalGradient(
                                             if (controller.isPlaying) {
-                                                listOf(Color(0xFF6B52D8), Color(0xFF533DB2))
+                                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
                                             } else {
-                                                listOf(Color(0xFF5E46C4), Color(0xFF4B37A3))
+                                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
                                             }
                                         )
                                     )
-                                    .border(1.dp, Color(0x44DFD7FF), RoundedCornerShape(playShapeRadius))
+                                    .border(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.27f), RoundedCornerShape(playShapeRadius))
                                     .clickable { controller.togglePlayPause() },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
@@ -4760,7 +4760,7 @@ fun MusicNowPlayingSheet(
                                     controller.playNext()
                                 },
                                 size = 66.dp,
-                                containerColor = Color(0xFF34303D),
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 iconTint = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -4780,7 +4780,7 @@ fun MusicNowPlayingSheet(
                                     controller.playPrevious()
                                 },
                                 size = 66.dp,
-                                containerColor = Color(0xFF34303D),
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 iconTint = MaterialTheme.colorScheme.onSurface
                             )
 
