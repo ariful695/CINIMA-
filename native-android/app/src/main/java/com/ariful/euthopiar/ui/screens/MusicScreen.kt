@@ -3278,13 +3278,13 @@ private fun RhythmHeroSpotlightBanner(
                     Icon(
                         imageVector = Icons.Rounded.Album,
                         contentDescription = null,
-                        tint = searchAccent,
+                        tint = AvoColors.MusicPurple,
                         modifier = Modifier
                             .size(34.dp)
                             .graphicsLayer { rotationZ = spinAngle }
                     )
                 }
-                Text("Loading Rhythm...", color = searchAccent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("Loading Rhythm...", color = AvoColors.MusicPurple, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Column(
@@ -3641,7 +3641,7 @@ private fun RhythmQueueContent(
                                 if (entry.origin == Origin.AUTOPLAY && entry.reasons.isNotEmpty()) {
                                     Text(
                                         text = "· ${entry.reasons.take(2).joinToString(" · ")}",
-                                        color = searchAccent.copy(alpha = 0.85f),
+                                        color = AvoColors.MusicPurple.copy(alpha = 0.85f),
                                         fontSize = 10.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -3665,7 +3665,7 @@ private fun RhythmQueueContent(
                             )
                         }
                         if (active && controller.isPlaying) {
-                            EqualizerBars(color = searchAccent)
+                            EqualizerBars(color = AvoColors.MusicPurple)
                         } else if (!active) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -3675,7 +3675,7 @@ private fun RhythmQueueContent(
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowUp,
                                         contentDescription = "Move up",
-                                        tint = searchAccent,
+                                        tint = AvoColors.MusicPurple,
                                         modifier = Modifier
                                             .size(19.dp)
                                             .clickable { controller.moveQueueEntryUp(t.id) }
@@ -3757,7 +3757,7 @@ private fun MusicTrackRow(
         if (trackNumberBadge != null) {
             Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
                 if (isCurrent && isPlaying) {
-                    EqualizerBars(color = searchAccent)
+                    EqualizerBars(color = AvoColors.MusicPurple)
                 } else {
                     Text(
                         text = "$trackNumberBadge",
