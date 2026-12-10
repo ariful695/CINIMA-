@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.153",
-  "latestVersionCode": 153,
+  "latestVersion": "1.2.156",
+  "latestVersionCode": 156,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.153-153/AVOPLAY.apk",
-  "sha256": "0570d9718cefcdad0e5c235f33eea9a06af9cd0600b065f5ae4af3fd753cb7c4",
-  "fileSizeBytes": 18266891,
-  "releaseNotes": "• fix(music): resolve autoplay setter JVM signature clash\n• feat(music): integrate Tuneflow autoplay engine and catalog sync\n• fix(music): prevent lyrics studio clipping on short screens",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.156-156/AVOPLAY.apk",
+  "sha256": "2107caf5c2655d7864e3dd97397578155f3c93c22329e8d841ab983b9ca43cfa",
+  "fileSizeBytes": 18365195,
+  "releaseNotes": "• fix(music): preserve autoplay queue setting API\n• fix(music): resolve playback settings setter clashes\n• feat(music): expand music models and repository capabilities\n• fix(music): resolve autoplay setter JVM signature clash",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T12:55:23.295Z"
+  "updatedAt": "2026-12-10T14:01:33.081Z"
 }
