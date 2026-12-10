@@ -3187,6 +3187,7 @@ private fun RhythmHeroSpotlightBanner(
     }
 
     val currentTrack = tracks[pagerState.currentPage.coerceIn(tracks.indices)]
+    val heroAccent = rememberDominantArtworkColor(currentTrack.coverUrl)
 
     Box(
         modifier = Modifier
@@ -3233,7 +3234,7 @@ private fun RhythmHeroSpotlightBanner(
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
-                        listOf(AvoColors.MusicCanvas.copy(alpha = 0.65f), Color.Transparent)
+                        listOf(heroAccent.copy(alpha = 0.48f), Color.Transparent)
                     )
                 )
         )
