@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.145",
-  "latestVersionCode": 145,
+  "latestVersion": "1.2.147",
+  "latestVersionCode": 147,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.145-145/AVOPLAY.apk",
-  "sha256": "d1b0a1c16e4a7781709ab76f1f4fb4e5db5ca863368f3864d035c69023600025",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.147-147/AVOPLAY.apk",
+  "sha256": "ad3d8c057304f7c89a9932f8f2bef5d6071f62b9da3737e4aedfd4d07c7361d7",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Add real FFT-driven neon music visualizer\n• Fix missing Live TV Event icon import\n• Fix Live TV playback and remove Guide section",
+  "releaseNotes": "• Compact player layout and centre-out spectrum animation\n• Redesign spectrum and improve FFT frequency mapping\n• Add real FFT-driven neon music visualizer",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T03:41:41.179Z"
+  "updatedAt": "2026-12-10T04:03:54.171Z"
 }
