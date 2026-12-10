@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.193",
-  "latestVersionCode": 193,
+  "latestVersion": "1.2.196",
+  "latestVersionCode": 196,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.193-193/AVOPLAY.apk",
-  "sha256": "a68cec01f6f7f0d4e2c8238dad9edbee255025b50ecddc841a39944d4df04392",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.196-196/AVOPLAY.apk",
+  "sha256": "b1ae10f431d582aa446cc6b1c508960c9299da24129f2b966ae0c1036c2fa8b5",
   "fileSizeBytes": 18414347,
-  "releaseNotes": "• Fix search status bar callback activity reference\n• Fix light search screen contrast and status bar icon mode\n• Restore classic Rhythm Studio player header and labeled Material play controls",
+  "releaseNotes": "• Fix malformed MusicScreen overlay height arguments\n• Use measured mini player and navigation inset for music content\n• Match Metrolist search submit and suggestion flow\n• Fix search status bar callback activity reference",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T17:01:44.591Z"
+  "updatedAt": "2026-12-10T17:27:42.122Z"
 }
