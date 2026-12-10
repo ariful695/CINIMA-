@@ -89,6 +89,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -1483,18 +1484,19 @@ fun MusicScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .statusBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
                             .height(58.dp)
                             .clip(RoundedCornerShape(50.dp))
-                            .background(AvoColors.MusicCapsule)
-                            .padding(horizontal = 16.dp),
+                            .background(searchPill)
+                            .padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = AvoColors.TextPrimary,
+                            tint = searchText,
                             modifier = Modifier.size(25.dp).clickable {
                                 searchQuery = ""
                                 musicSubView = "home"
@@ -1502,19 +1504,19 @@ fun MusicScreen(
                         )
                         BasicTextField(
                             value = searchQuery,
-                            onValueChange = { searchQuery = it },
+                            onValueChange = { searchQuery = it; searchCommitted = false; searchFilter = "All" },
                             singleLine = true,
-                            cursorBrush = SolidColor(AvoColors.MusicLavender),
+                            cursorBrush = SolidColor(searchAccent),
                             textStyle = TextStyle(
-                                color = AvoColors.TextPrimary,
-                                fontSize = 18.sp,
+                                color = searchText,
+                                fontSize = 19.sp,
                                 fontFamily = FontFamily.Serif
                             ),
                             decorationBox = { inner ->
                                 if (searchQuery.isEmpty()) {
                                     Text(
                                         "Search songs, artists, albums...",
-                                        color = AvoColors.TextMuted,
+                                        color = searchMuted,
                                         fontSize = 17.sp,
                                         fontFamily = FontFamily.Serif
                                     )
@@ -1527,65 +1529,65 @@ fun MusicScreen(
                             Icon(
                                 Icons.Rounded.Close,
                                 contentDescription = "Clear search",
-                                tint = AvoColors.TextSecondary,
+                                tint = searchMuted,
                                 modifier = Modifier.size(25.dp).clickable { searchQuery = "" }
                             )
                         }
                     }
                 }
 
-                if (searchQuery.isNotBlank()) {
+                if (searchQuery.isNotBlank() && searchCommitted) {
                     item(key = "searchTypeFilters") {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("All", "Tracks", "Albums", "Artists", "Playlists")) { filter ->
+                            items(listOf("All", "Tracks", "Videos", "Albums", "Artists")) { filter ->
                                 val selected = searchFilter == filter
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(50.dp))
-                                        .background(if (selected) AvoColors.MusicLavender else RhythmCardBg)
-                                        .border(1.dp, if (selected) AvoColors.MusicLavender else Color.White.copy(alpha = 0.09f), RoundedCornerShape(50.dp))
+                                        .background(if (selected) searchAccent else searchChip)
+                                        .border(1.dp, if (selected) searchAccent else searchOutline, RoundedCornerShape(50.dp))
                                         .clickable { searchFilter = filter }
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
                                 ) {
-                                    Text(filter, color = if (selected) AvoColors.MusicLavenderText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(filter, color = if (selected) Color.White else searchText, fontSize = 14.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }
                     }
                 }
 
-                if (searchSuggestions.queries.isNotEmpty()) {
+                if (searchSuggestions.queries.isNotEmpty() && !searchCommitted) {
                     item(key = "youtubeMusicSearchSuggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Search suggestions", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                            Text("Suggestions", color = searchHeading, fontSize = 29.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
                             searchSuggestions.queries.distinct().take(7).forEach { suggestion ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(AvoColors.MusicCapsule)
-                                        .clickable { searchQuery = suggestion }
+                                        .background(searchCard)
+                                        .clickable { searchQuery = suggestion; searchCommitted = true; searchFilter = "All"; controller.addSearchHistory(suggestion) }
                                         .padding(horizontal = 14.dp, vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Search, null, tint = RhythmSubText, modifier = Modifier.size(19.dp))
-                                    Text(suggestion, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText, modifier = Modifier.size(18.dp))
+                                    Box(Modifier.size(42.dp).clip(CircleShape).background(searchIconBubble), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, null, tint = searchHeading, modifier = Modifier.size(21.dp)) }
+                                    Text(suggestion, color = searchText, fontSize = 16.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.Rounded.NorthEast, null, tint = searchMuted, modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
                     }
                 }
 
-                if (searchSuggestions.recommendedTracks.isNotEmpty()) {
+                if (searchSuggestions.recommendedTracks.isNotEmpty() && !searchCommitted) {
                     item(key = "youtubeMusicRecommendedSuggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text("Recommended", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                            Text("Recommended", color = searchHeading, fontSize = 29.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
                             searchSuggestions.recommendedTracks.take(5).forEach { track ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(AvoColors.MusicCapsule)
-                                        .clickable { controller.playTrack(track, searchSuggestions.recommendedTracks) }
+                                        .background(searchCard)
+                                        .clickable { controller.addSearchHistory(searchQuery); controller.playTrack(track, searchSuggestions.recommendedTracks) }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1593,13 +1595,13 @@ fun MusicScreen(
                                     AsyncImage(
                                         model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
                                         contentDescription = track.title, contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
+                                        modifier = Modifier.size(62.dp).clip(RoundedCornerShape(13.dp))
                                     )
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist, color = RhythmSubText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.title, color = searchText, fontSize = 16.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Track · " + track.artist, color = searchMuted, fontSize = 12.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = RhythmLavenderSoft, modifier = Modifier.size(21.dp))
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = searchAccent, modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
