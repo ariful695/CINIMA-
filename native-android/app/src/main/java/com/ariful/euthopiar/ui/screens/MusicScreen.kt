@@ -133,6 +133,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -3698,144 +3699,58 @@ fun MusicMiniPlayerBar(
     val progress = if (controller.durationMs > 0L) {
         (controller.currentPosMs.toFloat() / controller.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    val btnRadius by animateDpAsState(
-        targetValue = if (controller.isPlaying) 12.dp else 20.dp,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 360f),
-        label = "miniRadius"
-    )
+    val accent = rememberDominantArtworkColor(track.coverUrl)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF51D1B22))
-            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
+            .background(Color(0xF21A1B22))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
             .clickable { onOpenSheet() }
     ) {
-        // Progress strip at top edge matching MusicMiniPlayer.tsx
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.5.dp)
-                .background(Color.White.copy(alpha = 0.1f))
-        ) {
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.10f))) {
             Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(progress)
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF5842B8), Color(0xFFC9BEFF), Color(0xFFDFD7FF))))
+                Modifier.fillMaxHeight().fillMaxWidth(progress)
+                    .background(accent)
             )
         }
-
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 10.dp),
+            Modifier.fillMaxWidth().height(66.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(ScallopCookieShape(lobes = 10))
-                    .background(AvoColors.MusicCanvas),
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            AsyncImage(
+                model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+            )
+            Column(Modifier.weight(1f)) {
+                Text(track.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    color = Color.White,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = track.artist,
-                    color = Color(0xFF94A3B8),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
             Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .clickable { onOpenLyrics() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Subtitles,
-                    contentDescription = "Lyrics",
-                    tint = Color(0xFFCBD5E1),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .clickable { onOpenQueue() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlaylistPlay,
-                    contentDescription = "Queue",
-                    tint = Color(0xFFCBD5E1),
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(btnRadius))
-                    .background(Color(0xFF5842B8))
-                    .clickable { controller.togglePlayPause() },
+                Modifier.size(40.dp).clip(CircleShape).clickable { controller.togglePlayPause() },
                 contentAlignment = Alignment.Center
             ) {
                 if (controller.isBuffering) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(19.dp))
                 } else {
                     Icon(
-                        imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "Play/Pause",
+                        if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        "Play/Pause",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
-
             Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .clickable { controller.playNext() },
+                Modifier.size(38.dp).clip(CircleShape).clickable { controller.playNext() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "Next",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
+                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(23.dp))
             }
         }
     }
@@ -3851,6 +3766,7 @@ fun MusicNowPlayingSheet(
     onDismiss: () -> Unit
 ) {
     val track = controller.currentTrack ?: return
+    val artworkAccent = rememberDominantArtworkColor(track.coverUrl)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val liked = likedTracks.any { it.id == track.id }
@@ -3955,13 +3871,24 @@ fun MusicNowPlayingSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x3D8C7148), Color(0x265842B8), Color(0xFF100E14)),
-                        radius = 960f
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(34.dp).graphicsLayer { alpha = 0.48f }
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            artworkAccent.copy(alpha = 0.42f),
+                            Color(0xD90A0B10),
+                            Color(0xFF08090D)
+                        )
                     )
                 )
-        ) {
+            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -4159,204 +4086,41 @@ fun MusicNowPlayingSheet(
                         )
                     }
                 } else {
-                    // Animated asymmetric artwork only — no visualizer or playback UI changes.
-                    val artworkMotion = rememberInfiniteTransition(label = "artworkFloat")
-                    val artworkPhase by artworkMotion.animateFloat(
-                        initialValue = -1f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(2800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "artworkFloatPhase"
-                    )
-                    val artworkGlow by artworkMotion.animateFloat(
-                        initialValue = 0.28f,
-                        targetValue = 0.62f,
-                        animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse),
-                        label = "artworkGlow"
-                    )
-                    // FFT-derived bass energy triggers a distinct spring hit on each beat.
-                    // The artwork is the only visible audio-reactive element.
-                    val beatMotion = remember { androidx.compose.animation.core.Animatable(0f) }
-                    LaunchedEffect(controller.beatSequence) {
-                        if (controller.beatSequence > 0 && controller.isPlaying) {
-                            beatMotion.snapTo(0.04f)
-                            beatMotion.animateTo(
-                                0.32f,
-                                spring(dampingRatio = 0.62f, stiffness = 900f)
-                            )
-                            beatMotion.animateTo(
-                                0f,
-                                tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                            )
-                        }
-                    }
-                    val beatBounce = if (controller.isPlaying) beatMotion.value else 0f
-                    val bassResponse = if (controller.isPlaying && controller.visualizerHasSignal) {
-                        controller.visualizerBassEnergy.coerceIn(0f, 1f)
-                    } else 0f
-                    val artworkShape = RoundedCornerShape(
-                        topStart = 54.dp,
-                        topEnd = 22.dp,
-                        bottomEnd = 54.dp,
-                        bottomStart = 22.dp
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .heightIn(min = 208.dp, max = 274.dp),
+                    // Metrolist-inspired square album artwork with restrained motion.
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            Modifier
-                                .size(width = 218.dp, height = 238.dp)
-                                .graphicsLayer {
-                                    scaleX = 1f + artworkGlow * 0.035f
-                                    scaleY = 1f + artworkGlow * 0.035f
-                                    alpha = artworkGlow
-                                }
-                                .background(
-                                    Brush.radialGradient(
-                                        listOf(
-                                            Color(0x887C5CFF),
-                                            Color(0x443F70D8),
-                                            Color.Transparent
-                                        )
-                                    ),
-                                    CircleShape
-                                )
-                        )
-
+                        val artworkSize = maxWidth.coerceAtMost(300.dp).coerceAtLeast(188.dp)
+                        val artworkShape = RoundedCornerShape(26.dp)
                         Box(
                             modifier = Modifier
-                                .size(width = 218.dp, height = 238.dp)
+                                .size(artworkSize)
                                 .graphicsLayer {
-                                    // A short spring pulse follows bass/transient peaks from the
-                                    // currently playing audio session.
-                                    translationY = artworkPhase * 2.5.dp.toPx() - beatBounce * (2.2f + bassResponse * 1.2f).dp.toPx()
-                                    rotationZ = artworkPhase * 0.65f + beatBounce * (0.28f + bassResponse * 0.12f)
-                                    val breathing = (if (controller.isPlaying) 1f + artworkGlow * 0.018f else 1f) +
-                                        bassResponse * 0.006f + beatBounce * (0.014f + bassResponse * 0.008f)
-                                    scaleX = breathing
-                                    scaleY = breathing
+                                    scaleX = artScale
+                                    scaleY = artScale
                                 }
-                                .shadow(26.dp, artworkShape, spotColor = Color(0x887C5CFF))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(0xFFE4DCFF),
-                                            Color(0xFF8D72F0),
-                                            Color(0xFF435D9B),
-                                            Color(0xFFB7A4FF)
-                                        )
-                                    ),
-                                    artworkShape
-                                )
-                                .border(1.2.dp, Color.White.copy(alpha = 0.58f), artworkShape)
-                                .padding(5.dp)
+                                .shadow(28.dp, artworkShape, spotColor = artworkAccent.copy(alpha = 0.55f))
+                                .clip(artworkShape)
+                                .background(Color(0xFF171922))
                         ) {
                             AnimatedContent(
                                 targetState = track,
                                 transitionSpec = {
-                                    (slideInHorizontally(tween(320)) { it * trackNavDir / 3 } +
-                                        scaleIn(tween(320), initialScale = 0.94f) +
-                                        fadeIn(tween(260))) togetherWith
-                                        (slideOutHorizontally(tween(220)) { -it * trackNavDir / 3 } +
-                                            scaleOut(tween(220), targetScale = 0.94f) +
-                                            fadeOut(tween(180)))
+                                    (fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.96f)) togetherWith
+                                        (fadeOut(tween(160)) + scaleOut(tween(180), targetScale = 0.96f))
                                 },
-                                label = "asymmetricAlbumArtwork"
+                                label = "albumArtworkTransition"
                             ) { t ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(artworkShape)
-                                        .background(Color(0xFF171522))
-                                ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(t.coverUrl)
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = t.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(
-                                                        Color.White.copy(alpha = 0.20f),
-                                                        Color.Transparent,
-                                                        Color.Black.copy(alpha = 0.25f)
-                                                    )
-                                                )
-                                            )
-                                    )
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(12.dp)
-                                            .size(width = 34.dp, height = 5.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.72f))
-                                    )
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(12.dp)
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xAA171522))
-                                            .border(1.dp, Color.White.copy(alpha = 0.48f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Album,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.92f),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
+                                    contentDescription = t.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
                         }
-
-                        // Small floating accent, deliberately decorative and not audio-reactive.
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = (-38).dp, y = 28.dp)
-                                .size(11.dp)
-                                .graphicsLayer { translationY = -artworkPhase * 7.dp.toPx() }
-                                .background(Color(0xFFD7CCFF), CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.75f), CircleShape)
-                        )
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomStart)
-                                .offset(x = 42.dp, y = (-24).dp)
-                                .size(7.dp)
-                                .graphicsLayer { translationY = artworkPhase * 5.dp.toPx() }
-                                .background(Color(0xFF8DE084), CircleShape)
-                        )
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    NeonAudioVisualizer(
-                        controller = controller,
-                        artworkUrl = track.coverUrl,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                    )
 
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -4460,123 +4224,107 @@ fun MusicNowPlayingSheet(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Elevated Control Deck Card (#1D1B22) — Exact Layout + Luminous Beautification
+                    // Clean Material-style playback deck: timeline first, transport controls second.
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xFF221F29), Color(0xFF1A1721))
-                                )
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Top Deck Row: Wide Morphing Purple Play/Pause Pill/RoundedRect + Scallop Next Button
+                        val total = controller.durationMs.coerceAtLeast(1L).toFloat()
+                        val pos = controller.currentPosMs.coerceIn(0L, controller.durationMs.coerceAtLeast(1L)).toFloat()
+                        Slider(
+                            value = pos,
+                            onValueChange = { controller.seekTo(it.toLong()) },
+                            valueRange = 0f..total,
+                            colors = SliderDefaults.colors(
+                                thumbColor = artworkAccent,
+                                activeTrackColor = artworkAccent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                            )
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(formatAudioMs(controller.currentPosMs), color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp)
+                            Text(formatAudioMs(controller.durationMs), color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(66.dp)
-                                    .clip(RoundedCornerShape(playShapeRadius))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            if (controller.isPlaying) {
-                                                listOf(Color(0xFF6B52D8), Color(0xFF533DB2))
-                                            } else {
-                                                listOf(Color(0xFF5E46C4), Color(0xFF4B37A3))
-                                            }
-                                        )
-                                    )
-                                    .border(1.dp, Color(0x44DFD7FF), RoundedCornerShape(playShapeRadius))
+                            Box(
+                                Modifier.size(48.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.09f))
+                                    .clickable { controller.toggleShuffle() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, "Shuffle", tint = Color(0xFFBDB8D0), modifier = Modifier.size(21.dp))
+                            }
+                            Spacer(Modifier.width(18.dp))
+                            Box(
+                                Modifier.size(54.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .clickable {
+                                        trackNavDir = -1
+                                        controller.playPrevious()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            Spacer(Modifier.width(16.dp))
+                            Box(
+                                Modifier.size(72.dp).clip(CircleShape)
+                                    .background(artworkAccent)
                                     .clickable { controller.togglePlayPause() },
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                contentAlignment = Alignment.Center
                             ) {
                                 if (controller.isBuffering) {
-                                    CircularProgressIndicator(
-                                        color = Color(0xFFDFD7FF),
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
                                 } else {
                                     AnimatedContent(
                                         targetState = controller.isPlaying,
                                         transitionSpec = {
-                                            (scaleIn(tween(180), initialScale = 0.7f) + fadeIn(tween(150))) togetherWith
-                                                (scaleOut(tween(140), targetScale = 0.7f) + fadeOut(tween(120)))
+                                            (scaleIn(tween(160), initialScale = 0.72f) + fadeIn(tween(140))) togetherWith
+                                                (scaleOut(tween(120), targetScale = 0.72f) + fadeOut(tween(100)))
                                         },
-                                        label = "playIconTextMorph"
+                                        label = "materialPlayPause"
                                     ) { playing ->
                                         Icon(
-                                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (playing) "Pause" else "Play",
+                                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            if (playing) "Pause" else "Play",
                                             tint = Color.White,
-                                            modifier = Modifier.size(30.dp)
+                                            modifier = Modifier.size(34.dp)
                                         )
                                     }
                                 }
                             }
-
-                            ScallopActionButton(
-                                icon = Icons.Rounded.SkipNext,
-                                contentDescription = "Next Track",
-                                rotateDirection = 1f,
-                                onClick = {
-                                    trackNavDir = 1
-                                    controller.playNext()
-                                },
-                                size = 66.dp,
-                                containerColor = Color(0xFF34303D),
-                                iconTint = Color.White
-                            )
-                        }
-
-                        // Bottom Deck Row: Scallop Prev Button + Progress Scrubber
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ScallopActionButton(
-                                icon = Icons.Rounded.SkipPrevious,
-                                contentDescription = "Previous Track",
-                                rotateDirection = -1f,
-                                onClick = {
-                                    trackNavDir = -1
-                                    controller.playPrevious()
-                                },
-                                size = 66.dp,
-                                containerColor = Color(0xFF34303D),
-                                iconTint = Color.White
-                            )
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                val total = controller.durationMs.coerceAtLeast(1L).toFloat()
-                                val pos = controller.currentPosMs.coerceIn(0L, controller.durationMs.coerceAtLeast(1L)).toFloat()
-                                Slider(
-                                    value = pos,
-                                    onValueChange = { controller.seekTo(it.toLong()) },
-                                    valueRange = 0f..total,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFFC9BEFF),
-                                        activeTrackColor = Color(0xFFC9BEFF),
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                                    )
+                            Spacer(Modifier.width(16.dp))
+                            Box(
+                                Modifier.size(54.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .clickable {
+                                        trackNavDir = 1
+                                        controller.playNext()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            Spacer(Modifier.width(18.dp))
+                            Box(
+                                Modifier.size(48.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.09f))
+                                    .clickable { controller.toggleRepeat() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    if (controller.repeatMode == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    "Repeat",
+                                    tint = if (controller.repeatMode == "off") Color(0xFFBDB8D0) else artworkAccent,
+                                    modifier = Modifier.size(21.dp)
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(formatAudioMs(controller.currentPosMs), color = RhythmSubText, fontSize = 11.sp)
-                                    Text(formatAudioMs(controller.durationMs), color = RhythmSubText, fontSize = 11.sp)
-                                }
                             }
                         }
                     }
