@@ -2041,7 +2041,7 @@ fun MusicScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF72D6B5)), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.DownloadDone, null, tint = Color(0xFF102923), modifier = Modifier.size(24.dp))
+                                    Icon(Icons.Rounded.Download, null, tint = Color(0xFF102923), modifier = Modifier.size(24.dp))
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text("Offline downloads", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
