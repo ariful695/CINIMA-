@@ -1503,23 +1503,27 @@ fun MusicScreen(
 
                 if (searchSuggestions.recommendedTracks.isNotEmpty()) {
                     item(key = "youtubeMusicRecommendedSuggestions") {
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Text("Recommended while typing", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
-                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                items(searchSuggestions.recommendedTracks, key = { "yt-suggest-track-${it.id}" }) { track ->
-                                    Column(
-                                        modifier = Modifier.width(116.dp).clip(RoundedCornerShape(14.dp)).background(RhythmCardBg)
-                                            .clickable { controller.playTrack(track, searchSuggestions.recommendedTracks) }.padding(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        AsyncImage(
-                                            model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
-                                            contentDescription = track.title, contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(10.dp))
-                                        )
-                                        Text(track.title, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist, color = RhythmSubText, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("Recommended", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                            searchSuggestions.recommendedTracks.take(5).forEach { track ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { controller.playTrack(track, searchSuggestions.recommendedTracks) }
+                                        .padding(horizontal = 4.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                                        contentDescription = track.title, contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
+                                    )
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist, color = RhythmSubText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = RhythmLavenderSoft, modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
@@ -1528,29 +1532,20 @@ fun MusicScreen(
 
                 if (searchSuggestions.queries.isNotEmpty()) {
                     item(key = "youtubeMusicSearchSuggestions") {
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Text(
-                                "Suggestions",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(searchSuggestions.queries.distinct().take(8), key = { "yt-suggestion-$it" }) { suggestion ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(RhythmCardBg)
-                                            .border(1.dp, AvoColors.MusicLavender.copy(alpha = 0.22f), RoundedCornerShape(50))
-                                            .clickable { searchQuery = suggestion }
-                                            .padding(horizontal = 13.dp, vertical = 9.dp)
-                                    ) {
-                                        Text(suggestion, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    }
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Search suggestions", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                            searchSuggestions.queries.distinct().take(7).forEach { suggestion ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { searchQuery = suggestion }
+                                        .padding(horizontal = 4.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Search, null, tint = RhythmSubText, modifier = Modifier.size(19.dp))
+                                    Text(suggestion, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1580,30 +1575,19 @@ fun MusicScreen(
                                         modifier = Modifier.clickable { controller.clearSearchHistory() }
                                     )
                                 }
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(controller.musicRecentSearches, key = { "mrs-$it" }) { q ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    controller.musicRecentSearches.take(7).forEach { q ->
                                         Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(RhythmCardBg)
-                                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .clickable { searchQuery = q }
-                                                .padding(start = 13.dp, end = 9.dp, top = 7.dp, bottom = 7.dp),
+                                                .padding(horizontal = 4.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Text(q, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                            Icon(
-                                                Icons.Rounded.Close,
-                                                contentDescription = "Remove search",
-                                                tint = RhythmSubText,
-                                                modifier = Modifier
-                                                    .size(14.dp)
-                                                    .clickable { controller.removeSearchHistory(q) }
-                                            )
+                                            Icon(Icons.Rounded.History, null, tint = RhythmSubText, modifier = Modifier.size(18.dp))
+                                            Text(q, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(Icons.Rounded.Close, "Remove search", tint = RhythmSubText, modifier = Modifier.size(16.dp).clickable { controller.removeSearchHistory(q) })
                                         }
                                     }
                                 }
