@@ -1835,12 +1835,10 @@ fun MusicScreen(
                         if ((searchFilter == "All" || searchFilter == "Tracks") && unifiedSearchResults.songs.isNotEmpty()) {
                             item(key = "searchSongsHeading") {
                                 Text(
-                                    "Tracks",
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 25.sp,
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(start = 16.dp, top = 12.dp)
+                                    text = "Tracks",
+                                    modifier = Modifier.padding(start = 16.dp, top = 12.dp),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             items(unifiedSearchResults.songs, key = { "ms-${it.id}" }) { track ->
