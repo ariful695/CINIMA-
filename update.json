@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.150",
-  "latestVersionCode": 150,
+  "latestVersion": "1.2.151",
+  "latestVersionCode": 151,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.150-150/AVOPLAY.apk",
-  "sha256": "2f18253f2294a9642ff8fe394fbbc992fc3f813bc88864e89140949e55527102",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.151-151/AVOPLAY.apk",
+  "sha256": "02796304e4375747890f976c33bf2f0f1f2061afe978c9bbe6bdd5ebaa91a59a",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Fit lyrics studio controls to available screen height\n• Match music visualizer color to current artwork\n• Restore full-size player and fit layout to screen height",
+  "releaseNotes": "• fix(music): prevent lyrics studio clipping on short screens\n• Fit lyrics studio controls to available screen height\n• Match music visualizer color to current artwork",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T04:24:21.531Z"
+  "updatedAt": "2026-12-10T04:47:28.139Z"
 }
