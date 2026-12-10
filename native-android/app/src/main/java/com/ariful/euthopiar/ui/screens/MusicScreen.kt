@@ -308,6 +308,7 @@ fun MusicScreen(
     // Search state (Spotify-style unified + 150ms debounced local+remote index)
     var searchQuery by remember { mutableStateOf("") }
     var remoteSearchPayload by remember { mutableStateOf(AvoRepository.MusicSearchPayload()) }
+    var searchSuggestions by remember { mutableStateOf(AvoRepository.MusicSearchSuggestions()) }
     var searchLoading by remember { mutableStateOf(false) }
 
     // Dedicated Album Page state
@@ -469,14 +470,29 @@ fun MusicScreen(
         val q = searchQuery.trim()
         if (q.isBlank()) {
             remoteSearchPayload = AvoRepository.MusicSearchPayload()
+            searchSuggestions = AvoRepository.MusicSearchSuggestions()
             searchLoading = false
             return@LaunchedEffect
         }
-        delay(150L)
+        delay(280L)
         searchLoading = true
         remoteSearchPayload = runCatching { repository.searchMusicCatalog(q) }
             .getOrDefault(AvoRepository.MusicSearchPayload())
         searchLoading = false
+    }
+
+    LaunchedEffect(searchQuery, musicSubView) {
+        val q = searchQuery.trim()
+        if (musicSubView != "search" || q.length < 2) {
+            searchSuggestions = AvoRepository.MusicSearchSuggestions()
+            return@LaunchedEffect
+        }
+        delay(300L)
+        val result = runCatching { repository.getMusicSearchSuggestions(q) }
+            .getOrDefault(AvoRepository.MusicSearchSuggestions())
+        if (searchQuery.trim() == q && musicSubView == "search") {
+            searchSuggestions = result
+        }
     }
 
     LaunchedEffect(detailQuery, musicSubView) {
@@ -1495,6 +1511,37 @@ fun MusicScreen(
                                     .size(20.dp)
                                     .clickable { searchQuery = "" }
                             )
+                        }
+                    }
+                }
+
+                if (searchSuggestions.queries.isNotEmpty()) {
+                    item(key = "youtubeMusicSearchSuggestions") {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text(
+                                "Suggestions",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(searchSuggestions.queries.distinct().take(8), key = { "yt-suggestion-$it" }) { suggestion ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(RhythmCardBg)
+                                            .border(1.dp, AvoColors.MusicLavender.copy(alpha = 0.22f), RoundedCornerShape(50))
+                                            .clickable { searchQuery = suggestion }
+                                            .padding(horizontal = 13.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(suggestion, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

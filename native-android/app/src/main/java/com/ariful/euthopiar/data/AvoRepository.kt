@@ -2128,6 +2128,11 @@ class AvoRepository(private val prefs: AppPreferences) {
         val playlists: List<MusicPlaylist> = emptyList()
     )
 
+    data class MusicSearchSuggestions(
+        val queries: List<String> = emptyList(),
+        val recommendedTracks: List<MusicTrack> = emptyList()
+    )
+
     private fun parseMusicTracks(arr: JSONArray?): List<MusicTrack> {
         if (arr == null) return emptyList()
         return buildList {
@@ -2259,6 +2264,17 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun searchMusicCatalog(query: String): MusicSearchPayload {
+        val clean = query.trim()
+        if (clean.isBlank()) return MusicSearchPayload()
+        val youtubeResults = YouTubeMusicSearchClient.search(clean)
+        if (youtubeResults.hasResults()) return youtubeResults
+        return searchMusicCatalogLegacy(clean)
+    }
+
+    suspend fun getMusicSearchSuggestions(query: String): MusicSearchSuggestions =
+        YouTubeMusicSearchClient.suggestions(query.trim())
+
+    private suspend fun searchMusicCatalogLegacy(query: String): MusicSearchPayload {
         val clean = query.trim()
         if (clean.isBlank()) return MusicSearchPayload()
         val body = getText("${baseUrl()}/api/music/search?q=${encode(clean)}", 18)
