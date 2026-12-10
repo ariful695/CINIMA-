@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.170",
-  "latestVersionCode": 170,
+  "latestVersion": "1.2.172",
+  "latestVersionCode": 172,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.170-170/AVOPLAY.apk",
-  "sha256": "ea69134c56056c33ef0c963c4e973c76bfb3f290d386e63e6c565910ea584825",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.172-172/AVOPLAY.apk",
+  "sha256": "6c2c09d56a313d18790b1c43711dd8b5315b51eb5046b3cf728b30c9f8f775cf",
   "fileSizeBytes": 18365195,
-  "releaseNotes": "• Polish music discovery search screen UI\n• Align synced lyrics UI with the new violet player theme\n• Use existing download icon in library summary\n• Refresh library and queue screens with cohesive music UI",
+  "releaseNotes": "• Polish music hero with artwork-matched accent lighting\n• Refine playlist detail screen styling\n• Polish music discovery search screen UI",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T15:19:33.025Z"
+  "updatedAt": "2026-12-10T15:26:49.102Z"
 }
