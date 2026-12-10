@@ -106,7 +106,7 @@ class MusicPlayerController(
         private set
     var currentAutoplayReasons by mutableStateOf<List<String>>(emptyList())
         private set
-    private var autoplayEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true)
+    private var autoplayEnabledState by mutableStateOf(true)
     val autoplayEnabled: Boolean
         get() = autoplayEnabledState
     private var timeOfDayBiasEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_time_of_day_bias", true) ?: true)
@@ -170,7 +170,10 @@ class MusicPlayerController(
         val initialSeeds = (prefs?.getRecentMusicTracks().orEmpty() + prefs?.getLikedTracks().orEmpty())
             .distinctBy { it.id }
         autoplayHost.initializeAsync(initialSeeds) {
-            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
+            // Continuous playback is mandatory; never let a saved OFF setting exhaust the queue.
+            autoplayEnabledState = true
+            autoplayHost.queue.autoplayEnabled = true
+            prefs?.setSettingBoolean("music_autoplay_enabled", true)
             syncEngineDiagnostics()
             refreshQueueState()
             refreshInsights()
@@ -644,14 +647,13 @@ class MusicPlayerController(
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
-        autoplayEnabledState = enabled
-        prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
-        autoplayHost.queue.autoplayEnabled = enabled
+        // Keep radio continuation active so a completed context never leaves playback idle.
+        autoplayEnabledState = true
+        prefs?.setSettingBoolean("music_autoplay_enabled", true)
+        autoplayHost.queue.autoplayEnabled = true
         refreshQueueState()
-        if (enabled) {
-            currentTrack?.let { ensureOnlineCatalogDepth(it) }
-            prefetchNextAudioUrl()
-        }
+        currentTrack?.let { ensureOnlineCatalogDepth(it) }
+        prefetchNextAudioUrl()
     }
 
     fun playShuffled(list: List<MusicTrack>) {
@@ -844,8 +846,10 @@ class MusicPlayerController(
                     playTrackInternal(fresh.first(), listOf(seed) + fresh, isRestoring = false)
                 }
             } else {
+                // Last-resort continuity: if every catalogue search is empty/offline,
+                // replay the seed rather than stopping the listener's session or jumping genre.
                 isBuffering = false
-                errorMessage = "No suitable next track found. Try another song."
+                playTrackInternal(seed, listOf(seed), isRestoring = false)
             }
         }
     }
