@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.147",
-  "latestVersionCode": 147,
+  "latestVersion": "1.2.148",
+  "latestVersionCode": 148,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.147-147/AVOPLAY.apk",
-  "sha256": "ad3d8c057304f7c89a9932f8f2bef5d6071f62b9da3737e4aedfd4d07c7361d7",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.148-148/AVOPLAY.apk",
+  "sha256": "593c152ba20b4e8085fca4c1a18639769657c23269222dc799b0dbcd2af65455",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• Compact player layout and centre-out spectrum animation\n• Redesign spectrum and improve FFT frequency mapping\n• Add real FFT-driven neon music visualizer",
+  "releaseNotes": "• Restore full-size player and fit layout to screen height\n• Compact player layout and centre-out spectrum animation\n• Redesign spectrum and improve FFT frequency mapping",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T04:03:54.171Z"
+  "updatedAt": "2026-12-10T04:10:06.333Z"
 }
