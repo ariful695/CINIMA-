@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.162",
-  "latestVersionCode": 162,
+  "latestVersion": "1.2.165",
+  "latestVersionCode": 165,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.162-162/AVOPLAY.apk",
-  "sha256": "6e363caa7f088f6a90f615b70eace615da8f1c53597a50b8ccb0206663425f06",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.165-165/AVOPLAY.apk",
+  "sha256": "34d6a81a4d9197c14f417a3566ebb5d5169bb8c8bca900170b3b1c6326ea5886",
   "fileSizeBytes": 18365195,
-  "releaseNotes": "• Expand continuous shuffled radio and keep player inside Music section\n• Prevent autoplay from crossing unrelated genres\n• Improve autoplay continuity across albums, artists, genres and moods",
+  "releaseNotes": "• Keep radio playback continuous when discovery is exhausted\n• Filter expanded radio search by seed context\n• Harden paused restore and relevant radio discovery\n• Expand continuous shuffled radio and keep player inside Music section",
   "forceUpdate": false,
-  "updatedAt": "2026-12-10T14:56:43.924Z"
+  "updatedAt": "2026-12-10T15:00:03.439Z"
 }
