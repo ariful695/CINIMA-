@@ -644,7 +644,9 @@ private fun AvoPlayNativeApp(
                         showNowPlayingSheet = true
                     },
                     onSearchModeChanged = { isSearch ->
-                        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = isSearch
+                        (context as? ComponentActivity)?.window?.let { activityWindow ->
+                            WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).isAppearanceLightStatusBars = isSearch
+                        }
                     }
                 )
 
@@ -677,7 +679,9 @@ private fun AvoPlayNativeApp(
                     },
                     startInSearch = true,
                     onSearchModeChanged = { isSearch ->
-                        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = isSearch
+                        (context as? ComponentActivity)?.window?.let { activityWindow ->
+                            WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).isAppearanceLightStatusBars = isSearch
+                        }
                     }
                 )
 
