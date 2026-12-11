@@ -3862,25 +3862,12 @@ private fun MusicBeatVisualizer(
 }
 
 private fun highResolutionArtworkUrl(rawUrl: String?): String {
+    // Do not rewrite provider image paths: forcing maxresdefault.jpg can 404,
+    // and changing Google image query parameters can invalidate signed URLs.
+    // Search parsing already selects the largest thumbnail variant available.
     val url = rawUrl?.trim().orEmpty()
-    if (url.isBlank()) return url
-    val host = url.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
-    val clean = url.substringBefore('#').substringBefore('?')
-    if (host == "i.ytimg.com" || host.endsWith(".ytimg.com")) {
-        val videoMatch = Regex("/vi(?:_webp)?/([^/?#]+)/(?:mqdefault|hqdefault|sddefault|hq720|maxresdefault)\\.(jpg|webp)$").find(clean)
-        if (videoMatch != null) {
-            val videoId = videoMatch.groupValues[1]
-            return "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg"
-        }
-    }
-    if (host.endsWith(".googleusercontent.com") || host.endsWith(".ggpht.com")) {
-        return if (Regex("=s\\d+").containsMatchIn(url)) {
-            url.replace(Regex("=s\\d+"), "=s1200")
-        } else {
-            "${url.substringBefore('#').substringBefore('?')}=s1200"
-        }
-    }
-    return url
+    if (url.isBlank()) return ""
+    return if (url.startsWith("//")) "https:$url" else url
 }
 
 @Composable
@@ -3919,7 +3906,7 @@ fun MusicMiniPlayerBar(
             horizontalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             AsyncImage(
-                model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
