@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.212",
-  "latestVersionCode": 212,
+  "latestVersion": "1.2.216",
+  "latestVersionCode": 216,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.212-212/AVOPLAY.apk",
-  "sha256": "16f35faa89c1d7fad21120df7b8112d8ac06b567751d69f91c82c3b25fd29146",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.216-216/AVOPLAY.apk",
+  "sha256": "06f80417ccc1cb5af78afc6658ecf1af22d52ba243cfbeb0f988aec53d382224",
   "fileSizeBytes": 18414343,
-  "releaseNotes": "• Isolate music theme and simplify top navigation\n• Prevent crashes when selecting music search suggestions\n• Restore original AVOPLAY music search UI",
+  "releaseNotes": "• Match mini player reference sizing and motion\n• Add mini player vertical transition import\n• Redesign mini player with animated circular artwork and transport controls\n• Preserve music typography while isolating theme",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T04:29:35.071Z"
+  "updatedAt": "2026-12-11T04:45:31.333Z"
 }
