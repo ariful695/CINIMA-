@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.249",
-  "latestVersionCode": 249,
+  "latestVersion": "1.2.251",
+  "latestVersionCode": 251,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.249-249/AVOPLAY.apk",
-  "sha256": "259f6c1f3b6e2f238eced35d365040cb6f8c4bd7b42f575ae9d0526f7d6ad92e",
-  "fileSizeBytes": 18463841,
-  "releaseNotes": "• refactor(theme): migrate music UI to fixed Rhythm Studio theme\n• refactor(native): align player with metrolist visual audit\n• fix(native): refine metrolist player and artwork quality",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.251-251/AVOPLAY.apk",
+  "sha256": "4cc28f7c2a0fcff4439b2e0c11bff92a25c1557c9a45f3ddb187f83ef7c7e06a",
+  "fileSizeBytes": 18447457,
+  "releaseNotes": "• Separate queue auto-next from Song Radio recommendations\n• Clean up music home screen sections\n• refactor(theme): migrate music UI to fixed Rhythm Studio theme",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T17:05:26.953Z"
+  "updatedAt": "2026-12-11T17:22:50.862Z"
 }
