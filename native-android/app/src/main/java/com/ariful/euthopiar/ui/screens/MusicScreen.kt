@@ -3893,189 +3893,61 @@ fun MusicMiniPlayerBar(
 ) {
     val track = controller.currentTrack ?: return
     val context = LocalContext.current
+    val progress = if (controller.durationMs > 0L) {
+        (controller.currentPosMs.toFloat() / controller.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val accent = Color(0xFFB3A4FF)
 
-    // Fixed Rhythm Studio dark purple-charcoal gradient and pastel lavender ring (no artwork palette extraction).
-    val miniPlayerGradient = listOf(Color(0xFF261E3A), Color(0xFF171421))
-    val miniPlayerControl = Color(0xFF2D273D)
-    val miniPlayerRing = Color(0xFFD2C7FF)
-
-    // A continuous, slow album-ring rotation while music is playing.
-    val artworkMotion = rememberInfiniteTransition(label = "miniPlayerArtworkMotion")
-    val ringRotation by artworkMotion.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "miniPlayerRingRotation"
-    )
-    val artworkPulse by artworkMotion.animateFloat(
-        initialValue = 0.98f,
-        targetValue = 1.02f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "miniPlayerArtworkPulse"
-    )
-    val coverScale by animateFloatAsState(
-        targetValue = if (controller.isPlaying) artworkPulse else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 220f),
-        label = "miniPlayerCoverScale"
-    )
-
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-            .shadow(12.dp, RoundedCornerShape(34.dp), clip = false)
-            .clip(RoundedCornerShape(34.dp))
-            .background(Brush.horizontalGradient(miniPlayerGradient))
-            .border(1.dp, Color(0xFFC9BEFF).copy(alpha = 0.28f), RoundedCornerShape(34.dp))
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xF21A1B22))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
             .clickable { onOpenSheet() }
-            .height(72.dp)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Circular artwork with rotating lavender arc ring
-        Box(
-            modifier = Modifier.size(56.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { rotationZ = if (controller.isPlaying) ringRotation else 0f }
-            ) {
-                drawCircle(
-                    color = miniPlayerRing.copy(alpha = 0.35f),
-                    style = Stroke(width = 4.5.dp.toPx())
-                )
-                drawArc(
-                    color = miniPlayerRing,
-                    startAngle = -92f,
-                    sweepAngle = 108f,
-                    useCenter = false,
-                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(highResolutionArtworkUrl(track.coverUrl))
-                    .crossfade(true)
-                    .build(),
-                contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(44.dp)
-                    .graphicsLayer {
-                        scaleX = coverScale
-                        scaleY = coverScale
-                    }
-                    .clip(CircleShape)
-                    .border(2.dp, Color.White.copy(alpha = 0.78f), CircleShape)
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.10f))) {
+            Box(
+                Modifier.fillMaxHeight().fillMaxWidth(progress)
+                    .background(accent)
             )
         }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onOpenSheet() },
-            verticalArrangement = Arrangement.Center
-        ) {
-            androidx.compose.animation.AnimatedContent(
-                targetState = track.id,
-                transitionSpec = {
-                    (slideInVertically { it / 2 } + fadeIn(tween(180))) togetherWith
-                        (slideOutVertically { -it / 2 } + fadeOut(tween(140)))
-                },
-                label = "miniPlayerTrackText"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = track.title,
-                        color = Color.White,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        color = Color(0xFFC2B9DC),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
         Row(
+            Modifier.fillMaxWidth().height(66.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(miniPlayerControl)
-                    .clickable { controller.playPrevious() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Rounded.SkipPrevious,
-                    contentDescription = "Previous",
-                    tint = Color.White.copy(alpha = 0.92f),
-                    modifier = Modifier.size(22.dp)
-                )
+            AsyncImage(
+                model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+            )
+            Column(Modifier.weight(1f)) {
+                Text(track.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-
             Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF845FF7), Color(0xFF6A47D9))
-                        )
-                    )
-                    .clickable { controller.togglePlayPause() },
+                Modifier.size(40.dp).clip(CircleShape).clickable { controller.togglePlayPause() },
                 contentAlignment = Alignment.Center
             ) {
                 if (controller.isBuffering) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(19.dp))
                 } else {
                     Icon(
                         if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (controller.isPlaying) "Pause" else "Play",
+                        "Play/Pause",
                         tint = Color.White,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
-
             Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(miniPlayerControl)
-                    .clickable { controller.playNext() },
+                Modifier.size(38.dp).clip(CircleShape).clickable { controller.playNext() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Icons.Rounded.SkipNext,
-                    contentDescription = "Next",
-                    tint = Color.White.copy(alpha = 0.92f),
-                    modifier = Modifier.size(22.dp)
-                )
+                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(23.dp))
             }
         }
     }
@@ -5027,10 +4899,7 @@ fun MusicNowPlayingSheet(
                         exit = fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 20 },
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        val lyricsAccentColor = rememberDominantArtworkColor(
-                            controller.currentTrack?.coverUrl,
-                            fallback = Color(0xFF8DE084)
-                        )
+                        val lyricsAccentColor = Color(0xFFB3A4FF)
                         MusicLyricsOverlay(
                             controller = controller,
                             audioOutput = audioOutput,
