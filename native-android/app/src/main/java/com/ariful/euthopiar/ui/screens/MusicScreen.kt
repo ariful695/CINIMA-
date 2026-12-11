@@ -118,11 +118,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -198,7 +200,9 @@ import com.ariful.euthopiar.ui.components.elasticLogoRubber
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
+import com.ariful.euthopiar.ui.theme.AvoThemePalette
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import com.ariful.euthopiar.ui.theme.LocalAvoThemePalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -278,6 +282,76 @@ private fun rememberDominantArtworkColor(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicScreen(
+    repository: AvoRepository,
+    controller: MusicPlayerController,
+    listState: LazyListState,
+    likedTracks: List<MusicTrack>,
+    downloadedTracks: List<DownloadedMusicTrack>,
+    playlists: List<MusicPlaylist>,
+    onToggleLike: (MusicTrack) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit,
+    onDownloadAlbum: (List<MusicTrack>) -> Unit = { list -> list.forEach(onDownloadTrack) },
+    onRemoveDownload: (DownloadedMusicTrack) -> Unit,
+    onPlayDownloaded: (DownloadedMusicTrack, List<MusicTrack>) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onAddTrackToPlaylist: (String, MusicTrack) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onOpenNowPlaying: () -> Unit,
+    startInSearch: Boolean = false,
+    onSearchModeChanged: (Boolean) -> Unit = {},
+    bottomOverlayHeight: Dp = 175.dp
+) {
+    // Music has its own fixed palette and does not inherit Settings theme changes.
+    val musicPalette = AvoThemePalette(
+        background = Color(0xFF14121A),
+        surface = Color(0xFF1D1B22),
+        card = Color(0xFF1D1B22),
+        tile = Color(0xFF17151D),
+        dock = Color(0xF517151D),
+        border = Color(0x24FFFFFF),
+        borderStrong = Color(0x38FFFFFF),
+        fill = Color(0x14FFFFFF),
+        fillStrong = Color(0x26FFFFFF),
+        textPrimary = Color(0xFFF4F0FF),
+        textSecondary = Color(0xFFA79FC0),
+        textMuted = Color(0xFF777184)
+    )
+    val musicAccent = Color(0xFF5842B8)
+    CompositionLocalProvider(
+        LocalAvoThemePalette provides musicPalette,
+        LocalAccentColor provides musicAccent
+    ) {
+        MaterialTheme(
+            colorScheme = darkColorScheme(
+                primary = musicAccent,
+                onPrimary = Color.White,
+                secondary = Color(0xFFC9BEFF),
+                background = musicPalette.background,
+                onBackground = musicPalette.textPrimary,
+                surface = musicPalette.surface,
+                onSurface = musicPalette.textPrimary,
+                surfaceVariant = musicPalette.tile,
+                onSurfaceVariant = musicPalette.textSecondary,
+                outline = musicPalette.border
+            )
+        ) {
+            MusicScreenContent(
+                repository = repository, controller = controller, listState = listState,
+                likedTracks = likedTracks, downloadedTracks = downloadedTracks, playlists = playlists,
+                onToggleLike = onToggleLike, onDownloadTrack = onDownloadTrack, onDownloadAlbum = onDownloadAlbum,
+                onRemoveDownload = onRemoveDownload, onPlayDownloaded = onPlayDownloaded,
+                onCreatePlaylist = onCreatePlaylist, onAddTrackToPlaylist = onAddTrackToPlaylist,
+                onDeletePlaylist = onDeletePlaylist, onOpenNowPlaying = onOpenNowPlaying,
+                startInSearch = startInSearch, onSearchModeChanged = onSearchModeChanged,
+                bottomOverlayHeight = bottomOverlayHeight
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MusicScreenContent(
     repository: AvoRepository,
     controller: MusicPlayerController,
     listState: LazyListState,
@@ -668,7 +742,7 @@ fun MusicScreen(
             .background(if (musicSubView == "search") Color(0xFF14121A) else AvoColors.MusicCanvas)
     ) {
         if (musicSubView != "search") {
-        // Metrolist-inspired compact, horizontally scrollable music navigation
+        // AVOPLAY music navigation
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -693,7 +767,6 @@ fun MusicScreen(
                 ) {
                     listOf(
                         Triple("home", "Home", Icons.Rounded.Home),
-                        Triple("explore", "Explore", Icons.Rounded.AutoAwesome),
                         Triple("library", "Library", Icons.Rounded.LibraryMusic)
                     ).forEach { (id, label, icon) ->
                         val active = musicSubView == id
@@ -749,22 +822,6 @@ fun MusicScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val queueTap = rememberSpringTapModifier(onClick = { showQueueSheet = true }, scaleDown = 0.9f)
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .then(queueTap)
-                        .clip(CircleShape)
-                        .background(AvoColors.TileDark),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.PlaylistPlay,
-                        "Queue",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
 
                 val tuneTap = rememberSpringTapModifier(onClick = { showQualitySheet = true }, scaleDown = 0.9f)
                 Box(
@@ -2473,25 +2530,6 @@ fun MusicScreen(
                                         )
                                     }
 
-                                    if (smartMixTracks.isNotEmpty()) {
-                                        val mixTap = rememberSpringTapModifier(
-                                            onClick = { controller.playShuffled(smartMixTracks) },
-                                            scaleDown = 0.9f
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .height(38.dp)
-                                                .then(mixTap)
-                                                .clip(RoundedCornerShape(50))
-                                                .background(Color(0xFF342A54))
-                                                .padding(horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.GraphicEq, null, tint = searchAccent, modifier = Modifier.size(16.dp))
-                                            Text("Your Mix", color = searchAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
 
                                     val shuffleTap = rememberSpringTapModifier(
                                         onClick = { controller.playShuffled(recentlyPlayedList) },
