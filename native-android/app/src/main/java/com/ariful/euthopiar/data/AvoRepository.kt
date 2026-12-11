@@ -2506,7 +2506,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             return exactAudioUrl
         }
         val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}&duration=${track.durationSec.coerceAtLeast(0)}"
-        val body = getText(url, 15)
+        val body = getText(url, 28)
         if (!body.isNullOrBlank()) {
             try {
                 val json = JSONObject(body)
