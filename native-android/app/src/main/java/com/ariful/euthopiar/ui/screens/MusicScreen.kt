@@ -3880,67 +3880,190 @@ fun MusicMiniPlayerBar(
 ) {
     val track = controller.currentTrack ?: return
     val context = LocalContext.current
-    val progress = if (controller.durationMs > 0L) {
-        (controller.currentPosMs.toFloat() / controller.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val accent = Color(0xFFB3A4FF)
 
-    Column(
+    // Fixed single-colour styling: no artwork palette extraction or colour detection.
+    val miniPlayerBackground = Color(0xFF171421)
+    val miniPlayerControl = Color(0xFF2D273D)
+    val miniPlayerRing = Color(0xFFD2C7FF)
+
+    // A continuous, slow album-ring rotation while music is playing.
+    val artworkMotion = rememberInfiniteTransition(label = "miniPlayerArtworkMotion")
+    val ringRotation by artworkMotion.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "miniPlayerRingRotation"
+    )
+    val artworkPulse by artworkMotion.animateFloat(
+        initialValue = 0.98f,
+        targetValue = 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "miniPlayerArtworkPulse"
+    )
+    val coverScale by animateFloatAsState(
+        targetValue = if (controller.isPlaying) artworkPulse else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 220f),
+        label = "miniPlayerCoverScale"
+    )
+
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF21A1B22))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .shadow(12.dp, RoundedCornerShape(34.dp), clip = false)
+            .clip(RoundedCornerShape(34.dp))
+            .background(miniPlayerBackground)
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(34.dp))
             .clickable { onOpenSheet() }
+            .height(72.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.10f))) {
-            Box(
-                Modifier.fillMaxHeight().fillMaxWidth(progress)
-                    .background(accent)
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth().height(66.dp).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
+        // Circular artwork with a rotating progress-like ring, matching the reference.
+        Box(
+            modifier = Modifier.size(56.dp),
+            contentAlignment = Alignment.Center
         ) {
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = if (controller.isPlaying) ringRotation else 0f }
+            ) {
+                drawCircle(
+                    color = miniPlayerRing.copy(alpha = 0.55f),
+                    style = Stroke(width = 5.dp.toPx())
+                )
+                drawArc(
+                    color = miniPlayerRing,
+                    startAngle = -92f,
+                    sweepAngle = 105f,
+                    useCenter = false,
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
             AsyncImage(
-                model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
+                model = ImageRequest.Builder(context)
+                    .data(highResolutionArtworkUrl(track.coverUrl))
+                    .crossfade(true)
+                    .build(),
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+                modifier = Modifier
+                    .size(44.dp)
+                    .graphicsLayer {
+                        scaleX = coverScale
+                        scaleY = coverScale
+                    }
+                    .clip(CircleShape)
+                    .border(2.dp, Color.White.copy(alpha = 0.78f), CircleShape)
             )
-            Column(Modifier.weight(1f)) {
-                Text(track.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable { controller.togglePlayPause() },
-                contentAlignment = Alignment.Center
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onOpenSheet() },
+            verticalArrangement = Arrangement.Center
+        ) {
+            androidx.compose.animation.AnimatedContent(
+                targetState = track.id,
+                transitionSpec = {
+                    (slideInVertically { it / 2 } + fadeIn(tween(180))) togetherWith
+                        (slideOutVertically { -it / 2 } + fadeOut(tween(140)))
+                },
+                label = "miniPlayerTrackText"
             ) {
-                if (controller.isBuffering) {
-                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(19.dp))
-                } else {
-                    Icon(
-                        if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        "Play/Pause",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = track.title,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track.artist,
+                        color = Color.White.copy(alpha = 0.76f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
             Box(
-                Modifier.size(38.dp).clip(CircleShape).clickable { controller.playNext() },
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(miniPlayerControl.copy(alpha = 0.34f))
+                    .clickable { controller.playPrevious() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(23.dp))
+                Icon(
+                    Icons.Rounded.SkipPrevious,
+                    contentDescription = "Previous",
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(miniPlayerControl.copy(alpha = 0.72f))
+                    .clickable { controller.togglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                if (controller.isBuffering) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(25.dp)
+                    )
+                } else {
+                    Icon(
+                        if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (controller.isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(27.dp)
+                    )
+                }
+            }
+
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(miniPlayerControl.copy(alpha = 0.34f))
+                    .clickable { controller.playNext() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.SkipNext,
+                    contentDescription = "Next",
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(23.dp)
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicNowPlayingSheet(
     controller: MusicPlayerController,
