@@ -2,6 +2,7 @@ package com.ariful.euthopiar
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -104,7 +105,7 @@ class MusicPlaybackService : MediaSessionService() {
                     return delegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
                 }
 
-                override fun getUri() = delegate?.uri
+                override fun getUri(): Uri? = delegate?.uri
 
                 override fun getResponseHeaders(): Map<String, List<String>> =
                     delegate?.responseHeaders ?: emptyMap()
@@ -134,6 +135,7 @@ class MusicPlaybackService : MediaSessionService() {
                 buildUponParameters()
                     .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
             )
         }
 

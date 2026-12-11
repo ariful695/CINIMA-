@@ -2350,7 +2350,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     )
                 }
             }.distinctBy { it.id }
-            MusicSearchPayload(songs, albums, artists, playlists)
+            MusicSearchPayload(
+                songs = songs,
+                albums = albums,
+                artists = artists,
+                playlists = playlists
+            )
         } catch (_: Exception) {
             MusicSearchPayload()
         }

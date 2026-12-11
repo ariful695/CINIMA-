@@ -312,7 +312,7 @@ internal object YouTubePlayerExtractor {
         }
 
         val failedClients = failedClientIdsByVideo[cleanId].orEmpty()
-        val orderedClients = buildList {
+        val orderedClients = buildList<ClientSpec> {
             val base = if (preferVideoClients) {
                 val vrFirst = CLIENTS.filter { it.id.startsWith("ANDROID_VR") || it.id == "VISIONOS_0_1" || it.id == "IOS_21_26" }
                 val rest = CLIENTS.filterNot { it in vrFirst }
