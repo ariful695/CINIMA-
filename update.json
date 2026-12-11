@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.265",
-  "latestVersionCode": 265,
+  "latestVersion": "1.2.266",
+  "latestVersionCode": 266,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.265-265/AVOPLAY.apk",
-  "sha256": "5b0dfc5b46e10c84f014ee25bccb6bae9877db191e697874d362a6e721272519",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.266-266/AVOPLAY.apk",
+  "sha256": "4f648b489c7ed3c7822013760b18b28dc573827589804d414cac5f00172159da",
   "fileSizeBytes": 18447457,
-  "releaseNotes": "• Show loading state while Auto Next refills\n• Respect Auto Play toggle during queue refill\n• Use artwork accent for synchronized lyrics\n• Preserve mood-only Auto Next matches",
+  "releaseNotes": "• Restore classic mini player and remove artwork colour from lyrics\n• Show loading state while Auto Next refills\n• Respect Auto Play toggle during queue refill",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T17:39:57.887Z"
+  "updatedAt": "2026-12-11T17:50:46.311Z"
 }
