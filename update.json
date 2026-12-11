@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.223",
-  "latestVersionCode": 223,
+  "latestVersion": "1.2.224",
+  "latestVersionCode": 224,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.223-223/AVOPLAY.apk",
-  "sha256": "4b7cff5035f9048d1d568af47e78cded8a060168db7df618f0f3cc70ba6704be",
-  "fileSizeBytes": 18414347,
-  "releaseNotes": "• Fix artwork palette references in lyrics overlay\n• Refine artwork-tinted lyrics highlighting\n• Tint player controls and lyrics from artwork palette\n• Use artwork palette across full player accent buttons\n• Tint playback controls from artwork dominant colour",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.224-224/AVOPLAY.apk",
+  "sha256": "1ed18520acb2c1073c4c35783703184b6073938f40512a972625f08c1ea7fe3c",
+  "fileSizeBytes": 18431073,
+  "releaseNotes": "• Add AndroidX Palette for artwork colour extraction\n• Fix artwork palette references in lyrics overlay\n• Refine artwork-tinted lyrics highlighting\n• Tint player controls and lyrics from artwork palette",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T05:00:33.610Z"
+  "updatedAt": "2026-12-11T05:07:11.547Z"
 }
