@@ -168,6 +168,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -5678,18 +5679,27 @@ private fun MusicLyricsOverlay(
                                                     val duration = (word.endMs - word.startMs).coerceAtLeast(1L)
                                                     val progress = ((wordFramePositionMs - word.startMs).toFloat() / duration)
                                                         .coerceIn(0f, 1f)
-                                                    val base = Color.White.copy(alpha = 0.48f)
-                                                    val accent = primaryButtonColor
+                                                    // Smoothstep avoids a harsh linear colour jump at syllable boundaries.
+                                                    val easedProgress = progress * progress * (3f - 2f * progress)
+                                                    val baseAlpha = if (word.isBackground) 0.30f else 0.48f
+                                                    val accentAlpha = if (word.isBackground) 0.72f else 1f
+                                                    val base = Color.White.copy(alpha = baseAlpha)
+                                                    val accent = primaryButtonColor.copy(alpha = accentAlpha)
                                                     val color = Color(
-                                                        red = base.red + (accent.red - base.red) * progress,
-                                                        green = base.green + (accent.green - base.green) * progress,
-                                                        blue = base.blue + (accent.blue - base.blue) * progress,
-                                                        alpha = base.alpha + (accent.alpha - base.alpha) * progress
+                                                        red = base.red + (accent.red - base.red) * easedProgress,
+                                                        green = base.green + (accent.green - base.green) * easedProgress,
+                                                        blue = base.blue + (accent.blue - base.blue) * easedProgress,
+                                                        alpha = base.alpha + (accent.alpha - base.alpha) * easedProgress
                                                     )
                                                     withStyle(
                                                         SpanStyle(
                                                             color = color,
-                                                            fontWeight = if (progress > 0.02f) FontWeight.Bold else FontWeight.SemiBold
+                                                            fontWeight = when {
+                                                                word.isBackground -> FontWeight.Normal
+                                                                progress > 0.02f -> FontWeight.Bold
+                                                                else -> FontWeight.SemiBold
+                                                            },
+                                                            fontStyle = if (word.isBackground) FontStyle.Italic else FontStyle.Normal
                                                         )
                                                     ) {
                                                         append(word.text)
