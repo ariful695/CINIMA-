@@ -119,19 +119,19 @@ fun AvoPlayTheme(
         ThemeStyle.AMOLED -> Color.Black
         ThemeStyle.GLASS -> Color(0xFF10131D)
         ThemeStyle.CINEMATIC -> Color(0xFF080A10)
-        ThemeStyle.MATERIAL3 -> AvoColors.BgDark
+        ThemeStyle.MATERIAL3 -> Color(0xFF101218)
     }
     val surface = when (style) {
         ThemeStyle.AMOLED -> Color(0xFF080808)
         ThemeStyle.GLASS -> Color(0xFF191D2A)
         ThemeStyle.CINEMATIC -> Color(0xFF10131A)
-        ThemeStyle.MATERIAL3 -> AvoColors.CardDark
+        ThemeStyle.MATERIAL3 -> Color(0xFF191D26)
     }
     val variant = when (style) {
         ThemeStyle.AMOLED -> Color(0xFF111111)
         ThemeStyle.GLASS -> Color(0xFF242A3A)
         ThemeStyle.CINEMATIC -> Color(0xFF191D27)
-        ThemeStyle.MATERIAL3 -> AvoColors.TileDark
+        ThemeStyle.MATERIAL3 -> Color(0xFF292F3B)
     }
     val palette = when (style) {
         ThemeStyle.MATERIAL3 -> AvoThemePalette(
@@ -164,12 +164,12 @@ fun AvoPlayTheme(
         onPrimary = Color.White,
         secondary = if (style == ThemeStyle.GLASS) Color(0xFFB8A7FF) else AvoColors.BlueAccent,
         background = background,
-        onBackground = AvoColors.TextPrimary,
+        onBackground = palette.textPrimary,
         surface = surface,
-        onSurface = AvoColors.TextPrimary,
+        onSurface = palette.textPrimary,
         surfaceVariant = variant,
-        onSurfaceVariant = AvoColors.TextSecondary,
-        outline = if (style == ThemeStyle.GLASS) Color(0x55FFFFFF) else AvoColors.GlassBorder
+        onSurfaceVariant = palette.textSecondary,
+        outline = if (style == ThemeStyle.GLASS) Color(0x55FFFFFF) else palette.border
     )
     val shapes = when (style) {
         ThemeStyle.MATERIAL3 -> Shapes(
