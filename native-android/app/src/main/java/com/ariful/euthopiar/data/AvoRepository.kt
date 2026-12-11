@@ -25,6 +25,13 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
+data class ResolvedMusicStream(
+    val url: String,
+    val mimeType: String? = null,
+    val durationSec: Int = 0,
+    val sourceType: String? = null
+)
+
 class AvoRepository(private val prefs: AppPreferences) {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -2495,16 +2502,15 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
-    suspend fun resolveMusicAudioUrl(track: MusicTrack): String? {
+    suspend fun resolveMusicStream(
+        track: MusicTrack,
+        forceRefresh: Boolean = false
+    ): ResolvedMusicStream? {
         val exactAudioUrl = track.audioUrl.trim()
-        if (exactAudioUrl.startsWith("http", ignoreCase = true) &&
-            !exactAudioUrl.contains("preview", ignoreCase = true) &&
-            !exactAudioUrl.contains("youtube.com/embed", ignoreCase = true) &&
-            !exactAudioUrl.contains("youtube.com/watch", ignoreCase = true) &&
-            !exactAudioUrl.contains("youtu.be/", ignoreCase = true)
-        ) {
-            return exactAudioUrl
+        if (!forceRefresh && isPlayableMusicUrl(exactAudioUrl)) {
+            return ResolvedMusicStream(url = exactAudioUrl, durationSec = track.durationSec)
         }
+
         val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}&duration=${track.durationSec.coerceAtLeast(0)}"
         val body = getText(url, 28)
         if (!body.isNullOrBlank()) {
@@ -2514,26 +2520,47 @@ class AvoRepository(private val prefs: AppPreferences) {
                     json.optString("directAudioUrl").ifBlank {
                         json.optString("mediaUrl").ifBlank {
                             json.optString("audioUrl160").ifBlank {
-                                json.optString("audioUrl")
+                                json.optString("audioUrl96").ifBlank { json.optString("audioUrl") }
                             }
                         }
                     }
                 }
                 val resolved = resolveServerUrl(direct)
+                val resolvedDuration = json.optInt(
+                    "resolvedDuration",
+                    json.optInt("duration", track.durationSec)
+                ).coerceAtLeast(0)
                 val verified = json.optBoolean("matchVerified", false) &&
                     isResolvedMusicMatch(
                         track = track,
                         resolvedTitle = json.optString("resolvedTitle"),
                         resolvedArtist = json.optString("resolvedArtist"),
-                        resolvedDurationSec = json.optInt("resolvedDuration", json.optInt("duration", 0))
+                        resolvedDurationSec = resolvedDuration
                     )
+
                 if (verified && isPlayableMusicUrl(resolved)) {
-                    return resolved
+                    val mime = json.optString("audioMimeType")
+                        .ifBlank { json.optString("mimeType") }
+                        .takeIf { it.startsWith("audio/", ignoreCase = true) }
+                    return ResolvedMusicStream(
+                        url = resolved,
+                        mimeType = mime,
+                        durationSec = resolvedDuration,
+                        sourceType = json.optString("sourceType").takeIf { it.isNotBlank() }
+                    )
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                // Keep playback recovery resilient; a malformed resolver response is not a stream.
+            }
         }
-        return track.audioUrl.takeIf { isPlayableMusicUrl(it) }
+
+        return exactAudioUrl.takeIf { isPlayableMusicUrl(it) }?.let {
+            ResolvedMusicStream(url = it, durationSec = track.durationSec)
+        }
     }
+
+    suspend fun resolveMusicAudioUrl(track: MusicTrack): String? =
+        resolveMusicStream(track)?.url
 
     private fun isResolvedMusicMatch(
         track: MusicTrack,
