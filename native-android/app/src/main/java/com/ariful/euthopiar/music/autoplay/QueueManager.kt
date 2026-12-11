@@ -33,6 +33,7 @@ class QueueManager(
     seed: Long = System.nanoTime(),
 ) {
     var autoplayEnabled: Boolean = true
+    val isSongRadioActive: Boolean get() = radioModeEnabled
     var repeatMode: RepeatMode = RepeatMode.OFF
     var shuffle: Boolean = true
         private set
