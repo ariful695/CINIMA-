@@ -198,15 +198,26 @@ data class LiveEventItem(
     val hasDedicatedStream: Boolean = true
 )
 
+data class SyncedLyricWord(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val isBackground: Boolean = false
+)
+
 data class SyncedLyricLine(
     val timeMs: Long,
-    val text: String
+    val text: String,
+    val endTimeMs: Long = 0L,
+    val words: List<SyncedLyricWord> = emptyList()
 )
 
 data class MusicLyricsData(
     val synced: Boolean = false,
     val lines: List<SyncedLyricLine> = emptyList(),
-    val plainLyrics: String? = null
+    val plainLyrics: String? = null,
+    val syncLevel: String = "none",
+    val provider: String? = null
 )
 
 data class MusicTrack(
