@@ -4632,7 +4632,7 @@ fun MusicNowPlayingSheet(
                         ) {
                             Text(
                                 "RHYTHM STUDIO",
-                                color = MaterialTheme.colorScheme.primary,
+                                color = playerPrimaryButtonColor,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 1.25.sp,
@@ -4685,7 +4685,7 @@ fun MusicNowPlayingSheet(
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Shuffle: ${if (controller.isShuffled) "On" else "Off"}", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = MaterialTheme.colorScheme.primary) },
+                                    leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = playerPrimaryButtonColor) },
                                     onClick = {
                                         controller.toggleShuffle()
                                         showMoreMenu = false
@@ -4697,7 +4697,7 @@ fun MusicNowPlayingSheet(
                                         Icon(
                                             if (controller.repeatMode == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                             null,
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = playerPrimaryButtonColor
                                         )
                                     },
                                     onClick = {
@@ -4707,15 +4707,15 @@ fun MusicNowPlayingSheet(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Autoplay: ${if (controller.autoplayEnabled) "On" else "Off"}", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = if (controller.autoplayEnabled) MaterialTheme.colorScheme.primary else RhythmSubText) },
+                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = if (controller.autoplayEnabled) playerPrimaryButtonColor else RhythmSubText) },
                                     onClick = {
                                         controller.setAutoplayEnabled(!controller.autoplayEnabled)
                                         showMoreMenu = false
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Start Song Radio", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.Radio, null, tint = MaterialTheme.colorScheme.primary) },
+                                    text = { Text("Start Song Radio", color = playerPrimaryButtonColor, fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Radio, null, tint = playerPrimaryButtonColor) },
                                     onClick = {
                                         showMoreMenu = false
                                         controller.startSongRadio(track)
@@ -4752,7 +4752,7 @@ fun MusicNowPlayingSheet(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Queue (${controller.queueEntries.size})", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary) },
+                                    leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = playerPrimaryButtonColor) },
                                     onClick = {
                                         activeModalView = "queue"
                                         showMoreMenu = false
@@ -4796,7 +4796,7 @@ fun MusicNowPlayingSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                        .background(if (selected) playerPrimaryButtonColor else MaterialTheme.colorScheme.surfaceVariant)
                                         .clickable { controller.updateAudioQuality(q) }
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center
@@ -4807,7 +4807,7 @@ fun MusicNowPlayingSheet(
                         }
                         Text(
                             text = "Active Output: ${audioOutput.second}",
-                            color = if (audioOutput.third) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                            color = if (audioOutput.third) MaterialTheme.colorScheme.tertiary else playerPrimaryButtonColor,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -5060,7 +5060,7 @@ fun MusicNowPlayingSheet(
                                     .clickable { activeModalView = "lyrics" },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Subtitles, "Lyrics", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Subtitles, "Lyrics", tint = playerPrimaryButtonColor, modifier = Modifier.size(20.dp))
                             }
 
                             Box(
@@ -5180,7 +5180,7 @@ fun MusicNowPlayingSheet(
                                             )
                                             Text(
                                                 text = if (playing) "Pause" else "Play",
-                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                color = playerButtonContentColor,
                                                 fontSize = 19.sp,
                                                 fontFamily = FontFamily.Serif,
                                                 fontWeight = FontWeight.Bold
@@ -5274,7 +5274,7 @@ fun MusicNowPlayingSheet(
                                     else -> Icons.Rounded.Speaker
                                 },
                                 contentDescription = null,
-                                tint = if (audioOutput.third) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                tint = if (audioOutput.third) MaterialTheme.colorScheme.tertiary else playerPrimaryButtonColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -5301,7 +5301,7 @@ fun MusicNowPlayingSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Icon(Icons.Rounded.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.PlaylistPlay, null, tint = playerPrimaryButtonColor, modifier = Modifier.size(18.dp))
                             Text(
                                 text = "Queue ${if (controller.queue.isNotEmpty()) "${qIdx + 1}/${controller.queue.size}" else "0/0"}",
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
