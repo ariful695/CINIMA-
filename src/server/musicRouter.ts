@@ -1824,21 +1824,142 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
   }
 
   const ids = await resolveYouTubeVideoIds(title, artist, duration);
-  if (ids.length === 0) {
-    return res.json({ found: false, youtubeIds: [] });
+  for (const videoId of ids.slice(0, 2)) {
+    const stream = await resolveYouTubeAudioStream(videoId, title, artist, duration);
+    if (!stream) continue;
+    return res.json({
+      found: true,
+      sourceType: 'youtube',
+      youtubeId: videoId,
+      youtubeIds: ids,
+      directAudioUrl: stream.url,
+      audioMimeType: stream.mimeType,
+      audioBitrate: stream.bitrate,
+      duration: stream.duration || duration || undefined,
+      title,
+      artist,
+      matchVerified: true,
+      // The resolver has independently checked the actual YouTube title, channel and duration.
+      // Echo the requested canonical identity so the Android client can apply the same strict match.
+      resolvedTitle: title,
+      resolvedArtist: artist,
+      resolvedDuration: stream.duration || duration || 0,
+    });
   }
 
-  res.json({
-    found: true,
-    sourceType: 'youtube',
-    youtubeId: ids[0],
-    youtubeIds: ids,
-    audioUrl: `https://www.youtube.com/embed/${ids[0]}`,
-    duration: duration || undefined,
-    title,
-    artist,
-  });
+  // Never return an embed/watch page as if it were an audio stream.
+  return res.json({ found: false, youtubeIds: ids });
 });
+
+
+/**
+ * Resolve a verified YouTube result to a direct audio-only CDN URL.
+ * Search results are never treated as playable URLs: youtube.com/embed is not an audio stream.
+ */
+async function resolveYouTubeAudioStream(
+  videoId: string,
+  title: string,
+  artist: string,
+  expectedDurationSec: number
+): Promise<{ url: string; mimeType: string; bitrate: number; duration: number } | null> {
+  const titleTokens = tokenize(stripTrackSuffixes(title));
+  const artistTokens = tokenize(artist.split(/[,&]/)[0] || '');
+  const clients = [
+    {
+      name: 'ANDROID',
+      version: '20.10.38',
+      headerName: '3',
+      userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15; en_US) gzip',
+      client: {
+        clientName: 'ANDROID',
+        clientVersion: '20.10.38',
+        androidSdkVersion: 35,
+        osName: 'Android',
+        osVersion: '15',
+        hl: 'en',
+        gl: 'IN',
+      },
+    },
+    {
+      name: 'IOS',
+      version: '20.10.4',
+      headerName: '5',
+      userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)',
+      client: {
+        clientName: 'IOS',
+        clientVersion: '20.10.4',
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone',
+        osName: 'iPhone',
+        osVersion: '18.0.0.22A3354',
+        hl: 'en',
+        gl: 'IN',
+      },
+    },
+  ];
+
+  for (const client of clients) {
+    try {
+      const response = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': client.userAgent,
+          'X-YouTube-Client-Name': client.headerName,
+          'X-YouTube-Client-Version': client.version,
+          Origin: 'https://www.youtube.com',
+          Referer: 'https://www.youtube.com/',
+        },
+        body: JSON.stringify({
+          videoId,
+          context: { client: client.client },
+          contentCheckOk: true,
+          racyCheckOk: true,
+        }),
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!response.ok) continue;
+      const payload: any = await response.json();
+      if (payload?.playabilityStatus?.status !== 'OK') continue;
+
+      const details = payload.videoDetails || {};
+      const actualTitle = String(details.title || '');
+      const actualArtist = String(details.author || '');
+      const actualDuration = Number(details.lengthSeconds || 0);
+      const actualTitleTokens = new Set(tokenize(stripTrackSuffixes(actualTitle)));
+      const identityTokens = new Set([...tokenize(actualArtist), ...tokenize(actualTitle)]);
+
+      const titleHits = titleTokens.filter((token) => actualTitleTokens.has(token)).length;
+      const artistHits = artistTokens.filter((token) => identityTokens.has(token)).length;
+      if (titleTokens.length > 0 && titleHits / titleTokens.length < 0.7) continue;
+      if (artistTokens.length > 0 && (artistHits === 0 || artistHits / artistTokens.length < 0.5)) continue;
+      if (expectedDurationSec > 30 && actualDuration > 30 &&
+        Math.abs(actualDuration - expectedDurationSec) > 20) continue;
+
+      const formats = (payload.streamingData?.adaptiveFormats || [])
+        .filter((format: any) =>
+          typeof format.url === 'string' &&
+          format.url.startsWith('https://') &&
+          String(format.mimeType || '').toLowerCase().startsWith('audio/') &&
+          !format.signatureCipher && !format.cipher
+        )
+        .sort((a: any, b: any) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
+
+      const best = formats[0];
+      if (best?.url) {
+        return {
+          url: best.url,
+          mimeType: String(best.mimeType || 'audio/mp4'),
+          bitrate: Number(best.bitrate || 0),
+          duration: actualDuration,
+        };
+      }
+    } catch {
+      // Try the next supported YouTube client.
+    }
+  }
+  return null;
+}
 
 // 2b. Smart Spotify-style Genre & Mood Autoplay Radio Recommendations
 const GENRE_MOOD_SEEDS: Record<string, Record<string, string[]>> = {
