@@ -4105,6 +4105,27 @@ fun MusicMiniPlayerBar(
     val track = controller.currentTrack ?: return
     val context = LocalContext.current
 
+    // Extract the artwork's dominant colour and derive a coordinated mini-player palette.
+    val artworkDominant = rememberDominantArtworkColor(
+        imageUrl = track.coverUrl,
+        fallback = Color(0xFF5842B8)
+    )
+    val miniPlayerBackground = Color(
+        red = artworkDominant.red * 0.62f + 0.025f,
+        green = artworkDominant.green * 0.62f + 0.025f,
+        blue = artworkDominant.blue * 0.62f + 0.035f
+    )
+    val miniPlayerControl = Color(
+        red = (artworkDominant.red * 1.22f + 0.12f).coerceAtMost(1f),
+        green = (artworkDominant.green * 1.22f + 0.12f).coerceAtMost(1f),
+        blue = (artworkDominant.blue * 1.22f + 0.12f).coerceAtMost(1f)
+    )
+    val miniPlayerRing = Color(
+        red = (artworkDominant.red * 0.82f + 0.30f).coerceAtMost(1f),
+        green = (artworkDominant.green * 0.82f + 0.30f).coerceAtMost(1f),
+        blue = (artworkDominant.blue * 0.82f + 0.30f).coerceAtMost(1f)
+    )
+
     // A continuous, slow album-ring rotation while music is playing.
     val artworkMotion = rememberInfiniteTransition(label = "miniPlayerArtworkMotion")
     val ringRotation by artworkMotion.animateFloat(
@@ -4137,8 +4158,8 @@ fun MusicMiniPlayerBar(
             .padding(horizontal = 10.dp, vertical = 5.dp)
             .shadow(12.dp, RoundedCornerShape(34.dp), clip = false)
             .clip(RoundedCornerShape(34.dp))
-            .background(Color(0xFFDCE4EC))
-            .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(34.dp))
+            .background(miniPlayerBackground)
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(34.dp))
             .clickable { onOpenSheet() }
             .height(72.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -4156,11 +4177,11 @@ fun MusicMiniPlayerBar(
                     .graphicsLayer { rotationZ = if (controller.isPlaying) ringRotation else 0f }
             ) {
                 drawCircle(
-                    color = Color(0xFFB8C3CE),
+                    color = miniPlayerRing.copy(alpha = 0.55f),
                     style = Stroke(width = 5.dp.toPx())
                 )
                 drawArc(
-                    color = Color(0xFF626D78),
+                    color = miniPlayerRing,
                     startAngle = -92f,
                     sweepAngle = 105f,
                     useCenter = false,
@@ -4181,7 +4202,7 @@ fun MusicMiniPlayerBar(
                         scaleY = coverScale
                     }
                     .clip(CircleShape)
-                    .border(2.dp, Color(0xFFEEF2F6), CircleShape)
+                    .border(2.dp, Color.White.copy(alpha = 0.78f), CircleShape)
             )
         }
 
@@ -4202,7 +4223,7 @@ fun MusicMiniPlayerBar(
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = track.title,
-                        color = Color(0xFF414A54),
+                        color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -4210,7 +4231,7 @@ fun MusicMiniPlayerBar(
                     )
                     Text(
                         text = track.artist,
-                        color = Color(0xFF69737E),
+                        color = Color.White.copy(alpha = 0.76f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -4228,14 +4249,14 @@ fun MusicMiniPlayerBar(
                 Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFF0F4F8))
+                    .background(miniPlayerControl.copy(alpha = 0.34f))
                     .clickable { controller.playPrevious() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.Rounded.SkipPrevious,
                     contentDescription = "Previous",
-                    tint = Color(0xFF59636E),
+                    tint = Color.White.copy(alpha = 0.92f),
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -4244,7 +4265,7 @@ fun MusicMiniPlayerBar(
                 Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF59636E))
+                    .background(miniPlayerControl.copy(alpha = 0.72f))
                     .clickable { controller.togglePlayPause() },
                 contentAlignment = Alignment.Center
             ) {
@@ -4268,14 +4289,14 @@ fun MusicMiniPlayerBar(
                 Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFF0F4F8))
+                    .background(miniPlayerControl.copy(alpha = 0.34f))
                     .clickable { controller.playNext() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.Rounded.SkipNext,
                     contentDescription = "Next",
-                    tint = Color(0xFF59636E),
+                    tint = Color.White.copy(alpha = 0.92f),
                     modifier = Modifier.size(23.dp)
                 )
             }
