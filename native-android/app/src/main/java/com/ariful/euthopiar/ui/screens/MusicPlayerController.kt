@@ -780,6 +780,8 @@ class MusicPlayerController(
     }
 
     fun playNext() {
+        // A manual skip with no next item must not detach the active track from the queue.
+        if (autoplayHost.queue.lookahead(1).isEmpty() && repeatMode != "all") return
         consecutiveErrors = 0
         finishTracking(EndReason.USER_SKIP_NEXT)
         advanceQueue(naturalEnd = false, reasonOnEmpty = EndReason.USER_SKIP_NEXT)
