@@ -190,6 +190,7 @@ import com.ariful.euthopiar.music.search.MusicSearchEngine
 import com.ariful.euthopiar.music.search.TopSearchResult
 import com.ariful.euthopiar.music.search.UnifiedSearchResults
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import com.ariful.euthopiar.ui.components.EqualizerBars
 import com.ariful.euthopiar.ui.components.NeonAudioVisualizer
@@ -4094,6 +4095,137 @@ private fun MusicBeatVisualizer(
     }
 }
 
+private data class MiniPlayerArtworkPalette(
+    val backgroundStart: Color,
+    val backgroundEnd: Color,
+    val control: Color,
+    val ring: Color
+)
+
+private object MiniPlayerArtworkPaletteCache {
+    private const val MAX_ENTRIES = 32
+    private val entries = object : LinkedHashMap<String, MiniPlayerArtworkPalette>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MiniPlayerArtworkPalette>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(key: String): MiniPlayerArtworkPalette? = entries[key]
+
+    @Synchronized
+    fun put(key: String, value: MiniPlayerArtworkPalette) {
+        entries[key] = value
+    }
+}
+
+@Composable
+private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette {
+    val context = LocalContext.current
+    val fallback = MiniPlayerArtworkPalette(
+        backgroundStart = Color(0xFF302044),
+        backgroundEnd = Color(0xFF171321),
+        control = Color(0xFF7656A8),
+        ring = Color(0xFFD0B2F2)
+    )
+    var palette by remember(imageUrl) { mutableStateOf(fallback) }
+
+    LaunchedEffect(imageUrl) {
+        val url = imageUrl?.trim().orEmpty()
+        if (!url.startsWith("http", ignoreCase = true)) {
+            palette = fallback
+            return@LaunchedEffect
+        }
+
+        MiniPlayerArtworkPaletteCache.get(url)?.let {
+            palette = it
+            return@LaunchedEffect
+        }
+
+        val extracted = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .size(64)
+                    .build()
+                val result = context.imageLoader.execute(request) as? SuccessResult
+                    ?: return@runCatching fallback
+                val bitmap = result.drawable.toBitmap(64, 64)
+                val buckets = HashMap<Int, MutableList<Float>>()
+                val hsv = FloatArray(3)
+
+                for (y in 0 until bitmap.height step 2) {
+                    for (x in 0 until bitmap.width step 2) {
+                        val pixel = bitmap.getPixel(x, y)
+                        if (AndroidColor.alpha(pixel) < 128) continue
+                        AndroidColor.colorToHSV(pixel, hsv)
+                        val saturation = hsv[1]
+                        val brightness = hsv[2]
+                        if (brightness !in 0.12f..0.96f) continue
+                        // Ignore near-grey pixels and avoid letting a few highlights dominate.
+                        if (saturation < 0.12f) continue
+
+                        val hueBucket = (hsv[0] / 18f).toInt().coerceIn(0, 19)
+                        val saturationBucket = (saturation * 4f).toInt().coerceIn(0, 3)
+                        val bucket = hueBucket * 4 + saturationBucket
+                        val weight = (0.45f + saturation * 1.7f +
+                            (1f - kotlin.math.abs(brightness - 0.52f))).coerceAtLeast(0.1f)
+                        val values = buckets.getOrPut(bucket) { mutableListOf(0f, 0f, 0f, 0f) }
+                        values[0] += AndroidColor.red(pixel) * weight
+                        values[1] += AndroidColor.green(pixel) * weight
+                        values[2] += AndroidColor.blue(pixel) * weight
+                        values[3] += weight
+                    }
+                }
+
+                val ranked = buckets.values
+                    .filter { it[3] > 0f }
+                    .sortedByDescending { it[3] * (1f + (it[3] / (bitmap.width * bitmap.height / 4f)).coerceAtMost(0.35f)) }
+                val best = ranked.firstOrNull() ?: return@runCatching fallback
+                val red = (best[0] / best[3]).toInt().coerceIn(18, 225)
+                val green = (best[1] / best[3]).toInt().coerceIn(18, 225)
+                val blue = (best[2] / best[3]).toInt().coerceIn(18, 225)
+                val source = Color(red, green, blue)
+                val sourceHsv = FloatArray(3)
+                AndroidColor.colorToHSV(AndroidColor.rgb(red, green, blue), sourceHsv)
+
+                // Use the artwork's hue and saturation for a vivid, dark gradient and legible controls.
+                val vivid = Color.hsv(
+                    sourceHsv[0],
+                    (sourceHsv[1] * 1.18f).coerceIn(0.28f, 0.92f),
+                    (sourceHsv[2] * 0.78f).coerceIn(0.28f, 0.62f)
+                )
+                val deep = Color.hsv(
+                    sourceHsv[0],
+                    (sourceHsv[1] * 0.92f).coerceIn(0.22f, 0.86f),
+                    (sourceHsv[2] * 0.48f).coerceIn(0.12f, 0.34f)
+                )
+                val control = Color.hsv(
+                    sourceHsv[0],
+                    (sourceHsv[1] * 0.72f).coerceIn(0.24f, 0.82f),
+                    (sourceHsv[2] * 1.12f).coerceIn(0.48f, 0.82f)
+                )
+                val ring = Color.hsv(
+                    sourceHsv[0],
+                    (sourceHsv[1] * 0.48f).coerceIn(0.16f, 0.62f),
+                    0.94f
+                )
+                MiniPlayerArtworkPalette(
+                    backgroundStart = vivid,
+                    backgroundEnd = deep,
+                    control = control,
+                    ring = ring
+                )
+            }.getOrDefault(fallback)
+        }
+
+        palette = extracted
+        MiniPlayerArtworkPaletteCache.put(url, extracted)
+    }
+
+    return palette
+}
+
 @Composable
 fun MusicMiniPlayerBar(
     controller: MusicPlayerController,
@@ -4105,26 +4237,29 @@ fun MusicMiniPlayerBar(
     val track = controller.currentTrack ?: return
     val context = LocalContext.current
 
-    // Extract the artwork's dominant colour and derive a coordinated mini-player palette.
-    val artworkDominant = rememberDominantArtworkColor(
-        imageUrl = track.coverUrl,
-        fallback = Color(0xFF5842B8)
+    // Build a coordinated palette from multiple artwork colours, then animate track changes.
+    val artworkPalette = rememberArtworkPalette(track.coverUrl)
+    val miniPlayerBackgroundStart by animateColorAsState(
+        targetValue = artworkPalette.backgroundStart,
+        animationSpec = tween(520),
+        label = "miniPlayerBackgroundStart"
     )
-    val miniPlayerBackground = Color(
-        red = artworkDominant.red * 0.62f + 0.025f,
-        green = artworkDominant.green * 0.62f + 0.025f,
-        blue = artworkDominant.blue * 0.62f + 0.035f
+    val miniPlayerBackgroundEnd by animateColorAsState(
+        targetValue = artworkPalette.backgroundEnd,
+        animationSpec = tween(620),
+        label = "miniPlayerBackgroundEnd"
     )
-    val miniPlayerControl = Color(
-        red = (artworkDominant.red * 1.22f + 0.12f).coerceAtMost(1f),
-        green = (artworkDominant.green * 1.22f + 0.12f).coerceAtMost(1f),
-        blue = (artworkDominant.blue * 1.22f + 0.12f).coerceAtMost(1f)
+    val miniPlayerControl by animateColorAsState(
+        targetValue = artworkPalette.control,
+        animationSpec = tween(520),
+        label = "miniPlayerArtworkControl"
     )
-    val miniPlayerRing = Color(
-        red = (artworkDominant.red * 0.82f + 0.30f).coerceAtMost(1f),
-        green = (artworkDominant.green * 0.82f + 0.30f).coerceAtMost(1f),
-        blue = (artworkDominant.blue * 0.82f + 0.30f).coerceAtMost(1f)
+    val miniPlayerRing by animateColorAsState(
+        targetValue = artworkPalette.ring,
+        animationSpec = tween(600),
+        label = "miniPlayerArtworkRing"
     )
+    val miniPlayerGradient = listOf(miniPlayerBackgroundStart, miniPlayerBackgroundEnd)
 
     // A continuous, slow album-ring rotation while music is playing.
     val artworkMotion = rememberInfiniteTransition(label = "miniPlayerArtworkMotion")
@@ -4158,7 +4293,7 @@ fun MusicMiniPlayerBar(
             .padding(horizontal = 10.dp, vertical = 5.dp)
             .shadow(12.dp, RoundedCornerShape(34.dp), clip = false)
             .clip(RoundedCornerShape(34.dp))
-            .background(miniPlayerBackground)
+            .background(Brush.horizontalGradient(miniPlayerGradient))
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(34.dp))
             .clickable { onOpenSheet() }
             .height(72.dp)
