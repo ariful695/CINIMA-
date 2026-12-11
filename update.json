@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.231",
-  "latestVersionCode": 231,
+  "latestVersion": "1.2.237",
+  "latestVersionCode": 237,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.231-231/AVOPLAY.apk",
-  "sha256": "b4550a1f37441569674cc776d264bd2beb68338fc8d6a34209a777b9d2d69365",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.237-237/AVOPLAY.apk",
+  "sha256": "826c6765a563f9374f46c821ad57c2159d802730eaf9c2f71b211a0ed74a7f19",
   "fileSizeBytes": 18431073,
-  "releaseNotes": "• Add authentic word-synced lyrics providers and remove fake timing\n• Polish player controls and handle unknown duration cleanly\n• Retry failed audio streams and apply resolved duration\n• Fix duration parser numeric fallback",
+  "releaseNotes": "• Refine timed lyrics transitions and background vocals\n• Reset karaoke timing safely when the playing track changes\n• Preserve whitespace in syllable-synced TTML lyrics\n• Render word-synced karaoke highlighting with frame-clock animation",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T05:53:27.206Z"
+  "updatedAt": "2026-12-11T06:05:45.761Z"
 }
