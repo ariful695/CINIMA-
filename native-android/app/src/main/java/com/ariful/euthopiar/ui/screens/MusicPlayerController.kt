@@ -314,6 +314,8 @@ class MusicPlayerController(
         // Consume the current queue first; if it is exhausted, wait for the related-track refill.
         scope.launch {
             if (autoplayHost.queue.lookahead(1).isEmpty()) {
+                isBuffering = true
+                errorMessage = null
                 ensureAutoNextQueueDepth(cur, force = true)
                 autoNextJob?.join()
             }
