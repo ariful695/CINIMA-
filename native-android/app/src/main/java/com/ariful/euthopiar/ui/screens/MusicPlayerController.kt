@@ -68,7 +68,8 @@ class MusicPlayerController(
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
     private var prefetchJob: Job? = null
-    private var radioEnrichJob: Job? = null
+    private var autoNextJob: Job? = null
+    private var naturalEndHandledTrackId: String? = null
     private var audioVisualizer: Visualizer? = null
 
     private var pendingRestorePositionMs: Long? = null
@@ -290,11 +291,12 @@ class MusicPlayerController(
 
     private fun handleNaturalTrackEnd(controller: MediaController) {
         val cur = currentTrack ?: return
+        if (naturalEndHandledTrackId == cur.id) return
+        naturalEndHandledTrackId = cur.id
         finishTracking(EndReason.FINISHED)
-
-        // Repeat-one takes precedence over Auto Play.
         if (repeatMode == "one") {
             fadeInOnCurrentStart = false
+            naturalEndHandledTrackId = null
             controller.volume = 1f
             beginTracking(cur, wasAutoplay = false)
             controller.seekTo(0L)
@@ -302,8 +304,6 @@ class MusicPlayerController(
             refreshQueueState()
             return
         }
-
-        // Auto Play controls queue advancement only; it does not create a new radio mix.
         if (!autoplayEnabled) {
             isPlaying = false
             isBuffering = false
@@ -311,7 +311,21 @@ class MusicPlayerController(
             errorMessage = null
             return
         }
-        advanceQueue(naturalEnd = true, reasonOnEmpty = EndReason.FINISHED)
+        // Consume the current queue first; if it is exhausted, wait for the related-track refill.
+        scope.launch {
+            if (autoplayHost.queue.lookahead(1).isEmpty()) {
+                ensureAutoNextQueueDepth(cur, force = true)
+                autoNextJob?.join()
+            }
+            if (currentTrack?.id != cur.id) return@launch
+            if (autoplayHost.queue.lookahead(1).isEmpty()) {
+                // Last-resort continuity only when discovery is unavailable.
+                autoplayHost.ensureTracksPresentSynchronously(listOf(cur))
+                autoplayHost.queue.addAutoNext(listOf(autoplayHost.trackForMusicTrack(cur)))
+                refreshQueueState()
+            }
+            advanceQueue(naturalEnd = true, reasonOnEmpty = EndReason.FINISHED)
+        }
     }
 
     // ---------------------------------------------------------------- Audio Visualizer
@@ -605,7 +619,9 @@ class MusicPlayerController(
         contextQueue: List<MusicTrack>,
         isRestoring: Boolean,
     ) {
-        radioEnrichJob?.cancel()
+        autoNextJob?.cancel()
+        autoNextJob = null
+        naturalEndHandledTrackId = null
         fadeInOnCurrentStart = false
         if (!isRestoring) {
             finishTracking(EndReason.USER_PICKED_OTHER)
@@ -666,6 +682,7 @@ class MusicPlayerController(
         prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
         autoplayHost.queue.autoplayEnabled = enabled
         refreshQueueState()
+        if (enabled) currentTrack?.let { ensureAutoNextQueueDepth(it) }
         prefetchNextAudioUrl()
     }
 
@@ -704,7 +721,8 @@ class MusicPlayerController(
     }
 
     fun startSongRadio(track: MusicTrack) {
-        radioEnrichJob?.cancel()
+        autoNextJob?.cancel()
+        autoNextJob = null
         val sameTrack = currentTrack?.id == track.id
         if (!sameTrack) {
             finishTracking(EndReason.USER_PICKED_OTHER)
@@ -815,7 +833,7 @@ class MusicPlayerController(
         progressJob?.cancel()
         resolveJob?.cancel()
         prefetchJob?.cancel()
-        radioEnrichJob?.cancel()
+        autoNextJob?.cancel()
         scope.coroutineContext[Job]?.cancel()
         MusicPlaybackService.onSkipNextRequested = null
         MusicPlaybackService.onSkipPreviousRequested = null
@@ -851,6 +869,7 @@ class MusicPlayerController(
     ): List<MusicTrack> {
         val found = LinkedHashMap<String, MusicTrack>()
         val seedArtist = seed.artist.lowercase().filter { it.isLetterOrDigit() }
+        val seedAlbum = seed.album.trim().lowercase()
         val seedGenre = seed.genre.trim().lowercase()
         val seedMood = seed.mood.trim().lowercase()
 
@@ -865,6 +884,7 @@ class MusicPlayerController(
                 if (found.containsKey(candidate.id)) continue
 
                 val candidateArtist = candidate.artist.lowercase().filter { it.isLetterOrDigit() }
+                val albumMatch = seedAlbum.isNotBlank() && candidate.album.trim().equals(seedAlbum, ignoreCase = true)
                 val artistMatch = seedArtist.isNotBlank() && candidateArtist.isNotBlank() &&
                     (candidateArtist.contains(seedArtist) || seedArtist.contains(candidateArtist))
                 val candidateGenre = candidate.genre.trim().lowercase()
@@ -882,7 +902,7 @@ class MusicPlayerController(
                     (candidateArtist.isBlank() && queryHasArtist)
                 val sameGenreAndMood = genreMatch &&
                     (seedMood.isBlank() || candidateMood.isBlank() || moodMatch)
-                if (artistMatch || sameGenreAndMood || (seedGenre.isBlank() && moodMatch) || inferredFromQuery) {
+                if (albumMatch || artistMatch || sameGenreAndMood || (seedGenre.isBlank() && moodMatch) || inferredFromQuery) {
                     found[candidate.id] = candidate
                 }
             }
@@ -895,10 +915,11 @@ class MusicPlayerController(
         val genre = seed.genre.trim()
         val mood = seed.mood.trim()
         val queries = listOf(
+            listOf(seed.album, artist, "songs").filter { it.isNotBlank() }.joinToString(" "),
+            listOf(artist, "songs").filter { it.isNotBlank() }.joinToString(" "),
             listOf(genre, mood, "music").filter { it.isNotBlank() }.joinToString(" "),
             listOf(genre, "songs").filter { it.isNotBlank() }.joinToString(" "),
             listOf(artist, genre).filter { it.isNotBlank() }.joinToString(" "),
-            listOf(artist, "songs").filter { it.isNotBlank() }.joinToString(" "),
             listOf(mood, genre, "music").filter { it.isNotBlank() }.joinToString(" ")
         ).filter { it.isNotBlank() }.distinct()
 
@@ -908,6 +929,54 @@ class MusicPlayerController(
             addAll(results, query)
         }
         return found.values.take(120)
+    }
+
+    private suspend fun discoverAutoNextCandidates(seed: MusicTrack, excludedIds: Set<String>): List<MusicTrack> {
+        val discovered = discoverRadioCandidates(seed, excludedIds)
+        val albumKey = seed.album.trim().lowercase()
+        val artistKey = seed.artist.lowercase().filter { it.isLetterOrDigit() }
+        val seedGenre = seed.genre.trim().lowercase()
+        val seedMood = seed.mood.trim().lowercase()
+        val albumTracks = ArrayList<MusicTrack>()
+        val artistTracks = ArrayList<MusicTrack>()
+        val relatedTracks = ArrayList<MusicTrack>()
+        for (candidate in discovered) {
+            val isAlbum = albumKey.isNotBlank() && candidate.album.trim().equals(albumKey, ignoreCase = true)
+            val candidateArtist = candidate.artist.lowercase().filter { it.isLetterOrDigit() }
+            val isArtist = artistKey.isNotBlank() && candidateArtist.isNotBlank() &&
+                (candidateArtist.contains(artistKey) || artistKey.contains(candidateArtist))
+            val genreMatch = seedGenre.isNotBlank() && candidate.genre.isNotBlank() &&
+                (candidate.genre.equals(seedGenre, ignoreCase = true) ||
+                    seedGenre.split(Regex("\\s+")).any { it.length > 2 && candidate.genre.contains(it, ignoreCase = true) })
+            val moodMatch = seedMood.isBlank() || candidate.mood.isBlank() ||
+                candidate.mood.contains(seedMood, ignoreCase = true) || seedMood.contains(candidate.mood, ignoreCase = true)
+            when {
+                isAlbum -> albumTracks.add(candidate)
+                isArtist -> artistTracks.add(candidate)
+                genreMatch && moodMatch -> relatedTracks.add(candidate)
+            }
+        }
+        return (albumTracks.shuffled() + artistTracks.shuffled() + relatedTracks.shuffled()).distinctBy { it.id }
+    }
+
+    private fun ensureAutoNextQueueDepth(seed: MusicTrack, force: Boolean = false) {
+        if (!autoplayEnabled || autoplayHost.queue.isSongRadioActive) return
+        if (autoNextJob?.isActive == true) return
+        if (!force && autoplayHost.queue.lookahead(25).size > 3) return
+        if (autoplayHost.queue.autoNextPreview().size >= 8) return
+        autoNextJob = scope.launch {
+            val excluded = (queue.map { it.id } + recentTracks.take(20).map { it.id } + dislikedTrackIds).distinct().toSet()
+            val candidates = runCatching { discoverAutoNextCandidates(seed, excluded) }.getOrDefault(emptyList())
+            if (currentTrack?.id != seed.id || !autoplayEnabled) return@launch
+            val batch = candidates.take(24)
+            if (batch.isNotEmpty()) {
+                autoplayHost.ensureTracksPresentSynchronously(batch)
+                autoplayHost.queue.addAutoNext(batch.map { autoplayHost.trackForMusicTrack(it) })
+                syncEngineDiagnostics()
+            }
+            refreshQueueState()
+            prefetchNextAudioUrl()
+        }
     }
 
     private fun ensureOnlineCatalogDepth(seed: MusicTrack) {
@@ -967,6 +1036,7 @@ class MusicPlayerController(
 
     private fun loadQueueItem(item: QueueItem, track: MusicTrack, isRestoring: Boolean) {
         currentTrack = track
+        naturalEndHandledTrackId = null
         currentQueueOrigin = item.origin
         currentAutoplayReasons = item.pick?.reasons.orEmpty()
         errorMessage = null
@@ -1051,7 +1121,11 @@ class MusicPlayerController(
                 pendingMediaItemShouldPlay = !isRestoring || pendingRestoreWasPlaying
             }
 
-            ensureOnlineCatalogDepth(track)
+            if (autoplayHost.queue.isSongRadioActive) {
+                ensureOnlineCatalogDepth(track)
+            } else {
+                ensureAutoNextQueueDepth(track)
+            }
             prefetchNextAudioUrl()
             lyrJob.join()
         }
