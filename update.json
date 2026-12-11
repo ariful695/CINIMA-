@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.266",
-  "latestVersionCode": 266,
+  "latestVersion": "1.2.269",
+  "latestVersionCode": 269,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.266-266/AVOPLAY.apk",
-  "sha256": "4f648b489c7ed3c7822013760b18b28dc573827589804d414cac5f00172159da",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.269-269/AVOPLAY.apk",
+  "sha256": "2284b9c6eca8aae3b9fc30769c36b9f216707fab81c26e47bdcd86bdbda4026e",
   "fileSizeBytes": 18447457,
-  "releaseNotes": "• Restore classic mini player and remove artwork colour from lyrics\n• Show loading state while Auto Next refills\n• Respect Auto Play toggle during queue refill",
+  "releaseNotes": "• Fix experimental Material3 compile errors\n• Restore original pill mini player without artwork colour detection\n• Fix artwork URL loading without breaking provider thumbnails\n• Restore classic mini player and remove artwork colour from lyrics",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T17:50:46.311Z"
+  "updatedAt": "2026-12-11T17:57:46.469Z"
 }
