@@ -5027,18 +5027,22 @@ fun MusicNowPlayingSheet(
                         exit = fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 20 },
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        val lyricsAccentColor = rememberDominantArtworkColor(
+                            controller.currentTrack?.coverUrl,
+                            fallback = Color(0xFF8DE084)
+                        )
                         MusicLyricsOverlay(
                             controller = controller,
                             audioOutput = audioOutput,
                             onBackToPlayer = { activeModalView = "player" },
                             onOpenQuality = { activeModalView = "quality" },
                             onOpenQueue = { activeModalView = "queue" },
-                            primaryButtonColor = Color(0xFF8DE084),
+                            primaryButtonColor = lyricsAccentColor,
                             secondaryButtonColor = Color(0xFF282B28),
                             buttonContentColor = Color(0xFFECEEE9),
                             artworkBackgroundStart = Color(0xFF162019),
                             artworkBackgroundEnd = Color(0xFF101311),
-                            artworkDominantColor = Color(0xFF8DE084)
+                            artworkDominantColor = lyricsAccentColor
                         )
                     }
                 }
