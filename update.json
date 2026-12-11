@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.206",
-  "latestVersionCode": 206,
+  "latestVersion": "1.2.207",
+  "latestVersionCode": 207,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.206-206/AVOPLAY.apk",
-  "sha256": "0ddd1efe9cab2f1c6bb70e6a04fe3da313939bf43310834b34cd44de22a8d78c",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.207-207/AVOPLAY.apk",
+  "sha256": "565bc6a73928b6afd8419c3673a60a062bc23473d2e35ba74845623c4015f860",
   "fileSizeBytes": 18414347,
-  "releaseNotes": "• Prevent restored music session from auto-playing on open\n• Allow complete multi-provider stream resolution response\n• Align YouTube stream duration verification with Android client\n• Polish native music search screen layout and typography",
+  "releaseNotes": "• Make music theme colors inherit active app palette\n• Prevent restored music session from auto-playing on open\n• Allow complete multi-provider stream resolution response",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T03:35:52.588Z"
+  "updatedAt": "2026-12-11T04:02:22.535Z"
 }
