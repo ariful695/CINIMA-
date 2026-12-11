@@ -59,6 +59,8 @@ class MusicPlayerController(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var pendingMediaItem: MediaItem? = null
+    // A restored queue item must be prepared paused; only an explicit user play may start it.
+    private var pendingMediaItemShouldPlay: Boolean = false
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
@@ -193,10 +195,12 @@ class MusicPlayerController(
                 controller.pause()
                 attachControllerListener(controller)
                 pendingMediaItem?.let { item ->
+                    val shouldPlay = pendingMediaItemShouldPlay
                     pendingMediaItem = null
+                    pendingMediaItemShouldPlay = false
                     controller.setMediaItem(item)
                     controller.prepare()
-                    controller.play()
+                    if (shouldPlay) controller.play() else controller.pause()
                 } ?: restoreSavedPlayback()
             } catch (_: Exception) {
             }
@@ -1044,6 +1048,8 @@ class MusicPlayerController(
                 currentPosMs = restorePosition ?: 0L
             } else {
                 pendingMediaItem = mediaItem
+                // Restore operations are metadata/position restoration, never an auto-play request.
+                pendingMediaItemShouldPlay = !isRestoring || pendingRestoreWasPlaying
             }
 
             ensureOnlineCatalogDepth(track)
