@@ -136,10 +136,12 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -5645,14 +5647,72 @@ private fun MusicLyricsOverlay(
                                         .padding(vertical = if (isActive) 12.dp else 4.dp, horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = styledLine,
-                                        color = Color.White,
-                                        fontSize = if (isActive) { if (compactLyricsLayout) 20.sp else 22.5.sp } else 18.sp,
-                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                        lineHeight = if (isActive) { if (compactLyricsLayout) 26.sp else 30.sp } else 24.sp,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    if (isActive && line.words.isNotEmpty()) {
+                                        var wordFramePositionMs by remember(line.timeMs) {
+                                            mutableLongStateOf(lyricPositionMs)
+                                        }
+                                        LaunchedEffect(
+                                            isActive,
+                                            controller.isPlaying,
+                                            controller.isBuffering,
+                                            lyricPositionMs,
+                                            line.timeMs
+                                        ) {
+                                            if (controller.isPlaying && !controller.isBuffering) {
+                                                val anchorPositionMs = lyricPositionMs
+                                                val anchorFrameNanos = withFrameNanos { it }
+                                                while (isActive && controller.isPlaying && !controller.isBuffering) {
+                                                    withFrameNanos { frameNanos ->
+                                                        wordFramePositionMs = anchorPositionMs +
+                                                            ((frameNanos - anchorFrameNanos) / 1_000_000L)
+                                                    }
+                                                }
+                                            } else {
+                                                wordFramePositionMs = lyricPositionMs
+                                            }
+                                        }
+                                        val karaokeText = remember(line.words, wordFramePositionMs, primaryButtonColor) {
+                                            buildAnnotatedString {
+                                                line.words.forEach { word ->
+                                                    val duration = (word.endMs - word.startMs).coerceAtLeast(1L)
+                                                    val progress = ((wordFramePositionMs - word.startMs).toFloat() / duration)
+                                                        .coerceIn(0f, 1f)
+                                                    val base = Color.White.copy(alpha = 0.48f)
+                                                    val accent = primaryButtonColor
+                                                    val color = Color(
+                                                        red = base.red + (accent.red - base.red) * progress,
+                                                        green = base.green + (accent.green - base.green) * progress,
+                                                        blue = base.blue + (accent.blue - base.blue) * progress,
+                                                        alpha = base.alpha + (accent.alpha - base.alpha) * progress
+                                                    )
+                                                    withStyle(
+                                                        SpanStyle(
+                                                            color = color,
+                                                            fontWeight = if (progress > 0.02f) FontWeight.Bold else FontWeight.SemiBold
+                                                        )
+                                                    ) {
+                                                        append(word.text)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = karaokeText,
+                                            fontSize = if (compactLyricsLayout) 20.sp else 22.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = if (compactLyricsLayout) 26.sp else 30.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    } else {
+                                        Text(
+                                            text = styledLine,
+                                            color = Color.White,
+                                            fontSize = if (isActive) { if (compactLyricsLayout) 20.sp else 22.5.sp } else 18.sp,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                                            lineHeight = if (isActive) { if (compactLyricsLayout) 26.sp else 30.sp } else 24.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
                         }
