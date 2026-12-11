@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.239",
-  "latestVersionCode": 239,
+  "latestVersion": "1.2.240",
+  "latestVersionCode": 240,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.239-239/AVOPLAY.apk",
-  "sha256": "358ceb325af256418c45a6132a125975e8cef82f797ff0f659c90d8c29f94b81",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.240-240/AVOPLAY.apk",
+  "sha256": "6a6037d683af71fde72a2fc5a82a312ecfd2791a1719cd8fde3ea044c2ed4ee0",
   "fileSizeBytes": 18463841,
-  "releaseNotes": "• fix(player): resolve compiler warnings and formatting in playback and data layers\n• feat(music): enhance music playback and track metadata parsing\n• Refine timed lyrics transitions and background vocals",
+  "releaseNotes": "• Restyle native lyrics player after Metrolist\n• fix(player): resolve compiler warnings and formatting in playback and data layers\n• feat(music): enhance music playback and track metadata parsing",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T09:04:12.047Z"
+  "updatedAt": "2026-12-11T14:08:44.085Z"
 }
