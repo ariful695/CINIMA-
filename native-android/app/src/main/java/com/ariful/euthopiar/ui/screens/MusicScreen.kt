@@ -5596,7 +5596,7 @@ private fun MusicLyricsOverlay(
                             contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 16.dp else 52.dp, horizontal = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 9.dp else 20.dp)
                         ) {
-                            itemsIndexed(lines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
+                            itemsIndexed(lines, key = { idx, ln -> "${track.id}-${ln.timeMs}-$idx" }) { idx, line ->
                                 val isActive = idx == activeLineIdx
                                 val isNear = activeLineIdx >= 0 && kotlin.math.abs(idx - activeLineIdx) == 1
                                 val lineAlpha by animateFloatAsState(
@@ -5648,10 +5648,11 @@ private fun MusicLyricsOverlay(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (isActive && line.words.isNotEmpty()) {
-                                        var wordFramePositionMs by remember(line.timeMs) {
+                                        var wordFramePositionMs by remember(track.id, line.timeMs) {
                                             mutableLongStateOf(lyricPositionMs)
                                         }
                                         LaunchedEffect(
+                                            track.id,
                                             isActive,
                                             controller.isPlaying,
                                             controller.isBuffering,
