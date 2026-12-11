@@ -2908,6 +2908,11 @@ function parseBetterLyricsTtml(ttml: string): ParsedLyricLine[] {
     const words: ParsedLyricWord[] = [];
     const collect = (element: any, background = false) => {
       $(element).contents().each((__, node: any) => {
+        if (node.type === 'text') {
+          const rawText = String(node.data || '');
+          if (rawText && words.length) words[words.length - 1].text += rawText;
+          return;
+        }
         if (node.type !== 'tag') return;
         const child = $(node);
         if (node.name?.toLowerCase() !== 'span') {
