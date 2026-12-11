@@ -341,6 +341,22 @@ fun MusicScreen(
     var searchFilter by remember { mutableStateOf("All") }
     var searchCommitted by remember { mutableStateOf(false) }
 
+    // Keep suggestion taps safe even when a provider returns incomplete catalogue metadata.
+    fun commitSearchSuggestion(rawQuery: String) {
+        val query = rawQuery.trim()
+        if (query.isBlank()) return
+        searchQuery = query
+        searchFilter = "All"
+        searchCommitted = true
+        runCatching { controller.addSearchHistory(query) }
+    }
+
+    fun playSearchSuggestion(track: MusicTrack, contextTracks: List<MusicTrack>) {
+        if (track.id.isBlank()) return
+        val safeContext = contextTracks.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        runCatching { controller.playTrack(track, safeContext) }
+    }
+
     // Dedicated Album Page state
     var activeAlbum by remember { mutableStateOf<MusicAlbum?>(null) }
     var albumLoading by remember { mutableStateOf(false) }
@@ -601,7 +617,8 @@ fun MusicScreen(
         if (searchQuery.isBlank()) {
             UnifiedSearchResults()
         } else {
-            MusicSearchEngine.rankUnified(
+            runCatching {
+                MusicSearchEngine.rankUnified(
                 query = searchQuery,
                 remote = remoteSearchPayload,
                 localTracks = localCatalogTracks,
@@ -612,7 +629,8 @@ fun MusicScreen(
                 likedIds = likedTracks.map { it.id }.toSet(),
                 dislikedIds = controller.dislikedTrackIds,
                 searchClickCounts = controller.searchClickCounts
-            )
+                )
+            }.getOrElse { UnifiedSearchResults(query = searchQuery) }
         }
     }
 
@@ -1520,7 +1538,7 @@ fun MusicScreen(
                             onValueChange = { searchQuery = it; searchCommitted = false; searchFilter = "All" },
                             singleLine = true,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (searchQuery.isNotBlank()) { searchCommitted = true; controller.addSearchHistory(searchQuery) } }),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (searchQuery.isNotBlank()) { searchCommitted = true; runCatching { controller.addSearchHistory(searchQuery) } } }),
                             cursorBrush = SolidColor(Color(0xFFC9BEFF)),
                             textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
                             decorationBox = { inner ->
@@ -1571,7 +1589,7 @@ fun MusicScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { controller.playTrack(track, searchSuggestions.recommendedTracks) }
+                                        .clickable { playSearchSuggestion(track, searchSuggestions.recommendedTracks) }
                                         .padding(horizontal = 4.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1600,7 +1618,7 @@ fun MusicScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { searchQuery = suggestion; searchCommitted = true; searchFilter = "All"; controller.addSearchHistory(suggestion) }
+                                        .clickable { commitSearchSuggestion(suggestion) }
                                         .padding(horizontal = 4.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1642,7 +1660,7 @@ fun MusicScreen(
                                         Row(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .clickable { searchQuery = q; searchCommitted = true; searchFilter = "All" }
+                                                .clickable { commitSearchSuggestion(q) }
                                                 .padding(horizontal = 4.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1680,7 +1698,7 @@ fun MusicScreen(
                                                 )
                                             )
                                             .border(1.dp, Color(0xFF5842B8).copy(alpha = 0.28f), RoundedCornerShape(14.dp))
-                                            .clickable { searchQuery = tag; searchCommitted = true; searchFilter = "All" }
+                                            .clickable { commitSearchSuggestion(tag) }
                                             .padding(horizontal = 14.dp, vertical = 9.dp)
                                     ) {
                                         Text(tag, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1709,7 +1727,7 @@ fun MusicScreen(
                                 isLiked = likedTracks.any { it.id == track.id },
                                 isDisliked = disliked,
                                 isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
-                                onClick = { controller.playTrack(track, songs) },
+                                onClick = { playSearchSuggestion(track, songs) },
                                 onToggleLike = { onToggleLike(track) },
                                 isDownloaded = downloadedTracks.any { it.track.id == track.id },
                                 onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
@@ -1794,8 +1812,8 @@ fun MusicScreen(
                                             controller.addSearchHistory(searchQuery)
                                             when (top) {
                                                 is TopSearchResult.Song -> {
-                                                    controller.recordSearchClick("song", top.track.id)
-                                                    controller.playTrack(top.track, unifiedSearchResults.songs)
+                                                    runCatching { controller.recordSearchClick("song", top.track.id) }
+                                                    playSearchSuggestion(top.track, unifiedSearchResults.songs)
                                                 }
                                                 is TopSearchResult.Artist -> {
                                                     controller.recordSearchClick("artist", top.artist.id)
@@ -1938,8 +1956,8 @@ fun MusicScreen(
                                         .fillMaxWidth()
                                         .clickable {
                                             controller.addSearchHistory(searchQuery)
-                                            controller.recordSearchClick("artist", artist.id)
-                                            openArtistPage(artist)
+                                            runCatching { controller.recordSearchClick("artist", artist.id) }
+                                            runCatching { openArtistPage(artist) }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1983,8 +2001,8 @@ fun MusicScreen(
                                         .fillMaxWidth()
                                         .clickable {
                                             controller.addSearchHistory(searchQuery)
-                                            controller.recordSearchClick("album", album.id)
-                                            openAlbumPage(album)
+                                            runCatching { controller.recordSearchClick("album", album.id) }
+                                            runCatching { openAlbumPage(album) }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2029,8 +2047,8 @@ fun MusicScreen(
                                         .fillMaxWidth()
                                         .clickable {
                                             controller.addSearchHistory(searchQuery)
-                                            controller.recordSearchClick("playlist", playlist.id)
-                                            openPlaylistDetail(playlist)
+                                            runCatching { controller.recordSearchClick("playlist", playlist.id) }
+                                            runCatching { openPlaylistDetail(playlist) }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
