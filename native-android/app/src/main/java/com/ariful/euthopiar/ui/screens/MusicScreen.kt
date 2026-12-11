@@ -4140,14 +4140,14 @@ fun MusicMiniPlayerBar(
             .background(Color(0xFFDCE4EC))
             .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(34.dp))
             .clickable { onOpenSheet() }
-            .height(104.dp)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
+            .height(72.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(11.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Circular artwork with a rotating progress-like ring, matching the reference.
         Box(
-            modifier = Modifier.size(78.dp),
+            modifier = Modifier.size(56.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(
@@ -4175,7 +4175,7 @@ fun MusicMiniPlayerBar(
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(60.dp)
+                    .size(44.dp)
                     .graphicsLayer {
                         scaleX = coverScale
                         scaleY = coverScale
@@ -4203,7 +4203,7 @@ fun MusicMiniPlayerBar(
                     Text(
                         text = track.title,
                         color = Color(0xFF414A54),
-                        fontSize = 19.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -4211,7 +4211,7 @@ fun MusicMiniPlayerBar(
                     Text(
                         text = track.artist,
                         color = Color(0xFF69737E),
-                        fontSize = 15.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -4222,11 +4222,11 @@ fun MusicMiniPlayerBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 Modifier
-                    .size(48.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(Color(0xFFF0F4F8))
                     .clickable { controller.playPrevious() },
@@ -4236,13 +4236,13 @@ fun MusicMiniPlayerBar(
                     Icons.Rounded.SkipPrevious,
                     contentDescription = "Previous",
                     tint = Color(0xFF59636E),
-                    modifier = Modifier.size(27.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
 
             Box(
                 Modifier
-                    .size(58.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF59636E))
                     .clickable { controller.togglePlayPause() },
@@ -4259,14 +4259,14 @@ fun MusicMiniPlayerBar(
                         if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (controller.isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(31.dp)
+                        modifier = Modifier.size(27.dp)
                     )
                 }
             }
 
             Box(
                 Modifier
-                    .size(48.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(Color(0xFFF0F4F8))
                     .clickable { controller.playNext() },
@@ -4276,7 +4276,7 @@ fun MusicMiniPlayerBar(
                     Icons.Rounded.SkipNext,
                     contentDescription = "Next",
                     tint = Color(0xFF59636E),
-                    modifier = Modifier.size(27.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
         }
