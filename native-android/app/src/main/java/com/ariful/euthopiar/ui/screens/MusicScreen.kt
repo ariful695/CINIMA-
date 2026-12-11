@@ -5671,11 +5671,11 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(CircleShape)
-                            .background(playerPrimaryButtonColor)
+                            .background(primaryButtonColor)
                             .clickable { controller.playPrevious() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.SkipPrevious, "Previous", tint = playerButtonContentColor, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.SkipPrevious, "Previous", tint = buttonContentColor, modifier = Modifier.size(26.dp))
                     }
 
                     // 2. #282B28 -10s Rewind
@@ -5683,7 +5683,7 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
-                            .background(playerSecondaryButtonColor)
+                            .background(secondaryButtonColor)
                             .clickable {
                                 rewTapCount++
                                 controller.skipBy(-10_000L)
@@ -5693,7 +5693,7 @@ private fun MusicLyricsOverlay(
                         Icon(
                             imageVector = Icons.Rounded.Replay10,
                             contentDescription = "Rewind 10s",
-                            tint = playerPrimaryButtonColor,
+                            tint = primaryButtonColor,
                             modifier = Modifier
                                 .size(24.dp)
                                 .graphicsLayer { rotationZ = rewAngle }
@@ -5706,7 +5706,7 @@ private fun MusicLyricsOverlay(
                             .width(if (compactLyricsLayout) 72.dp else 84.dp)
                             .height(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(RoundedCornerShape(emeraldPlayRadius))
-                            .background(playerPrimaryButtonColor)
+                            .background(primaryButtonColor)
                             .clickable { controller.togglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -5721,7 +5721,7 @@ private fun MusicLyricsOverlay(
                             Icon(
                                 imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (playing) "Pause" else "Play",
-                                tint = playerButtonContentColor,
+                                tint = buttonContentColor,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -5732,7 +5732,7 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
-                            .background(playerSecondaryButtonColor)
+                            .background(secondaryButtonColor)
                             .clickable {
                                 fwdTapCount++
                                 controller.skipBy(10_000L)
@@ -5742,7 +5742,7 @@ private fun MusicLyricsOverlay(
                         Icon(
                             imageVector = Icons.Rounded.Forward10,
                             contentDescription = "Forward 10s",
-                            tint = playerPrimaryButtonColor,
+                            tint = primaryButtonColor,
                             modifier = Modifier
                                 .size(24.dp)
                                 .graphicsLayer { rotationZ = fwdAngle }
@@ -5754,11 +5754,11 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(CircleShape)
-                            .background(playerPrimaryButtonColor)
+                            .background(primaryButtonColor)
                             .clickable { controller.playNext() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.SkipNext, "Next", tint = playerButtonContentColor, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.SkipNext, "Next", tint = buttonContentColor, modifier = Modifier.size(26.dp))
                     }
                 }
 
