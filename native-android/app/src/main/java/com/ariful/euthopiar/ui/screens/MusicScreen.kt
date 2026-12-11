@@ -176,8 +176,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -5455,14 +5453,18 @@ fun MusicNowPlayingSheet(
 
                 Spacer(modifier = Modifier.height(18.dp))
             }
-        }
-    }
 
-    // Full-Screen Material Emerald Lyrics Studio exact like MusicLyricsModal.tsx (even more beautiful)
-    if (activeModalView == "lyrics") {
-        Dialog(
-            onDismissRequest = { activeModalView = "player" },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    // Keep lyrics inside the now-playing sheet rather than opening a second Dialog window.
+    // This lets the view occupy the actual sheet bounds and removes the floating-window look.
+    AnimatedVisibility(
+        visible = activeModalView == "lyrics",
+        enter = fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 18 },
+        exit = fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 20 }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFFFE1ED))
         ) {
             MusicLyricsOverlay(
                 controller = controller,
@@ -5477,6 +5479,8 @@ fun MusicNowPlayingSheet(
                 artworkBackgroundEnd = Color(0xFFFFE1ED),
                 artworkDominantColor = Color(0xFF741038)
             )
+        }
+    }
         }
     }
 }
@@ -5534,12 +5538,12 @@ private fun MusicLyricsOverlay(
 
     LaunchedEffect(activeLineIdx) {
         if (activeLineIdx >= 0 && lines.isNotEmpty()) {
-            try {
+            runCatching {
+                // Keep the current line in the visual center, like a karaoke/Metrolist lyrics view.
                 lyricsListState.animateScrollToItem(
                     index = (activeLineIdx - 2).coerceAtLeast(0),
                     scrollOffset = 0
                 )
-            } catch (_: Exception) {
             }
         }
     }
@@ -5664,7 +5668,7 @@ private fun MusicLyricsOverlay(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = if (compactLyricsLayout) 4.dp else 8.dp),
+                    .padding(vertical = if (compactLyricsLayout) 0.dp else 2.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 when {
@@ -5682,8 +5686,8 @@ private fun MusicLyricsOverlay(
                         LazyColumn(
                             state = lyricsListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 20.dp else 64.dp, horizontal = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 16.dp else 24.dp)
+                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 10.dp else 24.dp, horizontal = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 14.dp else 20.dp)
                         ) {
                             itemsIndexed(lines, key = { idx, ln -> "${track.id}-${ln.timeMs}-$idx" }) { idx, line ->
                                 val isActive = idx == activeLineIdx
@@ -5694,12 +5698,12 @@ private fun MusicLyricsOverlay(
                                         isNear -> 0.48f
                                         else -> 0.28f
                                     },
-                                    animationSpec = tween(220),
+                                    animationSpec = tween(durationMillis = 360, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                                     label = "lyricAlpha"
                                 )
                                 val lineScale by animateFloatAsState(
-                                    targetValue = if (isActive) 1.05f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 320f),
+                                    targetValue = if (isActive) 1.015f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
                                     label = "lyricScale"
                                 )
 
@@ -5713,28 +5717,9 @@ private fun MusicLyricsOverlay(
                                             scaleY = lineScale
                                             alpha = lineAlpha
                                         }
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            brush = if (isActive) {
-                                                Brush.horizontalGradient(
-                                                    listOf(
-                                                        primaryButtonColor.copy(alpha = 0.06f),
-                                                        primaryButtonColor.copy(alpha = 0.20f),
-                                                        primaryButtonColor.copy(alpha = 0.06f)
-                                                    )
-                                                )
-                                            } else {
-                                                Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                                            }
-                                        )
-                                        .border(
-                                            width = 0.dp,
-                                            color = Color.Transparent,
-                                            shape = RoundedCornerShape(16.dp)
-                                        )
                                         .clickable { controller.seekTo(line.timeMs.coerceAtLeast(0L)) }
-                                        .padding(vertical = if (isActive) 12.dp else 4.dp, horizontal = 12.dp),
-                                    contentAlignment = Alignment.Center
+                                        .padding(vertical = if (isActive) 8.dp else 2.dp, horizontal = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
                                 ) {
                                     if (isActive && line.words.isNotEmpty()) {
                                         var wordFramePositionMs by remember(track.id, line.timeMs) {
@@ -5797,9 +5782,9 @@ private fun MusicLyricsOverlay(
                                         }
                                         Text(
                                             text = karaokeText,
-                                            fontSize = if (compactLyricsLayout) 20.sp else 22.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = if (compactLyricsLayout) 26.sp else 30.sp,
+                                            fontSize = if (isActive) { if (compactLyricsLayout) 27.sp else 36.sp } else if (compactLyricsLayout) 22.sp else 29.sp,
+                                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                            lineHeight = if (isActive) { if (compactLyricsLayout) 33.sp else 42.sp } else if (compactLyricsLayout) 28.sp else 35.sp,
                                             textAlign = TextAlign.Start
                                         )
                                     } else {
