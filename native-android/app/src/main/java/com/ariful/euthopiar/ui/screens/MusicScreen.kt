@@ -4510,7 +4510,7 @@ fun MusicNowPlayingSheet(
                                 // Fixed subtle lavender-purple halo (zero artwork color extraction)
                                 Box(
                                     Modifier
-                                        .size(width = 250.dp, height = 264.dp)
+                                        .size(width = 264.dp, height = 278.dp)
                                         .graphicsLayer {
                                             scaleX = 1f + artworkGlow * 0.035f
                                             scaleY = 1f + artworkGlow * 0.035f
@@ -4546,7 +4546,7 @@ fun MusicNowPlayingSheet(
 
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 232.dp, height = 248.dp)
+                                        .size(width = 244.dp, height = 260.dp)
                                         .graphicsLayer {
                                             translationY = artworkPhase * 2.5.dp.toPx() - beatBounce * (2.2f + bassResponse * 1.2f).dp.toPx()
                                             rotationZ = artworkPhase * 0.65f + beatBounce * (0.28f + bassResponse * 0.12f)
@@ -4591,7 +4591,8 @@ fun MusicNowPlayingSheet(
                                             AsyncImage(
                                                 model = ImageRequest.Builder(context)
                                                     .data(highResolutionArtworkUrl(t.coverUrl))
-                                                    .crossfade(true)
+                                                    .size(768, 768)
+                                                    .crossfade(450)
                                                     .build(),
                                                 contentDescription = t.title,
                                                 contentScale = ContentScale.Crop,
@@ -5176,14 +5177,24 @@ private fun MusicLyricsOverlay(
         else lines.indexOfLast { lyricPositionMs + 150L >= it.timeMs }
     }
 
-    LaunchedEffect(activeLineIdx) {
+    LaunchedEffect(activeLineIdx, lines.size) {
         if (activeLineIdx >= 0 && lines.isNotEmpty()) {
             runCatching {
-                // Keep the current line in the visual center, like a karaoke/Metrolist lyrics view.
-                lyricsListState.animateScrollToItem(
-                    index = (activeLineIdx - 2).coerceAtLeast(0),
-                    scrollOffset = 0
-                )
+                // Center the active lyric in the available lyrics viewport, not beneath
+                // the fixed artwork/title and playback dock.
+                val layout = lyricsListState.layoutInfo
+                val viewportHeight = layout.viewportSize.height
+                if (viewportHeight > 0) {
+                    val activeItemHeight = layout.visibleItemsInfo
+                        .firstOrNull { it.index == activeLineIdx }?.size ?: 0
+                    val centerOffset = -((viewportHeight - activeItemHeight.coerceAtMost(viewportHeight)) / 2)
+                    lyricsListState.animateScrollToItem(
+                        index = activeLineIdx,
+                        scrollOffset = centerOffset
+                    )
+                } else {
+                    lyricsListState.animateScrollToItem(activeLineIdx)
+                }
             }
         }
     }
@@ -5331,17 +5342,20 @@ private fun MusicLyricsOverlay(
                     }
 
                     lines.isNotEmpty() -> {
-                        LazyColumn(
-                            state = lyricsListState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 4.dp,
-                                end = 4.dp,
-                                top = if (compactLyricsLayout) 12.dp else 24.dp,
-                                bottom = if (compactLyricsLayout) 76.dp else 92.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 14.dp else 20.dp)
-                        ) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = lyricsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                // Half-viewport spacers let the first/last lyric center too.
+                                // The fixed artwork/title and control dock stay outside this viewport.
+                                contentPadding = PaddingValues(
+                                    start = 4.dp,
+                                    end = 4.dp,
+                                    top = maxHeight * 0.46f,
+                                    bottom = maxHeight * 0.46f
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 14.dp else 20.dp)
+                            ) {
                             itemsIndexed(lines, key = { idx, ln -> "${track.id}-${ln.timeMs}-$idx" }) { idx, line ->
                                 val isActive = idx == activeLineIdx
                                 val isNear = activeLineIdx >= 0 && kotlin.math.abs(idx - activeLineIdx) == 1
@@ -5351,12 +5365,12 @@ private fun MusicLyricsOverlay(
                                         isNear -> 0.48f
                                         else -> 0.28f
                                     },
-                                    animationSpec = tween(durationMillis = 360, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                    animationSpec = tween(durationMillis = 520, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                                     label = "lyricAlpha"
                                 )
                                 val lineScale by animateFloatAsState(
                                     targetValue = if (isActive) 1.015f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
+                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 165f),
                                     label = "lyricScale"
                                 )
                                 val lineOffsetY by animateDpAsState(
@@ -5365,7 +5379,7 @@ private fun MusicLyricsOverlay(
                                         idx < activeLineIdx -> (-4).dp
                                         else -> 4.dp
                                     },
-                                    animationSpec = tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                    animationSpec = tween(520, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                                     label = "lyricLineMotion"
                                 )
 
@@ -5466,6 +5480,7 @@ private fun MusicLyricsOverlay(
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     }
