@@ -148,6 +148,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -4451,6 +4452,28 @@ fun MusicNowPlayingSheet(
     val track = controller.currentTrack ?: return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    // Reuse the same artwork-derived palette for every playback control in the expanded player.
+    val playerArtworkPalette = rememberArtworkPalette(track.coverUrl)
+    val playerPrimaryButtonColor by animateColorAsState(
+        targetValue = playerArtworkPalette.control,
+        animationSpec = tween(520),
+        label = "playerArtworkButtonColor"
+    )
+    val playerSecondaryButtonColor by animateColorAsState(
+        targetValue = playerArtworkPalette.control.copy(alpha = 0.22f),
+        animationSpec = tween(520),
+        label = "playerArtworkSecondaryButtonColor"
+    )
+    val playerButtonContentColor = if (playerPrimaryButtonColor.luminance() > 0.56f) {
+        Color(0xFF171321)
+    } else {
+        Color.White
+    }
+    val playerButtonGradientStart by animateColorAsState(
+        targetValue = playerArtworkPalette.backgroundStart,
+        animationSpec = tween(560),
+        label = "playerArtworkButtonGradientStart"
+    )
     val liked = likedTracks.any { it.id == track.id }
     var activeModalView by remember(initialView) { mutableStateOf(initialView) } // player | lyrics | queue | quality
 
@@ -5119,20 +5142,20 @@ fun MusicNowPlayingSheet(
                                     .background(
                                         Brush.horizontalGradient(
                                             if (controller.isPlaying) {
-                                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+                                                listOf(playerButtonGradientStart, playerPrimaryButtonColor)
                                             } else {
-                                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+                                                listOf(playerButtonGradientStart, playerPrimaryButtonColor)
                                             }
                                         )
                                     )
-                                    .border(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.27f), RoundedCornerShape(playShapeRadius))
+                                    .border(1.dp, playerButtonContentColor.copy(alpha = 0.24f), RoundedCornerShape(playShapeRadius))
                                     .clickable { controller.togglePlayPause() },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (controller.isBuffering) {
                                     CircularProgressIndicator(
-                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        color = playerButtonContentColor,
                                         strokeWidth = 2.5.dp,
                                         modifier = Modifier.size(24.dp)
                                     )
@@ -5152,7 +5175,7 @@ fun MusicNowPlayingSheet(
                                             Icon(
                                                 imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                 contentDescription = if (playing) "Pause" else "Play",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                tint = playerButtonContentColor,
                                                 modifier = Modifier.size(27.dp)
                                             )
                                             Text(
@@ -5176,8 +5199,8 @@ fun MusicNowPlayingSheet(
                                     controller.playNext()
                                 },
                                 size = 66.dp,
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                iconTint = MaterialTheme.colorScheme.onSurface
+                                containerColor = playerSecondaryButtonColor,
+                                iconTint = playerPrimaryButtonColor
                             )
                         }
 
@@ -5196,8 +5219,8 @@ fun MusicNowPlayingSheet(
                                     controller.playPrevious()
                                 },
                                 size = 66.dp,
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                iconTint = MaterialTheme.colorScheme.onSurface
+                                containerColor = playerSecondaryButtonColor,
+                                iconTint = playerPrimaryButtonColor
                             )
 
                             Column(modifier = Modifier.weight(1f)) {
@@ -5208,8 +5231,8 @@ fun MusicNowPlayingSheet(
                                     onValueChange = { controller.seekTo(it.toLong()) },
                                     valueRange = 0f..total,
                                     colors = SliderDefaults.colors(
-                                        thumbColor = MaterialTheme.colorScheme.primary,
-                                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                                        thumbColor = playerPrimaryButtonColor,
+                                        activeTrackColor = playerPrimaryButtonColor,
                                         inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
                                     )
                                 )
@@ -5616,11 +5639,11 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(CircleShape)
-                            .background(AvoColors.TextPrimary)
+                            .background(playerPrimaryButtonColor)
                             .clickable { controller.playPrevious() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.SkipPrevious, "Previous", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.SkipPrevious, "Previous", tint = playerButtonContentColor, modifier = Modifier.size(26.dp))
                     }
 
                     // 2. #282B28 -10s Rewind
@@ -5628,7 +5651,7 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
-                            .background(AvoColors.CardDark)
+                            .background(playerSecondaryButtonColor)
                             .clickable {
                                 rewTapCount++
                                 controller.skipBy(-10_000L)
@@ -5638,7 +5661,7 @@ private fun MusicLyricsOverlay(
                         Icon(
                             imageVector = Icons.Rounded.Replay10,
                             contentDescription = "Rewind 10s",
-                            tint = Color.White,
+                            tint = playerPrimaryButtonColor,
                             modifier = Modifier
                                 .size(24.dp)
                                 .graphicsLayer { rotationZ = rewAngle }
@@ -5651,7 +5674,7 @@ private fun MusicLyricsOverlay(
                             .width(if (compactLyricsLayout) 72.dp else 84.dp)
                             .height(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(RoundedCornerShape(emeraldPlayRadius))
-                            .background(AvoColors.TextSecondary)
+                            .background(playerPrimaryButtonColor)
                             .clickable { controller.togglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -5666,7 +5689,7 @@ private fun MusicLyricsOverlay(
                             Icon(
                                 imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (playing) "Pause" else "Play",
-                                tint = Color(0xFF0D1A0B),
+                                tint = playerButtonContentColor,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -5677,7 +5700,7 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
-                            .background(AvoColors.CardDark)
+                            .background(playerSecondaryButtonColor)
                             .clickable {
                                 fwdTapCount++
                                 controller.skipBy(10_000L)
@@ -5687,7 +5710,7 @@ private fun MusicLyricsOverlay(
                         Icon(
                             imageVector = Icons.Rounded.Forward10,
                             contentDescription = "Forward 10s",
-                            tint = Color.White,
+                            tint = playerPrimaryButtonColor,
                             modifier = Modifier
                                 .size(24.dp)
                                 .graphicsLayer { rotationZ = fwdAngle }
@@ -5699,11 +5722,11 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 48.dp else 54.dp)
                             .clip(CircleShape)
-                            .background(AvoColors.TextPrimary)
+                            .background(playerPrimaryButtonColor)
                             .clickable { controller.playNext() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.SkipNext, "Next", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.SkipNext, "Next", tint = playerButtonContentColor, modifier = Modifier.size(26.dp))
                     }
                 }
 
