@@ -100,6 +100,7 @@ import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
@@ -5042,15 +5043,15 @@ fun MusicNowPlayingSheet(
                                 Text(
                                     text = t.title,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 23.sp,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = t.artist,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                                    fontSize = 14.5.sp,
+                                    fontSize = 14.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 2.dp)
@@ -5118,7 +5119,42 @@ fun MusicNowPlayingSheet(
                     }
 
                     if (!controller.errorMessage.isNullOrBlank()) {
-                        Text(controller.errorMessage!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.48f))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.18f),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .clickable { controller.retryCurrentTrack() }
+                                .padding(horizontal = 13.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Retry audio",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                controller.errorMessage.orEmpty(),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "RETRY",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -5137,8 +5173,8 @@ fun MusicNowPlayingSheet(
                                 )
                             )
                             .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.30f), RoundedCornerShape(28.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(horizontal = 18.dp, vertical = 17.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Top Deck Row: Wide Morphing Purple Play/Pause Pill/RoundedRect + Scallop Next Button
                         Row(
@@ -5149,7 +5185,7 @@ fun MusicNowPlayingSheet(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(66.dp)
+                                    .height(64.dp)
                                     .clip(RoundedCornerShape(playShapeRadius))
                                     .background(
                                         Brush.horizontalGradient(
@@ -5210,7 +5246,7 @@ fun MusicNowPlayingSheet(
                                     trackNavDir = 1
                                     controller.playNext()
                                 },
-                                size = 66.dp,
+                                size = 64.dp,
                                 containerColor = playerSecondaryButtonColor,
                                 iconTint = playerPrimaryButtonColor
                             )
@@ -5230,17 +5266,19 @@ fun MusicNowPlayingSheet(
                                     trackNavDir = -1
                                     controller.playPrevious()
                                 },
-                                size = 66.dp,
+                                size = 64.dp,
                                 containerColor = playerSecondaryButtonColor,
                                 iconTint = playerPrimaryButtonColor
                             )
 
                             Column(modifier = Modifier.weight(1f)) {
+                                val hasDuration = controller.durationMs > 0L
                                 val total = controller.durationMs.coerceAtLeast(1L).toFloat()
                                 val pos = controller.currentPosMs.coerceIn(0L, controller.durationMs.coerceAtLeast(1L)).toFloat()
                                 Slider(
                                     value = pos,
                                     onValueChange = { controller.seekTo(it.toLong()) },
+                                    enabled = hasDuration,
                                     valueRange = 0f..total,
                                     colors = SliderDefaults.colors(
                                         thumbColor = playerPrimaryButtonColor,
@@ -5253,7 +5291,7 @@ fun MusicNowPlayingSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(formatAudioMs(controller.currentPosMs), color = RhythmSubText, fontSize = 11.sp)
-                                    Text(formatAudioMs(controller.durationMs), color = RhythmSubText, fontSize = 11.sp)
+                                    Text(formatAudioDuration(controller.durationMs), color = RhythmSubText, fontSize = 11.sp)
                                 }
                             }
                         }
@@ -5973,8 +6011,13 @@ private fun ArtworkAccentProgressBar(
     accentColor: Color,
     onSeekTo: (Long) -> Unit
 ) {
+    val hasDuration = durationMs > 0L
     val safeDuration = durationMs.coerceAtLeast(1L)
-    val fraction = (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val fraction = if (hasDuration) {
+        (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     val phaseAnim = rememberInfiniteTransition(label = "wavySine")
     val wavePhase by phaseAnim.animateFloat(
@@ -6013,17 +6056,21 @@ private fun ArtworkAccentProgressBar(
             modifier = Modifier
                 .weight(1f)
                 .height(28.dp)
-                .pointerInput(safeDuration) {
-                    detectTapGestures { offset ->
-                        val ratio = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        onSeekTo((ratio * safeDuration).toLong())
+                .pointerInput(safeDuration, hasDuration) {
+                    if (hasDuration) {
+                        detectTapGestures { offset ->
+                            val ratio = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            onSeekTo((ratio * safeDuration).toLong())
+                        }
                     }
                 }
-                .pointerInput(safeDuration) {
-                    detectHorizontalDragGestures { change, _ ->
-                        change.consume()
-                        val ratio = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        onSeekTo((ratio * safeDuration).toLong())
+                .pointerInput(safeDuration, hasDuration) {
+                    if (hasDuration) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            val ratio = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            onSeekTo((ratio * safeDuration).toLong())
+                        }
                     }
                 }
         ) {
@@ -6085,7 +6132,7 @@ private fun ArtworkAccentProgressBar(
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Text(
-                text = formatAudioMs(durationMs),
+                text = formatAudioDuration(durationMs),
                 color = accentColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -6094,6 +6141,9 @@ private fun ArtworkAccentProgressBar(
         }
     }
 }
+
+private fun formatAudioDuration(ms: Long): String =
+    if (ms <= 0L) "--:--" else formatAudioMs(ms)
 
 private fun formatAudioMs(ms: Long): String {
     if (ms <= 0L) return "0:00"
