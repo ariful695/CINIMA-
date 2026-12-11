@@ -5349,7 +5349,12 @@ private fun MusicLyricsOverlay(
                         LazyColumn(
                             state = lyricsListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 10.dp else 24.dp, horizontal = 4.dp),
+                            contentPadding = PaddingValues(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = if (compactLyricsLayout) 12.dp else 24.dp,
+                                bottom = if (compactLyricsLayout) 54.dp else 72.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 14.dp else 20.dp)
                         ) {
                             itemsIndexed(lines, key = { idx, ln -> "${track.id}-${ln.timeMs}-$idx" }) { idx, line ->
@@ -5369,6 +5374,15 @@ private fun MusicLyricsOverlay(
                                     animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
                                     label = "lyricScale"
                                 )
+                                val lineOffsetY by animateDpAsState(
+                                    targetValue = when {
+                                        isActive -> 0.dp
+                                        idx < activeLineIdx -> (-4).dp
+                                        else -> 4.dp
+                                    },
+                                    animationSpec = tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                    label = "lyricLineMotion"
+                                )
 
                                 val styledLine = line.text
 
@@ -5378,6 +5392,7 @@ private fun MusicLyricsOverlay(
                                         .graphicsLayer {
                                             scaleX = lineScale
                                             scaleY = lineScale
+                                            translationY = lineOffsetY.toPx()
                                             alpha = lineAlpha
                                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                                         }
@@ -5418,16 +5433,12 @@ private fun MusicLyricsOverlay(
                                                         .coerceIn(0f, 1f)
                                                     // Smoothstep avoids a harsh linear colour jump at syllable boundaries.
                                                     val easedProgress = progress * progress * (3f - 2f * progress)
-                                                    val baseAlpha = if (word.isBackground) 0.30f else 0.48f
-                                                    val accentAlpha = if (word.isBackground) 0.72f else 1f
-                                                    val base = artworkDominantColor.copy(alpha = baseAlpha)
-                                                    val accent = primaryButtonColor.copy(alpha = accentAlpha)
-                                                    val color = Color(
-                                                        red = base.red + (accent.red - base.red) * easedProgress,
-                                                        green = base.green + (accent.green - base.green) * easedProgress,
-                                                        blue = base.blue + (accent.blue - base.blue) * easedProgress,
-                                                        alpha = base.alpha + (accent.alpha - base.alpha) * easedProgress
-                                                    )
+                                                    // Keep one solid artwork accent; only opacity
+                                                    // sweeps smoothly across each word.
+                                                    val baseAlpha = if (word.isBackground) 0.22f else 0.30f
+                                                    val accentAlpha = if (word.isBackground) 0.68f else 1f
+                                                    val highlightAlpha = baseAlpha + (accentAlpha - baseAlpha) * easedProgress
+                                                    val color = primaryButtonColor.copy(alpha = highlightAlpha)
                                                     withStyle(
                                                         SpanStyle(
                                                             color = color,
@@ -5456,7 +5467,7 @@ private fun MusicLyricsOverlay(
                                         Text(
                                             text = styledLine,
                                             fontFamily = FontFamily.Serif,
-                                            color = if (isActive) buttonContentColor else artworkDominantColor.copy(alpha = 0.48f),
+                                            color = if (isActive) primaryButtonColor else primaryButtonColor.copy(alpha = 0.34f),
                                             fontSize = if (isActive) { if (compactLyricsLayout) 28.sp else 38.sp } else if (compactLyricsLayout) 23.sp else 31.sp,
                                             fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                                             lineHeight = if (isActive) { if (compactLyricsLayout) 34.sp else 44.sp } else if (compactLyricsLayout) 29.sp else 38.sp,
@@ -5498,7 +5509,11 @@ private fun MusicLyricsOverlay(
                     .padding(bottom = if (compactLyricsLayout) 2.dp else 14.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 6.dp else 11.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.offset(y = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     AsyncImage(
                         model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
                         contentDescription = track.title,
