@@ -73,12 +73,12 @@ object AvoColors {
     val ImdbYellow = Color(0xFFF5C518)
     val Emerald = Color(0xFF34D399)
 
-    // Music surfaces and accents inherit the active AVOPLAY theme.
-    val MusicCanvas: Color @Composable get() = LocalAvoThemePalette.current.background
-    val MusicCapsule: Color @Composable get() = LocalAvoThemePalette.current.surface
-    val MusicPurple: Color @Composable get() = LocalAccentColor.current
-    val MusicLavender: Color @Composable get() = LocalAvoThemePalette.current.tile
-    val MusicLavenderText: Color @Composable get() = LocalAvoThemePalette.current.textPrimary
+    // Fixed Rhythm Studio palette for Music home, buttons, and pastel lavender accents.
+    val MusicCanvas = Color(0xFF100E14)
+    val MusicCapsule = Color(0xFF1C1A22)
+    val MusicPurple = Color(0xFF5842B8)
+    val MusicLavender = Color(0xFFDFD7FF)
+    val MusicLavenderText = Color(0xFF1C1538)
 }
 
 val LocalAccentColor = compositionLocalOf { AvoColors.RedAccent }
