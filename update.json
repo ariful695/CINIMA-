@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.237",
-  "latestVersionCode": 237,
+  "latestVersion": "1.2.239",
+  "latestVersionCode": 239,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.237-237/AVOPLAY.apk",
-  "sha256": "826c6765a563f9374f46c821ad57c2159d802730eaf9c2f71b211a0ed74a7f19",
-  "fileSizeBytes": 18431073,
-  "releaseNotes": "• Refine timed lyrics transitions and background vocals\n• Reset karaoke timing safely when the playing track changes\n• Preserve whitespace in syllable-synced TTML lyrics\n• Render word-synced karaoke highlighting with frame-clock animation",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.239-239/AVOPLAY.apk",
+  "sha256": "358ceb325af256418c45a6132a125975e8cef82f797ff0f659c90d8c29f94b81",
+  "fileSizeBytes": 18463841,
+  "releaseNotes": "• fix(player): resolve compiler warnings and formatting in playback and data layers\n• feat(music): enhance music playback and track metadata parsing\n• Refine timed lyrics transitions and background vocals",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T06:05:45.761Z"
+  "updatedAt": "2026-12-11T09:04:12.047Z"
 }
