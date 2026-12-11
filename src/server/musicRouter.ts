@@ -1934,7 +1934,7 @@ async function resolveYouTubeAudioStream(
       if (titleTokens.length > 0 && titleHits / titleTokens.length < 0.7) continue;
       if (artistTokens.length > 0 && (artistHits === 0 || artistHits / artistTokens.length < 0.5)) continue;
       if (expectedDurationSec > 30 && actualDuration > 30 &&
-        Math.abs(actualDuration - expectedDurationSec) > 20) continue;
+        Math.abs(actualDuration - expectedDurationSec) > 15) continue;
 
       const formats = (payload.streamingData?.adaptiveFormats || [])
         .filter((format: any) =>
