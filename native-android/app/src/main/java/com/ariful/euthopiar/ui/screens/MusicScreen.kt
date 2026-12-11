@@ -647,7 +647,7 @@ fun MusicScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (musicSubView == "search") searchCanvas else AvoColors.MusicCanvas)
+            .background(if (musicSubView == "search") Color(0xFF14121A) else AvoColors.MusicCanvas)
     ) {
         if (musicSubView != "search") {
         // Metrolist-inspired compact, horizontally scrollable music navigation
@@ -1483,139 +1483,80 @@ fun MusicScreen(
                     }
                 }
             } else if (musicSubView == "search") {
+                item(key = "musicSearchHeading") {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("MUSIC SEARCH", color = Color(0xFFC9BEFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                            Text("Search", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Text("YouTube Music", color = Color(0xFFA79FC0), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
                 item(key = "musicSearchBar") {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(13.dp)
+                            .padding(horizontal = 16.dp, vertical = 7.dp)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFF282239), Color(0xFF1D1B28), Color(0xFF191923))
+                                )
+                            )
+                            .border(1.dp, Color(0xFFC9BEFF).copy(alpha = 0.22f), RoundedCornerShape(28.dp))
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = if (searchCommitted) "Search results" else "Find your sound",
-                                color = searchText,
-                                fontSize = 25.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.45).sp
-                            )
-                            Text(
-                                text = if (searchCommitted) "Matches from songs, artists and albums" else "Discover songs, artists and albums",
-                                color = searchMuted,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(searchPill)
-                                .border(1.dp, searchOutline, RoundedCornerShape(18.dp))
-                                .padding(horizontal = 15.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(11.dp)
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(Color(0xFFC9BEFF).copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
+                            Icon(Icons.Rounded.Search, null, tint = Color(0xFFC9BEFF), modifier = Modifier.size(19.dp))
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it; searchCommitted = false; searchFilter = "All" },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (searchQuery.isNotBlank()) { searchCommitted = true; controller.addSearchHistory(searchQuery) } }),
+                            cursorBrush = SolidColor(Color(0xFFC9BEFF)),
+                            textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
+                            decorationBox = { inner ->
+                                if (searchQuery.isEmpty()) {
+                                    Text("Songs, artists, albums, playlists...", color = Color(0xFF9A94A8), fontSize = 14.sp)
+                                }
+                                inner()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                "Clear",
+                                tint = Color.White,
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(searchIconBubble),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    if (searchCommitted) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Search,
-                                    contentDescription = if (searchCommitted) "Back to suggestions" else "Search",
-                                    tint = searchAccent,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clickable {
-                                            if (searchCommitted) searchCommitted = false
-                                            else { searchQuery = ""; musicSubView = "home" }
-                                        }
-                                )
-                            }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it; searchCommitted = false; searchFilter = "All" },
-                                singleLine = true,
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
-                                    if (searchQuery.isNotBlank()) {
-                                        searchCommitted = true
-                                        controller.addSearchHistory(searchQuery)
-                                    }
-                                }),
-                                cursorBrush = SolidColor(searchAccent),
-                                textStyle = TextStyle(
-                                    color = searchText,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                decorationBox = { inner ->
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            "What do you want to listen to?",
-                                            color = searchMuted,
-                                            fontSize = 14.sp
-                                        )
-                                    }
-                                    inner()
-                                },
-                                modifier = Modifier.weight(1f)
+                                    .size(20.dp)
+                                    .clickable { searchQuery = "" }
                             )
-                            if (searchQuery.isNotEmpty()) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Clear search",
-                                    tint = searchMuted,
-                                    modifier = Modifier
-                                        .size(21.dp)
-                                        .clickable { searchQuery = ""; searchCommitted = false }
-                                )
-                            }
                         }
                     }
                 }
 
-                if (searchQuery.isNotBlank() && searchCommitted) {
+                if (searchQuery.isNotBlank()) {
                     item(key = "searchTypeFilters") {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("All", "Tracks", "Videos", "Albums", "Artists")) { filter ->
+                            items(listOf("All", "Songs", "Artists", "Albums", "Playlists")) { filter ->
                                 val selected = searchFilter == filter
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(50.dp))
-                                        .background(if (selected) searchAccent else searchChip)
-                                        .border(1.dp, if (selected) searchAccent else searchOutline, RoundedCornerShape(50.dp))
+                                        .background(if (selected) Color(0xFFC9BEFF) else Color(0xFF1D1B22))
+                                        .border(1.dp, if (selected) Color(0xFFC9BEFF) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(50.dp))
                                         .clickable { searchFilter = filter }
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
                                 ) {
-                                    Text(filter, color = if (selected) Color.White else searchText, fontSize = 14.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (searchSuggestions.queries.isNotEmpty() && !searchCommitted) {
-                    item(key = "youtubeMusicSearchSuggestions") {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Suggestions", color = searchHeading, fontSize = 19.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
-                            searchSuggestions.queries.distinct().take(7).forEach { suggestion ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(searchCard)
-                                        .clickable { searchQuery = suggestion; searchCommitted = true; searchFilter = "All"; controller.addSearchHistory(suggestion) }
-                                        .padding(horizontal = 14.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(Modifier.size(42.dp).clip(CircleShape).background(searchIconBubble), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, null, tint = searchHeading, modifier = Modifier.size(21.dp)) }
-                                    Text(suggestion, color = searchText, fontSize = 14.5.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Icon(Icons.Rounded.NorthEast, null, tint = searchMuted, modifier = Modifier.size(21.dp))
+                                    Text(filter, color = if (selected) Color(0xFF17151D) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1625,34 +1566,55 @@ fun MusicScreen(
                 if (searchSuggestions.recommendedTracks.isNotEmpty() && !searchCommitted) {
                     item(key = "youtubeMusicRecommendedSuggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text("Recommended", color = searchHeading, fontSize = 19.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+                            Text("Recommended", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
                             searchSuggestions.recommendedTracks.take(5).forEach { track ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(searchCard)
-                                        .clickable { controller.addSearchHistory(searchQuery); controller.playTrack(track, searchSuggestions.recommendedTracks) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { controller.playTrack(track, searchSuggestions.recommendedTracks) }
+                                        .padding(horizontal = 4.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     AsyncImage(
                                         model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
                                         contentDescription = track.title, contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(62.dp).clip(RoundedCornerShape(13.dp))
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
                                     )
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(track.title, color = searchText, fontSize = 14.5.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("Track · " + track.artist, color = searchMuted, fontSize = 12.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist, color = Color(0xFFA79FC0), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = searchAccent, modifier = Modifier.size(21.dp))
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFFC9BEFF), modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
                     }
                 }
 
-                if (searchQuery.isBlank()) {
+                if (searchSuggestions.queries.isNotEmpty() && !searchCommitted) {
+                    item(key = "youtubeMusicSearchSuggestions") {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Search suggestions", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                            searchSuggestions.queries.distinct().take(7).forEach { suggestion ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { searchQuery = suggestion; searchCommitted = true; searchFilter = "All"; controller.addSearchHistory(suggestion) }
+                                        .padding(horizontal = 4.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Search, null, tint = Color(0xFFA79FC0), modifier = Modifier.size(19.dp))
+                                    Text(suggestion, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFFA79FC0), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (searchQuery.isBlank() || !searchCommitted) {
                     if (controller.musicRecentSearches.isNotEmpty()) {
                         item(key = "recentSearchesSection") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1664,12 +1626,12 @@ fun MusicScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(Icons.Rounded.History, null, tint = searchAccent, modifier = Modifier.size(17.dp))
-                                        Text("Recent searches", color = searchText, fontSize = 14.5.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold)
+                                        Icon(Icons.Rounded.History, null, tint = Color(0xFFC9BEFF), modifier = Modifier.size(17.dp))
+                                        Text("Recent searches", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Text(
                                         text = "Clear all",
-                                        color = searchAccent,
+                                        color = Color(0xFFC9BEFF),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.clickable { controller.clearSearchHistory() }
@@ -1685,9 +1647,9 @@ fun MusicScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Icon(Icons.Rounded.History, null, tint = searchMuted, modifier = Modifier.size(18.dp))
-                                            Text(q, color = searchText, fontSize = 14.sp, fontFamily = FontFamily.Default, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Icon(Icons.Rounded.Close, "Remove search", tint = searchMuted, modifier = Modifier.size(16.dp).clickable { controller.removeSearchHistory(q) })
+                                            Icon(Icons.Rounded.History, null, tint = Color(0xFFA79FC0), modifier = Modifier.size(18.dp))
+                                            Text(q, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(Icons.Rounded.Close, "Remove search", tint = Color(0xFFA79FC0), modifier = Modifier.size(16.dp).clickable { controller.removeSearchHistory(q) })
                                         }
                                     }
                                 }
@@ -1699,7 +1661,7 @@ fun MusicScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "Browse by mood",
-                                color = searchHeading,
+                                color = Color.White,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -1714,14 +1676,14 @@ fun MusicScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(
                                                 Brush.linearGradient(
-                                                    listOf(searchCard, searchPill)
+                                                    listOf(Color(0xFF302744), Color(0xFF201E2C))
                                                 )
                                             )
-                                            .border(1.dp, searchOutline, RoundedCornerShape(14.dp))
+                                            .border(1.dp, Color(0xFF5842B8).copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                                             .clickable { searchQuery = tag; searchCommitted = true; searchFilter = "All" }
                                             .padding(horizontal = 14.dp, vertical = 9.dp)
                                     ) {
-                                        Text(tag, color = searchText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(tag, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -1732,7 +1694,7 @@ fun MusicScreen(
                         item(key = "searchSuggestedSongsHeader") {
                             Text(
                                 text = "Popular Right Now",
-                                color = searchHeading,
+                                color = Color.White,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -1762,18 +1724,14 @@ fun MusicScreen(
                             )
                         }
                     }
-                } else if (searchCommitted) {
+                } else {
                     val hasAnyResults = (searchFilter == "All" && unifiedSearchResults.topResult != null) ||
-                        (searchFilter in listOf("All", "Tracks") && unifiedSearchResults.songs.isNotEmpty()) ||
+                        (searchFilter in listOf("All", "Songs") && unifiedSearchResults.songs.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Artists") && unifiedSearchResults.artists.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Albums") && unifiedSearchResults.albums.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Playlists") && unifiedSearchResults.playlists.isNotEmpty())
 
-                    if (searchFilter == "Videos") {
-                        item(key = "searchVideosUnavailable") {
-                            Text("Video results are not available in music search.", color = searchMuted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().padding(24.dp))
-                        }
-                    } else if (searchLoading && !hasAnyResults) {
+                    if (searchLoading && !hasAnyResults) {
                         items(5, key = { "search-load-$it" }) {
                             ShimmerBox(
                                 modifier = Modifier
@@ -1786,8 +1744,8 @@ fun MusicScreen(
                         item(key = "searchEmptyState") {
                             Text(
                                 "No songs, artists or albums found.",
-                                color = searchMuted,
-                                fontSize = 14.sp,
+                                color = Color(0xFFA79FC0),
+                                fontSize = 13.sp,
                                 modifier = Modifier.fillMaxWidth().padding(24.dp)
                             )
                         }
@@ -1825,124 +1783,152 @@ fun MusicScreen(
                                         topIsCircle = false
                                     }
                                 }
-                                var topMenuExpanded by remember(topTitle) { mutableStateOf(false) }
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text("Top results", color = searchHeading, fontSize = 19.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold)
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                                            .background(searchCard).border(1.dp, searchOutline, RoundedCornerShape(22.dp)).padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            AsyncImage(
-                                                model = ImageRequest.Builder(context).data(topImg).crossfade(true).build(),
-                                                contentDescription = topTitle, contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(104.dp).clip(if (topIsCircle) CircleShape else RoundedCornerShape(18.dp))
-                                            )
-                                            Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                Text(MusicSearchEngine.highlightMatches(topTitle, searchQuery, searchAccent), color = searchText, fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                Text(topSub, color = searchMuted, fontSize = 14.sp, fontFamily = FontFamily.Default, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            Box {
-                                                Icon(Icons.Rounded.MoreVert, "More options", tint = searchText, modifier = Modifier.size(25.dp).clickable { topMenuExpanded = true })
-                                                DropdownMenu(expanded = topMenuExpanded, onDismissRequest = { topMenuExpanded = false }) {
-                                                    DropdownMenuItem(text = { Text("Open details") }, onClick = {
-                                                        topMenuExpanded = false
-                                                        when (top) {
-                                                            is TopSearchResult.Song -> openAlbumFromTrack(top.track)
-                                                            is TopSearchResult.Artist -> openArtistPage(top.artist)
-                                                            is TopSearchResult.Album -> openAlbumPage(top.album)
-                                                            is TopSearchResult.Playlist -> openPlaylistDetail(top.playlist)
-                                                        }
-                                                    })
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color(0xFF231D34))
+                                        .border(1.dp, Color(0xFF5842B8).copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                                        .clickable {
+                                            controller.addSearchHistory(searchQuery)
+                                            when (top) {
+                                                is TopSearchResult.Song -> {
+                                                    controller.recordSearchClick("song", top.track.id)
+                                                    controller.playTrack(top.track, unifiedSearchResults.songs)
+                                                }
+                                                is TopSearchResult.Artist -> {
+                                                    controller.recordSearchClick("artist", top.artist.id)
+                                                    openArtistPage(top.artist)
+                                                }
+                                                is TopSearchResult.Album -> {
+                                                    controller.recordSearchClick("album", top.album.id)
+                                                    openAlbumPage(top.album)
+                                                }
+                                                is TopSearchResult.Playlist -> {
+                                                    controller.recordSearchClick("playlist", top.playlist.id)
+                                                    openPlaylistDetail(top.playlist)
                                                 }
                                             }
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(50.dp)).background(searchAccent).clickable {
-                                                controller.addSearchHistory(searchQuery)
-                                                when (top) {
-                                                    is TopSearchResult.Song -> controller.playTrack(top.track, unifiedSearchResults.songs)
-                                                    is TopSearchResult.Artist -> openArtistPage(top.artist)
-                                                    is TopSearchResult.Album -> openAlbumPage(top.album)
-                                                    is TopSearchResult.Playlist -> openPlaylistDetail(top.playlist)
-                                                }
-                                            }, contentAlignment = Alignment.Center) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                                    Text("Play", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
-                                                }
-                                            }
-                                            Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(50.dp)).background(searchButtonSecondary).border(1.dp, searchOutline, RoundedCornerShape(50.dp)).clickable {
-                                                when (top) {
-                                                    is TopSearchResult.Song -> onToggleLike(top.track)
-                                                    is TopSearchResult.Artist -> openArtistPage(top.artist)
-                                                    is TopSearchResult.Album -> openAlbumPage(top.album)
-                                                    is TopSearchResult.Playlist -> openPlaylistDetail(top.playlist)
-                                                }
-                                            }, contentAlignment = Alignment.Center) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    Icon(Icons.Rounded.PlaylistAdd, null, tint = searchText, modifier = Modifier.size(21.dp))
-                                                    Text("Save", color = searchText, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
-                                                }
-                                            }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "TOP RESULT",
+                                        color = Color(0xFFC9BEFF),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.3.sp
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context).data(topImg).crossfade(true).build(),
+                                            contentDescription = topTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(68.dp)
+                                                .clip(if (topIsCircle) CircleShape else RoundedCornerShape(14.dp))
+                                                .background(AvoColors.MusicCapsule)
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = MusicSearchEngine.highlightMatches(topTitle, searchQuery, Color(0xFFC9BEFF)),
+                                                color = Color.White,
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = topSub,
+                                                color = Color(0xFFA79FC0),
+                                                fontSize = 12.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF5842B8)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                if (top is TopSearchResult.Song) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(21.dp)
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
 
-                        if ((searchFilter == "All" || searchFilter == "Tracks") && unifiedSearchResults.songs.isNotEmpty()) {
+                        if ((searchFilter == "All" || searchFilter == "Songs") && unifiedSearchResults.songs.isNotEmpty()) {
                             item(key = "searchSongsHeading") {
                                 Text(
-                                    text = "Tracks",
-                                    modifier = Modifier.padding(start = 16.dp, top = 12.dp),
-                                    color = searchHeading,
-                                    fontSize = 27.sp,
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Medium
+                                    "Songs · ${unifiedSearchResults.songs.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 16.dp, top = 6.dp)
                                 )
                             }
-                            items(unifiedSearchResults.songs, key = { "ms-\${it.id}" }) { track ->
-                                var menuExpanded by remember(track.id) { mutableStateOf(false) }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable {
+                            items(unifiedSearchResults.songs, key = { "ms-${it.id}" }) { track ->
+                                val disliked = controller.isTrackDisliked(track.id)
+                                val hlTitle = remember(track.title, searchQuery) {
+                                    MusicSearchEngine.highlightMatches(track.title, searchQuery, Color(0xFFC9BEFF))
+                                }
+                                MusicTrackRow(
+                                    track = track,
+                                    isCurrent = controller.currentTrack?.id == track.id,
+                                    isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
+                                    isLiked = likedTracks.any { it.id == track.id },
+                                    isDisliked = disliked,
+                                    isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    highlightedTitle = hlTitle,
+                                    onClick = {
                                         controller.addSearchHistory(searchQuery)
                                         controller.recordSearchClick("song", track.id)
                                         controller.playTrack(track, unifiedSearchResults.songs)
-                                    }.padding(horizontal = 20.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(13.dp)
-                                ) {
-                                    AsyncImage(model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(), contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)))
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(MusicSearchEngine.highlightMatches(track.title, searchQuery, searchAccent), color = searchText, fontSize = 14.5.sp, fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist, color = searchMuted, fontSize = 12.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Box {
-                                        Icon(Icons.Rounded.MoreVert, "Track options", tint = searchText, modifier = Modifier.size(24.dp).clickable { menuExpanded = true })
-                                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                            DropdownMenuItem(text = { Text("Play next") }, onClick = { menuExpanded = false; controller.playNextTrack(track) })
-                                            DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menuExpanded = false; controller.enqueueTrack(track) })
-                                            DropdownMenuItem(text = { Text("Start radio") }, onClick = { menuExpanded = false; controller.startSongRadio(track) })
-                                            DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menuExpanded = false; trackToAddToPlaylist = track })
-                                            DropdownMenuItem(text = { Text(if (likedTracks.any { it.id == track.id }) "Unlike" else "Like") }, onClick = { menuExpanded = false; onToggleLike(track) })
-                                        }
-                                    }
-                                }
+                                    },
+                                    onToggleLike = { onToggleLike(track) },
+                                    isDownloaded = downloadedTracks.any { it.track.id == track.id },
+                                    onDownload = { downloadedTracks.firstOrNull { it.track.id == track.id }?.let(onRemoveDownload) ?: onDownloadTrack(track) },
+                                    onAddToPlaylist = { trackToAddToPlaylist = track },
+                                    onPlayNext = { controller.playNextTrack(track) },
+                                    onAddToQueue = { controller.enqueueTrack(track) },
+                                    onStartSongRadio = {
+                                        controller.addSearchHistory(searchQuery)
+                                        controller.startSongRadio(track)
+                                    },
+                                    onGoToAlbum = {
+                                        controller.addSearchHistory(searchQuery)
+                                        openAlbumFromTrack(track)
+                                    },
+                                    onGoToArtist = {
+                                        controller.addSearchHistory(searchQuery)
+                                        openArtistByName(track.artist, track.artistId, track.coverUrl)
+                                    },
+                                    onToggleExcludeTaste = { controller.toggleExcludeFromTaste(track.id) },
+                                    onDislike = { if (disliked) controller.undislikeTrack(track.id) else controller.dislikeTrack(track) }
+                                )
                             }
                         }
 
                         if ((searchFilter == "All" || searchFilter == "Artists") && unifiedSearchResults.artists.isNotEmpty()) {
                             item(key = "searchArtistsHeading") {
                                 Text(
-                                    "Artists",
-                                    color = searchHeading,
-                                    fontSize = 27.sp,
-                                    fontFamily = FontFamily.Serif,
+                                    "Artists · ${unifiedSearchResults.artists.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
@@ -1963,21 +1949,20 @@ fun MusicScreen(
                                         model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(),
                                         contentDescription = artist.name,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(54.dp).clip(CircleShape).background(searchCard)
+                                        modifier = Modifier.size(54.dp).clip(CircleShape).background(Color(0xFF1D1B22))
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = MusicSearchEngine.highlightMatches(artist.name, searchQuery, searchAccent),
-                                            color = searchText,
-                                            fontSize = 16.sp,
-                                            fontFamily = FontFamily.Serif,
+                                            text = MusicSearchEngine.highlightMatches(artist.name, searchQuery, Color(0xFFC9BEFF)),
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("Artist", color = searchMuted, fontSize = 12.sp)
+                                        Text("Artist", color = Color(0xFFA79FC0), fontSize = 11.5.sp)
                                     }
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFFA79FC0))
                                 }
                             }
                         }
@@ -1985,10 +1970,10 @@ fun MusicScreen(
                         if ((searchFilter == "All" || searchFilter == "Albums") && unifiedSearchResults.albums.isNotEmpty()) {
                             item(key = "searchAlbumsHeading") {
                                 Text(
-                                    "Albums",
-                                    color = searchHeading,
-                                    fontSize = 27.sp,
-                                    fontFamily = FontFamily.Serif,
+                                    "Albums · ${unifiedSearchResults.albums.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
@@ -2009,22 +1994,21 @@ fun MusicScreen(
                                         model = ImageRequest.Builder(context).data(album.coverUrl).crossfade(true).build(),
                                         contentDescription = album.title,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(RhythmCardBg)
+                                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1B22))
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = MusicSearchEngine.highlightMatches(album.title, searchQuery, searchAccent),
-                                            color = searchText,
-                                            fontSize = 16.sp,
-                                            fontFamily = FontFamily.Serif,
+                                            text = MusicSearchEngine.highlightMatches(album.title, searchQuery, Color(0xFFC9BEFF)),
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val meta = listOfNotNull(album.albumType.takeIf { it.isNotBlank() }, album.artist.takeIf { it.isNotBlank() }, album.year.takeIf { it.isNotBlank() }).joinToString(" · ")
-                                        Text(meta.ifBlank { "Album" }, color = searchMuted, fontSize = 12.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(meta.ifBlank { "Album" }, color = Color(0xFFA79FC0), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFFA79FC0))
                                 }
                             }
                         }
@@ -2032,10 +2016,10 @@ fun MusicScreen(
                         if ((searchFilter == "All" || searchFilter == "Playlists") && unifiedSearchResults.playlists.isNotEmpty()) {
                             item(key = "searchPlaylistsHeading") {
                                 Text(
-                                    "Playlists",
-                                    color = searchHeading,
-                                    fontSize = 27.sp,
-                                    fontFamily = FontFamily.Serif,
+                                    "Playlists · ${unifiedSearchResults.playlists.size}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
@@ -2056,21 +2040,20 @@ fun MusicScreen(
                                         model = ImageRequest.Builder(context).data(playlist.coverUrl).crossfade(true).build(),
                                         contentDescription = playlist.title,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(RhythmCardBg)
+                                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1B22))
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = MusicSearchEngine.highlightMatches(playlist.title, searchQuery, searchAccent),
-                                            color = searchText,
-                                            fontSize = 16.sp,
-                                            fontFamily = FontFamily.Serif,
+                                            text = MusicSearchEngine.highlightMatches(playlist.title, searchQuery, Color(0xFFC9BEFF)),
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("${playlist.creator} · ${playlist.trackCount} tracks", color = searchMuted, fontSize = 12.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${playlist.creator} · ${playlist.trackCount} tracks", color = Color(0xFFA79FC0), fontSize = 11.5.sp, maxLines = 1)
                                     }
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = RhythmSubText)
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFFA79FC0))
                                 }
                             }
                         }
