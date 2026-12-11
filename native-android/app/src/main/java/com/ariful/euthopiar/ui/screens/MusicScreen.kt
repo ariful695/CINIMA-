@@ -5620,8 +5620,9 @@ private fun MusicLyricsOverlay(
                         Text(
                             text = "Lyrics",
                             color = Color(0xFF741038),
-                            fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium
+                            fontSize = 20.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold
                     )
                 }
 
@@ -5716,6 +5717,7 @@ private fun MusicLyricsOverlay(
                                             scaleX = lineScale
                                             scaleY = lineScale
                                             alpha = lineAlpha
+                                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                                         }
                                         .clickable { controller.seekTo(line.timeMs.coerceAtLeast(0L)) }
                                         .padding(vertical = if (isActive) 8.dp else 2.dp, horizontal = 6.dp),
@@ -5782,6 +5784,7 @@ private fun MusicLyricsOverlay(
                                         }
                                         Text(
                                             text = karaokeText,
+                                            fontFamily = FontFamily.Serif,
                                             fontSize = if (isActive) { if (compactLyricsLayout) 27.sp else 36.sp } else if (compactLyricsLayout) 22.sp else 29.sp,
                                             fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                                             lineHeight = if (isActive) { if (compactLyricsLayout) 33.sp else 42.sp } else if (compactLyricsLayout) 28.sp else 35.sp,
@@ -5790,6 +5793,7 @@ private fun MusicLyricsOverlay(
                                     } else {
                                         Text(
                                             text = styledLine,
+                                            fontFamily = FontFamily.Serif,
                                             color = if (isActive) Color(0xFF590729) else Color(0xFF741038).copy(alpha = 0.42f),
                                             fontSize = if (isActive) { if (compactLyricsLayout) 28.sp else 38.sp } else if (compactLyricsLayout) 23.sp else 31.sp,
                                             fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
@@ -5815,7 +5819,7 @@ private fun MusicLyricsOverlay(
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
                                 text = lyricsData?.plainLyrics ?: "Lyrics are not available for this track yet.",
-                                color = Color.White.copy(alpha = 0.82f),
+                                color = Color(0xFF741038).copy(alpha = 0.82f),
                                 fontSize = 16.5.sp,
                                 lineHeight = 26.sp,
                                 textAlign = TextAlign.Center
@@ -5840,8 +5844,8 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier.size(if (compactLyricsLayout) 48.dp else 56.dp).clip(RoundedCornerShape(12.dp))
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(track.title, color = Color(0xFF590729), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.artist, color = Color(0xFF741038).copy(alpha = 0.72f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, color = Color(0xFF590729), fontSize = 18.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = Color(0xFF741038).copy(alpha = 0.72f), fontSize = 14.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Icon(Icons.Rounded.Info, "Audio details", tint = Color(0xFF741038), modifier = Modifier.size(22.dp).clickable { onBackToPlayer(); onOpenQuality() })
                 }
@@ -5872,7 +5876,7 @@ private fun MusicLyricsOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 1. Lime #D7E56C Previous
+                    // Previous and next are the outer circular transport actions, as in Metrolist.
                     Box(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 48.dp else 54.dp)
@@ -5906,7 +5910,7 @@ private fun MusicLyricsOverlay(
                         )
                     }
 
-                    // 3. Morphing #8DE084 Play/Pause
+                    // Center play/pause control
                     Box(
                         modifier = Modifier
                             .width(if (compactLyricsLayout) 72.dp else 84.dp)
@@ -5919,10 +5923,10 @@ private fun MusicLyricsOverlay(
                         AnimatedContent(
                             targetState = controller.isPlaying,
                             transitionSpec = {
-                                (scaleIn(tween(160), initialScale = 0.6f) + fadeIn(tween(140))) togetherWith
-                                    (scaleOut(tween(130), targetScale = 0.6f) + fadeOut(tween(110)))
+                                (scaleIn(tween(190), initialScale = 0.78f) + fadeIn(tween(170))) togetherWith
+                                    (scaleOut(tween(150), targetScale = 0.82f) + fadeOut(tween(130)))
                             },
-                            label = "emeraldPlayIcon"
+                            label = "lyricsPlayPausePill"
                         ) { playing ->
                             Icon(
                                 imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -5992,12 +5996,12 @@ private fun MusicLyricsOverlay(
                         Icon(
                             Icons.Rounded.Shuffle,
                             null,
-                            tint = if (controller.isShuffled) primaryButtonColor else Color.White.copy(alpha = 0.85f),
+                            tint = if (controller.isShuffled) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Shuffle",
-                            color = if (controller.isShuffled) primaryButtonColor else Color.White.copy(alpha = 0.85f),
+                            color = if (controller.isShuffled) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -6040,14 +6044,14 @@ private fun MusicLyricsOverlay(
                         Icon(
                             imageVector = if (controller.repeatMode == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = "Repeat",
-                            tint = if (repActive) primaryButtonColor else Color.White.copy(alpha = 0.85f),
+                            tint = if (repActive) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
                             modifier = Modifier
                                 .size(16.dp)
                                 .graphicsLayer { rotationZ = repeatAngle }
                         )
                         Text(
                             text = if (controller.repeatMode == "one") "Repeat 1" else "Repeat",
-                            color = if (repActive) primaryButtonColor else Color.White.copy(alpha = 0.85f),
+                            color = if (repActive) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -6098,7 +6102,7 @@ private fun MusicLyricsOverlay(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = audioOutput.second,
-                                    color = Color.White,
+                                    color = Color(0xFF741038),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -6106,13 +6110,13 @@ private fun MusicLyricsOverlay(
                                 )
                                 Text(
                                     text = if (audioOutput.third) "Connected" else "${controller.audioQuality} kbps Master",
-                                    color = AvoColors.TextPrimary,
+                                    color = Color(0xFF741038).copy(alpha = 0.64f),
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
                             }
                         }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFF741038).copy(alpha = 0.70f), modifier = Modifier.size(18.dp))
                     }
 
                     val qIdx = controller.queue.indexOfFirst { it.id == track.id }
@@ -6144,16 +6148,16 @@ private fun MusicLyricsOverlay(
                                 Icon(Icons.Rounded.PlaylistPlay, null, tint = buttonContentColor, modifier = Modifier.size(18.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Queue", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Queue", color = Color(0xFF741038), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 Text(
                                     text = if (controller.queue.isNotEmpty()) "${qIdx + 1} of ${controller.queue.size}" else "Empty",
-                                    color = AvoColors.TextPrimary,
+                                    color = Color(0xFF741038).copy(alpha = 0.64f),
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
                             }
                         }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFF741038).copy(alpha = 0.70f), modifier = Modifier.size(18.dp))
                     }
                 }
             }
