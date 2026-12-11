@@ -5577,7 +5577,17 @@ private fun MusicLyricsOverlay(
                                         }
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(
-                                            brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                            brush = if (isActive) {
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        primaryButtonColor.copy(alpha = 0.06f),
+                                                        primaryButtonColor.copy(alpha = 0.20f),
+                                                        primaryButtonColor.copy(alpha = 0.06f)
+                                                    )
+                                                )
+                                            } else {
+                                                Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                            }
                                         )
                                         .border(
                                             width = 0.dp,
@@ -5590,7 +5600,7 @@ private fun MusicLyricsOverlay(
                                 ) {
                                     Text(
                                         text = styledLine,
-                                        color = if (isActive) playerButtonContentColorForLyrics(primaryButtonColor, artworkBackgroundStart) else Color.White,
+                                        color = Color.White,
                                         fontSize = if (isActive) { if (compactLyricsLayout) 20.sp else 22.5.sp } else 18.sp,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
                                         lineHeight = if (isActive) { if (compactLyricsLayout) 26.sp else 30.sp } else 24.sp,
