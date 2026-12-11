@@ -48,6 +48,8 @@ class QueueManager(
     private val userQueue = ArrayDeque<Track>()
     private val autoplay = ArrayDeque<AutoplayPick>()
     private var autoplayStarted = false
+    // Similar-content radio is only active when the listener explicitly starts Song Radio.
+    private var radioModeEnabled = false
     private val played = ArrayDeque<QueueItem>()
     /** Songs stepped back over with [previous]; "next" returns to them first. */
     private val forward = ArrayDeque<QueueItem>()
@@ -55,7 +57,7 @@ class QueueManager(
     /** Swap to a rebuilt [AutoplayEngine] after catalog growth without breaking playback order. */
     internal fun swapEngine(nextEngine: AutoplayEngine, rebuildUpcomingAutoplay: Boolean = false) {
         engine = nextEngine
-        if (rebuildUpcomingAutoplay || (autoplayStarted && autoplay.size < cfg.refillBelow)) {
+        if (radioModeEnabled && (rebuildUpcomingAutoplay || (autoplayStarted && autoplay.size < cfg.refillBelow))) {
             autoplay.clear()
             ensureAutoplay()
         }
@@ -68,6 +70,7 @@ class QueueManager(
         if (tracks.isEmpty()) return null
         val start = startIndex.coerceIn(0, tracks.size - 1)
         engine.clearRadioSeed()
+        radioModeEnabled = false
         context = tracks
         // The selected song stays first; all remaining tracks are shuffled.
         this.shuffle = true
@@ -85,6 +88,7 @@ class QueueManager(
     /** Launch a dedicated Song Radio seeded solely by [track]. */
     fun startRadioFromTrack(track: Track): QueueItem {
         autoplayEnabled = true
+        radioModeEnabled = true
         context = listOf(track)
         shuffle = true
         order = listOf(0)
@@ -204,7 +208,7 @@ class QueueManager(
             cursor = 0
             return QueueItem(context[order[0]], Origin.CONTEXT, contextPos = 0)
         }
-        if (autoplayEnabled) {
+        if (autoplayEnabled && radioModeEnabled) {
             ensureAutoplay()
             val pick = autoplay.removeFirstOrNull() ?: return null
             if (autoplay.size < cfg.refillBelow) ensureAutoplay()
@@ -247,7 +251,7 @@ class QueueManager(
         }
         val contextExhausted = cursor < 0 || cursor + 1 >= order.size
         val wraps = repeatMode == RepeatMode.ALL && cursor >= 0
-        if (out.size < n && contextExhausted && !wraps && autoplayEnabled) {
+        if (out.size < n && contextExhausted && !wraps && autoplayEnabled && radioModeEnabled) {
             ensureAutoplay()
             for (p in autoplay) {
                 if (out.size >= n) break
@@ -279,19 +283,19 @@ class QueueManager(
     }
 
     fun forceRebuildAutoplay() {
-        if (!autoplayStarted) return
+        if (!radioModeEnabled || !autoplayStarted) return
         autoplay.clear()
         ensureAutoplay()
     }
 
     private fun rebuildAutoplay() {
-        if (!autoplayStarted) return
+        if (!radioModeEnabled || !autoplayStarted) return
         autoplay.clear()
         ensureAutoplay()
     }
 
     private fun ensureAutoplay() {
-        if (!autoplayEnabled) return
+        if (!autoplayEnabled || !radioModeEnabled) return
         if (!autoplayStarted) {
             engine.startAutoplay(anchorIds())
             autoplayStarted = true
