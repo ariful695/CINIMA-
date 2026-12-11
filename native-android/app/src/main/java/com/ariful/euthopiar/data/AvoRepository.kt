@@ -2619,29 +2619,54 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun getMusicLyrics(track: MusicTrack): MusicLyricsData {
-        val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}"
-        val body = getText(url, 12) ?: return MusicLyricsData()
+        val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}&album=${encode(track.album)}&duration=${track.durationSec}&id=${encode(track.id)}"
+        val body = getText(url, 18) ?: return MusicLyricsData()
         return try {
             val json = JSONObject(body)
-            val syncedFlag = json.optBoolean("synced", false)
             val parsedLines = buildList {
                 val arr = json.optJSONArray("lines")
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val tSec = obj.optDouble("time", 0.0)
+                        val endSec = obj.optDouble("endTime", 0.0)
                         val text = obj.optString("text").trim()
-                        if (text.isNotBlank()) {
-                            add(SyncedLyricLine(timeMs = (tSec * 1000.0).toLong().coerceAtLeast(0L), text = text))
+                        if (text.isBlank()) continue
+                        val words = buildList {
+                            val wordArray = obj.optJSONArray("words")
+                            if (wordArray != null) {
+                                for (wordIndex in 0 until wordArray.length()) {
+                                    val word = wordArray.optJSONObject(wordIndex) ?: continue
+                                    val wordText = word.optString("text")
+                                    if (wordText.isBlank()) continue
+                                    val startMs = word.optLong("startMs", 0L).coerceAtLeast(0L)
+                                    val endMs = word.optLong("endMs", startMs).coerceAtLeast(startMs)
+                                    add(SyncedLyricWord(
+                                        text = wordText,
+                                        startMs = startMs,
+                                        endMs = endMs,
+                                        isBackground = word.optBoolean("isBackground", false)
+                                    ))
+                                }
+                            }
                         }
+                        add(SyncedLyricLine(
+                            timeMs = (tSec * 1000.0).toLong().coerceAtLeast(0L),
+                            text = text,
+                            endTimeMs = (endSec * 1000.0).toLong().coerceAtLeast(0L),
+                            words = words
+                        ))
                     }
                 }
-            }
+            }.sortedBy { it.timeMs }
             val plain = json.optString("plainLyrics").ifBlank { json.optString("lyrics") }.takeIf { it.isNotBlank() }
+            val syncLevel = json.optString("syncLevel", "none")
             MusicLyricsData(
-                synced = syncedFlag && parsedLines.isNotEmpty(),
+                synced = json.optBoolean("synced", false) && parsedLines.isNotEmpty(),
                 lines = parsedLines,
-                plainLyrics = plain
+                plainLyrics = plain,
+                syncLevel = syncLevel,
+                provider = json.optString("provider").takeIf { it.isNotBlank() }
             )
         } catch (_: Exception) {
             MusicLyricsData()
