@@ -591,21 +591,28 @@ internal object YouTubeMusicSearchClient {
         for (obj in thumbnailObjects) {
             val direct = obj.optJSONArray("thumbnails")
             if (direct != null && direct.length() > 0) {
-                return direct.optJSONObject(direct.length() - 1)?.optString("url").orEmpty()
+                return bestThumbnailUrl(direct)
             }
             val nested = obj.optJSONObject("musicThumbnailRenderer")
                 ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             if (nested != null && nested.length() > 0) {
-                return nested.optJSONObject(nested.length() - 1)?.optString("url").orEmpty()
+                return bestThumbnailUrl(nested)
             }
             val standard = obj.optJSONObject("thumbnailRenderer")
                 ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             if (standard != null && standard.length() > 0) {
-                return standard.optJSONObject(standard.length() - 1)?.optString("url").orEmpty()
+                return bestThumbnailUrl(standard)
             }
         }
         return ""
     }
+
+    private fun bestThumbnailUrl(thumbnails: JSONArray): String =
+        (0 until thumbnails.length())
+            .mapNotNull { thumbnails.optJSONObject(it) }
+            .maxByOrNull { it.optInt("width", 0) * it.optInt("height", 0) }
+            ?.optString("url")
+            .orEmpty()
 
     private fun findString(root: Any?, key: String): String {
         when (root) {

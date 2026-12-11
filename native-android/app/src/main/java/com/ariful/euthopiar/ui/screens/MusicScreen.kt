@@ -1665,7 +1665,7 @@ private fun MusicScreenContent(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     AsyncImage(
-                                        model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                                        model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
                                         contentDescription = track.title, contentScale = ContentScale.Crop,
                                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
                                     )
@@ -2241,7 +2241,7 @@ private fun MusicScreenContent(
                     item(key = "exploreTrendingTitle") { Text("Trending music", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp)) }
                     itemsIndexed(exploreTracks.take(12), key = { idx, track -> "explore-track-${track.id}-$idx" }) { _, track ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).clickable { controller.playTrack(track, exploreTracks) }.padding(horizontal = 2.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AsyncImage(model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(), contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(7.dp)).background(RhythmCardBg))
+                            AsyncImage(model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(), contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(7.dp)).background(RhythmCardBg))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(track.artist, color = RhythmSubText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2668,7 +2668,7 @@ private fun MusicScreenContent(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             AsyncImage(
-                                                model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                                                model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
                                                 contentDescription = track.title,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
@@ -2765,7 +2765,7 @@ private fun MusicScreenContent(
                                             .padding(10.dp)
                                     ) {
                                         AsyncImage(
-                                            model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                                            model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
                                             contentDescription = track.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -3309,7 +3309,7 @@ private fun MusicScreenContent(
                         horizontalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(current.coverUrl).crossfade(true).build(),
+                            model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(current.coverUrl)).crossfade(true).build(),
                             contentDescription = current.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
@@ -3784,7 +3784,7 @@ private fun RhythmQueueContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(t.coverUrl).crossfade(true).build(),
+                            model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(t.coverUrl)).crossfade(true).build(),
                             contentDescription = t.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
@@ -3933,7 +3933,7 @@ private fun MusicTrackRow(
             }
         }
         AsyncImage(
-            model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+            model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
             contentDescription = track.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -4189,6 +4189,28 @@ private fun MusicBeatVisualizer(
     }
 }
 
+private fun highResolutionArtworkUrl(rawUrl: String?): String {
+    val url = rawUrl?.trim().orEmpty()
+    if (url.isBlank()) return url
+    val host = url.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
+    val clean = url.substringBefore('#').substringBefore('?')
+    if (host == "i.ytimg.com" || host.endsWith(".ytimg.com")) {
+        val videoMatch = Regex("/vi(?:_webp)?/([^/?#]+)/(?:mqdefault|hqdefault|sddefault|hq720|maxresdefault)\\.(jpg|webp)$").find(clean)
+        if (videoMatch != null) {
+            val videoId = videoMatch.groupValues[1]
+            return "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg"
+        }
+    }
+    if (host.endsWith(".googleusercontent.com") || host.endsWith(".ggpht.com")) {
+        return if (Regex("=s\\d+").containsMatchIn(url)) {
+            url.replace(Regex("=s\\d+"), "=s1200")
+        } else {
+            "${url.substringBefore('#').substringBefore('?')}=s1200"
+        }
+    }
+    return url
+}
+
 private data class MiniPlayerArtworkPalette(
     val dominant: Color,
     val backgroundStart: Color,
@@ -4220,6 +4242,7 @@ private object MiniPlayerArtworkPaletteCache {
 @Composable
 private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette {
     val context = LocalContext.current
+    val resolvedArtworkUrl = highResolutionArtworkUrl(imageUrl)
     val fallback = MiniPlayerArtworkPalette(
         dominant = Color(0xFF7656A8),
         backgroundStart = Color(0xFF302044),
@@ -4231,10 +4254,10 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
         playerContent = Color(0xFF241A36),
         playerAccent = Color(0xFF6750A4)
     )
-    var palette by remember(imageUrl) { mutableStateOf(fallback) }
+    var palette by remember(resolvedArtworkUrl) { mutableStateOf(fallback) }
 
-    LaunchedEffect(imageUrl) {
-        val url = imageUrl?.trim().orEmpty()
+    LaunchedEffect(resolvedArtworkUrl) {
+        val url = resolvedArtworkUrl.trim()
         if (!url.startsWith("http", ignoreCase = true)) {
             palette = fallback
             return@LaunchedEffect
@@ -4250,11 +4273,11 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
                 val request = ImageRequest.Builder(context)
                     .data(url)
                     .allowHardware(false)
-                    .size(128)
+                    .size(256)
                     .build()
                 val result = context.imageLoader.execute(request) as? SuccessResult
                     ?: return@runCatching fallback
-                val bitmap = result.drawable.toBitmap(128, 128)
+                val bitmap = result.drawable.toBitmap(256, 256)
 
                 // Quantize the cover into representative swatches, following Metrolist's
                 // dominant/vibrant colour selection approach.
@@ -4452,7 +4475,7 @@ fun MusicMiniPlayerBar(
             }
             AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(track.coverUrl)
+                    .data(highResolutionArtworkUrl(track.coverUrl))
                     .crossfade(true)
                     .build(),
                 contentDescription = track.title,
@@ -4781,7 +4804,7 @@ fun MusicNowPlayingSheet(
                         }
                         Text(
                             track.title,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                            color = playerButtonContentColor.copy(alpha = 0.92f),
                             fontSize = 14.sp,
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Medium,
@@ -4990,24 +5013,19 @@ fun MusicNowPlayingSheet(
                     val bassResponse = if (controller.isPlaying && controller.visualizerHasSignal) {
                         controller.visualizerBassEnergy.coerceIn(0f, 1f)
                     } else 0f
-                    val artworkShape = RoundedCornerShape(
-                        topStart = 54.dp,
-                        topEnd = 22.dp,
-                        bottomEnd = 54.dp,
-                        bottomStart = 22.dp
-                    )
+                    val artworkShape = RoundedCornerShape(28.dp)
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .fillMaxWidth()
-                            .heightIn(min = 208.dp, max = 274.dp),
+                            .heightIn(min = 250.dp, max = 330.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             Modifier
-                                .size(width = 218.dp, height = 238.dp)
+                                .size(width = 280.dp, height = 280.dp)
                                 .graphicsLayer {
                                     scaleX = 1f + artworkGlow * 0.035f
                                     scaleY = 1f + artworkGlow * 0.035f
@@ -5027,7 +5045,7 @@ fun MusicNowPlayingSheet(
 
                         Box(
                             modifier = Modifier
-                                .size(width = 218.dp, height = 238.dp)
+                                .size(width = 280.dp, height = 280.dp)
                                 .graphicsLayer {
                                     // A short spring pulse follows bass/transient peaks from the
                                     // currently playing audio session.
@@ -5073,7 +5091,7 @@ fun MusicNowPlayingSheet(
                                 ) {
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
-                                            .data(t.coverUrl)
+                                            .data(highResolutionArtworkUrl(t.coverUrl))
                                             .crossfade(true)
                                             .build(),
                                         contentDescription = t.title,
@@ -5144,15 +5162,7 @@ fun MusicNowPlayingSheet(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    NeonAudioVisualizer(
-                        controller = controller,
-                        artworkUrl = track.coverUrl,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     // Title + Artist Left, Lyrics & Like Rounded Square Buttons Right (exact layout + slide meta + heart burst)
                     Row(
@@ -5452,7 +5462,7 @@ fun MusicNowPlayingSheet(
                                     else -> Icons.Rounded.Speaker
                                 },
                                 contentDescription = null,
-                                tint = if (audioOutput.third) MaterialTheme.colorScheme.tertiary else playerPrimaryButtonColor,
+                                    tint = playerPrimaryButtonColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -5511,8 +5521,8 @@ fun MusicNowPlayingSheet(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                playerButtonGradientStart.copy(alpha = 0.96f),
-                                playerButtonGradientEnd.copy(alpha = 0.98f)
+                                playerBackgroundColor.copy(alpha = 0.98f),
+                                playerSurfaceColor.copy(alpha = 0.98f)
                             )
                         )
                     )
@@ -5526,9 +5536,9 @@ fun MusicNowPlayingSheet(
                     primaryButtonColor = playerPrimaryButtonColor,
                     secondaryButtonColor = playerSecondaryButtonColor,
                     buttonContentColor = playerButtonContentColor,
-                    artworkBackgroundStart = playerButtonGradientStart,
-                    artworkBackgroundEnd = playerButtonGradientEnd,
-                    artworkDominantColor = playerArtworkPalette.dominant
+                    artworkBackgroundStart = playerBackgroundColor,
+                    artworkBackgroundEnd = playerSurfaceColor,
+                    artworkDominantColor = playerPrimaryButtonColor
                 )
             }
         } else {
@@ -5623,7 +5633,7 @@ private fun MusicLyricsOverlay(
             contentAlignment = Alignment.Center
         ) {
             AsyncImage(
-                model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -5899,7 +5909,7 @@ private fun MusicLyricsOverlay(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AsyncImage(
-                        model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                        model = ImageRequest.Builder(context).data(highResolutionArtworkUrl(track.coverUrl)).crossfade(true).build(),
                         contentDescription = track.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(if (compactLyricsLayout) 48.dp else 56.dp).clip(RoundedCornerShape(12.dp))
