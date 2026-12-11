@@ -4474,6 +4474,11 @@ fun MusicNowPlayingSheet(
         animationSpec = tween(560),
         label = "playerArtworkButtonGradientStart"
     )
+    val playerButtonGradientEnd by animateColorAsState(
+        targetValue = playerArtworkPalette.backgroundEnd,
+        animationSpec = tween(620),
+        label = "playerArtworkButtonGradientEnd"
+    )
     val liked = likedTracks.any { it.id == track.id }
     var activeModalView by remember(initialView) { mutableStateOf(initialView) } // player | lyrics | queue | quality
 
@@ -5055,8 +5060,8 @@ fun MusicNowPlayingSheet(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                    .background(playerSecondaryButtonColor)
+                                    .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
                                     .clickable { activeModalView = "lyrics" },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -5096,7 +5101,7 @@ fun MusicNowPlayingSheet(
                                 Icon(
                                     imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = "Like",
-                                    tint = if (liked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                    tint = if (liked) MaterialTheme.colorScheme.error else playerPrimaryButtonColor,
                                     modifier = Modifier
                                         .size(20.dp)
                                         .graphicsLayer {
@@ -5328,7 +5333,12 @@ fun MusicNowPlayingSheet(
                 audioOutput = audioOutput,
                 onBackToPlayer = { activeModalView = "player" },
                 onOpenQuality = { activeModalView = "quality" },
-                onOpenQueue = { activeModalView = "queue" }
+                onOpenQueue = { activeModalView = "queue" },
+                primaryButtonColor = playerPrimaryButtonColor,
+                secondaryButtonColor = playerSecondaryButtonColor,
+                buttonContentColor = playerButtonContentColor,
+                artworkBackgroundStart = playerButtonGradientStart,
+                artworkBackgroundEnd = playerButtonGradientEnd
             )
         }
     }
@@ -5340,7 +5350,12 @@ private fun MusicLyricsOverlay(
     audioOutput: Triple<String, String, Boolean>,
     onBackToPlayer: () -> Unit,
     onOpenQuality: () -> Unit,
-    onOpenQueue: () -> Unit
+    onOpenQueue: () -> Unit,
+    primaryButtonColor: Color,
+    secondaryButtonColor: Color,
+    buttonContentColor: Color,
+    artworkBackgroundStart: Color,
+    artworkBackgroundEnd: Color
 ) {
     val track = controller.currentTrack ?: return
     val context = LocalContext.current
@@ -5394,7 +5409,7 @@ private fun MusicLyricsOverlay(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0D0B14))
+            .background(Color(0xFF09080D))
             .systemBarsPadding()
     ) {
         // Preserve the full-screen layout while tightening fixed controls on short displays.
@@ -5424,9 +5439,9 @@ private fun MusicLyricsOverlay(
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                Color(0x225842B8),
-                                Color(0xB80D0B14),
-                                Color(0xFA0D0B14)
+                                artworkBackgroundStart.copy(alpha = 0.62f),
+                                artworkBackgroundEnd.copy(alpha = 0.84f),
+                                Color(0xF909080D)
                             ),
                             radius = 900f
                         )
@@ -5575,7 +5590,7 @@ private fun MusicLyricsOverlay(
                                 ) {
                                     Text(
                                         text = styledLine,
-                                        color = Color.White,
+                                        color = if (isActive) playerButtonContentColorForLyrics(primaryButtonColor, artworkBackgroundStart) else Color.White,
                                         fontSize = if (isActive) { if (compactLyricsLayout) 20.sp else 22.5.sp } else 18.sp,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
                                         lineHeight = if (isActive) { if (compactLyricsLayout) 26.sp else 30.sp } else 24.sp,
@@ -5628,8 +5643,15 @@ private fun MusicLyricsOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(32.dp))
-                        .background(AvoColors.CardDark)
-                        .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(32.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    artworkBackgroundStart.copy(alpha = 0.30f),
+                                    artworkBackgroundEnd.copy(alpha = 0.42f)
+                                )
+                            )
+                        )
+                        .border(1.dp, artworkBackgroundStart.copy(alpha = 0.34f), RoundedCornerShape(32.dp))
                         .padding(if (compactLyricsLayout) 7.dp else 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -5754,12 +5776,12 @@ private fun MusicLyricsOverlay(
                         Icon(
                             Icons.Rounded.Shuffle,
                             null,
-                            tint = if (controller.isShuffled) AvoColors.TextPrimary else Color.White.copy(alpha = 0.85f),
+                            tint = if (controller.isShuffled) primaryButtonColor else Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Shuffle",
-                            color = if (controller.isShuffled) AvoColors.TextPrimary else Color.White.copy(alpha = 0.85f),
+                            color = if (controller.isShuffled) primaryButtonColor else Color.White.copy(alpha = 0.85f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -5771,11 +5793,11 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 44.dp else 48.dp)
                             .clip(CircleShape)
-                            .background(AvoColors.TextPrimary)
+                            .background(primaryButtonColor)
                             .clickable { onBackToPlayer() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Subtitles, "Close Lyrics", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(21.dp))
+                        Icon(Icons.Rounded.Subtitles, "Close Lyrics", tint = buttonContentColor, modifier = Modifier.size(21.dp))
                     }
 
                     Spacer(modifier = Modifier.width(if (compactLyricsLayout) 8.dp else 14.dp))
@@ -5785,10 +5807,10 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .height(if (compactLyricsLayout) 36.dp else 42.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(if (repActive) AvoColors.CardDark else AvoColors.CardDark)
+                            .background(secondaryButtonColor.copy(alpha = 0.30f))
                             .border(
                                 1.dp,
-                                if (repActive) Color(0x66C9BEFF) else Color.Transparent,
+                                if (repActive) primaryButtonColor.copy(alpha = 0.68f) else Color.Transparent,
                                 RoundedCornerShape(50)
                             )
                             .clickable {
@@ -5802,14 +5824,14 @@ private fun MusicLyricsOverlay(
                         Icon(
                             imageVector = if (controller.repeatMode == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = "Repeat",
-                            tint = if (repActive) AvoColors.TextPrimary else Color.White.copy(alpha = 0.85f),
+                            tint = if (repActive) primaryButtonColor else Color.White.copy(alpha = 0.85f),
                             modifier = Modifier
                                 .size(16.dp)
                                 .graphicsLayer { rotationZ = repeatAngle }
                         )
                         Text(
                             text = if (controller.repeatMode == "one") "Repeat 1" else "Repeat",
-                            color = if (repActive) AvoColors.TextPrimary else Color.White.copy(alpha = 0.85f),
+                            color = if (repActive) primaryButtonColor else Color.White.copy(alpha = 0.85f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -5825,7 +5847,7 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(50))
-                            .background(AvoColors.CardDark)
+                            .background(secondaryButtonColor.copy(alpha = 0.30f))
                             .clickable {
                                 onBackToPlayer()
                                 onOpenQuality()
@@ -5843,7 +5865,7 @@ private fun MusicLyricsOverlay(
                                 modifier = Modifier
                                     .size(if (compactLyricsLayout) 30.dp else 34.dp)
                                     .clip(CircleShape)
-                                    .background(AvoColors.TextSecondary),
+                                    .background(primaryButtonColor.copy(alpha = 0.85f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -5853,7 +5875,7 @@ private fun MusicLyricsOverlay(
                                         else -> Icons.Rounded.Speaker
                                     },
                                     contentDescription = null,
-                                    tint = AvoColors.CardDark,
+                                    tint = buttonContentColor,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
