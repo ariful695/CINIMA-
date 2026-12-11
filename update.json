@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.260",
-  "latestVersionCode": 260,
+  "latestVersion": "1.2.265",
+  "latestVersionCode": 265,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.260-260/AVOPLAY.apk",
-  "sha256": "dafc9640019ca2fba9f35e7fe355b7b8a65897c6f5a299d440cc7b2942b77d13",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.265-265/AVOPLAY.apk",
+  "sha256": "5b0dfc5b46e10c84f014ee25bccb6bae9877db191e697874d362a6e721272519",
   "fileSizeBytes": 18447457,
-  "releaseNotes": "• Expose explicit Song Radio queue mode\n• Replace legacy autoplay with queue-based Auto Next\n• Add queue-based Auto Next continuation\n• Fix release APK URL verification retry",
+  "releaseNotes": "• Show loading state while Auto Next refills\n• Respect Auto Play toggle during queue refill\n• Use artwork accent for synchronized lyrics\n• Preserve mood-only Auto Next matches",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T17:32:35.040Z"
+  "updatedAt": "2026-12-11T17:39:57.887Z"
 }
