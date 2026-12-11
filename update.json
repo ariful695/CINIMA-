@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.207",
-  "latestVersionCode": 207,
+  "latestVersion": "1.2.210",
+  "latestVersionCode": 210,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.207-207/AVOPLAY.apk",
-  "sha256": "565bc6a73928b6afd8419c3673a60a062bc23473d2e35ba74845623c4015f860",
-  "fileSizeBytes": 18414347,
-  "releaseNotes": "• Make music theme colors inherit active app palette\n• Prevent restored music session from auto-playing on open\n• Allow complete multi-provider stream resolution response",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.210-210/AVOPLAY.apk",
+  "sha256": "449ffdcdad6dc19d62aa7f0b41a05fd2edcfa90fc3af54d3f4c94625d7555416",
+  "fileSizeBytes": 18397963,
+  "releaseNotes": "• Restore original AVOPLAY music search UI\n• Fix active theme palette propagation into Material color scheme\n• Unify music screens with active AVOPLAY theme\n• Make music theme colors inherit active app palette",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T04:02:22.535Z"
+  "updatedAt": "2026-12-11T04:14:56.678Z"
 }
