@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.201",
-  "latestVersionCode": 201,
+  "latestVersion": "1.2.206",
+  "latestVersionCode": 206,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.201-201/AVOPLAY.apk",
-  "sha256": "db5c22d7cdc4c802deb7e213bd28e923b84a20064ced491462b4b5713aaeb5b3",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.206-206/AVOPLAY.apk",
+  "sha256": "0ddd1efe9cab2f1c6bb70e6a04fe3da313939bf43310834b34cd44de22a8d78c",
   "fileSizeBytes": 18414347,
-  "releaseNotes": "• Add verified direct YouTube audio stream resolution\n• Fix unresolved music accent references in helper composables\n• Fix search screen accent and surface color consistency",
+  "releaseNotes": "• Prevent restored music session from auto-playing on open\n• Allow complete multi-provider stream resolution response\n• Align YouTube stream duration verification with Android client\n• Polish native music search screen layout and typography",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T03:29:35.966Z"
+  "updatedAt": "2026-12-11T03:35:52.588Z"
 }
