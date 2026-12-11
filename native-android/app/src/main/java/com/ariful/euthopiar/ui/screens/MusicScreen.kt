@@ -4064,6 +4064,7 @@ fun MusicMiniPlayerBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicNowPlayingSheet(
     controller: MusicPlayerController,
