@@ -178,6 +178,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import androidx.palette.graphics.Palette
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.FlixMusicDiscover
 import com.ariful.euthopiar.data.MusicAlbum
@@ -4097,6 +4098,7 @@ private fun MusicBeatVisualizer(
 }
 
 private data class MiniPlayerArtworkPalette(
+    val dominant: Color,
     val backgroundStart: Color,
     val backgroundEnd: Color,
     val control: Color,
@@ -4123,6 +4125,7 @@ private object MiniPlayerArtworkPaletteCache {
 private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette {
     val context = LocalContext.current
     val fallback = MiniPlayerArtworkPalette(
+        dominant = Color(0xFF7656A8),
         backgroundStart = Color(0xFF302044),
         backgroundEnd = Color(0xFF171321),
         control = Color(0xFF7656A8),
@@ -4147,73 +4150,71 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
                 val request = ImageRequest.Builder(context)
                     .data(url)
                     .allowHardware(false)
-                    .size(64)
+                    .size(128)
                     .build()
                 val result = context.imageLoader.execute(request) as? SuccessResult
                     ?: return@runCatching fallback
-                val bitmap = result.drawable.toBitmap(64, 64)
-                val buckets = HashMap<Int, MutableList<Float>>()
-                val hsv = FloatArray(3)
+                val bitmap = result.drawable.toBitmap(128, 128)
 
-                for (y in 0 until bitmap.height step 2) {
-                    for (x in 0 until bitmap.width step 2) {
-                        val pixel = bitmap.getPixel(x, y)
-                        if (AndroidColor.alpha(pixel) < 128) continue
-                        AndroidColor.colorToHSV(pixel, hsv)
-                        val saturation = hsv[1]
-                        val brightness = hsv[2]
-                        if (brightness !in 0.12f..0.96f) continue
-                        // Ignore near-grey pixels and avoid letting a few highlights dominate.
-                        if (saturation < 0.12f) continue
+                // Quantize the cover into representative swatches, following Metrolist's
+                // dominant/vibrant colour selection approach.
+                val extractedPalette = Palette.from(bitmap)
+                    .maximumColorCount(8)
+                    .clearFilters()
+                    .generate()
+                val dominantSwatch = extractedPalette.dominantSwatch
+                    ?: return@runCatching fallback
 
-                        val hueBucket = (hsv[0] / 18f).toInt().coerceIn(0, 19)
-                        val saturationBucket = (saturation * 4f).toInt().coerceIn(0, 3)
-                        val bucket = hueBucket * 4 + saturationBucket
-                        val weight = (0.45f + saturation * 1.7f +
-                            (1f - kotlin.math.abs(brightness - 0.52f))).coerceAtLeast(0.1f)
-                        val values = buckets.getOrPut(bucket) { mutableListOf(0f, 0f, 0f, 0f) }
-                        values[0] += AndroidColor.red(pixel) * weight
-                        values[1] += AndroidColor.green(pixel) * weight
-                        values[2] += AndroidColor.blue(pixel) * weight
-                        values[3] += weight
-                    }
+                val vividSwatch = extractedPalette.swatches.maxByOrNull { swatch ->
+                    val hsv = FloatArray(3)
+                    AndroidColor.colorToHSV(swatch.rgb, hsv)
+                    val vibrancyBonus = if (hsv[1] > 0.30f && hsv[2] > 0.30f) 1.5f else 1f
+                    swatch.population.toFloat() * vibrancyBonus * (hsv[1] + hsv[2])
                 }
+                val selectedSwatch = vividSwatch?.takeIf { swatch ->
+                    val hsv = FloatArray(3)
+                    AndroidColor.colorToHSV(swatch.rgb, hsv)
+                    hsv[1] > 0.25f && hsv[2] > 0.20f && hsv[2] < 0.92f
+                } ?: dominantSwatch
 
-                val ranked = buckets.values
-                    .filter { it[3] > 0f }
-                    .sortedByDescending { it[3] * (1f + (it[3] / (bitmap.width * bitmap.height / 4f)).coerceAtMost(0.35f)) }
-                val best = ranked.firstOrNull() ?: return@runCatching fallback
-                val red = (best[0] / best[3]).toInt().coerceIn(18, 225)
-                val green = (best[1] / best[3]).toInt().coerceIn(18, 225)
-                val blue = (best[2] / best[3]).toInt().coerceIn(18, 225)
-                val source = Color(red, green, blue)
                 val sourceHsv = FloatArray(3)
-                AndroidColor.colorToHSV(AndroidColor.rgb(red, green, blue), sourceHsv)
+                AndroidColor.colorToHSV(selectedSwatch.rgb, sourceHsv)
+                val hasUsableChroma = sourceHsv[1] > 0.12f
+                // Neutral covers get a restrained blue-grey fallback rather than invisible
+                // monochrome buttons, as Metrolist does for grayscale artwork.
+                val hue = if (hasUsableChroma) sourceHsv[0] else 218f
+                val saturation = if (hasUsableChroma) {
+                    sourceHsv[1].coerceIn(0.30f, 0.88f)
+                } else {
+                    0.42f
+                }
+                val value = sourceHsv[2].coerceIn(0.46f, 0.86f)
 
-                // Use the artwork's hue and saturation for a vivid, dark gradient and legible controls.
-                val vivid = Color.hsv(
-                    sourceHsv[0],
-                    (sourceHsv[1] * 1.18f).coerceIn(0.28f, 0.92f),
-                    (sourceHsv[2] * 0.78f).coerceIn(0.28f, 0.62f)
+                val backgroundStart = Color.hsv(
+                    hue,
+                    (saturation * 1.08f).coerceIn(0.24f, 0.92f),
+                    (value * 0.68f).coerceIn(0.22f, 0.56f)
                 )
-                val deep = Color.hsv(
-                    sourceHsv[0],
-                    (sourceHsv[1] * 0.92f).coerceIn(0.22f, 0.86f),
-                    (sourceHsv[2] * 0.48f).coerceIn(0.12f, 0.34f)
+                val backgroundEnd = Color.hsv(
+                    hue,
+                    (saturation * 0.94f).coerceIn(0.20f, 0.86f),
+                    (value * 0.36f).coerceIn(0.10f, 0.30f)
                 )
                 val control = Color.hsv(
-                    sourceHsv[0],
-                    (sourceHsv[1] * 0.72f).coerceIn(0.24f, 0.82f),
-                    (sourceHsv[2] * 1.12f).coerceIn(0.48f, 0.82f)
+                    hue,
+                    (saturation * 1.20f).coerceIn(0.36f, 0.96f),
+                    (value * 1.02f).coerceIn(0.54f, 0.84f)
                 )
                 val ring = Color.hsv(
-                    sourceHsv[0],
-                    (sourceHsv[1] * 0.48f).coerceIn(0.16f, 0.62f),
+                    hue,
+                    (saturation * 0.58f).coerceIn(0.18f, 0.72f),
                     0.94f
                 )
+
                 MiniPlayerArtworkPalette(
-                    backgroundStart = vivid,
-                    backgroundEnd = deep,
+                    dominant = Color(dominantSwatch.rgb),
+                    backgroundStart = backgroundStart,
+                    backgroundEnd = backgroundEnd,
                     control = control,
                     ring = ring
                 )
@@ -4226,7 +4227,6 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
 
     return palette
 }
-
 @Composable
 fun MusicMiniPlayerBar(
     controller: MusicPlayerController,
@@ -4464,7 +4464,7 @@ fun MusicNowPlayingSheet(
         animationSpec = tween(520),
         label = "playerArtworkSecondaryButtonColor"
     )
-    val playerButtonContentColor = if (playerPrimaryButtonColor.luminance() > 0.56f) {
+    val playerButtonContentColor = if (playerPrimaryButtonColor.luminance() > 0.179f) {
         Color(0xFF171321)
     } else {
         Color.White
@@ -4583,7 +4583,11 @@ fun MusicNowPlayingSheet(
                 .fillMaxHeight()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.24f), MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f), MaterialTheme.colorScheme.background),
+                        colors = listOf(
+                            playerArtworkPalette.backgroundStart.copy(alpha = 0.30f),
+                            playerArtworkPalette.dominant.copy(alpha = 0.10f),
+                            MaterialTheme.colorScheme.background
+                        ),
                         radius = 960f
                     )
                 )
@@ -4604,8 +4608,8 @@ fun MusicNowPlayingSheet(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), CircleShape)
+                            .background(playerSecondaryButtonColor)
+                            .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.28f), CircleShape)
                             .clickable {
                                 if (activeModalView != "player") {
                                     activeModalView = "player"
@@ -4618,7 +4622,7 @@ fun MusicNowPlayingSheet(
                         Icon(
                             imageVector = if (activeModalView != "player") Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = playerPrimaryButtonColor,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -4631,8 +4635,8 @@ fun MusicNowPlayingSheet(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(50.dp))
+                                .background(playerSecondaryButtonColor)
+                                .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.26f), RoundedCornerShape(50.dp))
                                 .padding(horizontal = 13.dp, vertical = 5.dp)
                         ) {
                             Text(
@@ -4661,14 +4665,14 @@ fun MusicNowPlayingSheet(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                .background(playerSecondaryButtonColor)
+                                .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.26f), RoundedCornerShape(14.dp))
                                 .clickable {
                                     activeModalView = if (activeModalView == "quality") "player" else "quality"
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Info, "Audio Info", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.Info, "Audio Info", tint = playerPrimaryButtonColor, modifier = Modifier.size(20.dp))
                         }
 
                         Box {
@@ -4676,12 +4680,12 @@ fun MusicNowPlayingSheet(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                    .background(playerSecondaryButtonColor)
+                                    .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.26f), RoundedCornerShape(14.dp))
                                     .clickable { showMoreMenu = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.MoreVert, "More", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.MoreVert, "More", tint = playerPrimaryButtonColor, modifier = Modifier.size(20.dp))
                             }
                             DropdownMenu(
                                 expanded = showMoreMenu,
@@ -4801,12 +4805,12 @@ fun MusicNowPlayingSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) playerPrimaryButtonColor else MaterialTheme.colorScheme.surfaceVariant)
+                                        .background(if (selected) playerPrimaryButtonColor else playerSecondaryButtonColor)
                                         .clickable { controller.updateAudioQuality(q) }
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(q, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(q, color = if (selected) playerButtonContentColor else MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -4881,8 +4885,8 @@ fun MusicNowPlayingSheet(
                                 .background(
                                     Brush.radialGradient(
                                         listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.53f),
-                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.27f),
+                                            playerArtworkPalette.backgroundStart.copy(alpha = 0.53f),
+                                            playerArtworkPalette.control.copy(alpha = 0.27f),
                                             Color.Transparent
                                         )
                                     ),
@@ -4903,14 +4907,14 @@ fun MusicNowPlayingSheet(
                                     scaleX = breathing
                                     scaleY = breathing
                                 }
-                                .shadow(26.dp, artworkShape, spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.53f))
+                                .shadow(26.dp, artworkShape, spotColor = playerPrimaryButtonColor.copy(alpha = 0.53f))
                                 .background(
                                     Brush.linearGradient(
                                         listOf(
-                                            MaterialTheme.colorScheme.primary,
-                                            MaterialTheme.colorScheme.primary,
-                                            MaterialTheme.colorScheme.secondary,
-                                            MaterialTheme.colorScheme.secondary
+                                            playerButtonGradientStart,
+                                            playerButtonGradientStart,
+                                            playerPrimaryButtonColor,
+                                            playerPrimaryButtonColor
                                         )
                                     ),
                                     artworkShape
@@ -4934,7 +4938,7 @@ fun MusicNowPlayingSheet(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(artworkShape)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .background(playerArtworkPalette.backgroundEnd)
                                 ) {
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
@@ -4972,14 +4976,14 @@ fun MusicNowPlayingSheet(
                                             .padding(12.dp)
                                             .size(30.dp)
                                             .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f))
+                                            .background(playerSecondaryButtonColor.copy(alpha = 0.90f))
                                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f), CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Album,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                                            tint = playerPrimaryButtonColor,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -4994,7 +4998,7 @@ fun MusicNowPlayingSheet(
                                 .offset(x = (-38).dp, y = 28.dp)
                                 .size(11.dp)
                                 .graphicsLayer { translationY = -artworkPhase * 7.dp.toPx() }
-                                .background(MaterialTheme.colorScheme.tertiary, CircleShape)
+                                .background(playerArtworkPalette.ring, CircleShape)
                                 .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f), CircleShape)
                         )
                         Box(
@@ -5003,7 +5007,7 @@ fun MusicNowPlayingSheet(
                                 .offset(x = 42.dp, y = (-24).dp)
                                 .size(7.dp)
                                 .graphicsLayer { translationY = artworkPhase * 5.dp.toPx() }
-                                .background(MaterialTheme.colorScheme.tertiary, CircleShape)
+                                .background(playerArtworkPalette.ring, CircleShape)
                         )
                     }
 
@@ -5072,7 +5076,7 @@ fun MusicNowPlayingSheet(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (liked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant)
+                                    .background(if (liked) MaterialTheme.colorScheme.errorContainer else playerSecondaryButtonColor)
                                     .border(
                                         1.dp,
                                         if (liked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
@@ -5126,10 +5130,13 @@ fun MusicNowPlayingSheet(
                             .clip(RoundedCornerShape(28.dp))
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surface)
+                                    listOf(
+                                        playerArtworkPalette.backgroundStart.copy(alpha = 0.16f),
+                                        playerArtworkPalette.backgroundEnd.copy(alpha = 0.28f)
+                                    )
                                 )
                             )
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f), RoundedCornerShape(28.dp))
+                            .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.30f), RoundedCornerShape(28.dp))
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -5265,7 +5272,7 @@ fun MusicNowPlayingSheet(
                                 .weight(1f, fill = false)
                                 .height(42.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (audioOutput.third) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+                                .background(if (audioOutput.third) MaterialTheme.colorScheme.secondaryContainer else playerSecondaryButtonColor)
                                 .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(50))
                                 .clickable { activeModalView = "quality" }
                                 .padding(horizontal = 14.dp),
@@ -5299,8 +5306,8 @@ fun MusicNowPlayingSheet(
                             modifier = Modifier
                                 .height(42.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(50))
+                                .background(playerSecondaryButtonColor.copy(alpha = 0.58f))
+                                .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.20f), RoundedCornerShape(50))
                                 .clickable { activeModalView = "queue" }
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -5338,7 +5345,8 @@ fun MusicNowPlayingSheet(
                 secondaryButtonColor = playerSecondaryButtonColor,
                 buttonContentColor = playerButtonContentColor,
                 artworkBackgroundStart = playerButtonGradientStart,
-                artworkBackgroundEnd = playerButtonGradientEnd
+                artworkBackgroundEnd = playerButtonGradientEnd,
+                artworkDominantColor = playerArtworkPalette.dominant
             )
         }
     }
@@ -5355,7 +5363,8 @@ private fun MusicLyricsOverlay(
     secondaryButtonColor: Color,
     buttonContentColor: Color,
     artworkBackgroundStart: Color,
-    artworkBackgroundEnd: Color
+    artworkBackgroundEnd: Color,
+    artworkDominantColor: Color
 ) {
     val track = controller.currentTrack ?: return
     val context = LocalContext.current
@@ -5409,7 +5418,7 @@ private fun MusicLyricsOverlay(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF09080D))
+            .background(artworkBackgroundEnd.copy(alpha = 0.96f))
             .systemBarsPadding()
     ) {
         // Preserve the full-screen layout while tightening fixed controls on short displays.
@@ -5439,9 +5448,9 @@ private fun MusicLyricsOverlay(
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                artworkBackgroundStart.copy(alpha = 0.62f),
-                                artworkBackgroundEnd.copy(alpha = 0.84f),
-                                Color(0xF909080D)
+                                artworkBackgroundStart.copy(alpha = 0.66f),
+                                artworkDominantColor.copy(alpha = 0.28f),
+                                artworkBackgroundEnd.copy(alpha = 0.94f)
                             ),
                             radius = 900f
                         )
@@ -5468,8 +5477,8 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 40.dp else 44.dp)
                             .clip(CircleShape)
-                            .background(AvoColors.CardDark)
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                            .background(secondaryButtonColor.copy(alpha = 0.46f))
+                            .border(1.dp, primaryButtonColor.copy(alpha = 0.30f), CircleShape)
                             .clickable { onBackToPlayer() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -5508,15 +5517,15 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .size(if (compactLyricsLayout) 40.dp else 44.dp)
                             .clip(CircleShape)
-                            .background(LocalAccentColor.current)
-                            .border(1.dp, Color(0x66C9BEFF), CircleShape)
+                            .background(primaryButtonColor)
+                            .border(1.dp, primaryButtonColor.copy(alpha = 0.56f), CircleShape)
                             .clickable {
                                 onBackToPlayer()
                                 onOpenQuality()
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Info, "Audio Details", tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.Info, "Audio Details", tint = buttonContentColor, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -5535,7 +5544,7 @@ private fun MusicLyricsOverlay(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CircularProgressIndicator(color = AvoColors.TextSecondary, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+                            CircularProgressIndicator(color = primaryButtonColor, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
                             Text("Loading lyrics...", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp)
                         }
                     }
@@ -5620,7 +5629,7 @@ private fun MusicLyricsOverlay(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Rounded.MusicNote, null, tint = AvoColors.TextSecondary.copy(alpha = 0.65f), modifier = Modifier.size(40.dp))
+                            Icon(Icons.Rounded.MusicNote, null, tint = primaryButtonColor.copy(alpha = 0.82f), modifier = Modifier.size(40.dp))
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
                                 text = lyricsData?.plainLyrics ?: "Lyrics are not available for this track yet.",
@@ -5641,10 +5650,11 @@ private fun MusicLyricsOverlay(
                     .padding(bottom = if (compactLyricsLayout) 2.dp else 14.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 6.dp else 14.dp)
             ) {
-                WavyEmeraldProgressBar(
+                ArtworkAccentProgressBar(
                     isPlaying = controller.isPlaying,
                     currentPosMs = controller.currentPosMs,
                     durationMs = controller.durationMs,
+                    accentColor = primaryButtonColor,
                     onSeekTo = { controller.seekTo(it) }
                 )
 
@@ -5772,10 +5782,10 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .height(if (compactLyricsLayout) 36.dp else 42.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(if (controller.isShuffled) AvoColors.CardDark else AvoColors.CardDark)
+                            .background(secondaryButtonColor.copy(alpha = if (controller.isShuffled) 0.46f else 0.26f))
                             .border(
                                 1.dp,
-                                if (controller.isShuffled) Color(0x66C9BEFF) else Color.Transparent,
+                                if (controller.isShuffled) primaryButtonColor.copy(alpha = 0.70f) else Color.Transparent,
                                 RoundedCornerShape(50)
                             )
                             .clickable { controller.toggleShuffle() }
@@ -5914,7 +5924,7 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(50))
-                            .background(AvoColors.CardDark)
+                            .background(secondaryButtonColor.copy(alpha = 0.30f))
                             .clickable {
                                 onBackToPlayer()
                                 onOpenQueue()
@@ -5932,10 +5942,10 @@ private fun MusicLyricsOverlay(
                                 modifier = Modifier
                                     .size(if (compactLyricsLayout) 30.dp else 34.dp)
                                     .clip(CircleShape)
-                                    .background(AvoColors.TextSecondary),
+                                    .background(primaryButtonColor.copy(alpha = 0.88f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.PlaylistPlay, null, tint = AvoColors.CardDark, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.PlaylistPlay, null, tint = buttonContentColor, modifier = Modifier.size(18.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Queue", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -5956,10 +5966,11 @@ private fun MusicLyricsOverlay(
 }
 
 @Composable
-private fun WavyEmeraldProgressBar(
+private fun ArtworkAccentProgressBar(
     isPlaying: Boolean,
     currentPosMs: Long,
     durationMs: Long,
+    accentColor: Color,
     onSeekTo: (Long) -> Unit
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -5986,12 +5997,12 @@ private fun WavyEmeraldProgressBar(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(Color(0xFF1C3D17))
+                .background(accentColor.copy(alpha = 0.20f))
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Text(
                 text = formatAudioMs(currentPosMs),
-                color = Color(0xFF9BE88D),
+                color = accentColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace
@@ -6023,7 +6034,7 @@ private fun WavyEmeraldProgressBar(
             // Remaining inactive track (#3C403D)
             if (thumbX < w) {
                 drawLine(
-                    color = Color(0xFF3C403D),
+                    color = accentColor.copy(alpha = 0.28f),
                     start = Offset(thumbX, cy),
                     end = Offset(w, cy),
                     strokeWidth = 3.5.dp.toPx(),
@@ -6048,7 +6059,7 @@ private fun WavyEmeraldProgressBar(
                 clipRect(left = 0f, top = 0f, right = thumbX, bottom = size.height) {
                     drawPath(
                         path = path,
-                        color = Color(0xFF8DE084),
+                        color = accentColor,
                         style = Stroke(width = 3.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
@@ -6056,12 +6067,12 @@ private fun WavyEmeraldProgressBar(
 
             // Glowing #8DE084 Thumb dot
             drawCircle(
-                color = Color(0x558DE084),
+                color = accentColor.copy(alpha = 0.34f),
                 radius = 10.dp.toPx(),
                 center = Offset(thumbX, cy)
             )
             drawCircle(
-                color = Color(0xFF8DE084),
+                color = accentColor,
                 radius = 7.dp.toPx(),
                 center = Offset(thumbX, cy)
             )
@@ -6070,12 +6081,12 @@ private fun WavyEmeraldProgressBar(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(Color(0xFF1C3D17))
+                .background(accentColor.copy(alpha = 0.20f))
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Text(
                 text = formatAudioMs(durationMs),
-                color = Color(0xFF9BE88D),
+                color = accentColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace
