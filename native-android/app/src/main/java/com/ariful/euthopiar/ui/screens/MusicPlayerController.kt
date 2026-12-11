@@ -292,9 +292,19 @@ class MusicPlayerController(
         val cur = currentTrack ?: return
         finishTracking(EndReason.FINISHED)
 
-        // Repeat-one takes precedence. Otherwise Auto Play controls whether the current
-        // queue advances at end-of-track; it never invents a new radio queue.
-        if (!autoplayEnabled && repeatMode != "one") {
+        // Repeat-one takes precedence over Auto Play.
+        if (repeatMode == "one") {
+            fadeInOnCurrentStart = false
+            controller.volume = 1f
+            beginTracking(cur, wasAutoplay = false)
+            controller.seekTo(0L)
+            controller.play()
+            refreshQueueState()
+            return
+        }
+
+        // Auto Play controls queue advancement only; it does not create a new radio mix.
+        if (!autoplayEnabled) {
             isPlaying = false
             isBuffering = false
             refreshQueueState()
