@@ -137,6 +137,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -5353,7 +5354,7 @@ private fun MusicLyricsOverlay(
                                 start = 4.dp,
                                 end = 4.dp,
                                 top = if (compactLyricsLayout) 12.dp else 24.dp,
-                                bottom = if (compactLyricsLayout) 54.dp else 72.dp
+                                bottom = if (compactLyricsLayout) 76.dp else 92.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 14.dp else 20.dp)
                         ) {
@@ -5404,25 +5405,31 @@ private fun MusicLyricsOverlay(
                                         var wordFramePositionMs by remember(track.id, line.timeMs) {
                                             mutableLongStateOf(lyricPositionMs)
                                         }
+                                        val latestLyricPositionMs by rememberUpdatedState(lyricPositionMs)
                                         LaunchedEffect(
                                             track.id,
                                             isActive,
                                             controller.isPlaying,
                                             controller.isBuffering,
-                                            lyricPositionMs,
                                             line.timeMs
                                         ) {
+                                            wordFramePositionMs = latestLyricPositionMs
                                             if (controller.isPlaying && !controller.isBuffering) {
-                                                val anchorPositionMs = lyricPositionMs
-                                                val anchorFrameNanos = withFrameNanos { it }
+                                                var lastFrameNanos = withFrameNanos { it }
                                                 while (isActive && controller.isPlaying && !controller.isBuffering) {
-                                                    withFrameNanos { frameNanos ->
-                                                        wordFramePositionMs = anchorPositionMs +
-                                                            ((frameNanos - anchorFrameNanos) / 1_000_000L)
-                                                    }
+                                                    val frameNanos = withFrameNanos { it }
+                                                    val elapsedMs = ((frameNanos - lastFrameNanos) / 1_000_000L).coerceAtLeast(0L)
+                                                    lastFrameNanos = frameNanos
+                                                    val predictedPosition = wordFramePositionMs + elapsedMs
+                                                    val reportedPosition = latestLyricPositionMs
+                                                    // Keep the frame animation continuous between 250 ms player updates,
+                                                    // but snap immediately after a real seek or playback-position jump.
+                                                    wordFramePositionMs = if (
+                                                        kotlin.math.abs(reportedPosition - predictedPosition) > 650L
+                                                    ) reportedPosition else predictedPosition
                                                 }
                                             } else {
-                                                wordFramePositionMs = lyricPositionMs
+                                                wordFramePositionMs = latestLyricPositionMs
                                             }
                                         }
                                         val karaokeText = remember(line.words, wordFramePositionMs, primaryButtonColor) {
@@ -5506,11 +5513,11 @@ private fun MusicLyricsOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (compactLyricsLayout) 2.dp else 14.dp),
+                    .padding(bottom = if (compactLyricsLayout) 0.dp else 6.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 6.dp else 11.dp)
             ) {
                 Row(
-                    modifier = Modifier.offset(y = 6.dp),
+                    modifier = Modifier.padding(top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
