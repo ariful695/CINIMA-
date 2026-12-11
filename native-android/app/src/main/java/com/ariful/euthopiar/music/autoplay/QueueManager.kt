@@ -46,6 +46,8 @@ class QueueManager(
     /** Index in [order] of the last context song played; -1 when there is no context. */
     private var cursor = -1
     private val userQueue = ArrayDeque<Track>()
+    // Metrolist-style recommendations are kept separate from manually queued tracks.
+    private val autoNext = ArrayDeque<Track>()
     private val autoplay = ArrayDeque<AutoplayPick>()
     private var autoplayStarted = false
     // Similar-content radio is only active when the listener explicitly starts Song Radio.
@@ -77,6 +79,7 @@ class QueueManager(
         order = buildOrder(tracks.size, start, true)
         cursor = 0
         autoplay.clear()
+        autoNext.clear()
         autoplayStarted = false
         played.clear()
         forward.clear()
@@ -96,6 +99,7 @@ class QueueManager(
         played.clear()
         forward.clear()
         autoplay.clear()
+        autoNext.clear()
         engine.startSongRadio(track.id)
         autoplayStarted = true
         val item = QueueItem(track, Origin.CONTEXT, contextPos = 0)
@@ -133,6 +137,12 @@ class QueueManager(
             userQueue.add(uqIdx - 1, item)
             return true
         }
+        val nextIdx = autoNext.indexOfFirst { it.id == trackId }
+        if (nextIdx > 0) {
+            val item = autoNext.removeAt(nextIdx)
+            autoNext.add(nextIdx - 1, item)
+            return true
+        }
         val apIdx = autoplay.indexOfFirst { it.track.id == trackId }
         if (apIdx > 0) {
             val item = autoplay.removeAt(apIdx)
@@ -144,6 +154,26 @@ class QueueManager(
     fun clearQueue() { userQueue.clear() }
     fun queued(): List<Track> = userQueue.toList()
 
+    /** Append related tracks behind the listener's current context, like Metrolist auto-load-more. */
+    fun addAutoNext(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val blocked = HashSet<String>()
+        current?.track?.id?.let(blocked::add)
+        userQueue.forEach { blocked.add(it.id) }
+        autoNext.forEach { blocked.add(it.id) }
+        autoplay.forEach { blocked.add(it.track.id) }
+        forward.forEach { blocked.add(it.track.id) }
+        played.toList().takeLast(15).forEach { blocked.add(it.track.id) }
+        if (cursor >= 0) {
+            order.drop(cursor + 1).forEach { context.getOrNull(it)?.id?.let(blocked::add) }
+        }
+        tracks.forEach { track ->
+            if (track.id.isNotBlank() && blocked.add(track.id)) autoNext.addLast(track)
+        }
+    }
+
+    fun autoNextPreview(): List<Track> = autoNext.toList()
+
     /** Removes a queued, context (upcoming), or autoplay item by [trackId]. */
     fun removeUpcomingById(trackId: String): Boolean {
         val fwdIdx = forward.indexOfFirst { it.track.id == trackId }
@@ -154,6 +184,11 @@ class QueueManager(
         val uqIdx = userQueue.indexOfFirst { it.id == trackId }
         if (uqIdx >= 0) {
             userQueue.removeAt(uqIdx)
+            return true
+        }
+        val nextIdx = autoNext.indexOfFirst { it.id == trackId }
+        if (nextIdx >= 0) {
+            autoNext.removeAt(nextIdx)
             return true
         }
         val apIdx = autoplay.indexOfFirst { it.track.id == trackId }
@@ -208,6 +243,7 @@ class QueueManager(
             cursor = 0
             return QueueItem(context[order[0]], Origin.CONTEXT, contextPos = 0)
         }
+        autoNext.removeFirstOrNull()?.let { return QueueItem(it, Origin.AUTOPLAY) }
         if (radioModeEnabled) {
             ensureAutoplay()
             val pick = autoplay.removeFirstOrNull() ?: return null
@@ -251,6 +287,12 @@ class QueueManager(
         }
         val contextExhausted = cursor < 0 || cursor + 1 >= order.size
         val wraps = repeatMode == RepeatMode.ALL && cursor >= 0
+        if (out.size < n && !wraps) {
+            for (track in autoNext) {
+                if (out.size >= n) break
+                out.add(QueueItem(track, Origin.AUTOPLAY))
+            }
+        }
         if (out.size < n && contextExhausted && !wraps && radioModeEnabled) {
             ensureAutoplay()
             for (p in autoplay) {
@@ -277,6 +319,7 @@ class QueueManager(
         if (kind == ExplicitFeedback.DISLIKE) {
             // Remove disliked track from pending userQueue and future context items too
             userQueue.removeAll { it.id == trackId }
+            autoNext.removeAll { it.id == trackId }
             forward.removeAll { it.track.id == trackId }
         }
         if (engine.consumeRefresh()) rebuildAutoplay()
