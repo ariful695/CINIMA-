@@ -318,6 +318,12 @@ class MusicPlayerController(
                 autoNextJob?.join()
             }
             if (currentTrack?.id != cur.id) return@launch
+            if (!autoplayEnabled) {
+                isPlaying = false
+                isBuffering = false
+                refreshQueueState()
+                return@launch
+            }
             if (autoplayHost.queue.lookahead(1).isEmpty()) {
                 // Last-resort continuity only when discovery is unavailable.
                 autoplayHost.ensureTracksPresentSynchronously(listOf(cur))
@@ -681,6 +687,10 @@ class MusicPlayerController(
         autoplayEnabledState = enabled
         prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
         autoplayHost.queue.autoplayEnabled = enabled
+        if (!enabled) {
+            autoNextJob?.cancel()
+            autoNextJob = null
+        }
         refreshQueueState()
         if (enabled) currentTrack?.let { ensureAutoNextQueueDepth(it) }
         prefetchNextAudioUrl()
@@ -851,8 +861,7 @@ class MusicPlayerController(
             loadQueueItem(nextItem, nextMusic, isRestoring = false)
             return
         }
-        // No queued item means playback ends. Similar-content recommendations are only
-        // generated inside an explicitly started Song Radio session.
+        // Natural-end callers refill Auto Next before reaching this empty-queue fallback.
         isPlaying = false
         isBuffering = false
         refreshQueueState()
