@@ -28,6 +28,7 @@ data class UnifiedSearchResults(
     val query: String = "",
     val topResult: TopSearchResult? = null,
     val songs: List<MusicTrack> = emptyList(),
+    val videos: List<MusicTrack> = emptyList(),
     val artists: List<MusicArtist> = emptyList(),
     val albums: List<MusicAlbum> = emptyList(),
     val playlists: List<MusicPlaylist> = emptyList(),
@@ -198,10 +199,13 @@ object MusicSearchEngine {
         scoredPlaylists.firstOrNull()?.let { topCandidates.add(TopSearchResult.Playlist(it.first, it.second) to it.second) }
         val topResult = topCandidates.maxByOrNull { it.second }?.first
 
+        val videoCandidates = (remote.videos + mergedSongs.filter { it.isVideo }).distinctBy { it.id }
+
         return UnifiedSearchResults(
             query = query,
             topResult = topResult,
             songs = scoredSongs.take(30).map { it.first },
+            videos = videoCandidates.take(20),
             artists = scoredArtists.take(15).map { it.first },
             albums = scoredAlbums.take(15).map { it.first },
             playlists = scoredPlaylists.take(12).map { it.first },

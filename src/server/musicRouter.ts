@@ -1719,8 +1719,31 @@ musicRouter.get('/search', async (req: Request, res: Response) => {
 musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
   const title = String(req.query.title || '').trim();
   const artist = String(req.query.artist || '').trim();
+  const requestedVideoId = String(req.query.videoId || '').trim();
   const duration = Number(req.query.duration || 0);
-  if (!title) return res.status(400).json({ error: 'Missing title' });
+  if (!title && !requestedVideoId) return res.status(400).json({ error: 'Missing title' });
+
+  // If caller already identified an exact YouTube videoId, resolve that video's audio directly first.
+  if (/^[A-Za-z0-9_-]{11}$/.test(requestedVideoId)) {
+    const directStream = await resolveYouTubeAudioStream(requestedVideoId, title, artist, duration, true);
+    if (directStream) {
+      return res.json({
+        found: true,
+        sourceType: 'youtube',
+        youtubeId: requestedVideoId,
+        directAudioUrl: directStream.url,
+        audioMimeType: directStream.mimeType,
+        audioBitrate: directStream.bitrate,
+        duration: directStream.duration || duration || undefined,
+        title,
+        artist,
+        matchVerified: true,
+        resolvedTitle: title,
+        resolvedArtist: artist,
+        resolvedDuration: directStream.duration || duration || 0,
+      });
+    }
+  }
 
   const cleanTitle = stripTrackSuffixes(title);
   const primaryArtist = artist.split(/[,&]/)[0].trim();
@@ -1861,15 +1884,52 @@ async function resolveYouTubeAudioStream(
   videoId: string,
   title: string,
   artist: string,
-  expectedDurationSec: number
+  expectedDurationSec: number,
+  skipIdentityCheck = false
 ): Promise<{ url: string; mimeType: string; bitrate: number; duration: number } | null> {
   const titleTokens = tokenize(stripTrackSuffixes(title));
   const artistTokens = tokenize(artist.split(/[,&]/)[0] || '');
   const clients = [
     {
+      name: 'ANDROID_VR',
+      version: '1.61.48',
+      headerName: '28',
+      endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+      userAgent: 'com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)',
+      client: {
+        clientName: 'ANDROID_VR',
+        clientVersion: '1.61.48',
+        deviceMake: 'Oculus',
+        deviceModel: 'Quest 3',
+        androidSdkVersion: 32,
+        osName: 'Android',
+        osVersion: '12',
+        hl: 'en',
+        gl: 'US',
+      },
+    },
+    {
+      name: 'IOS',
+      version: '21.26.4',
+      headerName: '5',
+      endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      userAgent: 'com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      client: {
+        clientName: 'IOS',
+        clientVersion: '21.26.4',
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone16,2',
+        osName: 'iPhone',
+        osVersion: '18.3.2.22D82',
+        hl: 'en',
+        gl: 'US',
+      },
+    },
+    {
       name: 'ANDROID',
       version: '20.10.38',
       headerName: '3',
+      endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
       userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15; en_US) gzip',
       client: {
         clientName: 'ANDROID',
@@ -1878,38 +1938,39 @@ async function resolveYouTubeAudioStream(
         osName: 'Android',
         osVersion: '15',
         hl: 'en',
-        gl: 'IN',
+        gl: 'US',
       },
     },
     {
-      name: 'IOS',
-      version: '20.10.4',
-      headerName: '5',
-      userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)',
+      name: 'IOS_PRODUCER',
+      version: '0.10',
+      headerName: '92',
+      endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      userAgent: 'com.google.ios.youtubeproducer/0.10 (iPhone16,2; U; CPU iOS 18_6_2 like Mac OS X;)',
       client: {
-        clientName: 'IOS',
-        clientVersion: '20.10.4',
+        clientName: 'IOS_PRODUCER',
+        clientVersion: '0.10',
         deviceMake: 'Apple',
-        deviceModel: 'iPhone',
+        deviceModel: 'iPhone16,2',
         osName: 'iPhone',
-        osVersion: '18.0.0.22A3354',
+        osVersion: '18.6.2.22G100',
         hl: 'en',
-        gl: 'IN',
+        gl: 'US',
       },
     },
   ];
 
   for (const client of clients) {
     try {
-      const response = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      const response = await fetch(client.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'User-Agent': client.userAgent,
           'X-YouTube-Client-Name': client.headerName,
           'X-YouTube-Client-Version': client.version,
-          Origin: 'https://www.youtube.com',
-          Referer: 'https://www.youtube.com/',
+          Origin: client.endpoint.includes('music.') ? 'https://music.youtube.com' : 'https://www.youtube.com',
+          Referer: client.endpoint.includes('music.') ? 'https://music.youtube.com/' : 'https://www.youtube.com/',
         },
         body: JSON.stringify({
           videoId,
@@ -1927,15 +1988,17 @@ async function resolveYouTubeAudioStream(
       const actualTitle = String(details.title || '');
       const actualArtist = String(details.author || '');
       const actualDuration = Number(details.lengthSeconds || 0);
-      const actualTitleTokens = new Set(tokenize(stripTrackSuffixes(actualTitle)));
-      const identityTokens = new Set([...tokenize(actualArtist), ...tokenize(actualTitle)]);
+      if (!skipIdentityCheck) {
+        const actualTitleTokens = new Set(tokenize(stripTrackSuffixes(actualTitle)));
+        const identityTokens = new Set([...tokenize(actualArtist), ...tokenize(actualTitle)]);
 
-      const titleHits = titleTokens.filter((token) => actualTitleTokens.has(token)).length;
-      const artistHits = artistTokens.filter((token) => identityTokens.has(token)).length;
-      if (titleTokens.length > 0 && titleHits / titleTokens.length < 0.7) continue;
-      if (artistTokens.length > 0 && (artistHits === 0 || artistHits / artistTokens.length < 0.5)) continue;
-      if (expectedDurationSec > 30 && actualDuration > 30 &&
-        Math.abs(actualDuration - expectedDurationSec) > 15) continue;
+        const titleHits = titleTokens.filter((token) => actualTitleTokens.has(token)).length;
+        const artistHits = artistTokens.filter((token) => identityTokens.has(token)).length;
+        if (titleTokens.length > 0 && titleHits / titleTokens.length < 0.7) continue;
+        if (artistTokens.length > 0 && (artistHits === 0 || artistHits / artistTokens.length < 0.5)) continue;
+        if (expectedDurationSec > 30 && actualDuration > 30 &&
+          Math.abs(actualDuration - expectedDurationSec) > 15) continue;
+      }
 
       const formats = (payload.streamingData?.adaptiveFormats || [])
         .filter((format: any) =>
@@ -1950,8 +2013,18 @@ async function resolveYouTubeAudioStream(
       if (best?.url) {
         return {
           url: best.url,
-          mimeType: String(best.mimeType || 'audio/mp4'),
+          mimeType: String(best.mimeType || 'audio/mp4').split(';')[0].trim(),
           bitrate: Number(best.bitrate || 0),
+          duration: actualDuration,
+        };
+      }
+
+      const hls = payload.streamingData?.hlsManifestUrl;
+      if (typeof hls === 'string' && hls.startsWith('https://')) {
+        return {
+          url: hls,
+          mimeType: 'application/x-mpegURL',
+          bitrate: 128000,
           duration: actualDuration,
         };
       }
@@ -2901,7 +2974,7 @@ function parseLyricTimeMs(value: string | undefined): number {
 
 function parseBetterLyricsTtml(ttml: string): ParsedLyricLine[] {
   if (!ttml || ttml.length > 2_000_000) return [];
-  const $ = cheerio.load(ttml, { xmlMode: true, decodeEntities: true });
+  const $ = cheerio.load(ttml, { xmlMode: true });
   const lines: ParsedLyricLine[] = [];
   $('p').each((_, paragraph) => {
     const p = $(paragraph);

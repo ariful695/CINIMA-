@@ -226,7 +226,7 @@ data class MusicTrack(
     val artist: String,
     val album: String = "",
     val durationSec: Int = 0,
-    val durationFormatted: String = "0:00",
+    val durationFormatted: String = "",
     val coverUrl: String = "",
     val audioUrl: String = "",
     val releaseYear: String = "",
@@ -237,7 +237,9 @@ data class MusicTrack(
     val artistId: String = "",
     val trackNumber: Int = 0,
     val discNumber: Int = 1,
-    val explicit: Boolean = false
+    val explicit: Boolean = false,
+    val isVideo: Boolean = false,
+    val subtitleMeta: String = ""
 )
 
 data class MusicAlbum(

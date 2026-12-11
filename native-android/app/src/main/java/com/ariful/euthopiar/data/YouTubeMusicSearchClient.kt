@@ -2,6 +2,8 @@ package com.ariful.euthopiar.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,15 +16,27 @@ import java.util.concurrent.TimeUnit
 /**
  * Direct YouTube Music WEB_REMIX search adapter.
  *
- * Uses the same public InnerTube search surfaces as modern YouTube Music clients:
- * structured search shelves for submitted queries and the dedicated suggestions
- * endpoint while the user is typing. Parsing is intentionally independent from
- * Metrolist's GPL-3.0 implementation.
+ * Queries unfiltered search shelves alongside Songs and Videos filtered searches in parallel
+ * so results include real durations, proper artist attribution (ignoring "Song"/"Video" type labels),
+ * album associations, and playable YouTube videos for audio-only streaming.
  */
 internal object YouTubeMusicSearchClient {
     private const val CLIENT_VERSION = "1.20250616.01.00"
     private const val SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
     private const val SUGGEST_URL = "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false"
+    private const val PARAMS_SONGS = "Eg-KAQwIARAAGAAgACgAMABqChAEEAUQAxAKEAk="
+    private const val PARAMS_VIDEOS = "EgWKAQIQAWoKEAMQBBAJEAoQBQ=="
+
+    private val NON_ARTIST_TOKENS = setOf(
+        "song", "video", "single", "ep", "album", "playlist", "artist", "profile",
+        "podcast", "episode", "radio", "track"
+    )
+    private val PLAYS_OR_VIEWS_REGEX = Regex("\\b(?:plays?|views?|listeners?|crore|lakh)\\b", RegexOption.IGNORE_CASE)
+    private val DURATION_TOKEN_REGEX = Regex("(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)")
+    private val YEAR_ONLY_REGEX = Regex("^(?:19|20)\\d{2}$")
+    private val SPOKEN_DURATION_MIN_SEC = Regex("(\\d+)\\s*min(?:ute)?s?(?:,\\s*|\\s+)(\\d+)\\s*sec(?:ond)?s?", RegexOption.IGNORE_CASE)
+    private val SPOKEN_DURATION_SEC_ONLY = Regex("(\\d+)\\s*sec(?:ond)?s?", RegexOption.IGNORE_CASE)
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(16, TimeUnit.SECONDS)
@@ -69,52 +83,176 @@ internal object YouTubeMusicSearchClient {
 
     suspend fun search(query: String): AvoRepository.MusicSearchPayload {
         if (query.isBlank()) return AvoRepository.MusicSearchPayload()
-        val body = context().put("query", query)
-        val root = request(SEARCH_URL, body) ?: return AvoRepository.MusicSearchPayload()
+
+        val (allRoot, songsRoot, videosRoot) = coroutineScope {
+            val allDeferred = async { request(SEARCH_URL, context().put("query", query)) }
+            val songsDeferred = async {
+                request(SEARCH_URL, context().put("query", query).put("params", PARAMS_SONGS))
+            }
+            val videosDeferred = async {
+                request(SEARCH_URL, context().put("query", query).put("params", PARAMS_VIDEOS))
+            }
+            Triple(allDeferred.await(), songsDeferred.await(), videosDeferred.await())
+        }
+
+        if (allRoot == null && songsRoot == null && videosRoot == null) {
+            return AvoRepository.MusicSearchPayload()
+        }
+
         val songs = LinkedHashMap<String, MusicTrack>()
+        val videos = LinkedHashMap<String, MusicTrack>()
         val albums = LinkedHashMap<String, MusicAlbum>()
         val artists = LinkedHashMap<String, MusicArtist>()
         val playlists = LinkedHashMap<String, MusicPlaylist>()
 
-        // Music-card shelves are YouTube Music's explicit Top Result block.
-        collectObjects(root, "musicCardShelfRenderer").forEach { card ->
-            parseCard(card)?.let { item ->
-                when (item) {
-                    is ParsedMusic.Song -> songs.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Album -> albums.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Artist -> artists.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Playlist -> playlists.putIfAbsent(item.value.id, item.value)
+        fun mergeTrack(target: LinkedHashMap<String, MusicTrack>, incoming: MusicTrack) {
+            val existing = target[incoming.id]
+            if (existing == null) {
+                target[incoming.id] = incoming
+            } else {
+                val mergedDurationSec = if (existing.durationSec > 0) existing.durationSec else incoming.durationSec
+                val mergedDurationFmt = when {
+                    existing.durationFormatted.isNotBlank() && existing.durationFormatted != "0:00" -> existing.durationFormatted
+                    incoming.durationFormatted.isNotBlank() && incoming.durationFormatted != "0:00" -> incoming.durationFormatted
+                    mergedDurationSec > 0 -> formatDuration(mergedDurationSec)
+                    else -> ""
+                }
+                target[incoming.id] = existing.copy(
+                    title = existing.title.takeIf { it != "Unknown Track" } ?: incoming.title,
+                    artist = existing.artist.takeIf { it != "Unknown Artist" && it.lowercase() !in NON_ARTIST_TOKENS } ?: incoming.artist,
+                    album = existing.album.ifBlank { incoming.album },
+                    albumId = existing.albumId.ifBlank { incoming.albumId },
+                    artistId = existing.artistId.ifBlank { incoming.artistId },
+                    durationSec = mergedDurationSec,
+                    durationFormatted = mergedDurationFmt,
+                    coverUrl = existing.coverUrl.ifBlank { incoming.coverUrl },
+                    releaseYear = existing.releaseYear.ifBlank { incoming.releaseYear },
+                    explicit = existing.explicit || incoming.explicit,
+                    isVideo = existing.isVideo || incoming.isVideo,
+                )
+            }
+        }
+
+        // 1. Parse Songs-filtered response first/in-parallel map so duration & album metadata are rich
+        if (songsRoot != null) {
+            collectObjects(songsRoot, "musicResponsiveListItemRenderer").forEach { renderer ->
+                val parsed = parseRenderer(renderer, forceVideoFlag = false)
+                if (parsed is ParsedMusic.Song) {
+                    mergeTrack(songs, parsed.value.copy(isVideo = false))
                 }
             }
         }
 
-        // Preserve YouTube Music's returned order within each result category.
-        collectObjects(root, "musicResponsiveListItemRenderer").forEach { renderer ->
-            parseRenderer(renderer)?.let { item ->
-                when (item) {
-                    is ParsedMusic.Song -> songs.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Album -> albums.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Artist -> artists.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Playlist -> playlists.putIfAbsent(item.value.id, item.value)
+        // 2. Parse Videos-filtered response cleanly into videos map (audio-playable via InnerTube!)
+        if (videosRoot != null) {
+            collectObjects(videosRoot, "musicResponsiveListItemRenderer").forEach { renderer ->
+                val parsed = parseRenderer(renderer, forceVideoFlag = true)
+                if (parsed is ParsedMusic.Song) {
+                    mergeTrack(videos, parsed.value.copy(isVideo = true))
                 }
             }
         }
-        collectObjects(root, "musicTwoRowItemRenderer").forEach { renderer ->
-            parseTwoRow(renderer)?.let { item ->
-                when (item) {
-                    is ParsedMusic.Song -> songs.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Album -> albums.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Artist -> artists.putIfAbsent(item.value.id, item.value)
-                    is ParsedMusic.Playlist -> playlists.putIfAbsent(item.value.id, item.value)
+
+        // 3. Parse general unfiltered shelves (Top Result card, mixed Songs, Albums, Artists, Playlists)
+        if (allRoot != null) {
+            collectObjects(allRoot, "musicCardShelfRenderer").forEach { card ->
+                parseCard(card)?.let { item ->
+                    when (item) {
+                        is ParsedMusic.Song -> {
+                            val enriched = songs[item.value.id]?.let { s ->
+                                mergePair(item.value, s)
+                            } ?: videos[item.value.id]?.let { v ->
+                                mergePair(item.value, v)
+                            } ?: item.value
+                            if (enriched.isVideo) {
+                                mergeTrack(videos, enriched)
+                            } else {
+                                mergeTrack(songs, enriched)
+                            }
+                        }
+                        is ParsedMusic.Album -> albums.putIfAbsent(item.value.id, item.value)
+                        is ParsedMusic.Artist -> artists.putIfAbsent(item.value.id, item.value)
+                        is ParsedMusic.Playlist -> playlists.putIfAbsent(item.value.id, item.value)
+                    }
                 }
+            }
+
+            collectObjects(allRoot, "musicResponsiveListItemRenderer").forEach { renderer ->
+                parseRenderer(renderer)?.let { item ->
+                    when (item) {
+                        is ParsedMusic.Song -> {
+                            if (item.value.isVideo || videos.containsKey(item.value.id)) {
+                                mergeTrack(videos, item.value.copy(isVideo = true))
+                                // Keep enriched video out of Songs unless Songs already returned it explicitly
+                                if (songs.containsKey(item.value.id)) {
+                                    mergeTrack(songs, item.value.copy(isVideo = false))
+                                }
+                            } else {
+                                mergeTrack(songs, item.value)
+                            }
+                        }
+                        is ParsedMusic.Album -> albums.putIfAbsent(item.value.id, item.value)
+                        is ParsedMusic.Artist -> artists.putIfAbsent(item.value.id, item.value)
+                        is ParsedMusic.Playlist -> playlists.putIfAbsent(item.value.id, item.value)
+                    }
+                }
+            }
+
+            collectObjects(allRoot, "musicTwoRowItemRenderer").forEach { renderer ->
+                parseTwoRow(renderer)?.let { item ->
+                    when (item) {
+                        is ParsedMusic.Song -> {
+                            if (item.value.isVideo) mergeTrack(videos, item.value)
+                            else mergeTrack(songs, item.value)
+                        }
+                        is ParsedMusic.Album -> albums.putIfAbsent(item.value.id, item.value)
+                        is ParsedMusic.Artist -> artists.putIfAbsent(item.value.id, item.value)
+                        is ParsedMusic.Playlist -> playlists.putIfAbsent(item.value.id, item.value)
+                    }
+                }
+            }
+        }
+
+        // Cross-enrich any remaining songs from videos map if same videoId lacks duration
+        songs.keys.toList().forEach { id ->
+            val song = songs[id] ?: return@forEach
+            val video = videos[id]
+            if (song.durationSec <= 0 && video != null && video.durationSec > 0) {
+                songs[id] = song.copy(
+                    durationSec = video.durationSec,
+                    durationFormatted = video.durationFormatted
+                )
             }
         }
 
         return AvoRepository.MusicSearchPayload(
             songs = songs.values.toList(),
+            videos = videos.values.toList(),
             albums = albums.values.toList(),
             artists = artists.values.toList(),
             playlists = playlists.values.toList()
+        )
+    }
+
+    private fun mergePair(primary: MusicTrack, secondary: MusicTrack): MusicTrack {
+        val durSec = if (primary.durationSec > 0) primary.durationSec else secondary.durationSec
+        val durFmt = when {
+            primary.durationFormatted.isNotBlank() && primary.durationFormatted != "0:00" -> primary.durationFormatted
+            secondary.durationFormatted.isNotBlank() && secondary.durationFormatted != "0:00" -> secondary.durationFormatted
+            durSec > 0 -> formatDuration(durSec)
+            else -> ""
+        }
+        return primary.copy(
+            artist = primary.artist.takeIf { it != "Unknown Artist" && it.lowercase() !in NON_ARTIST_TOKENS } ?: secondary.artist,
+            album = primary.album.ifBlank { secondary.album },
+            albumId = primary.albumId.ifBlank { secondary.albumId },
+            artistId = primary.artistId.ifBlank { secondary.artistId },
+            durationSec = durSec,
+            durationFormatted = durFmt,
+            coverUrl = primary.coverUrl.ifBlank { secondary.coverUrl },
+            releaseYear = primary.releaseYear.ifBlank { secondary.releaseYear },
+            explicit = primary.explicit || secondary.explicit,
+            isVideo = primary.isVideo || secondary.isVideo
         )
     }
 
@@ -163,7 +301,10 @@ internal object YouTubeMusicSearchClient {
         data class Playlist(val value: MusicPlaylist) : ParsedMusic
     }
 
-    private fun parseRenderer(renderer: JSONObject): ParsedMusic? {
+    private fun parseRenderer(
+        renderer: JSONObject,
+        forceVideoFlag: Boolean? = null,
+    ): ParsedMusic? {
         val columns = renderer.optJSONArray("flexColumns")
         val title = columns?.optJSONObject(0)
             ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
@@ -173,6 +314,12 @@ internal object YouTubeMusicSearchClient {
             ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
             ?.optJSONObject("text")
         val subtitle = text(subtitleObject)
+        val extraColumnText = columns?.optJSONObject(2)
+            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+            ?.optJSONObject("text")
+            ?.let(::text).orEmpty()
+        val combinedSubtitle = listOf(subtitle, extraColumnText).filter { it.isNotBlank() }.joinToString(" • ")
+
         val videoId = findString(renderer, "videoId")
         val browseId = findString(renderer, "browseId")
         val image = thumbnail(renderer)
@@ -180,14 +327,17 @@ internal object YouTubeMusicSearchClient {
         val artistRun = findArtistRun(runs)
         val albumRun = findAlbumRun(runs)
         val artistName = artistRun?.first.orEmpty().ifBlank {
-            subtitle.split(Regex("\\s*[•·]\\s*")).firstOrNull().orEmpty()
+            extractArtistFromSubtitle(combinedSubtitle)
         }
         val artistId = artistRun?.second.orEmpty()
         val albumName = albumRun?.first.orEmpty()
         val duration = findDuration(renderer)
-        val year = Regex("\\b(?:19|20)\\d{2}\\b").find(subtitle)?.value.orEmpty()
+        val year = Regex("\\b(?:19|20)\\d{2}\\b").find(combinedSubtitle)?.value.orEmpty()
+        val explicit = renderer.toString().contains("MUSIC_EXPLICIT_BADGE", ignoreCase = true)
 
         if (videoId.isNotBlank()) {
+            val isVideo = forceVideoFlag ?: subtitle.split(Regex("\\s*[•·]\\s*"))
+                .firstOrNull()?.trim().equals("Video", ignoreCase = true)
             return ParsedMusic.Song(
                 MusicTrack(
                     id = videoId,
@@ -195,17 +345,20 @@ internal object YouTubeMusicSearchClient {
                     artist = artistName.ifBlank { "Unknown Artist" },
                     album = albumName,
                     durationSec = duration,
-                    durationFormatted = if (duration > 0) "%d:%02d".format(duration / 60, duration % 60) else "0:00",
+                    durationFormatted = formatDuration(duration),
                     coverUrl = image,
                     audioUrl = "",
                     releaseYear = year,
                     artistId = artistId,
-                    albumId = findAlbumRun(runs)?.second.orEmpty()
+                    albumId = albumRun?.second.orEmpty(),
+                    explicit = explicit,
+                    isVideo = isVideo,
+                    subtitleMeta = combinedSubtitle
                 )
             )
         }
         if (browseId.isBlank() || title.isBlank()) return null
-        val type = subtitle.lowercase()
+        val type = combinedSubtitle.lowercase()
         return when {
             browseId.startsWith("UC") || type.contains("artist") || type.contains("profile") ->
                 ParsedMusic.Artist(MusicArtist(browseId, title, image))
@@ -216,7 +369,7 @@ internal object YouTubeMusicSearchClient {
                         title = title,
                         creator = artistName.ifBlank { "YouTube Music" },
                         coverUrl = image,
-                        trackCount = Regex("\\d+").find(subtitle)?.value?.toIntOrNull() ?: 0
+                        trackCount = Regex("\\d+").find(combinedSubtitle)?.value?.toIntOrNull() ?: 0
                     )
                 )
             type.contains("album") || type.contains("single") || type.contains("ep") || browseId.startsWith("MPRE") || browseId.startsWith("OLAK") ->
@@ -228,35 +381,23 @@ internal object YouTubeMusicSearchClient {
     private fun parseTwoRow(renderer: JSONObject): ParsedMusic? {
         val title = text(renderer.optJSONObject("title"))
         val subtitle = text(renderer.optJSONObject("subtitle"))
+        val videoId = findString(renderer, "videoId")
         val browseId = findString(renderer, "browseId")
-        if (title.isBlank() || browseId.isBlank()) return null
-        val image = thumbnail(renderer)
-        return when {
-            browseId.startsWith("UC") || subtitle.contains("Artist", true) ->
-                ParsedMusic.Artist(MusicArtist(browseId, title, image))
-            browseId.startsWith("VL") || browseId.startsWith("PL") || subtitle.contains("Playlist", true) ->
-                ParsedMusic.Playlist(MusicPlaylist(browseId, title, subtitle, image))
-            else -> ParsedMusic.Album(MusicAlbum(browseId, title, subtitle.substringBefore(" • "), image))
-        }
-    }
-
-    private fun parseCard(card: JSONObject): ParsedMusic? {
-        val title = text(card.optJSONObject("title"))
-        val subtitle = text(card.optJSONObject("subtitle"))
-        val browseId = findString(card, "browseId")
-        val videoId = findString(card, "videoId")
-        val image = thumbnail(card)
         if (title.isBlank()) return null
+        val image = thumbnail(renderer)
         if (videoId.isNotBlank()) {
-            val duration = findDuration(card)
+            val duration = findDuration(renderer)
+            val isVideo = subtitle.contains("Video", ignoreCase = true) || subtitle.contains("views", ignoreCase = true)
             return ParsedMusic.Song(
                 MusicTrack(
                     id = videoId,
                     title = title,
-                    artist = subtitle.substringBefore(" • ").ifBlank { "Unknown Artist" },
+                    artist = extractArtistFromSubtitle(subtitle).ifBlank { "Unknown Artist" },
                     durationSec = duration,
-                    durationFormatted = if (duration > 0) "%d:%02d".format(duration / 60, duration % 60) else "0:00",
-                    coverUrl = image
+                    durationFormatted = formatDuration(duration),
+                    coverUrl = image,
+                    isVideo = isVideo,
+                    subtitleMeta = subtitle
                 )
             )
         }
@@ -265,19 +406,88 @@ internal object YouTubeMusicSearchClient {
             browseId.startsWith("UC") || subtitle.contains("Artist", true) ->
                 ParsedMusic.Artist(MusicArtist(browseId, title, image))
             browseId.startsWith("VL") || browseId.startsWith("PL") || subtitle.contains("Playlist", true) ->
-                ParsedMusic.Playlist(MusicPlaylist(browseId, title, subtitle, image))
-            else -> ParsedMusic.Album(MusicAlbum(browseId, title, subtitle.substringBefore(" • "), image))
+                ParsedMusic.Playlist(MusicPlaylist(browseId, title, extractArtistFromSubtitle(subtitle).ifBlank { subtitle }, image))
+            else -> ParsedMusic.Album(MusicAlbum(browseId, title, extractArtistFromSubtitle(subtitle), image))
         }
+    }
+
+    private fun parseCard(card: JSONObject): ParsedMusic? {
+        val title = text(card.optJSONObject("title"))
+        val subtitleObj = card.optJSONObject("subtitle")
+        val subtitle = text(subtitleObj)
+        val browseId = findString(card, "browseId")
+        val videoId = findString(card, "videoId")
+        val image = thumbnail(card)
+        if (title.isBlank()) return null
+        val runs = subtitleObj?.optJSONArray("runs")
+        val artistRun = findArtistRun(runs)
+        val albumRun = findAlbumRun(runs)
+        val artistName = artistRun?.first.orEmpty().ifBlank { extractArtistFromSubtitle(subtitle) }
+        if (videoId.isNotBlank()) {
+            val duration = findDuration(card)
+            val isVideo = subtitle.split(Regex("\\s*[•·]\\s*"))
+                .firstOrNull()?.trim().equals("Video", ignoreCase = true)
+            return ParsedMusic.Song(
+                MusicTrack(
+                    id = videoId,
+                    title = title,
+                    artist = artistName.ifBlank { "Unknown Artist" },
+                    album = albumRun?.first.orEmpty(),
+                    albumId = albumRun?.second.orEmpty(),
+                    artistId = artistRun?.second.orEmpty(),
+                    durationSec = duration,
+                    durationFormatted = formatDuration(duration),
+                    coverUrl = image,
+                    isVideo = isVideo,
+                    subtitleMeta = subtitle
+                )
+            )
+        }
+        if (browseId.isBlank()) return null
+        return when {
+            browseId.startsWith("UC") || subtitle.contains("Artist", true) ->
+                ParsedMusic.Artist(MusicArtist(browseId, title, image))
+            browseId.startsWith("VL") || browseId.startsWith("PL") || subtitle.contains("Playlist", true) ->
+                ParsedMusic.Playlist(MusicPlaylist(browseId, title, artistName.ifBlank { subtitle }, image))
+            else -> ParsedMusic.Album(MusicAlbum(browseId, title, artistName, image, artistId = artistRun?.second.orEmpty()))
+        }
+    }
+
+    private fun extractArtistFromSubtitle(subtitle: String): String {
+        val parts = subtitle.split(Regex("\\s*[•·]\\s*"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        for (part in parts) {
+            val lower = part.lowercase()
+            if (lower in NON_ARTIST_TOKENS) continue
+            if (DURATION_TOKEN_REGEX.matches(part)) continue
+            if (YEAR_ONLY_REGEX.matches(part)) continue
+            if (PLAYS_OR_VIEWS_REGEX.containsMatchIn(part)) continue
+            if (part.endsWith("tracks", ignoreCase = true) || part.endsWith("songs", ignoreCase = true)) continue
+            return part
+        }
+        return ""
     }
 
     private fun findArtistRun(runs: JSONArray?): Pair<String, String>? {
         if (runs == null) return null
+        val collectedNames = ArrayList<String>()
+        var firstId = ""
         for (i in 0 until runs.length()) {
             val run = runs.optJSONObject(i) ?: continue
             val id = run.optJSONObject("navigationEndpoint")
                 ?.optJSONObject("browseEndpoint")
                 ?.optString("browseId").orEmpty()
-            if (id.startsWith("UC")) return run.optString("text") to id
+            if (id.startsWith("UC")) {
+                val name = run.optString("text").trim()
+                if (name.isNotBlank()) {
+                    collectedNames.add(name)
+                    if (firstId.isBlank()) firstId = id
+                }
+            }
+        }
+        if (collectedNames.isNotEmpty()) {
+            return collectedNames.joinToString(", ") to firstId
         }
         return null
     }
@@ -289,7 +499,7 @@ internal object YouTubeMusicSearchClient {
             val id = run.optJSONObject("navigationEndpoint")
                 ?.optJSONObject("browseEndpoint")
                 ?.optString("browseId").orEmpty()
-            if (id.startsWith("MPRE") || id.startsWith("OLAK")) return run.optString("text") to id
+            if (id.startsWith("MPRE") || id.startsWith("OLAK")) return run.optString("text").trim() to id
         }
         return null
     }
@@ -297,15 +507,22 @@ internal object YouTubeMusicSearchClient {
     private fun findDuration(root: JSONObject): Int {
         val candidates = ArrayList<String>()
         val numericDurations = ArrayList<Int>()
+        val spokenCandidates = ArrayList<String>()
 
         fun collect(value: Any?, key: String = "") {
             when (value) {
                 is JSONObject -> {
-                    if (key == "lengthText" || key == "musicResponsiveListItemFixedColumnRenderer" ||
-                        key == "thumbnailOverlayTimeStatusRenderer"
+                    if (key == "lengthText" ||
+                        key == "musicResponsiveListItemFixedColumnRenderer" ||
+                        key == "musicResponsiveListItemFlexColumnRenderer" ||
+                        key == "thumbnailOverlayTimeStatusRenderer" ||
+                        key == "subtitle"
                     ) {
                         text(value.optJSONObject("text")).takeIf { it.isNotBlank() }?.let(candidates::add)
                         text(value).takeIf { it.isNotBlank() }?.let(candidates::add)
+                    }
+                    if (key == "accessibilityData") {
+                        value.optString("label").takeIf { it.isNotBlank() }?.let(spokenCandidates::add)
                     }
                     val keys = value.keys()
                     while (keys.hasNext()) {
@@ -314,7 +531,13 @@ internal object YouTubeMusicSearchClient {
                     }
                 }
                 is JSONArray -> for (i in 0 until value.length()) collect(value.opt(i), key)
-                is String -> if (key == "lengthText" || key == "simpleText") candidates.add(value)
+                is String -> when (key) {
+                    "lengthText", "simpleText" -> candidates.add(value)
+                    "text" -> if (DURATION_TOKEN_REGEX.containsMatchIn(value)) candidates.add(value)
+                    "label" -> if (value.contains("minute", ignoreCase = true) || value.contains("second", ignoreCase = true)) {
+                        spokenCandidates.add(value)
+                    }
+                }
                 is Number -> if (key == "lengthSeconds" || key == "durationSeconds") {
                     val seconds = value.toInt()
                     if (seconds in 1..86_400) numericDurations.add(seconds)
@@ -324,9 +547,9 @@ internal object YouTubeMusicSearchClient {
 
         collect(root)
         numericDurations.firstOrNull()?.let { return it }
+
         for (candidate in candidates) {
-            val match = Regex("(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)").find(candidate)
-                ?: continue
+            val match = DURATION_TOKEN_REGEX.find(candidate) ?: continue
             val parts = match.groupValues[1].split(':').mapNotNull(String::toIntOrNull)
             val seconds = when (parts.size) {
                 2 -> parts[0] * 60 + parts[1]
@@ -335,8 +558,24 @@ internal object YouTubeMusicSearchClient {
             }
             if (seconds in 1..86_400) return seconds
         }
+
+        for (spoken in spokenCandidates) {
+            SPOKEN_DURATION_MIN_SEC.find(spoken)?.let { m ->
+                val mins = m.groupValues[1].toIntOrNull() ?: 0
+                val secs = m.groupValues[2].toIntOrNull() ?: 0
+                val total = mins * 60 + secs
+                if (total in 1..86_400) return total
+            }
+            SPOKEN_DURATION_SEC_ONLY.find(spoken)?.let { m ->
+                val total = m.groupValues[1].toIntOrNull() ?: 0
+                if (total in 1..86_400) return total
+            }
+        }
         return 0
     }
+
+    private fun formatDuration(seconds: Int): String =
+        if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else ""
 
     private fun text(obj: JSONObject?): String {
         if (obj == null) return ""

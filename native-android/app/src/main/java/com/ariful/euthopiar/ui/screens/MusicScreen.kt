@@ -1107,6 +1107,7 @@ private fun MusicScreenContent(
                                     isDisliked = disliked,
                                     trackNumberBadge = track.trackNumber.takeIf { it > 0 } ?: (idx + 1),
                                     isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                                     onClick = { controller.playTrack(track, albumTracks) },
                                     onToggleLike = { onToggleLike(track) },
                                     isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -1296,6 +1297,7 @@ private fun MusicScreenContent(
                                     isDisliked = disliked,
                                     trackNumberBadge = idx + 1,
                                     isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                                     onClick = { controller.playTrack(track, popularTracks) },
                                     onToggleLike = { onToggleLike(track) },
                                     isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -1543,7 +1545,7 @@ private fun MusicScreenContent(
                         )
                     }
                 } else {
-                    items(detailTracks, key = { "detail-${it.id}" }) { track ->
+                    itemsIndexed(detailTracks, key = { idx, track -> "detail-${track.id}-$idx" }) { _, track ->
                         val disliked = controller.isTrackDisliked(track.id)
                         MusicTrackRow(
                             track = track,
@@ -1552,6 +1554,7 @@ private fun MusicScreenContent(
                             isLiked = likedTracks.any { it.id == track.id },
                             isDisliked = disliked,
                             isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                            liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                             onClick = { controller.playTrack(track, detailTracks) },
                             onToggleLike = { onToggleLike(track) },
                             isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -1632,7 +1635,7 @@ private fun MusicScreenContent(
                 if (searchQuery.isNotBlank()) {
                     item(key = "searchTypeFilters") {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("All", "Songs", "Artists", "Albums", "Playlists")) { filter ->
+                            items(listOf("All", "Songs", "Videos", "Artists", "Albums", "Playlists")) { filter ->
                                 val selected = searchFilter == filter
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(50.dp))
@@ -1785,7 +1788,7 @@ private fun MusicScreenContent(
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
-                        items(songs.take(12), key = { "search-pop-${it.id}" }) { track ->
+                        itemsIndexed(songs.take(12), key = { idx, track -> "search-pop-${track.id}-$idx" }) { _, track ->
                             val disliked = controller.isTrackDisliked(track.id)
                             MusicTrackRow(
                                 track = track,
@@ -1794,6 +1797,7 @@ private fun MusicScreenContent(
                                 isLiked = likedTracks.any { it.id == track.id },
                                 isDisliked = disliked,
                                 isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                                 onClick = { playSearchSuggestion(track, songs) },
                                 onToggleLike = { onToggleLike(track) },
                                 isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -1812,6 +1816,7 @@ private fun MusicScreenContent(
                 } else {
                     val hasAnyResults = (searchFilter == "All" && unifiedSearchResults.topResult != null) ||
                         (searchFilter in listOf("All", "Songs") && unifiedSearchResults.songs.isNotEmpty()) ||
+                        (searchFilter in listOf("All", "Videos") && unifiedSearchResults.videos.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Artists") && unifiedSearchResults.artists.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Albums") && unifiedSearchResults.albums.isNotEmpty()) ||
                         (searchFilter in listOf("All", "Playlists") && unifiedSearchResults.playlists.isNotEmpty())
@@ -1965,7 +1970,7 @@ private fun MusicScreenContent(
                                     modifier = Modifier.padding(start = 16.dp, top = 6.dp)
                                 )
                             }
-                            items(unifiedSearchResults.songs, key = { "ms-${it.id}" }) { track ->
+                            itemsIndexed(unifiedSearchResults.songs, key = { idx, track -> "ms-${track.id}-$idx" }) { _, track ->
                                 val disliked = controller.isTrackDisliked(track.id)
                                 val hlTitle = remember(track.title, searchQuery) {
                                     MusicSearchEngine.highlightMatches(track.title, searchQuery, Color(0xFFC9BEFF))
@@ -1977,6 +1982,7 @@ private fun MusicScreenContent(
                                     isLiked = likedTracks.any { it.id == track.id },
                                     isDisliked = disliked,
                                     isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                                     highlightedTitle = hlTitle,
                                     onClick = {
                                         controller.addSearchHistory(searchQuery)
@@ -2007,6 +2013,68 @@ private fun MusicScreenContent(
                             }
                         }
 
+                        if ((searchFilter == "All" || searchFilter == "Videos") && unifiedSearchResults.videos.isNotEmpty()) {
+                            item(key = "searchVideosHeading") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "Videos · ${unifiedSearchResults.videos.size}",
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "Audio Stream",
+                                        color = Color(0xFFC9BEFF),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            itemsIndexed(unifiedSearchResults.videos, key = { idx, video -> "mv-${video.id}-$idx" }) { _, video ->
+                                val disliked = controller.isTrackDisliked(video.id)
+                                val hlTitle = remember(video.title, searchQuery) {
+                                    MusicSearchEngine.highlightMatches(video.title, searchQuery, Color(0xFFC9BEFF))
+                                }
+                                MusicTrackRow(
+                                    track = video,
+                                    isCurrent = controller.currentTrack?.id == video.id,
+                                    isPlaying = controller.currentTrack?.id == video.id && controller.isPlaying,
+                                    isLiked = likedTracks.any { it.id == video.id },
+                                    isDisliked = disliked,
+                                    isExcludedFromTaste = controller.isExcludedFromTaste(video.id),
+                                    liveDurationMs = if (controller.currentTrack?.id == video.id) controller.durationMs else 0L,
+                                    highlightedTitle = hlTitle,
+                                    onClick = {
+                                        controller.addSearchHistory(searchQuery)
+                                        controller.recordSearchClick("video", video.id)
+                                        controller.playTrack(video, unifiedSearchResults.videos)
+                                    },
+                                    onToggleLike = { onToggleLike(video) },
+                                    isDownloaded = downloadedTracks.any { it.track.id == video.id },
+                                    onDownload = { downloadedTracks.firstOrNull { it.track.id == video.id }?.let(onRemoveDownload) ?: onDownloadTrack(video) },
+                                    onAddToPlaylist = { trackToAddToPlaylist = video },
+                                    onPlayNext = { controller.playNextTrack(video) },
+                                    onAddToQueue = { controller.enqueueTrack(video) },
+                                    onStartSongRadio = {
+                                        controller.addSearchHistory(searchQuery)
+                                        controller.startSongRadio(video)
+                                    },
+                                    onGoToArtist = {
+                                        controller.addSearchHistory(searchQuery)
+                                        openArtistByName(video.artist, video.artistId, video.coverUrl)
+                                    },
+                                    onToggleExcludeTaste = { controller.toggleExcludeFromTaste(video.id) },
+                                    onDislike = { if (disliked) controller.undislikeTrack(video.id) else controller.dislikeTrack(video) }
+                                )
+                            }
+                        }
+
                         if ((searchFilter == "All" || searchFilter == "Artists") && unifiedSearchResults.artists.isNotEmpty()) {
                             item(key = "searchArtistsHeading") {
                                 Text(
@@ -2017,7 +2085,7 @@ private fun MusicScreenContent(
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
-                            items(unifiedSearchResults.artists, key = { "search-artist-${it.id}-${it.name}" }) { artist ->
+                            itemsIndexed(unifiedSearchResults.artists, key = { idx, artist -> "search-artist-${artist.id}-$idx" }) { _, artist ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2062,7 +2130,7 @@ private fun MusicScreenContent(
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
-                            items(unifiedSearchResults.albums, key = { "search-album-${it.id}-${it.title}" }) { album ->
+                            itemsIndexed(unifiedSearchResults.albums, key = { idx, album -> "search-album-${album.id}-$idx" }) { _, album ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2108,7 +2176,7 @@ private fun MusicScreenContent(
                                     modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
                             }
-                            items(unifiedSearchResults.playlists, key = { "search-playlist-${it.id}" }) { playlist ->
+                            itemsIndexed(unifiedSearchResults.playlists, key = { idx, playlist -> "search-playlist-${playlist.id}-$idx" }) { _, playlist ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2171,7 +2239,7 @@ private fun MusicScreenContent(
                 val exploreTracks = flixDiscover.trendingTracks.ifEmpty { songs }
                 if (exploreTracks.isNotEmpty()) {
                     item(key = "exploreTrendingTitle") { Text("Trending music", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp)) }
-                    items(exploreTracks.take(12), key = { "explore-track-${it.id}" }) { track ->
+                    itemsIndexed(exploreTracks.take(12), key = { idx, track -> "explore-track-${track.id}-$idx" }) { _, track ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).clickable { controller.playTrack(track, exploreTracks) }.padding(horizontal = 2.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             AsyncImage(model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(), contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(7.dp)).background(RhythmCardBg))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -2186,7 +2254,7 @@ private fun MusicScreenContent(
                     item(key = "exploreAlbumsTitle") { Text("New releases & albums", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp)) }
                     item(key = "exploreAlbumsRow") {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                            items(albums.take(12), key = { "explore-album-${it.id}" }) { album ->
+                            itemsIndexed(albums.take(12), key = { idx, album -> "explore-album-${album.id}-$idx" }) { _, album ->
                                 Column(Modifier.width(142.dp).clickable { openAlbumPage(album) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     AsyncImage(model = ImageRequest.Builder(context).data(album.coverUrl).crossfade(true).build(), contentDescription = album.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).background(RhythmCardBg))
                                     Text(album.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2200,7 +2268,7 @@ private fun MusicScreenContent(
                     item(key = "exploreArtistsTitle") { Text("Popular artists", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp)) }
                     item(key = "exploreArtistsRow") {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                            items(artists.take(14), key = { "explore-artist-${it.id}" }) { artist ->
+                            itemsIndexed(artists.take(14), key = { idx, artist -> "explore-artist-${artist.id}-$idx" }) { _, artist ->
                                 Column(Modifier.width(88.dp).clickable { openArtistPage(artist) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     AsyncImage(model = ImageRequest.Builder(context).data(artist.imageUrl).crossfade(true).build(), contentDescription = artist.name, contentScale = ContentScale.Crop, modifier = Modifier.size(76.dp).clip(CircleShape).background(RhythmCardBg))
                                     Text(artist.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2316,7 +2384,7 @@ private fun MusicScreenContent(
                         }
                         if (likedTracks.isEmpty()) item(key = "emptyLiked") {
                             Text("Tap the heart on any song to save it here.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                        } else items(likedTracks, key = { "liked-${it.id}" }) { track ->
+                        } else itemsIndexed(likedTracks, key = { idx, track -> "liked-${track.id}-$idx" }) { _, track ->
                             val disliked = controller.isTrackDisliked(track.id)
                             MusicTrackRow(
                                 track = track,
@@ -2325,6 +2393,7 @@ private fun MusicScreenContent(
                                 isLiked = true,
                                 isDisliked = disliked,
                                 isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                                 isDownloaded = downloadedTracks.any { it.track.id == track.id },
                                 onClick = { controller.playTrack(track, likedTracks) },
                                 onToggleLike = { onToggleLike(track) },
@@ -2362,7 +2431,7 @@ private fun MusicScreenContent(
                         }
                         if (downloadedTracks.isEmpty()) item(key = "emptyDownloads") {
                             Text("Your downloaded songs will appear here. Tap the download icon beside any song.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                        } else items(downloadedTracks, key = { "download-${it.track.id}" }) { saved ->
+                        } else itemsIndexed(downloadedTracks, key = { idx, saved -> "download-${saved.track.id}-$idx" }) { _, saved ->
                             val disliked = controller.isTrackDisliked(saved.track.id)
                             MusicTrackRow(
                                 track = saved.track,
@@ -2372,6 +2441,7 @@ private fun MusicScreenContent(
                                 isDownloaded = true,
                                 isDisliked = disliked,
                                 isExcludedFromTaste = controller.isExcludedFromTaste(saved.track.id),
+                                liveDurationMs = if (controller.currentTrack?.id == saved.track.id) controller.durationMs else 0L,
                                 onClick = { onPlayDownloaded(saved, downloadedTracks.map { it.track }) },
                                 onToggleLike = { onToggleLike(saved.track) },
                                 onDownload = { onRemoveDownload(saved) },
@@ -2418,7 +2488,7 @@ private fun MusicScreenContent(
                             }
                             if (selectedPlaylist.tracks.isEmpty()) item(key = "emptyPlaylist") {
                                 Text("This playlist is empty. Add songs using the + button beside a track.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-                            } else items(selectedPlaylist.tracks, key = { "playlist-${selectedPlaylist.id}-${it.id}" }) { track ->
+                            } else itemsIndexed(selectedPlaylist.tracks, key = { idx, track -> "playlist-${selectedPlaylist.id}-${track.id}-$idx" }) { _, track ->
                                 val disliked = controller.isTrackDisliked(track.id)
                                 MusicTrackRow(
                                     track = track,
@@ -2428,6 +2498,7 @@ private fun MusicScreenContent(
                                     isDownloaded = downloadedTracks.any { it.track.id == track.id },
                                     isDisliked = disliked,
                                     isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                    liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                                     onClick = { controller.playTrack(track, selectedPlaylist.tracks) },
                                     onToggleLike = { onToggleLike(track) },
                                     onDownload = { onDownloadTrack(track) },
@@ -2443,7 +2514,7 @@ private fun MusicScreenContent(
                             }
                         } else if (playlists.isEmpty()) item(key = "emptyPlaylists") {
                             Text("Create your first playlist and organize your favourite music.", color = RhythmSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                        } else items(playlists, key = { "saved-playlist-${it.id}" }) { playlist ->
+                        } else itemsIndexed(playlists, key = { idx, pl -> "saved-playlist-${pl.id}-$idx" }) { _, playlist ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
                                     .clip(RoundedCornerShape(18.dp))
@@ -2567,7 +2638,7 @@ private fun MusicScreenContent(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(recentlyPlayedList, key = { "rp-${it.id}" }) { track ->
+                                itemsIndexed(recentlyPlayedList, key = { idx, track -> "rp-${track.id}-$idx" }) { _, track ->
                                     val isCurrent = controller.currentTrack?.id == track.id
                                     val isPlayingNow = isCurrent && controller.isPlaying
                                     val tapMod = rememberSpringTapModifier(
@@ -2683,7 +2754,7 @@ private fun MusicScreenContent(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(controller.madeForYouTracks, key = { "mfy-${it.id}" }) { track ->
+                                itemsIndexed(controller.madeForYouTracks, key = { idx, track -> "mfy-${track.id}-$idx" }) { _, track ->
                                     Column(
                                         modifier = Modifier
                                             .width(138.dp)
@@ -2929,7 +3000,7 @@ private fun MusicScreenContent(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                items(artists, key = { it.id }) { artist ->
+                                itemsIndexed(artists, key = { idx, artist -> "home-artist-${artist.id}-$idx" }) { _, artist ->
                                     val artistTap = rememberSpringTapModifier(
                                         onClick = { openArtistPage(artist) },
                                         scaleDown = 0.94f
@@ -3036,7 +3107,7 @@ private fun MusicScreenContent(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(flixDiscover.playlists, key = { "pl-${it.id}" }) { pl ->
+                                    itemsIndexed(flixDiscover.playlists, key = { idx, pl -> "pl-${pl.id}-$idx" }) { _, pl ->
                                         Column(
                                             modifier = Modifier
                                                 .width(142.dp)
@@ -3077,6 +3148,7 @@ private fun MusicScreenContent(
                                             isLiked = likedTracks.any { it.id == track.id },
                                             isDisliked = disliked,
                                             isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                                            liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                                             onClick = { controller.playTrack(track, flixTracks) },
                                             onToggleLike = { onToggleLike(track) },
                                             isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -3118,7 +3190,7 @@ private fun MusicScreenContent(
                         )
                     }
                 } else {
-                    items(songs, key = { it.id }) { track ->
+                    itemsIndexed(songs, key = { idx, track -> "home-song-${track.id}-$idx" }) { _, track ->
                         val disliked = controller.isTrackDisliked(track.id)
                         MusicTrackRow(
                             track = track,
@@ -3127,6 +3199,7 @@ private fun MusicScreenContent(
                             isLiked = likedTracks.any { it.id == track.id },
                             isDisliked = disliked,
                             isExcludedFromTaste = controller.isExcludedFromTaste(track.id),
+                            liveDurationMs = if (controller.currentTrack?.id == track.id) controller.durationMs else 0L,
                             onClick = { controller.playTrack(track, songs) },
                             onToggleLike = { onToggleLike(track) },
                             isDownloaded = downloadedTracks.any { it.track.id == track.id },
@@ -3809,6 +3882,7 @@ private fun MusicTrackRow(
     trackNumberBadge: Int? = null,
     subtitleOverride: String? = null,
     isExcludedFromTaste: Boolean = false,
+    liveDurationMs: Long = 0L,
     highlightedTitle: AnnotatedString? = null,
     onDownload: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
@@ -3902,7 +3976,21 @@ private fun MusicTrackRow(
                         Text("E", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
-                val baseSub = subtitleOverride ?: "${track.artist} · ${track.durationFormatted}"
+                val validDuration = when {
+                    liveDurationMs > 0L -> formatAudioMs(liveDurationMs)
+                    track.durationSec > 0 -> "%d:%02d".format(track.durationSec / 60, track.durationSec % 60)
+                    track.durationFormatted.isNotBlank() && track.durationFormatted != "0:00" -> track.durationFormatted
+                    else -> ""
+                }
+                val defaultArtistMeta = buildString {
+                    if (track.isVideo) append("Video · ")
+                    append(track.artist)
+                    if (validDuration.isNotBlank()) {
+                        append(" · ")
+                        append(validDuration)
+                    }
+                }
+                val baseSub = subtitleOverride ?: defaultArtistMeta
                 val statusSub = when {
                     isDisliked -> "${track.artist} · Hidden from autoplay"
                     isExcludedFromTaste -> "$baseSub · Taste excluded"

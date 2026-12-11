@@ -29,7 +29,8 @@ data class ResolvedMusicStream(
     val url: String,
     val mimeType: String? = null,
     val durationSec: Int = 0,
-    val sourceType: String? = null
+    val sourceType: String? = null,
+    val headers: Map<String, String> = emptyMap()
 )
 
 class AvoRepository(private val prefs: AppPreferences) {
@@ -2130,6 +2131,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     data class MusicSearchPayload(
         val songs: List<MusicTrack> = emptyList(),
+        val videos: List<MusicTrack> = emptyList(),
         val albums: List<MusicAlbum> = emptyList(),
         val artists: List<MusicArtist> = emptyList(),
         val playlists: List<MusicPlaylist> = emptyList()
@@ -2145,14 +2147,21 @@ class AvoRepository(private val prefs: AppPreferences) {
         return buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val durSec = o.optInt("duration", o.optInt("durationSec", 0)).coerceAtLeast(0)
+                val rawDurFmt = o.optString("durationFormatted", "").trim()
+                val cleanDurFmt = when {
+                    durSec > 0 && (rawDurFmt.isBlank() || rawDurFmt == "0:00") -> "%d:%02d".format(durSec / 60, durSec % 60)
+                    rawDurFmt == "0:00" -> ""
+                    else -> rawDurFmt
+                }
                 add(
                     MusicTrack(
                         id = o.optString("id").ifBlank { "track-$i" },
                         title = o.optString("title").ifBlank { "Unknown Track" },
                         artist = o.optString("artist").ifBlank { "Artist" },
                         album = o.optString("album"),
-                        durationSec = o.optInt("duration"),
-                        durationFormatted = o.optString("durationFormatted", "0:00"),
+                        durationSec = durSec,
+                        durationFormatted = cleanDurFmt,
                         coverUrl = o.optString("coverUrl"),
                         audioUrl = o.optString("audioUrl"),
                         releaseYear = o.optString("releaseYear"),
@@ -2163,7 +2172,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         artistId = o.optString("artistId"),
                         trackNumber = o.optInt("trackNumber", i + 1),
                         discNumber = o.optInt("discNumber", 1).coerceAtLeast(1),
-                        explicit = o.optBoolean("explicit", false)
+                        explicit = o.optBoolean("explicit", false),
+                        isVideo = o.optBoolean("isVideo", false)
                     )
                 )
             }
@@ -2274,7 +2284,14 @@ class AvoRepository(private val prefs: AppPreferences) {
         val clean = query.trim()
         if (clean.isBlank()) return MusicSearchPayload()
         val youtubeResults = YouTubeMusicSearchClient.search(clean)
-        if (youtubeResults.songs.isNotEmpty() || youtubeResults.albums.isNotEmpty() || youtubeResults.artists.isNotEmpty() || youtubeResults.playlists.isNotEmpty()) return youtubeResults
+        if (youtubeResults.songs.isNotEmpty() ||
+            youtubeResults.videos.isNotEmpty() ||
+            youtubeResults.albums.isNotEmpty() ||
+            youtubeResults.artists.isNotEmpty() ||
+            youtubeResults.playlists.isNotEmpty()
+        ) {
+            return youtubeResults
+        }
         return searchMusicCatalogLegacy(clean)
     }
 
@@ -2504,15 +2521,46 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     suspend fun resolveMusicStream(
         track: MusicTrack,
+        audioQuality: String = "MAX",
         forceRefresh: Boolean = false
     ): ResolvedMusicStream? {
         val exactAudioUrl = track.audioUrl.trim()
+        if (exactAudioUrl.startsWith("content://", ignoreCase = true) ||
+            exactAudioUrl.startsWith("file://", ignoreCase = true)
+        ) {
+            return ResolvedMusicStream(url = exactAudioUrl, durationSec = track.durationSec)
+        }
+
+        // 1. Direct on-device Metrolist-style InnerTube extraction for YouTube Music songs & YouTube videos
+        val directVideoId = YouTubePlayerExtractor.extractVideoId(track.id)
+            ?: YouTubePlayerExtractor.extractVideoId(exactAudioUrl)
+        if (directVideoId != null) {
+            val ytDirect = runCatching {
+                YouTubePlayerExtractor.resolveDirectAudio(
+                    videoId = directVideoId,
+                    audioQuality = audioQuality,
+                    preferVideoClients = track.isVideo,
+                    forceRefresh = forceRefresh
+                )
+            }.getOrNull()
+            if (ytDirect != null && ytDirect.url.isNotBlank()) {
+                return ytDirect
+            }
+        }
+
+        // 2. Existing non-YouTube direct URL (e.g. JioSaavn / Audius CDN) when not forcing a fresh resolve
         if (!forceRefresh && isPlayableMusicUrl(exactAudioUrl)) {
             return ResolvedMusicStream(url = exactAudioUrl, durationSec = track.durationSec)
         }
 
-        val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}&duration=${track.durationSec.coerceAtLeast(0)}"
-        val body = getText(url, 28)
+        // 3. Server-side stream resolver (JioSaavn studio 320kbps / Audius / server fallback)
+        val url = buildString {
+            append("${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}")
+            append("&artist=${encode(track.artist)}")
+            append("&duration=${track.durationSec.coerceAtLeast(0)}")
+            if (directVideoId != null) append("&videoId=${encode(directVideoId)}")
+        }
+        val body = getText(url, 22)
         if (!body.isNullOrBlank()) {
             try {
                 val json = JSONObject(body)
@@ -2530,18 +2578,26 @@ class AvoRepository(private val prefs: AppPreferences) {
                     "resolvedDuration",
                     json.optInt("duration", track.durationSec)
                 ).coerceAtLeast(0)
-                val verified = json.optBoolean("matchVerified", false) &&
-                    isResolvedMusicMatch(
-                        track = track,
-                        resolvedTitle = json.optString("resolvedTitle"),
-                        resolvedArtist = json.optString("resolvedArtist"),
-                        resolvedDurationSec = resolvedDuration
+                val sameYtId = directVideoId != null && json.optString("youtubeId") == directVideoId
+                val verified = sameYtId || (
+                    json.optBoolean("matchVerified", false) &&
+                        isResolvedMusicMatch(
+                            track = track,
+                            resolvedTitle = json.optString("resolvedTitle"),
+                            resolvedArtist = json.optString("resolvedArtist"),
+                            resolvedDurationSec = resolvedDuration
+                        )
                     )
 
                 if (verified && isPlayableMusicUrl(resolved)) {
                     val mime = json.optString("audioMimeType")
                         .ifBlank { json.optString("mimeType") }
-                        .takeIf { it.startsWith("audio/", ignoreCase = true) }
+                        .substringBefore(';')
+                        .trim()
+                        .takeIf {
+                            it.startsWith("audio/", ignoreCase = true) ||
+                                it.equals("application/x-mpegURL", ignoreCase = true)
+                        }
                     return ResolvedMusicStream(
                         url = resolved,
                         mimeType = mime,
@@ -2550,8 +2606,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                     )
                 }
             } catch (_: Exception) {
-                // Keep playback recovery resilient; a malformed resolver response is not a stream.
+                // Keep playback recovery resilient; fall through to on-device YouTube lookup.
             }
+        }
+
+        // 4. On-device YouTube metadata search + InnerTube audio extraction fallback (handles tracks from iTunes/JioSaavn/etc.)
+        val byMeta = runCatching {
+            YouTubePlayerExtractor.resolveByMetadata(
+                track = track,
+                audioQuality = audioQuality,
+                forceRefresh = forceRefresh
+            )
+        }.getOrNull()
+        if (byMeta != null && byMeta.url.isNotBlank()) {
+            return byMeta
         }
 
         return exactAudioUrl.takeIf { isPlayableMusicUrl(it) }?.let {
@@ -2572,26 +2640,30 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         fun baseTitle(value: String): String = value
             .replace(
-                Regex("""\s*[\(\[]\s*(?:feat\.?|ft\.?|with)\s+[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE),
+                Regex("""\s*[\(\[]\s*(?:feat\.?|ft\.?|with|official\s*(?:music\s*)?(?:video|audio)|lyric\s*video|lyrics|audio|hd|4k)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE),
                 ""
             )
             .lowercase(Locale.ROOT)
             .replace(Regex("""[^\p{L}\p{N}]"""), "")
 
-        fun tokens(value: String): Set<String> = value.lowercase(Locale.ROOT)
+        fun tokens(value: String): Set<String> = value
+            .replace(Regex("""\s*-\s*topic$""", RegexOption.IGNORE_CASE), "")
+            .lowercase(Locale.ROOT)
             .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
             .split(Regex("""\s+"""))
-            .filter { it.length > 1 && it !in setOf("the", "and", "with", "feat", "ft") }
+            .filter { it.length > 1 && it !in setOf("the", "and", "with", "feat", "ft", "topic", "official", "vevo") }
             .toSet()
 
-        if (baseTitle(track.title).isBlank() || baseTitle(track.title) != baseTitle(resolvedTitle)) {
+        val expectedBase = baseTitle(track.title)
+        val actualBase = baseTitle(resolvedTitle)
+        if (expectedBase.isBlank() || (expectedBase != actualBase && !actualBase.contains(expectedBase) && !expectedBase.contains(actualBase))) {
             return false
         }
 
         val expectedPrimaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty()
         val expectedArtistTokens = tokens(expectedPrimaryArtist)
         val actualIdentityTokens = tokens("$resolvedArtist $resolvedTitle")
-        if (expectedArtistTokens.isNotEmpty()) {
+        if (expectedArtistTokens.isNotEmpty() && !expectedPrimaryArtist.equals("Unknown Artist", ignoreCase = true)) {
             val overlap = expectedArtistTokens.count { it in actualIdentityTokens }
             if (overlap == 0 || overlap.toFloat() / expectedArtistTokens.size.toFloat() < 0.5f) return false
         }

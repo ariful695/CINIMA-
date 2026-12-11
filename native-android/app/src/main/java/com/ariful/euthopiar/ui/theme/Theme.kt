@@ -1,14 +1,23 @@
 package com.ariful.euthopiar.ui.theme
 
+import android.content.Context
+import android.graphics.Color as AndroidColor
+import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +82,85 @@ object AvoColors {
 }
 
 val LocalAccentColor = compositionLocalOf { AvoColors.RedAccent }
+
+/**
+ * Generates an authentic Material 3 / Material You tonal light ColorScheme.
+ * Uses Android 12+ system dynamic wallpaper palette when available and no custom artwork
+ * override is requested; otherwise derives harmonic Material 3 tonal surfaces from [seedColor].
+ */
+@Composable
+fun rememberMaterialYouSearchColorScheme(
+    seedColor: Color? = null,
+    preferSystemDynamic: Boolean = true,
+): ColorScheme {
+    val context: Context = LocalContext.current
+    val fallbackSeed = seedColor ?: LocalAccentColor.current
+    return remember(context, fallbackSeed, preferSystemDynamic) {
+        if (preferSystemDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            dynamicLightColorScheme(context)
+        } else {
+            deriveMaterialYouLightScheme(fallbackSeed)
+        }
+    }
+}
+
+fun deriveMaterialYouLightScheme(seed: Color): ColorScheme {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(seed.toArgb(), hsv)
+    val hue = hsv[0]
+    val hasChroma = hsv[1] >= 0.08f
+    val satScale = if (hasChroma) hsv[1].coerceIn(0.32f, 0.78f) else 0.14f
+
+    fun tone(h: Float, s: Float, v: Float): Color =
+        Color(AndroidColor.HSVToColor(floatArrayOf(((h % 360f) + 360f) % 360f, s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))))
+
+    val primary = tone(hue, satScale.coerceAtLeast(0.45f), 0.48f)
+    val primaryContainer = tone(hue, (satScale * 0.42f).coerceIn(0.14f, 0.34f), 0.96f)
+    val onPrimaryContainer = tone(hue, (satScale * 0.85f).coerceIn(0.28f, 0.90f), 0.20f)
+    val secondaryContainer = tone(hue, (satScale * 0.28f).coerceIn(0.10f, 0.26f), 0.93f)
+    val onSecondaryContainer = tone(hue, (satScale * 0.50f).coerceIn(0.16f, 0.60f), 0.24f)
+
+    val background = tone(hue, if (hasChroma) 0.025f else 0.01f, 0.992f)
+    val surface = background
+    val surfaceLowest = Color.White
+    val surfaceLow = tone(hue, if (hasChroma) 0.045f else 0.015f, 0.968f)
+    val surfaceContainer = tone(hue, if (hasChroma) 0.065f else 0.022f, 0.948f)
+    val surfaceHigh = tone(hue, if (hasChroma) 0.085f else 0.030f, 0.924f)
+    val surfaceHighest = tone(hue, if (hasChroma) 0.105f else 0.040f, 0.896f)
+
+    val onSurface = tone(hue, if (hasChroma) 0.14f else 0.05f, 0.13f)
+    val onSurfaceVariant = tone(hue, if (hasChroma) 0.18f else 0.06f, 0.36f)
+    val outline = tone(hue, if (hasChroma) 0.14f else 0.05f, 0.52f)
+    val outlineVariant = tone(hue, if (hasChroma) 0.14f else 0.04f, 0.80f)
+
+    return lightColorScheme(
+        primary = primary,
+        onPrimary = Color.White,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = tone(hue, satScale * 0.48f, 0.42f),
+        onSecondary = Color.White,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tone((hue + 35f), satScale * 0.52f, 0.45f),
+        onTertiary = Color.White,
+        tertiaryContainer = tone((hue + 35f), 0.26f, 0.94f),
+        onTertiaryContainer = tone((hue + 35f), 0.72f, 0.22f),
+        background = background,
+        onBackground = onSurface,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceHigh,
+        onSurfaceVariant = onSurfaceVariant,
+        surfaceContainerLowest = surfaceLowest,
+        surfaceContainerLow = surfaceLow,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = surfaceHigh,
+        surfaceContainerHighest = surfaceHighest,
+        outline = outline,
+        outlineVariant = outlineVariant,
+    )
+}
 
 private val AvoTypography = Typography(
     headlineLarge = TextStyle(

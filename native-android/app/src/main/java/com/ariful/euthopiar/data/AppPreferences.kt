@@ -456,14 +456,21 @@ class AppPreferences(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val durSec = o.optInt("durationSec", 0).coerceAtLeast(0)
+                    val rawDurFmt = o.optString("durationFormatted", "").trim()
+                    val cleanDurFmt = when {
+                        durSec > 0 && (rawDurFmt.isBlank() || rawDurFmt == "0:00") -> "%d:%02d".format(durSec / 60, durSec % 60)
+                        rawDurFmt == "0:00" -> ""
+                        else -> rawDurFmt
+                    }
                     add(
                         MusicTrack(
                             id = o.optString("id"),
                             title = o.optString("title"),
                             artist = o.optString("artist"),
                             album = o.optString("album"),
-                            durationSec = o.optInt("durationSec"),
-                            durationFormatted = o.optString("durationFormatted", "0:00"),
+                            durationSec = durSec,
+                            durationFormatted = cleanDurFmt,
                             coverUrl = o.optString("coverUrl"),
                             audioUrl = o.optString("audioUrl"),
                             releaseYear = o.optString("releaseYear"),
@@ -474,7 +481,8 @@ class AppPreferences(context: Context) {
                             artistId = o.optString("artistId"),
                             trackNumber = o.optInt("trackNumber", 0),
                             discNumber = o.optInt("discNumber", 1).coerceAtLeast(1),
-                            explicit = o.optBoolean("explicit", false)
+                            explicit = o.optBoolean("explicit", false),
+                            isVideo = o.optBoolean("isVideo", false)
                         )
                     )
                 }
@@ -505,6 +513,7 @@ class AppPreferences(context: Context) {
                 put("trackNumber", t.trackNumber)
                 put("discNumber", t.discNumber)
                 put("explicit", t.explicit)
+                put("isVideo", t.isVideo)
             })
         }
         return arr.toString()
