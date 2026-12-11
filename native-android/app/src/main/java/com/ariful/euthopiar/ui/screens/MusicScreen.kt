@@ -5469,7 +5469,14 @@ fun MusicNowPlayingSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFFFFE1ED))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                playerButtonGradientStart.copy(alpha = 0.96f),
+                                playerButtonGradientEnd.copy(alpha = 0.98f)
+                            )
+                        )
+                    )
             ) {
                 MusicLyricsOverlay(
                     controller = controller,
@@ -5477,12 +5484,12 @@ fun MusicNowPlayingSheet(
                     onBackToPlayer = { activeModalView = "player" },
                     onOpenQuality = { activeModalView = "quality" },
                     onOpenQueue = { activeModalView = "queue" },
-                    primaryButtonColor = Color(0xFFA70F59),
-                    secondaryButtonColor = Color(0xFFF8C4DA),
-                    buttonContentColor = Color.White,
-                    artworkBackgroundStart = Color(0xFFFFC6DC),
-                    artworkBackgroundEnd = Color(0xFFFFE1ED),
-                    artworkDominantColor = Color(0xFF741038)
+                    primaryButtonColor = playerPrimaryButtonColor,
+                    secondaryButtonColor = playerSecondaryButtonColor,
+                    buttonContentColor = playerButtonContentColor,
+                    artworkBackgroundStart = playerButtonGradientStart,
+                    artworkBackgroundEnd = playerButtonGradientEnd,
+                    artworkDominantColor = playerArtworkPalette.dominant
                 )
             }
         } else {
@@ -5559,7 +5566,14 @@ private fun MusicLyricsOverlay(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFFE1ED))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        artworkBackgroundStart.copy(alpha = 0.98f),
+                        artworkBackgroundEnd.copy(alpha = 0.99f)
+                    )
+                )
+            )
             .systemBarsPadding()
     ) {
         // Preserve the full-screen layout while tightening fixed controls on short displays.
@@ -5589,9 +5603,9 @@ private fun MusicLyricsOverlay(
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFFFFD5E5).copy(alpha = 0.36f),
-                                Color(0xFFFFE1ED).copy(alpha = 0.70f),
-                                Color(0xFFFFE1ED).copy(alpha = 0.96f)
+                                artworkDominantColor.copy(alpha = 0.24f),
+                                artworkBackgroundStart.copy(alpha = 0.34f),
+                                artworkBackgroundEnd.copy(alpha = 0.80f)
                             ),
                             radius = 900f
                         )
@@ -5623,11 +5637,11 @@ private fun MusicLyricsOverlay(
                             .clickable { onBackToPlayer() },
                         contentAlignment = Alignment.Center
                     ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Player", tint = Color(0xFF741038), modifier = Modifier.size(21.dp))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Player", tint = buttonContentColor, modifier = Modifier.size(21.dp))
                     }
                         Text(
                             text = "Lyrics",
-                            color = Color(0xFF741038),
+                            color = buttonContentColor,
                             fontSize = 20.sp,
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold
@@ -5642,14 +5656,14 @@ private fun MusicLyricsOverlay(
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 112.dp)) {
                         Text(
                             text = "NOW PLAYING",
-                            color = Color(0xFFA70F59).copy(alpha = 0.72f),
+                            color = buttonContentColor.copy(alpha = 0.78f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
                         Text(
                             text = track.album.ifBlank { track.title },
-                            color = Color(0xFF741038).copy(alpha = 0.72f),
+                            color = buttonContentColor.copy(alpha = 0.68f),
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -5687,7 +5701,7 @@ private fun MusicLyricsOverlay(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularProgressIndicator(color = primaryButtonColor, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
-                            Text("Loading lyrics...", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp)
+                            Text("Loading lyrics...", color = buttonContentColor.copy(alpha = 0.70f), fontSize = 12.5.sp)
                         }
                     }
 
@@ -5766,7 +5780,7 @@ private fun MusicLyricsOverlay(
                                                     val easedProgress = progress * progress * (3f - 2f * progress)
                                                     val baseAlpha = if (word.isBackground) 0.30f else 0.48f
                                                     val accentAlpha = if (word.isBackground) 0.72f else 1f
-                                                    val base = Color(0xFF741038).copy(alpha = baseAlpha)
+                                                    val base = artworkDominantColor.copy(alpha = baseAlpha)
                                                     val accent = primaryButtonColor.copy(alpha = accentAlpha)
                                                     val color = Color(
                                                         red = base.red + (accent.red - base.red) * easedProgress,
@@ -5802,7 +5816,7 @@ private fun MusicLyricsOverlay(
                                         Text(
                                             text = styledLine,
                                             fontFamily = FontFamily.Serif,
-                                            color = if (isActive) Color(0xFF590729) else Color(0xFF741038).copy(alpha = 0.42f),
+                                            color = if (isActive) buttonContentColor else artworkDominantColor.copy(alpha = 0.48f),
                                             fontSize = if (isActive) { if (compactLyricsLayout) 28.sp else 38.sp } else if (compactLyricsLayout) 23.sp else 31.sp,
                                             fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                                             lineHeight = if (isActive) { if (compactLyricsLayout) 34.sp else 44.sp } else if (compactLyricsLayout) 29.sp else 38.sp,
@@ -5827,7 +5841,7 @@ private fun MusicLyricsOverlay(
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
                                 text = lyricsData?.plainLyrics ?: "Lyrics are not available for this track yet.",
-                                color = Color(0xFF741038).copy(alpha = 0.82f),
+                                color = buttonContentColor.copy(alpha = 0.82f),
                                 fontSize = 16.5.sp,
                                 lineHeight = 26.sp,
                                 textAlign = TextAlign.Center
@@ -5852,10 +5866,10 @@ private fun MusicLyricsOverlay(
                         modifier = Modifier.size(if (compactLyricsLayout) 48.dp else 56.dp).clip(RoundedCornerShape(12.dp))
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(track.title, color = Color(0xFF590729), fontSize = 18.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.artist, color = Color(0xFF741038).copy(alpha = 0.72f), fontSize = 14.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, color = buttonContentColor, fontSize = 18.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = buttonContentColor.copy(alpha = 0.72f), fontSize = 14.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(Icons.Rounded.Info, "Audio details", tint = Color(0xFF741038), modifier = Modifier.size(22.dp).clickable { onBackToPlayer(); onOpenQuality() })
+                    Icon(Icons.Rounded.Info, "Audio details", tint = buttonContentColor, modifier = Modifier.size(22.dp).clickable { onBackToPlayer(); onOpenQuality() })
                 }
 
                 ArtworkAccentProgressBar(
@@ -6004,12 +6018,12 @@ private fun MusicLyricsOverlay(
                         Icon(
                             Icons.Rounded.Shuffle,
                             null,
-                            tint = if (controller.isShuffled) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
+                            tint = if (controller.isShuffled) primaryButtonColor else buttonContentColor.copy(alpha = 0.82f),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Shuffle",
-                            color = if (controller.isShuffled) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
+                            color = if (controller.isShuffled) primaryButtonColor else buttonContentColor.copy(alpha = 0.82f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -6052,14 +6066,14 @@ private fun MusicLyricsOverlay(
                         Icon(
                             imageVector = if (controller.repeatMode == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = "Repeat",
-                            tint = if (repActive) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
+                            tint = if (repActive) primaryButtonColor else buttonContentColor.copy(alpha = 0.82f),
                             modifier = Modifier
                                 .size(16.dp)
                                 .graphicsLayer { rotationZ = repeatAngle }
                         )
                         Text(
                             text = if (controller.repeatMode == "one") "Repeat 1" else "Repeat",
-                            color = if (repActive) primaryButtonColor else Color(0xFF741038).copy(alpha = 0.82f),
+                            color = if (repActive) primaryButtonColor else buttonContentColor.copy(alpha = 0.82f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -6110,7 +6124,7 @@ private fun MusicLyricsOverlay(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = audioOutput.second,
-                                    color = Color(0xFF741038),
+                                    color = buttonContentColor,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -6118,13 +6132,13 @@ private fun MusicLyricsOverlay(
                                 )
                                 Text(
                                     text = if (audioOutput.third) "Connected" else "${controller.audioQuality} kbps Master",
-                                    color = Color(0xFF741038).copy(alpha = 0.64f),
+                                    color = buttonContentColor.copy(alpha = 0.64f),
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
                             }
                         }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFF741038).copy(alpha = 0.70f), modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = buttonContentColor.copy(alpha = 0.70f), modifier = Modifier.size(18.dp))
                     }
 
                     val qIdx = controller.queue.indexOfFirst { it.id == track.id }
@@ -6156,16 +6170,16 @@ private fun MusicLyricsOverlay(
                                 Icon(Icons.Rounded.PlaylistPlay, null, tint = buttonContentColor, modifier = Modifier.size(18.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Queue", color = Color(0xFF741038), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Queue", color = buttonContentColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 Text(
                                     text = if (controller.queue.isNotEmpty()) "${qIdx + 1} of ${controller.queue.size}" else "Empty",
-                                    color = Color(0xFF741038).copy(alpha = 0.64f),
+                                    color = buttonContentColor.copy(alpha = 0.64f),
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
                             }
                         }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0xFF741038).copy(alpha = 0.70f), modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = buttonContentColor.copy(alpha = 0.70f), modifier = Modifier.size(18.dp))
                     }
                 }
             }
