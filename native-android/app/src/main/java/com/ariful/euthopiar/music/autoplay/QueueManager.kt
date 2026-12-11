@@ -208,7 +208,7 @@ class QueueManager(
             cursor = 0
             return QueueItem(context[order[0]], Origin.CONTEXT, contextPos = 0)
         }
-        if (autoplayEnabled && radioModeEnabled) {
+        if (radioModeEnabled) {
             ensureAutoplay()
             val pick = autoplay.removeFirstOrNull() ?: return null
             if (autoplay.size < cfg.refillBelow) ensureAutoplay()
@@ -251,7 +251,7 @@ class QueueManager(
         }
         val contextExhausted = cursor < 0 || cursor + 1 >= order.size
         val wraps = repeatMode == RepeatMode.ALL && cursor >= 0
-        if (out.size < n && contextExhausted && !wraps && autoplayEnabled && radioModeEnabled) {
+        if (out.size < n && contextExhausted && !wraps && radioModeEnabled) {
             ensureAutoplay()
             for (p in autoplay) {
                 if (out.size >= n) break
@@ -295,7 +295,7 @@ class QueueManager(
     }
 
     private fun ensureAutoplay() {
-        if (!autoplayEnabled || !radioModeEnabled) return
+        if (!radioModeEnabled) return
         if (!autoplayStarted) {
             engine.startAutoplay(anchorIds())
             autoplayStarted = true
