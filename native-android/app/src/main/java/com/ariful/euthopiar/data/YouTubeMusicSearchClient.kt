@@ -296,6 +296,7 @@ internal object YouTubeMusicSearchClient {
 
     private fun findDuration(root: JSONObject): Int {
         val candidates = ArrayList<String>()
+        val numericDurations = ArrayList<Int>()
 
         fun collect(value: Any?, key: String = "") {
             when (value) {
@@ -316,12 +317,13 @@ internal object YouTubeMusicSearchClient {
                 is String -> if (key == "lengthText" || key == "simpleText") candidates.add(value)
                 is Number -> if (key == "lengthSeconds" || key == "durationSeconds") {
                     val seconds = value.toInt()
-                    if (seconds in 1..86_400) return seconds
+                    if (seconds in 1..86_400) numericDurations.add(seconds)
                 }
             }
         }
 
         collect(root)
+        numericDurations.firstOrNull()?.let { return it }
         for (candidate in candidates) {
             val match = Regex("(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)").find(candidate)
                 ?: continue
