@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -5457,29 +5456,37 @@ fun MusicNowPlayingSheet(
 
     // Keep lyrics inside the now-playing sheet rather than opening a second Dialog window.
     // This lets the view occupy the actual sheet bounds and removes the floating-window look.
-    AnimatedVisibility(
-        visible = activeModalView == "lyrics",
-        enter = fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 18 },
-        exit = fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 20 }
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFFFFE1ED))
-        ) {
-            MusicLyricsOverlay(
-                controller = controller,
-                audioOutput = audioOutput,
-                onBackToPlayer = { activeModalView = "player" },
-                onOpenQuality = { activeModalView = "quality" },
-                onOpenQueue = { activeModalView = "queue" },
-                primaryButtonColor = Color(0xFFA70F59),
-                secondaryButtonColor = Color(0xFFF8C4DA),
-                buttonContentColor = Color.White,
-                artworkBackgroundStart = Color(0xFFFFC6DC),
-                artworkBackgroundEnd = Color(0xFFFFE1ED),
-                artworkDominantColor = Color(0xFF741038)
-            )
+    AnimatedContent(
+        targetState = activeModalView == "lyrics",
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            (fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 18 }) togetherWith
+                (fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 20 })
+        },
+        label = "lyricsScreenTransition"
+    ) { showLyrics ->
+        if (showLyrics) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFFE1ED))
+            ) {
+                MusicLyricsOverlay(
+                    controller = controller,
+                    audioOutput = audioOutput,
+                    onBackToPlayer = { activeModalView = "player" },
+                    onOpenQuality = { activeModalView = "quality" },
+                    onOpenQueue = { activeModalView = "queue" },
+                    primaryButtonColor = Color(0xFFA70F59),
+                    secondaryButtonColor = Color(0xFFF8C4DA),
+                    buttonContentColor = Color.White,
+                    artworkBackgroundStart = Color(0xFFFFC6DC),
+                    artworkBackgroundEnd = Color(0xFFFFE1ED),
+                    artworkDominantColor = Color(0xFF741038)
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.fillMaxSize())
         }
     }
         }
