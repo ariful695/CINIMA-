@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import CryptoJS from 'crypto-js';
+import * as cheerio from 'cheerio';
 
 export const musicRouter = Router();
 export const flixMusicRouter = Router();
@@ -2884,6 +2885,89 @@ musicRouter.get('/artist', async (req: Request, res: Response) => {
   }
 });
 
+
+type ParsedLyricWord = { text: string; startMs: number; endMs: number; isBackground?: boolean };
+type ParsedLyricLine = { time: number; endTime: number; text: string; words: ParsedLyricWord[] };
+
+function parseLyricTimeMs(value: string | undefined): number {
+  if (!value) return 0;
+  const parts = value.trim().split(':');
+  let seconds = 0;
+  if (parts.length === 3) seconds = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  else if (parts.length === 2) seconds = Number(parts[0]) * 60 + Number(parts[1]);
+  else seconds = Number(parts[0]);
+  return Number.isFinite(seconds) ? Math.max(0, Math.round(seconds * 1000)) : 0;
+}
+
+function parseBetterLyricsTtml(ttml: string): ParsedLyricLine[] {
+  if (!ttml || ttml.length > 2_000_000) return [];
+  const $ = cheerio.load(ttml, { xmlMode: true, decodeEntities: true });
+  const lines: ParsedLyricLine[] = [];
+  $('p').each((_, paragraph) => {
+    const p = $(paragraph);
+    const words: ParsedLyricWord[] = [];
+    const collect = (element: any, background = false) => {
+      $(element).contents().each((__, node: any) => {
+        if (node.type !== 'tag') return;
+        const child = $(node);
+        if (node.name?.toLowerCase() !== 'span') {
+          collect(node, background);
+          return;
+        }
+        const role = child.attr('ttm:role') || child.attr('role') || '';
+        const isBackground = background || role === 'x-bg';
+        const begin = child.attr('begin');
+        const end = child.attr('end');
+        if (begin) {
+          const text = child.text();
+          const startMs = parseLyricTimeMs(begin);
+          const endMs = Math.max(startMs, parseLyricTimeMs(end));
+          if (text.trim()) words.push({ text, startMs, endMs, isBackground });
+        } else {
+          collect(node, isBackground);
+        }
+      });
+    };
+    collect(paragraph);
+    const text = words.map((word) => word.text).join('').trim();
+    if (!text || words.length === 0) return;
+    const startMs = parseLyricTimeMs(p.attr('begin')) || words[0].startMs;
+    const endMs = parseLyricTimeMs(p.attr('end')) || words[words.length - 1].endMs;
+    lines.push({ time: startMs / 1000, endTime: endMs / 1000, text, words });
+  });
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+function parseBetterLyricsQrc(xml: string): ParsedLyricLine[] {
+  if (!xml || xml.length > 2_000_000) return [];
+  const match = xml.match(/LyricContent="([\s\S]*?)"\s*(?:\/?>|[a-zA-Z]+=)/i);
+  const body = (match?.[1] || xml).replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#39;|&#039;/g, "'");
+  const lines: ParsedLyricLine[] = [];
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    const header = line.match(/^\[(\d+),(\d+)\]/);
+    if (!header) continue;
+    const rest = line.slice(header[0].length);
+    const words: ParsedLyricWord[] = [];
+    const token = /\((\d+),(\d+)\)/g;
+    let cursor = 0;
+    for (const found of rest.matchAll(token)) {
+      const index = found.index ?? 0;
+      const wordText = rest.slice(cursor, index);
+      if (wordText.trim()) {
+        const startMs = Number(found[1]);
+        words.push({ text: wordText, startMs, endMs: startMs + Number(found[2]) });
+      }
+      cursor = index + found[0].length;
+    }
+    const text = words.map((word) => word.text).join('').trim();
+    if (!text || !words.length) continue;
+    const startMs = Number(header[1]);
+    lines.push({ time: startMs / 1000, endTime: (startMs + Number(header[2])) / 1000, text, words });
+  }
+  return lines.sort((a, b) => a.time - b.time);
+}
+
 function parseLrcLines(syncedLyrics: string): Array<{ time: number; text: string }> {
   const lines: Array<{ time: number; text: string }> = [];
   for (const line of syncedLyrics.split('\n')) {
@@ -2900,113 +2984,114 @@ function parseLrcLines(syncedLyrics: string): Array<{ time: number; text: string
   return lines;
 }
 
-// 7. Synced Karaoke Lyrics (Enhanced LRCLib exact + search fallback + JioSaavn fallback)
+// 7. Synchronized lyrics: syllable/word timing first, authentic LRC fallback second.
 musicRouter.get('/lyrics', async (req: Request, res: Response) => {
   const rawTrack = String(req.query.track || '').trim();
   const rawArtist = String(req.query.artist || '').trim();
   const songId = String(req.query.id || '').trim();
   const durationSec = Number(req.query.duration || 0);
-
+  const album = String(req.query.album || '').trim();
   if (!rawTrack) return res.status(400).json({ error: 'Missing track parameter' });
 
   const cleanTrack = stripTrackSuffixes(rawTrack);
   const primaryArtist = rawArtist.split(',')[0].trim();
+  const duration = Math.round(durationSec > 0 ? durationSec : 0);
 
   try {
-    // 1. Try LRCLib exact lookup with cleaned title
-    const lrclibUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTrack)}&artist_name=${encodeURIComponent(primaryArtist)}`;
+    if (primaryArtist && duration > 0) {
+      const params = new URLSearchParams({ s: cleanTrack, a: primaryArtist, al: album || cleanTrack, d: String(duration) });
+      const ttmlRes = await fetch('https://api.betterlyrics.org/getLyrics?' + params.toString(), {
+        headers: { 'User-Agent': 'AVOPLAY/1.0', Accept: 'application/json' },
+        signal: AbortSignal.timeout(4500),
+      }).catch(() => null);
+      if (ttmlRes?.ok) {
+        const data: any = await ttmlRes.json().catch(() => null);
+        const lines = parseBetterLyricsTtml(String(data?.ttml || ''));
+        const score = typeof data?.score === 'number' ? data.score : null;
+        if (lines.length && (score === null || score >= 0.65)) {
+          return res.json({
+            synced: true, syncLevel: 'syllable', provider: 'betterlyrics-ttml',
+            lines, plainLyrics: lines.map((line) => line.text).join('\n'), matchScore: score,
+          });
+        }
+      }
+
+      const qrcRes = await fetch('https://api.betterlyrics.org/qq/getLyrics?' + params.toString(), {
+        headers: { 'User-Agent': 'AVOPLAY/1.0', Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => null);
+      if (qrcRes?.ok) {
+        const data: any = await qrcRes.json().catch(() => null);
+        const lines = parseBetterLyricsQrc(String(data?.lyrics || ''));
+        if (lines.length) {
+          return res.json({
+            synced: true, syncLevel: 'word', provider: 'betterlyrics-qq',
+            lines, plainLyrics: lines.map((line) => line.text).join('\n'),
+          });
+        }
+      }
+    }
+
+    const lrclibUrl = 'https://lrclib.net/api/get?track_name=' + encodeURIComponent(cleanTrack) +
+      '&artist_name=' + encodeURIComponent(primaryArtist);
     const lrcRes = await fetch(lrclibUrl, {
-      headers: { 'User-Agent': 'RhythmMusicPlayer/1.0' },
+      headers: { 'User-Agent': 'AVOPLAY/1.0' },
       signal: AbortSignal.timeout(4000),
     }).catch(() => null);
-
-    if (lrcRes && lrcRes.ok) {
-      const lrcData = await lrcRes.json().catch(() => null);
+    if (lrcRes?.ok) {
+      const lrcData: any = await lrcRes.json().catch(() => null);
       if (lrcData?.syncedLyrics) {
         const lines = parseLrcLines(lrcData.syncedLyrics);
-        if (lines.length > 0) {
+        if (lines.length) {
           return res.json({
-            synced: true,
-            lines,
-            plainLyrics: lrcData.plainLyrics || lines.map((l) => l.text).join('\n'),
+            synced: true, syncLevel: 'line', provider: 'lrclib',
+            lines: lines.map((line, index) => ({
+              ...line, endTime: lines[index + 1]?.time ?? (duration || line.time + 8), words: [],
+            })),
+            plainLyrics: lrcData.plainLyrics || lines.map((line) => line.text).join('\n'),
           });
         }
       }
     }
 
-    // 2. Fallback to LRCLib search endpoint (handles slight title/artist formatting differences!)
-    const lrcSearchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanTrack} ${primaryArtist}`)}`;
-    const lrcSearchRes = await fetch(lrcSearchUrl, {
-      headers: { 'User-Agent': 'RhythmMusicPlayer/1.0' },
+    const searchUrl = 'https://lrclib.net/api/search?q=' + encodeURIComponent(cleanTrack + ' ' + primaryArtist);
+    const searchRes = await fetch(searchUrl, {
+      headers: { 'User-Agent': 'AVOPLAY/1.0' },
       signal: AbortSignal.timeout(4500),
     }).catch(() => null);
-
-    if (lrcSearchRes && lrcSearchRes.ok) {
-      const hits: any[] = await lrcSearchRes.json().catch(() => []);
-      const withSynced = hits.find((h) => h?.syncedLyrics);
+    if (searchRes?.ok) {
+      const hits: any[] = await searchRes.json().catch(() => []);
+      const withSynced = hits.find((hit) => hit?.syncedLyrics);
       if (withSynced) {
-        const lines = parseLrcLines(withSynced.syncedLyrics);
-        if (lines.length > 0) {
+        const parsed = parseLrcLines(withSynced.syncedLyrics);
+        if (parsed.length) {
           return res.json({
-            synced: true,
-            lines,
-            plainLyrics: withSynced.plainLyrics || lines.map((l) => l.text).join('\n'),
+            synced: true, syncLevel: 'line', provider: 'lrclib',
+            lines: parsed.map((line, index) => ({
+              ...line, endTime: parsed[index + 1]?.time ?? (duration || line.time + 8), words: [],
+            })),
+            plainLyrics: withSynced.plainLyrics || parsed.map((line) => line.text).join('\n'),
           });
         }
       }
-      const withPlain = hits.find((h) => h?.plainLyrics);
-      if (withPlain) {
-        const rawLines = String(withPlain.plainLyrics)
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const songDur = durationSec > 30 ? durationSec : 200;
-        const interval = (songDur - 15) / Math.max(1, rawLines.length);
-        return res.json({
-          synced: true,
-          lines: rawLines.map((text, idx) => ({
-            time: Math.round((6 + idx * interval) * 10) / 10,
-            text,
-          })),
-          plainLyrics: withPlain.plainLyrics,
-        });
+      const plainHit = hits.find((hit) => hit?.plainLyrics);
+      if (plainHit?.plainLyrics) {
+        return res.json({ synced: false, syncLevel: 'plain', provider: 'lrclib', lines: [], plainLyrics: String(plainHit.plainLyrics) });
       }
     }
 
-    // 3. Try JioSaavn plain lyrics if Saavn ID provided
     if (songId && !songId.startsWith('itunes-')) {
       const jioData = await saavnFetchJson(
-        `${SAAVN_BASE}?__call=lyrics.getLyrics&lyrics_id=${encodeURIComponent(songId)}&_format=json&_marker=0&api_version=4&ctx=web6dot0`,
-        3500,
-        null
+        SAAVN_BASE + '?__call=lyrics.getLyrics&lyrics_id=' + encodeURIComponent(songId) + '&_format=json&_marker=0&api_version=4&ctx=web6dot0',
+        3500, null
       );
-
       if (jioData?.lyrics) {
-          const cleanPlain = cleanHtmlEntities(jioData.lyrics).replace(/<br\s*\/?>/gi, '\n');
-          const rawLines = cleanPlain
-            .split('\n')
-            .map((l) => l.trim())
-            .filter(Boolean);
-
-          const songDur = durationSec > 30 ? durationSec : 180;
-          const interval = (songDur - 15) / Math.max(1, rawLines.length);
-
-          return res.json({
-            synced: true,
-            lines: rawLines.map((text, idx) => ({
-              time: Math.round((8 + idx * interval) * 10) / 10,
-              text,
-            })),
-            plainLyrics: cleanPlain,
-          });
-        }
+        const plain = cleanHtmlEntities(String(jioData.lyrics)).replace(/<br\s*\/?>/gi, '\n');
+        return res.json({ synced: false, syncLevel: 'plain', provider: 'jiosaavn', lines: [], plainLyrics: plain });
+      }
     }
 
-    res.json({
-      synced: false,
-      lines: [],
-      plainLyrics: `Lyrics unavailable for "${rawTrack}".`,
-    });
+    res.json({ synced: false, syncLevel: 'none', lines: [], plainLyrics: null });
   } catch (err) {
     console.error('[MusicRouter] Lyrics error:', err);
     res.status(500).json({ error: 'Failed to resolve lyrics' });
