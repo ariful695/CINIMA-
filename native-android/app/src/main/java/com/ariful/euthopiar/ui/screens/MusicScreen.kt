@@ -199,7 +199,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import com.ariful.euthopiar.ui.components.EqualizerBars
-import com.ariful.euthopiar.ui.components.NeonAudioVisualizer
 import com.ariful.euthopiar.ui.components.PeanutDoubleShape
 import com.ariful.euthopiar.ui.components.ScallopActionButton
 import com.ariful.euthopiar.ui.components.ScallopCookieShape
@@ -4249,10 +4248,10 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
         backgroundEnd = Color(0xFF171321),
         control = Color(0xFF7656A8),
         ring = Color(0xFFD0B2F2),
-        playerBackground = Color(0xFFF4F0FF),
-        playerSurface = Color(0xFFE9E0FF),
-        playerContent = Color(0xFF241A36),
-        playerAccent = Color(0xFF6750A4)
+        playerBackground = Color.Black,
+        playerSurface = Color(0xFF17131F),
+        playerContent = Color(0xFFF5F1FF),
+        playerAccent = Color(0xFF8C6CFF)
     )
     var palette by remember(resolvedArtworkUrl) { mutableStateOf(fallback) }
 
@@ -4333,27 +4332,23 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
                     (saturation * 0.58f).coerceIn(0.18f, 0.72f),
                     0.94f
                 )
-                // Metrolist-style light player scheme: a pale artwork-tinted canvas,
-                // a slightly stronger surface, and a dark dominant-hue accent for controls.
-                val playerBackground = Color.hsv(
-                    hue,
-                    (saturation * 0.24f).coerceIn(0.08f, 0.34f),
-                    0.97f
-                )
+                // Metrolist-style AMOLED player scheme: pure black canvas, dark
+                // same-hue surfaces, bright readable content, and a vivid accent.
+                val playerBackground = Color.Black
                 val playerSurface = Color.hsv(
                     hue,
-                    (saturation * 0.34f).coerceIn(0.12f, 0.46f),
-                    0.88f
+                    (saturation * 0.72f).coerceIn(0.18f, 0.66f),
+                    (value * 0.30f).coerceIn(0.10f, 0.24f)
                 )
                 val playerContent = Color.hsv(
                     hue,
-                    (saturation * 0.78f).coerceIn(0.20f, 0.82f),
-                    0.20f
+                    (saturation * 0.18f).coerceIn(0.08f, 0.30f),
+                    0.96f
                 )
                 val playerAccent = Color.hsv(
                     hue,
-                    (saturation * 0.96f).coerceIn(0.28f, 0.92f),
-                    0.34f
+                    (saturation * 0.88f).coerceIn(0.34f, 0.96f),
+                    (value * 0.92f).coerceIn(0.60f, 0.96f)
                 )
 
                 MiniPlayerArtworkPalette(
@@ -4794,7 +4789,7 @@ fun MusicNowPlayingSheet(
                                 .padding(horizontal = 13.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                "RHYTHM STUDIO",
+                                "NOW PLAYING",
                                 color = playerPrimaryButtonColor,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -5111,53 +5106,11 @@ fun MusicNowPlayingSheet(
                                                 )
                                             )
                                     )
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(12.dp)
-                                            .size(width = 34.dp, height = 5.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f))
-                                    )
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(12.dp)
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(playerSecondaryButtonColor.copy(alpha = 0.90f))
-                                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Album,
-                                            contentDescription = null,
-                                            tint = playerPrimaryButtonColor,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
 
-                        // Small floating accent, deliberately decorative and not audio-reactive.
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = (-38).dp, y = 28.dp)
-                                .size(11.dp)
-                                .graphicsLayer { translationY = -artworkPhase * 7.dp.toPx() }
-                                .background(playerArtworkPalette.ring, CircleShape)
-                                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f), CircleShape)
-                        )
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomStart)
-                                .offset(x = 42.dp, y = (-24).dp)
-                                .size(7.dp)
-                                .graphicsLayer { translationY = artworkPhase * 5.dp.toPx() }
-                                .background(playerArtworkPalette.ring, CircleShape)
-                        )
+
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
