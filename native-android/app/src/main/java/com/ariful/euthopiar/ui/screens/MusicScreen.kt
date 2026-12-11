@@ -3,6 +3,7 @@ package com.ariful.euthopiar.ui.screens
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
@@ -103,6 +104,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -4192,7 +4194,11 @@ private data class MiniPlayerArtworkPalette(
     val backgroundStart: Color,
     val backgroundEnd: Color,
     val control: Color,
-    val ring: Color
+    val ring: Color,
+    val playerBackground: Color,
+    val playerSurface: Color,
+    val playerContent: Color,
+    val playerAccent: Color
 )
 
 private object MiniPlayerArtworkPaletteCache {
@@ -4219,7 +4225,11 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
         backgroundStart = Color(0xFF302044),
         backgroundEnd = Color(0xFF171321),
         control = Color(0xFF7656A8),
-        ring = Color(0xFFD0B2F2)
+        ring = Color(0xFFD0B2F2),
+        playerBackground = Color(0xFFF4F0FF),
+        playerSurface = Color(0xFFE9E0FF),
+        playerContent = Color(0xFF241A36),
+        playerAccent = Color(0xFF6750A4)
     )
     var palette by remember(imageUrl) { mutableStateOf(fallback) }
 
@@ -4300,13 +4310,39 @@ private fun rememberArtworkPalette(imageUrl: String?): MiniPlayerArtworkPalette 
                     (saturation * 0.58f).coerceIn(0.18f, 0.72f),
                     0.94f
                 )
+                // Metrolist-style light player scheme: a pale artwork-tinted canvas,
+                // a slightly stronger surface, and a dark dominant-hue accent for controls.
+                val playerBackground = Color.hsv(
+                    hue,
+                    (saturation * 0.24f).coerceIn(0.08f, 0.34f),
+                    0.97f
+                )
+                val playerSurface = Color.hsv(
+                    hue,
+                    (saturation * 0.34f).coerceIn(0.12f, 0.46f),
+                    0.88f
+                )
+                val playerContent = Color.hsv(
+                    hue,
+                    (saturation * 0.78f).coerceIn(0.20f, 0.82f),
+                    0.20f
+                )
+                val playerAccent = Color.hsv(
+                    hue,
+                    (saturation * 0.96f).coerceIn(0.28f, 0.92f),
+                    0.34f
+                )
 
                 MiniPlayerArtworkPalette(
                     dominant = Color(dominantSwatch.rgb),
                     backgroundStart = backgroundStart,
                     backgroundEnd = backgroundEnd,
                     control = control,
-                    ring = ring
+                    ring = ring,
+                    playerBackground = playerBackground,
+                    playerSurface = playerSurface,
+                    playerContent = playerContent,
+                    playerAccent = playerAccent
                 )
             }.getOrDefault(fallback)
         }
@@ -4545,20 +4581,26 @@ fun MusicNowPlayingSheet(
     // Reuse the same artwork-derived palette for every playback control in the expanded player.
     val playerArtworkPalette = rememberArtworkPalette(track.coverUrl)
     val playerPrimaryButtonColor by animateColorAsState(
-        targetValue = playerArtworkPalette.control,
+        targetValue = playerArtworkPalette.playerAccent,
         animationSpec = tween(520),
         label = "playerArtworkButtonColor"
     )
     val playerSecondaryButtonColor by animateColorAsState(
-        targetValue = playerArtworkPalette.control.copy(alpha = 0.22f),
+        targetValue = playerArtworkPalette.playerSurface.copy(alpha = 0.92f),
         animationSpec = tween(520),
         label = "playerArtworkSecondaryButtonColor"
     )
-    val playerButtonContentColor = if (playerPrimaryButtonColor.luminance() > 0.179f) {
-        Color(0xFF171321)
-    } else {
-        Color.White
-    }
+    val playerButtonContentColor = playerArtworkPalette.playerContent
+    val playerBackgroundColor by animateColorAsState(
+        targetValue = playerArtworkPalette.playerBackground,
+        animationSpec = tween(620),
+        label = "playerArtworkBackground"
+    )
+    val playerSurfaceColor by animateColorAsState(
+        targetValue = playerArtworkPalette.playerSurface,
+        animationSpec = tween(580),
+        label = "playerArtworkSurface"
+    )
     val playerButtonGradientStart by animateColorAsState(
         targetValue = playerArtworkPalette.backgroundStart,
         animationSpec = tween(560),
@@ -4663,24 +4705,23 @@ fun MusicNowPlayingSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        containerColor = playerBackgroundColor,
+        contentColor = playerButtonContentColor,
         dragHandle = null
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            playerArtworkPalette.backgroundStart.copy(alpha = 0.30f),
-                            playerArtworkPalette.dominant.copy(alpha = 0.10f),
-                            MaterialTheme.colorScheme.background
-                        ),
-                        radius = 960f
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                playerBackgroundColor,
+                                playerSurfaceColor.copy(alpha = 0.92f),
+                                playerBackgroundColor
+                            )
+                        )
                     )
-                )
         ) {
             Column(
                 modifier = Modifier
@@ -4882,8 +4923,8 @@ fun MusicNowPlayingSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+.background(playerSurfaceColor.copy(alpha = 0.88f))
+                                    .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -5131,7 +5172,7 @@ fun MusicNowPlayingSheet(
                             Column {
                                 Text(
                                     text = t.title,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = playerButtonContentColor,
                                     fontSize = 23.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -5139,7 +5180,7 @@ fun MusicNowPlayingSheet(
                                 )
                                 Text(
                                     text = t.artist,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                    color = playerButtonContentColor.copy(alpha = 0.72f),
                                     fontSize = 14.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -5156,20 +5197,33 @@ fun MusicNowPlayingSheet(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(playerSecondaryButtonColor)
                                     .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
-                                    .clickable { activeModalView = "lyrics" },
+                                    .clickable {
+                                        val shareText = "${track.title} — ${track.artist}"
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(
+                                                    Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                                    },
+                                                    "Share song"
+                                                )
+                                            )
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Subtitles, "Lyrics", tint = playerPrimaryButtonColor, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Share, "Share", tint = playerPrimaryButtonColor, modifier = Modifier.size(20.dp))
                             }
 
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (liked) MaterialTheme.colorScheme.errorContainer else playerSecondaryButtonColor)
+                                    .background(if (liked) playerPrimaryButtonColor.copy(alpha = 0.22f) else playerSecondaryButtonColor)
                                     .border(
                                         1.dp,
-                                        if (liked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                        if (liked) playerPrimaryButtonColor else playerPrimaryButtonColor.copy(alpha = 0.16f),
                                         RoundedCornerShape(14.dp)
                                     )
                                     .clickable {
@@ -5195,7 +5249,7 @@ fun MusicNowPlayingSheet(
                                 Icon(
                                     imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = "Like",
-                                    tint = if (liked) MaterialTheme.colorScheme.error else playerPrimaryButtonColor,
+                                    tint = playerPrimaryButtonColor,
                                     modifier = Modifier
                                         .size(20.dp)
                                         .graphicsLayer {
@@ -5213,10 +5267,10 @@ fun MusicNowPlayingSheet(
                                 .fillMaxWidth()
                                 .padding(top = 8.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.48f))
+                                .background(playerSurfaceColor.copy(alpha = 0.86f))
                                 .border(
                                     1.dp,
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.18f),
+                                    playerPrimaryButtonColor.copy(alpha = 0.20f),
                                     RoundedCornerShape(16.dp)
                                 )
                                 .clickable { controller.retryCurrentTrack() }
@@ -5227,19 +5281,19 @@ fun MusicNowPlayingSheet(
                             Icon(
                                 Icons.Rounded.Refresh,
                                 contentDescription = "Retry audio",
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = playerPrimaryButtonColor,
                                 modifier = Modifier.size(19.dp)
                             )
                             Text(
                                 controller.errorMessage.orEmpty(),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = playerButtonContentColor,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 "RETRY",
-                                color = MaterialTheme.colorScheme.error,
+                                color = playerPrimaryButtonColor,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -5253,15 +5307,8 @@ fun MusicNowPlayingSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(28.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        playerArtworkPalette.backgroundStart.copy(alpha = 0.16f),
-                                        playerArtworkPalette.backgroundEnd.copy(alpha = 0.28f)
-                                    )
-                                )
-                            )
-                            .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.30f), RoundedCornerShape(28.dp))
+                            .background(playerSurfaceColor.copy(alpha = 0.88f))
+                            .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
                             .padding(horizontal = 18.dp, vertical = 17.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -5276,15 +5323,7 @@ fun MusicNowPlayingSheet(
                                     .weight(1f)
                                     .height(64.dp)
                                     .clip(RoundedCornerShape(playShapeRadius))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            if (controller.isPlaying) {
-                                                listOf(playerButtonGradientStart, playerPrimaryButtonColor)
-                                            } else {
-                                                listOf(playerButtonGradientStart, playerPrimaryButtonColor)
-                                            }
-                                        )
-                                    )
+                                    .background(playerPrimaryButtonColor)
                                     .border(1.dp, playerButtonContentColor.copy(alpha = 0.24f), RoundedCornerShape(playShapeRadius))
                                     .clickable { controller.togglePlayPause() },
                                 horizontalArrangement = Arrangement.Center,
@@ -5372,15 +5411,15 @@ fun MusicNowPlayingSheet(
                                     colors = SliderDefaults.colors(
                                         thumbColor = playerPrimaryButtonColor,
                                         activeTrackColor = playerPrimaryButtonColor,
-                                        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+                                        inactiveTrackColor = playerButtonContentColor.copy(alpha = 0.18f)
                                     )
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(formatAudioMs(controller.currentPosMs), color = RhythmSubText, fontSize = 11.sp)
-                                    Text(formatAudioDuration(controller.durationMs), color = RhythmSubText, fontSize = 11.sp)
+                                    Text(formatAudioMs(controller.currentPosMs), color = playerButtonContentColor.copy(alpha = 0.66f), fontSize = 11.sp)
+                                    Text(formatAudioDuration(controller.durationMs), color = playerButtonContentColor.copy(alpha = 0.66f), fontSize = 11.sp)
                                 }
                             }
                         }
@@ -5399,7 +5438,7 @@ fun MusicNowPlayingSheet(
                                 .weight(1f, fill = false)
                                 .height(42.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (audioOutput.third) MaterialTheme.colorScheme.secondaryContainer else playerSecondaryButtonColor)
+                                .background(if (audioOutput.third) playerSurfaceColor else playerSurfaceColor.copy(alpha = 0.84f))
                                 .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(50))
                                 .clickable { activeModalView = "quality" }
                                 .padding(horizontal = 14.dp),
@@ -5418,7 +5457,7 @@ fun MusicNowPlayingSheet(
                             )
                             Text(
                                 text = audioOutput.second,
-                                color = if (audioOutput.third) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                                color = playerButtonContentColor.copy(alpha = 0.88f),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -5433,7 +5472,7 @@ fun MusicNowPlayingSheet(
                             modifier = Modifier
                                 .height(42.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(playerSecondaryButtonColor.copy(alpha = 0.58f))
+                                .background(playerSurfaceColor.copy(alpha = 0.84f))
                                 .border(1.dp, playerPrimaryButtonColor.copy(alpha = 0.20f), RoundedCornerShape(50))
                                 .clickable { activeModalView = "queue" }
                                 .padding(horizontal = 14.dp),
@@ -5443,7 +5482,7 @@ fun MusicNowPlayingSheet(
                             Icon(Icons.Rounded.PlaylistPlay, null, tint = playerPrimaryButtonColor, modifier = Modifier.size(18.dp))
                             Text(
                                 text = "Queue ${if (controller.queue.isNotEmpty()) "${qIdx + 1}/${controller.queue.size}" else "0/0"}",
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                                color = playerButtonContentColor.copy(alpha = 0.88f),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
