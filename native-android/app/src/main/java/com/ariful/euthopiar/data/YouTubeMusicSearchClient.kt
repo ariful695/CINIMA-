@@ -248,7 +248,17 @@ internal object YouTubeMusicSearchClient {
         val image = thumbnail(card)
         if (title.isBlank()) return null
         if (videoId.isNotBlank()) {
-            return ParsedMusic.Song(MusicTrack(videoId, title, subtitle.substringBefore(" • ").ifBlank { "Unknown Artist" }, coverUrl = image))
+            val duration = findDuration(card)
+            return ParsedMusic.Song(
+                MusicTrack(
+                    id = videoId,
+                    title = title,
+                    artist = subtitle.substringBefore(" • ").ifBlank { "Unknown Artist" },
+                    durationSec = duration,
+                    durationFormatted = if (duration > 0) "%d:%02d".format(duration / 60, duration % 60) else "0:00",
+                    coverUrl = image
+                )
+            )
         }
         if (browseId.isBlank()) return null
         return when {
@@ -285,10 +295,45 @@ internal object YouTubeMusicSearchClient {
     }
 
     private fun findDuration(root: JSONObject): Int {
-        val fixed = collectObjects(root, "musicResponsiveListItemFixedColumnRenderer").firstOrNull() ?: return 0
-        val raw = text(fixed.optJSONObject("text"))
-        val match = Regex("(\\d{1,2}):(\\d{2})").find(raw) ?: return 0
-        return (match.groupValues[1].toIntOrNull() ?: 0) * 60 + (match.groupValues[2].toIntOrNull() ?: 0)
+        val candidates = ArrayList<String>()
+
+        fun collect(value: Any?, key: String = "") {
+            when (value) {
+                is JSONObject -> {
+                    if (key == "lengthText" || key == "musicResponsiveListItemFixedColumnRenderer" ||
+                        key == "thumbnailOverlayTimeStatusRenderer"
+                    ) {
+                        text(value.optJSONObject("text")).takeIf { it.isNotBlank() }?.let(candidates::add)
+                        text(value).takeIf { it.isNotBlank() }?.let(candidates::add)
+                    }
+                    val keys = value.keys()
+                    while (keys.hasNext()) {
+                        val childKey = keys.next()
+                        collect(value.opt(childKey), childKey)
+                    }
+                }
+                is JSONArray -> for (i in 0 until value.length()) collect(value.opt(i), key)
+                is String -> if (key == "lengthText" || key == "simpleText") candidates.add(value)
+                is Number -> if (key == "lengthSeconds" || key == "durationSeconds") {
+                    val seconds = value.toInt()
+                    if (seconds in 1..86_400) return seconds
+                }
+            }
+        }
+
+        collect(root)
+        for (candidate in candidates) {
+            val match = Regex("(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)").find(candidate)
+                ?: continue
+            val parts = match.groupValues[1].split(':').mapNotNull(String::toIntOrNull)
+            val seconds = when (parts.size) {
+                2 -> parts[0] * 60 + parts[1]
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                else -> 0
+            }
+            if (seconds in 1..86_400) return seconds
+        }
+        return 0
     }
 
     private fun text(obj: JSONObject?): String {
