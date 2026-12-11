@@ -953,7 +953,7 @@ class MusicPlayerController(
             when {
                 isAlbum -> albumTracks.add(candidate)
                 isArtist -> artistTracks.add(candidate)
-                genreMatch && moodMatch -> relatedTracks.add(candidate)
+                (genreMatch || seedGenre.isBlank()) && moodMatch -> relatedTracks.add(candidate)
             }
         }
         return (albumTracks.shuffled() + artistTracks.shuffled() + relatedTracks.shuffled()).distinctBy { it.id }
