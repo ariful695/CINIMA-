@@ -333,7 +333,9 @@ fun MusicScreen(
                 surfaceVariant = musicPalette.tile,
                 onSurfaceVariant = musicPalette.textSecondary,
                 outline = musicPalette.border
-            )
+            ),
+            typography = MaterialTheme.typography,
+            shapes = MaterialTheme.shapes
         ) {
             MusicScreenContent(
                 repository = repository, controller = controller, listState = listState,
