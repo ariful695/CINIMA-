@@ -5470,12 +5470,12 @@ fun MusicNowPlayingSheet(
                 onBackToPlayer = { activeModalView = "player" },
                 onOpenQuality = { activeModalView = "quality" },
                 onOpenQueue = { activeModalView = "queue" },
-                primaryButtonColor = playerPrimaryButtonColor,
-                secondaryButtonColor = playerSecondaryButtonColor,
-                buttonContentColor = playerButtonContentColor,
-                artworkBackgroundStart = playerButtonGradientStart,
-                artworkBackgroundEnd = playerButtonGradientEnd,
-                artworkDominantColor = playerArtworkPalette.dominant
+                primaryButtonColor = Color(0xFFA70F59),
+                secondaryButtonColor = Color(0xFFF8C4DA),
+                buttonContentColor = Color.White,
+                artworkBackgroundStart = Color(0xFFFFC6DC),
+                artworkBackgroundEnd = Color(0xFFFFE1ED),
+                artworkDominantColor = Color(0xFF741038)
             )
         }
     }
@@ -5547,7 +5547,7 @@ private fun MusicLyricsOverlay(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(artworkBackgroundEnd.copy(alpha = 0.96f))
+            .background(Color(0xFFFFE1ED))
             .systemBarsPadding()
     ) {
         // Preserve the full-screen layout while tightening fixed controls on short displays.
@@ -5577,9 +5577,9 @@ private fun MusicLyricsOverlay(
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                artworkBackgroundStart.copy(alpha = 0.66f),
-                                artworkDominantColor.copy(alpha = 0.28f),
-                                artworkBackgroundEnd.copy(alpha = 0.94f)
+                                Color(0xFFFFD5E5).copy(alpha = 0.36f),
+                                Color(0xFFFFE1ED).copy(alpha = 0.70f),
+                                Color(0xFFFFE1ED).copy(alpha = 0.96f)
                             ),
                             radius = 900f
                         )
@@ -5611,11 +5611,11 @@ private fun MusicLyricsOverlay(
                             .clickable { onBackToPlayer() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Player", tint = Color.White, modifier = Modifier.size(21.dp))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Player", tint = Color(0xFF741038), modifier = Modifier.size(21.dp))
                     }
-                    Text(
-                        text = "Lyrics",
-                            color = Color.White,
+                        Text(
+                            text = "Lyrics",
+                            color = Color(0xFF741038),
                             fontSize = 18.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -5628,15 +5628,15 @@ private fun MusicLyricsOverlay(
                 ) {
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 112.dp)) {
                         Text(
-                            text = "Now Playing",
-                            color = Color.White,
+                            text = "NOW PLAYING",
+                            color = Color(0xFFA70F59).copy(alpha = 0.72f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
                         Text(
                             text = track.album.ifBlank { track.title },
-                            color = Color.White.copy(alpha = 0.62f),
+                            color = Color(0xFF741038).copy(alpha = 0.72f),
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -5659,13 +5659,13 @@ private fun MusicLyricsOverlay(
                 }
             }
 
-            // Centered Synced Karaoke Lyrics Flow
+            // Metrolist-inspired, large left-aligned synchronized lyrics
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(vertical = if (compactLyricsLayout) 4.dp else 8.dp),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.CenterStart
             ) {
                 when {
                     controller.lyricsLoading -> {
@@ -5682,8 +5682,8 @@ private fun MusicLyricsOverlay(
                         LazyColumn(
                             state = lyricsListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 16.dp else 52.dp, horizontal = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 9.dp else 20.dp)
+                            contentPadding = PaddingValues(vertical = if (compactLyricsLayout) 20.dp else 64.dp, horizontal = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 16.dp else 24.dp)
                         ) {
                             itemsIndexed(lines, key = { idx, ln -> "${track.id}-${ln.timeMs}-$idx" }) { idx, line ->
                                 val isActive = idx == activeLineIdx
@@ -5691,8 +5691,8 @@ private fun MusicLyricsOverlay(
                                 val lineAlpha by animateFloatAsState(
                                     targetValue = when {
                                         isActive -> 1f
-                                        isNear -> 0.56f
-                                        else -> 0.36f
+                                        isNear -> 0.48f
+                                        else -> 0.28f
                                     },
                                     animationSpec = tween(220),
                                     label = "lyricAlpha"
@@ -5771,7 +5771,7 @@ private fun MusicLyricsOverlay(
                                                     val easedProgress = progress * progress * (3f - 2f * progress)
                                                     val baseAlpha = if (word.isBackground) 0.30f else 0.48f
                                                     val accentAlpha = if (word.isBackground) 0.72f else 1f
-                                                    val base = Color.White.copy(alpha = baseAlpha)
+                                                    val base = Color(0xFF741038).copy(alpha = baseAlpha)
                                                     val accent = primaryButtonColor.copy(alpha = accentAlpha)
                                                     val color = Color(
                                                         red = base.red + (accent.red - base.red) * easedProgress,
@@ -5800,16 +5800,16 @@ private fun MusicLyricsOverlay(
                                             fontSize = if (compactLyricsLayout) 20.sp else 22.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             lineHeight = if (compactLyricsLayout) 26.sp else 30.sp,
-                                            textAlign = TextAlign.Center
+                                            textAlign = TextAlign.Start
                                         )
                                     } else {
                                         Text(
                                             text = styledLine,
-                                            color = Color.White,
-                                            fontSize = if (isActive) { if (compactLyricsLayout) 20.sp else 22.5.sp } else 18.sp,
-                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                            lineHeight = if (isActive) { if (compactLyricsLayout) 26.sp else 30.sp } else 24.sp,
-                                            textAlign = TextAlign.Center
+                                            color = if (isActive) Color(0xFF590729) else Color(0xFF741038).copy(alpha = 0.42f),
+                                            fontSize = if (isActive) { if (compactLyricsLayout) 28.sp else 38.sp } else if (compactLyricsLayout) 23.sp else 31.sp,
+                                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                            lineHeight = if (isActive) { if (compactLyricsLayout) 34.sp else 44.sp } else if (compactLyricsLayout) 29.sp else 38.sp,
+                                            textAlign = TextAlign.Start
                                         )
                                     }
                                 }
@@ -5845,8 +5845,22 @@ private fun MusicLyricsOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = if (compactLyricsLayout) 2.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 6.dp else 14.dp)
+                verticalArrangement = Arrangement.spacedBy(if (compactLyricsLayout) 6.dp else 11.dp)
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(if (compactLyricsLayout) 48.dp else 56.dp).clip(RoundedCornerShape(12.dp))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, color = Color(0xFF590729), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = Color(0xFF741038).copy(alpha = 0.72f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Rounded.Info, "Audio details", tint = Color(0xFF741038), modifier = Modifier.size(22.dp).clickable { onBackToPlayer(); onOpenQuality() })
+                }
+
                 ArtworkAccentProgressBar(
                     isPlaying = controller.isPlaying,
                     currentPosMs = controller.currentPosMs,
@@ -5855,7 +5869,7 @@ private fun MusicLyricsOverlay(
                     onSeekTo = { controller.seekTo(it) }
                 )
 
-                // 5-Button Playback Dock (#1C1E1C, 32dp radius)
+                // Metrolist-style rose playback dock
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5863,12 +5877,12 @@ private fun MusicLyricsOverlay(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    artworkBackgroundStart.copy(alpha = 0.30f),
-                                    artworkBackgroundEnd.copy(alpha = 0.42f)
+                                    Color(0xFFFFC6DC).copy(alpha = 0.48f),
+                                    Color(0xFFFFC6DC).copy(alpha = 0.48f)
                                 )
                             )
                         )
-                        .border(1.dp, artworkBackgroundStart.copy(alpha = 0.34f), RoundedCornerShape(32.dp))
+                        .border(1.dp, Color(0xFFE6A5BF).copy(alpha = 0.62f), RoundedCornerShape(32.dp))
                         .padding(if (compactLyricsLayout) 7.dp else 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
