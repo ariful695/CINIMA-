@@ -111,7 +111,7 @@ class MusicPlayerController(
         private set
     var currentAutoplayReasons by mutableStateOf<List<String>>(emptyList())
         private set
-    private var autoplayEnabledState by mutableStateOf(true)
+    private var autoplayEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_autoplay_enabled", true) ?: true)
     val autoplayEnabled: Boolean
         get() = autoplayEnabledState
     private var timeOfDayBiasEnabledState by mutableStateOf(prefs?.getSettingBoolean("music_time_of_day_bias", true) ?: true)
@@ -175,10 +175,9 @@ class MusicPlayerController(
         val initialSeeds = (prefs?.getRecentMusicTracks().orEmpty() + prefs?.getLikedTracks().orEmpty())
             .distinctBy { it.id }
         autoplayHost.initializeAsync(initialSeeds) {
-            // Continuous playback is mandatory; never let a saved OFF setting exhaust the queue.
-            autoplayEnabledState = true
-            autoplayHost.queue.autoplayEnabled = true
-            prefs?.setSettingBoolean("music_autoplay_enabled", true)
+            // Restore the user's Auto Play preference; normal queue continuation is independent
+            // from the separate, explicitly-started Song Radio recommendation mode.
+            autoplayEnabledState = autoplayHost.queue.autoplayEnabled
             syncEngineDiagnostics()
             refreshQueueState()
             refreshInsights()
@@ -292,28 +291,17 @@ class MusicPlayerController(
     private fun handleNaturalTrackEnd(controller: MediaController) {
         val cur = currentTrack ?: return
         finishTracking(EndReason.FINISHED)
-        val nextItem = autoplayHost.queue.next(naturalEnd = true)
-        if (nextItem == null) {
-            if (autoplayEnabled) {
-                fetchOnlineRadioFallbackAndPlay(cur)
-            } else {
-                isPlaying = false
-                refreshQueueState()
-            }
-            return
-        }
-        if (repeatMode == "one" && nextItem.track.id == cur.id) {
-            fadeInOnCurrentStart = false
-            controller.volume = 1f
-            beginTracking(cur, wasAutoplay = false)
-            controller.seekTo(0L)
-            controller.play()
+
+        // Repeat-one takes precedence. Otherwise Auto Play controls whether the current
+        // queue advances at end-of-track; it never invents a new radio queue.
+        if (!autoplayEnabled && repeatMode != "one") {
+            isPlaying = false
+            isBuffering = false
             refreshQueueState()
+            errorMessage = null
             return
         }
-        fadeInOnCurrentStart = crossfadeSeconds > 0
-        val nextMusic = autoplayHost.resolveMusicTrack(nextItem.track)
-        loadQueueItem(nextItem, nextMusic, isRestoring = false)
+        advanceQueue(naturalEnd = true, reasonOnEmpty = EndReason.FINISHED)
     }
 
     // ---------------------------------------------------------------- Audio Visualizer
@@ -664,12 +652,10 @@ class MusicPlayerController(
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
-        // Keep radio continuation active so a completed context never leaves playback idle.
-        autoplayEnabledState = true
-        prefs?.setSettingBoolean("music_autoplay_enabled", true)
-        autoplayHost.queue.autoplayEnabled = true
+        autoplayEnabledState = enabled
+        prefs?.setSettingBoolean("music_autoplay_enabled", enabled)
+        autoplayHost.queue.autoplayEnabled = enabled
         refreshQueueState()
-        currentTrack?.let { ensureOnlineCatalogDepth(it) }
         prefetchNextAudioUrl()
     }
 
@@ -828,48 +814,19 @@ class MusicPlayerController(
 
     // ---------------------------------------------------------------- Internal Playback & Engine Sync
 
-    private fun advanceQueue(naturalEnd: Boolean, reasonOnEmpty: EndReason) {
-        val cur = currentTrack ?: return
+    private fun advanceQueue(naturalEnd: Boolean, @Suppress("UNUSED_PARAMETER") reasonOnEmpty: EndReason) {
         val nextItem = autoplayHost.queue.next(naturalEnd = naturalEnd)
         if (nextItem != null) {
             val nextMusic = autoplayHost.resolveMusicTrack(nextItem.track)
             loadQueueItem(nextItem, nextMusic, isRestoring = false)
             return
         }
-        if (autoplayEnabled) {
-            fetchOnlineRadioFallbackAndPlay(cur, reasonOnEmpty)
-        } else {
-            refreshQueueState()
-            errorMessage = null
-        }
-    }
-
-    private fun fetchOnlineRadioFallbackAndPlay(seed: MusicTrack, @Suppress("UNUSED_PARAMETER") reason: EndReason = EndReason.FINISHED) {
-        if (radioEnrichJob?.isActive == true) return
-        radioEnrichJob = scope.launch {
-            isBuffering = true
-            val excluded = (recentTracks.take(16).map { it.id } + queue.map { it.id } + dislikedTrackIds)
-                .distinct()
-            val fresh = discoverRadioCandidates(seed, excluded.toSet())
-                .filterNot { it.id == seed.id || it.id in dislikedTrackIds }
-                .distinctBy { it.id }
-            radioEnrichJob = null
-            if (fresh.isNotEmpty()) {
-                autoplayHost.ensureTracksPresentSynchronously(fresh)
-                autoplayHost.queue.forceRebuildAutoplay()
-                val nextItem = autoplayHost.queue.next(naturalEnd = false)
-                if (nextItem != null) {
-                    loadQueueItem(nextItem, autoplayHost.resolveMusicTrack(nextItem.track), isRestoring = false)
-                } else {
-                    playTrackInternal(fresh.first(), listOf(seed) + fresh, isRestoring = false)
-                }
-            } else {
-                // Last-resort continuity: if every catalogue search is empty/offline,
-                // replay the seed rather than stopping the listener's session or jumping genre.
-                isBuffering = false
-                playTrackInternal(seed, listOf(seed), isRestoring = false)
-            }
-        }
+        // No queued item means playback ends. Similar-content recommendations are only
+        // generated inside an explicitly started Song Radio session.
+        isPlaying = false
+        isBuffering = false
+        refreshQueueState()
+        errorMessage = null
     }
 
     /**
