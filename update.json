@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.216",
-  "latestVersionCode": 216,
+  "latestVersion": "1.2.223",
+  "latestVersionCode": 223,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.216-216/AVOPLAY.apk",
-  "sha256": "06f80417ccc1cb5af78afc6658ecf1af22d52ba243cfbeb0f988aec53d382224",
-  "fileSizeBytes": 18414343,
-  "releaseNotes": "• Match mini player reference sizing and motion\n• Add mini player vertical transition import\n• Redesign mini player with animated circular artwork and transport controls\n• Preserve music typography while isolating theme",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.223-223/AVOPLAY.apk",
+  "sha256": "4b7cff5035f9048d1d568af47e78cded8a060168db7df618f0f3cc70ba6704be",
+  "fileSizeBytes": 18414347,
+  "releaseNotes": "• Fix artwork palette references in lyrics overlay\n• Refine artwork-tinted lyrics highlighting\n• Tint player controls and lyrics from artwork palette\n• Use artwork palette across full player accent buttons\n• Tint playback controls from artwork dominant colour",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T04:45:31.333Z"
+  "updatedAt": "2026-12-11T05:00:33.610Z"
 }
