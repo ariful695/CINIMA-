@@ -27,6 +27,7 @@ import com.ariful.euthopiar.data.MusicListeningInsights
 import com.ariful.euthopiar.data.MusicLyricsData
 import com.ariful.euthopiar.data.MusicPlaybackSnapshot
 import com.ariful.euthopiar.data.MusicTrack
+import com.ariful.euthopiar.data.ResolvedMusicStream
 import com.ariful.euthopiar.music.autoplay.EndReason
 import com.ariful.euthopiar.music.autoplay.ExplicitFeedback
 import com.ariful.euthopiar.music.autoplay.Origin
@@ -76,7 +77,8 @@ class MusicPlayerController(
 
     // Tuneflow autoplay coordinator state (wall-clock playback tracking & pre-resolved stream cache)
     private val autoplayHost = TuneflowAutoplayHost(appContext, prefs)
-    private val preResolvedUrls = ConcurrentHashMap<String, String>()
+    private val preResolvedUrls = ConcurrentHashMap<String, ResolvedMusicStream>()
+    private val retriedStreamTrackIds = ConcurrentHashMap.newKeySet<String>()
     private var trackingId: String? = null
     private var trackingWasAutoplay: Boolean = false
     private var trackingDurationMs: Long = 0L
@@ -211,7 +213,11 @@ class MusicPlayerController(
                 val mc = mediaController
                 if (mc != null) {
                     if (mc.currentPosition >= 0L) currentPosMs = mc.currentPosition
-                    if (mc.duration > 0) durationMs = mc.duration
+                    if (mc.duration > 0L) {
+                        durationMs = mc.duration
+                    } else if (durationMs <= 0L) {
+                        durationMs = (currentTrack?.durationSec?.toLong() ?: 0L) * 1000L
+                    }
                     updateCrossfadeVolume(mc)
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastSnapshotWriteAtMs >= 1_000L) {
@@ -246,7 +252,11 @@ class MusicPlayerController(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
-                    durationMs = controller.duration.coerceAtLeast(0L)
+                    val actualDuration = controller.duration
+                    if (actualDuration > 0L) durationMs = actualDuration
+                    if (durationMs <= 0L) {
+                        durationMs = (currentTrack?.durationSec?.toLong() ?: 0L) * 1000L
+                    }
                     if (trackingDurationMs <= 0L && durationMs > 0L) {
                         trackingDurationMs = durationMs
                     }
@@ -258,19 +268,12 @@ class MusicPlayerController(
             override fun onPlayerError(error: PlaybackException) {
                 val cur = currentTrack ?: return
                 preResolvedUrls.remove(cur.id)
-                finishTracking(EndReason.ERROR)
-                consecutiveErrors++
-                if (consecutiveErrors < 5) {
-                    errorMessage = "Audio stream unavailable for ${cur.title}. Trying the next track…"
-                    scope.launch {
-                        delay(350L)
-                        if (currentTrack?.id == cur.id) {
-                            advanceQueue(naturalEnd = false, reasonOnEmpty = EndReason.ERROR)
-                        }
-                    }
+                if (retriedStreamTrackIds.add(cur.id)) {
+                    errorMessage = "Refreshing audio stream…"
+                    isBuffering = true
+                    refreshCurrentStream(cur)
                 } else {
-                    isBuffering = false
-                    errorMessage = "Playback failed after multiple tracks. Check your connection and try again."
+                    handleStreamFailure(cur)
                 }
             }
         })
@@ -958,6 +961,7 @@ class MusicPlayerController(
         isBuffering = true
         currentPosMs = 0L
         durationMs = (track.durationSec.toLong() * 1000L).coerceAtLeast(0L)
+        retriedStreamTrackIds.remove(track.id)
 
         refreshQueueState()
         syncEngineDiagnostics()
@@ -985,52 +989,32 @@ class MusicPlayerController(
                 lyricsLoading = false
             }
 
-            val cachedUrl = preResolvedUrls.remove(track.id)
-            val audioUrl = cachedUrl ?: if (track.audioUrl.startsWith("content://", ignoreCase = true) ||
+            val cachedStream = preResolvedUrls.remove(track.id)
+            val resolvedStream = cachedStream ?: if (
+                track.audioUrl.startsWith("content://", ignoreCase = true) ||
                 track.audioUrl.startsWith("file://", ignoreCase = true)
             ) {
-                track.audioUrl
+                ResolvedMusicStream(url = track.audioUrl, durationSec = track.durationSec)
             } else {
-                repository.resolveMusicAudioUrl(track)
+                repository.resolveMusicStream(track)
             }
 
             if (currentTrack?.id != track.id) return@launch
 
-            if (audioUrl.isNullOrBlank()) {
+            if (resolvedStream == null || resolvedStream.url.isBlank()) {
                 isBuffering = false
-                finishTracking(EndReason.ERROR)
-                consecutiveErrors++
-                if (consecutiveErrors < 5) {
-                    errorMessage = "Audio stream unavailable for ${track.title}. Trying the next track…"
-                    delay(450L)
-                    if (currentTrack?.id == track.id) {
-                        advanceQueue(naturalEnd = false, reasonOnEmpty = EndReason.ERROR)
-                    }
-                } else {
-                    errorMessage = "Audio unavailable right now. Please try another song."
-                }
+                handleStreamFailure(track)
+                lyrJob.join()
                 return@launch
             }
 
             consecutiveErrors = 0
+            if (resolvedStream.durationSec > 0) {
+                durationMs = resolvedStream.durationSec.toLong() * 1000L
+                trackingDurationMs = durationMs
+            }
 
-            val metadata = MediaMetadata.Builder()
-                .setTitle(track.title)
-                .setArtist(track.artist)
-                .setAlbumTitle(track.album.ifBlank { "Rhythm Music" })
-                .apply {
-                    if (track.coverUrl.startsWith("http", ignoreCase = true)) {
-                        setArtworkUri(Uri.parse(track.coverUrl))
-                    }
-                }
-                .build()
-
-            val mediaItem = MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(audioUrl)
-                .setMediaMetadata(metadata)
-                .build()
-
+            val mediaItem = buildMediaItem(track, resolvedStream)
             val mc = mediaController
             if (mc != null) {
                 mc.setMediaItem(mediaItem)
@@ -1058,6 +1042,85 @@ class MusicPlayerController(
         }
     }
 
+    private fun buildMediaItem(track: MusicTrack, stream: ResolvedMusicStream): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album.ifBlank { "Rhythm Music" })
+            .apply {
+                if (track.coverUrl.startsWith("http", ignoreCase = true)) {
+                    setArtworkUri(Uri.parse(track.coverUrl))
+                }
+            }
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(stream.url)
+            .apply {
+                stream.mimeType?.takeIf { it.startsWith("audio/", ignoreCase = true) }?.let(::setMimeType)
+            }
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    private fun refreshCurrentStream(track: MusicTrack) {
+        val controller = mediaController ?: run {
+            isBuffering = false
+            return
+        }
+        scope.launch {
+            val refreshed = runCatching {
+                repository.resolveMusicStream(track, forceRefresh = true)
+            }.getOrNull()
+
+            if (currentTrack?.id != track.id) return@launch
+            if (refreshed == null || refreshed.url.isBlank()) {
+                handleStreamFailure(track)
+                return@launch
+            }
+
+            if (refreshed.durationSec > 0) {
+                durationMs = refreshed.durationSec.toLong() * 1000L
+                trackingDurationMs = durationMs
+            }
+            errorMessage = null
+            isBuffering = true
+            controller.volume = 1f
+            controller.setMediaItem(buildMediaItem(track, refreshed))
+            controller.prepare()
+            controller.play()
+            consecutiveErrors = 0
+        }
+    }
+
+    private fun handleStreamFailure(track: MusicTrack) {
+        if (currentTrack?.id != track.id) return
+        isBuffering = false
+        finishTracking(EndReason.ERROR)
+        consecutiveErrors++
+        if (consecutiveErrors < 5) {
+            errorMessage = "Audio unavailable for ${track.title}. Trying another source…"
+            scope.launch {
+                delay(500L)
+                if (currentTrack?.id == track.id) {
+                    advanceQueue(naturalEnd = false, reasonOnEmpty = EndReason.ERROR)
+                }
+            }
+        } else {
+            errorMessage = "Unable to play this track. Check your connection or try again."
+        }
+    }
+
+    fun retryCurrentTrack() {
+        val track = currentTrack ?: return
+        retriedStreamTrackIds.remove(track.id)
+        retriedStreamTrackIds.add(track.id)
+        errorMessage = "Refreshing audio stream…"
+        isBuffering = true
+        refreshCurrentStream(track)
+    }
+
     private fun prefetchNextAudioUrl() {
         val nextItem = autoplayHost.queue.lookahead(1).firstOrNull() ?: return
         val nextTrack = autoplayHost.resolveMusicTrack(nextItem.track)
@@ -1066,14 +1129,17 @@ class MusicPlayerController(
         if (nextTrack.audioUrl.startsWith("content://", ignoreCase = true) ||
             nextTrack.audioUrl.startsWith("file://", ignoreCase = true)
         ) {
-            preResolvedUrls[nextTrack.id] = nextTrack.audioUrl
+            preResolvedUrls[nextTrack.id] = ResolvedMusicStream(
+                url = nextTrack.audioUrl,
+                durationSec = nextTrack.durationSec
+            )
             return
         }
         prefetchJob?.cancel()
         prefetchJob = scope.launch {
             delay(400L)
-            val resolved = runCatching { repository.resolveMusicAudioUrl(nextTrack) }.getOrNull()
-            if (!resolved.isNullOrBlank()) {
+            val resolved = runCatching { repository.resolveMusicStream(nextTrack) }.getOrNull()
+            if (resolved != null && resolved.url.isNotBlank()) {
                 if (preResolvedUrls.size > 16) preResolvedUrls.clear()
                 preResolvedUrls[nextTrack.id] = resolved
             }
