@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.226",
-  "latestVersionCode": 226,
+  "latestVersion": "1.2.231",
+  "latestVersionCode": 231,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.226-226/AVOPLAY.apk",
-  "sha256": "c91ea70b3e5dd5820d9b32ab96910f1417935964c78b10a397bcb2b1f4cd1f83",
-  "fileSizeBytes": 18431069,
-  "releaseNotes": "• Return verified stream metadata for Android playback\n• Apply artwork palette to player controls and lyrics\n• Add AndroidX Palette for artwork colour extraction",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.231-231/AVOPLAY.apk",
+  "sha256": "b4550a1f37441569674cc776d264bd2beb68338fc8d6a34209a777b9d2d69365",
+  "fileSizeBytes": 18431073,
+  "releaseNotes": "• Add authentic word-synced lyrics providers and remove fake timing\n• Polish player controls and handle unknown duration cleanly\n• Retry failed audio streams and apply resolved duration\n• Fix duration parser numeric fallback",
   "forceUpdate": false,
-  "updatedAt": "2026-12-11T05:19:35.345Z"
+  "updatedAt": "2026-12-11T05:53:27.206Z"
 }
