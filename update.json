@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.272",
-  "latestVersionCode": 272,
+  "latestVersion": "1.2.273",
+  "latestVersionCode": 273,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.272-272/AVOPLAY.apk",
-  "sha256": "c923514da70fe1f036e15b422cd734a70504a85ad521e6d7bc646b06810811cf",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.273-273/AVOPLAY.apk",
+  "sha256": "ae1d2caef455ae3cfb7b26b72b4a021acc774f5b1036bbf455c8d3a2c387f92b",
   "fileSizeBytes": 18168587,
-  "releaseNotes": "• restore: restore complete Build #138 source snapshot\n• ci: add manual versionCode release input\n• ci: support exact release versionCode override",
+  "releaseNotes": "• feat(music): add fixed green FFT visualizer\n• restore: restore complete Build #138 source snapshot",
   "forceUpdate": false,
-  "updatedAt": "2026-12-12T04:07:39.583Z"
+  "updatedAt": "2026-12-12T04:16:11.175Z"
 }
