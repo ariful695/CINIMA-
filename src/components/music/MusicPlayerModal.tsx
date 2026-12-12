@@ -387,7 +387,7 @@ export const MusicPlayerModal: React.FC = () => {
           {/* Main Centered Player Body with clean vertical breathing room */}
           <div className="relative z-10 flex-1 flex flex-col items-center justify-between px-6 pb-7 pt-2 max-w-lg w-full mx-auto min-h-0 gap-4">
             {/* Double-Stadium / Peanut Artwork Frame with Directional Track Transition */}
-            <div className="flex-1 flex items-center justify-center w-full min-h-0 overflow-hidden">
+            <div className="flex-1 flex flex-col items-center justify-center w-full min-h-0 overflow-hidden gap-2">
               <AnimatePresence mode="popLayout" custom={trackDir}>
                 <motion.div
                   key={currentTrack.id}
