@@ -38,8 +38,19 @@ try {
 const existingCode = Number(existingConfig.latestVersionCode) || 0;
 const runNumber = Number(process.env.GITHUB_RUN_NUMBER) || 1;
 
-// Strictly monotonically increasing versionCode
-const nextVersionCode = Math.max(existingCode + 1, gradleVersionCode + 1, 10 + runNumber);
+// Use an explicitly requested versionCode only when it is valid and newer than
+// both the currently published build and the Gradle baseline. Otherwise auto-increment.
+const inputVersionCodeRaw = (process.env.INPUT_VERSION_CODE || '').trim();
+let nextVersionCode;
+if (inputVersionCodeRaw) {
+  const requestedCode = Number(inputVersionCodeRaw);
+  if (!Number.isSafeInteger(requestedCode) || requestedCode <= existingCode || requestedCode < gradleVersionCode) {
+    throw new Error(`Invalid INPUT_VERSION_CODE=${inputVersionCodeRaw}; it must be an integer greater than published versionCode ${existingCode} and at least the Gradle baseline ${gradleVersionCode}.`);
+  }
+  nextVersionCode = requestedCode;
+} else {
+  nextVersionCode = Math.max(existingCode + 1, gradleVersionCode + 1, 10 + runNumber);
+}
 
 // Determine versionName
 const inputVersionName = (process.env.INPUT_VERSION_NAME || '').trim();
