@@ -93,8 +93,7 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
 
-    const analyser = analyserRef.current;
-    const data = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
+    let data: Uint8Array | null = null;
     let raf = 0;
 
     const draw = () => {
@@ -110,7 +109,13 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      if (active && analyser && data) analyser.getByteFrequencyData(data);
+      const analyser = analyserRef.current;
+      if (active && analyser) {
+        if (!data || data.length !== analyser.frequencyBinCount) {
+          data = new Uint8Array(analyser.frequencyBinCount);
+        }
+        analyser.getByteFrequencyData(data);
+      }
       phaseRef.current += active ? 0.075 : 0;
 
       const center = width / 2;
