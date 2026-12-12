@@ -256,6 +256,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const playPreviousRef = useRef<() => void>(() => {});
   const seekToRef = useRef<(sec: number) => void>(() => {});
   const playSessionIdRef = useRef(0);
+  const launchAutoPlayAttemptedRef = useRef(false);
   const playbackContextRef = useRef<PlaybackContextInfo>(playbackContext);
   const autoplayEnabledRef = useRef<boolean>(autoplayEnabled);
   const autoplayRadioQueueRef = useRef<MusicTrack[]>(autoplayRadioQueue);
@@ -1022,6 +1023,22 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [audioQuality, resolveAudioUrl]
   );
+
+  // Resume the most recently played song once when the app starts.
+  // The history is only a seed for launch playback; it does not replace an active session.
+  useEffect(() => {
+    if (launchAutoPlayAttemptedRef.current) return;
+    launchAutoPlayAttemptedRef.current = true;
+    if (currentTrackRef.current) return;
+
+    const lastPlayedTrack = musicService.getHistory()[0];
+    if (!lastPlayedTrack) return;
+
+    playTrack(lastPlayedTrack, [lastPlayedTrack], {
+      type: 'single',
+      label: lastPlayedTrack.title,
+    });
+  }, [playTrack]);
 
   const playAlbum = useCallback(
     async (albumId: string, startTrackIndex = 0) => {
