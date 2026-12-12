@@ -6,6 +6,7 @@ interface MusicVisualizerProps {
 
 const BAR_COUNT = 40;
 const GREEN = '#9BEA72';
+const analyserCache = new WeakMap<HTMLAudioElement, { analyser: AnalyserNode; context: AudioContext }>();
 
 export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -34,7 +35,6 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
     const audio = document.querySelector('audio');
     if (!canvas) return;
 
-    let frame = 0;
     let data: Uint8Array | null = null;
     let analyser: AnalyserNode | null = null;
     let audioContext: AudioContext | null = null;
@@ -45,13 +45,20 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
         const sameOrigin = !url || new URL(url, window.location.href).origin === window.location.origin;
         const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
         if (sameOrigin && AudioContextCtor) {
-          audioContext = new AudioContextCtor();
-          const source = audioContext.createMediaElementSource(audio);
-          analyser = audioContext.createAnalyser();
-          analyser.fftSize = 2048;
-          analyser.smoothingTimeConstant = 0.82;
-          source.connect(analyser);
-          analyser.connect(audioContext.destination);
+          const cached = analyserCache.get(audio);
+          if (cached) {
+            analyser = cached.analyser;
+            audioContext = cached.context;
+          } else {
+            audioContext = new AudioContextCtor();
+            const source = audioContext.createMediaElementSource(audio);
+            analyser = audioContext.createAnalyser();
+            analyser.fftSize = 2048;
+            analyser.smoothingTimeConstant = 0.82;
+            source.connect(analyser);
+            analyser.connect(audioContext.destination);
+            analyserCache.set(audio, { analyser, context: audioContext });
+          }
           data = new Uint8Array(analyser.frequencyBinCount);
           analyserRef.current = analyser;
           contextRef.current = audioContext;
@@ -115,9 +122,6 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
       frameRef.current = 0;
       analyserRef.current = null;
       contextRef.current = null;
-      if (audioContext && audioContext.state !== 'closed') {
-        void audioContext.close().catch(() => {});
-      }
     };
   }, []);
 
