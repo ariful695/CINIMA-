@@ -29,6 +29,7 @@ import {
 import { useMusic, useMusicProgress } from '../../state/MusicContext';
 import { musicService } from '../../services/musicService';
 import { MusicArtwork, ScallopActionButton } from './MusicArtwork';
+import { MusicVisualizer } from './MusicVisualizer';
 
 const PlayerProgressScrubber: React.FC<{ seekTo: (sec: number) => void }> = React.memo(
   ({ seekTo }) => {
@@ -416,6 +417,7 @@ export const MusicPlayerModal: React.FC = () => {
                   </div>
                 </motion.div>
               </AnimatePresence>
+              <MusicVisualizer active={isPlaying && !isBuffering} />
             </div>
 
             {/* Song Info + Control Deck + Bottom Bar */}
