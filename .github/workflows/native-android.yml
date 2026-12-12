@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Optional versionName override (e.g. 1.3.0). Leave empty to auto-increment."
+        description: "Optional versionName override (e.g. 1.2.171). Leave empty to auto-increment."
+        required: false
+        default: ""
+      version_code:
+        description: "Optional exact Android versionCode (must be greater than the current published code)."
         required: false
         default: ""
       release_notes:
@@ -88,6 +92,7 @@ jobs:
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
           INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
           INPUT_MIN_SUPPORTED_VERSION_CODE: ${{ inputs.minimum_supported_version_code }}
           INPUT_FORCE_UPDATE: ${{ inputs.force_update }}
