@@ -2542,7 +2542,7 @@ fun MusicNowPlayingSheet(
 
                         Box(
                             modifier = Modifier
-                                .size(width = 218.dp, height = 238.dp)
+                                .size(width = 230.dp, height = 250.dp)
                                 .graphicsLayer {
                                     // A short spring pulse follows bass/transient peaks from the
                                     // currently playing audio session.
@@ -2589,6 +2589,9 @@ fun MusicNowPlayingSheet(
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
                                             .data(t.coverUrl)
+                                            // Decode at a resolution suitable for the enlarged player artwork.
+                                            // Keep the original provider URL unchanged; do not force a guessed thumbnail URL.
+                                            .size(1024, 1024)
                                             .crossfade(true)
                                             .build(),
                                         contentDescription = t.title,
