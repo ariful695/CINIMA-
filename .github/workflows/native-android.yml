@@ -1,4 +1,5 @@
 name: Native Android Release & Auto-Update
+# CI-only release override; Android application sources remain at the v1.2.147 snapshot.
 
 on:
   workflow_dispatch:
