@@ -12,11 +12,20 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
   const activeRef = useRef(active);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
+  const drawRef = useRef<() => void>(() => {});
+  const frameRef = useRef(0);
 
   useEffect(() => {
     activeRef.current = active;
     if (active && contextRef.current?.state === 'suspended') {
       void contextRef.current.resume().catch(() => {});
+    }
+    if (active && frameRef.current === 0) {
+      frameRef.current = window.requestAnimationFrame(drawRef.current);
+    } else if (!active && frameRef.current !== 0) {
+      window.cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+      drawRef.current();
     }
   }, [active]);
 
@@ -94,14 +103,16 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
         ctx.fill();
       }
       ctx.globalAlpha = 1;
-      if (activeRef.current) frame = window.requestAnimationFrame(draw);
+      if (activeRef.current) frameRef.current = window.requestAnimationFrame(draw);
     };
 
+    drawRef.current = draw;
     draw();
-    if (activeRef.current) frame = window.requestAnimationFrame(draw);
+    if (activeRef.current) frameRef.current = window.requestAnimationFrame(draw);
 
     return () => {
-      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
       analyserRef.current = null;
       contextRef.current = null;
       if (audioContext && audioContext.state !== 'closed') {
