@@ -62,8 +62,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaType
@@ -93,7 +97,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                 withContext(Dispatchers.IO) {
                     val cleanUrl = source.url.trim()
                     if (!cleanUrl.startsWith("https://", true) && !cleanUrl.startsWith("http://", true)) {
-                        return@withContext source.copy(isReachable = false)
+                        return@withContext source.copy(isReachable = false, connectMs = null, responseMs = null)
                     }
                     try {
                         val requestBuilder = Request.Builder()
@@ -105,11 +109,40 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                         source.headers.forEach { (key, value) ->
                             if (key.isNotBlank() && value.isNotBlank()) requestBuilder.header(key, value)
                         }
+                        val connectStartedAt = AtomicLong(0L)
+                        val measuredConnectMs = AtomicLong(-1L)
+                        val probeClient = serverProbeClient.newBuilder()
+                            .eventListenerFactory {
+                                object : EventListener() {
+                                    override fun connectStart(call: okhttp3.Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                                        connectStartedAt.set(System.nanoTime())
+                                    }
+
+                                    override fun connectEnd(
+                                        call: okhttp3.Call,
+                                        inetSocketAddress: InetSocketAddress,
+                                        proxy: Proxy,
+                                        protocol: okhttp3.Protocol?
+                                    ) {
+                                        val connectedAt = connectStartedAt.get()
+                                        if (connectedAt > 0L) {
+                                            measuredConnectMs.set(((System.nanoTime() - connectedAt) / 1_000_000L).coerceAtLeast(1L))
+                                        }
+                                    }
+                                }
+                            }
+                            .build()
                         val startedAt = System.nanoTime()
-                        serverProbeClient.newCall(requestBuilder.build()).execute().use { response ->
+                        probeClient.newCall(requestBuilder.build()).execute().use { response ->
                             val headerTimeMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
+                            val connectMs = measuredConnectMs.get().takeIf { it >= 0L }
                             if (!response.isSuccessful) {
-                                return@withContext source.copy(pingMs = headerTimeMs, isReachable = false)
+                                return@withContext source.copy(
+                                    pingMs = headerTimeMs,
+                                    connectMs = connectMs,
+                                    responseMs = headerTimeMs,
+                                    isReachable = false
+                                )
                             }
                             var bytesRead = 0L
                             val readStartedAt = System.nanoTime()
@@ -124,7 +157,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                             }
                             val elapsedMs = ((System.nanoTime() - readStartedAt) / 1_000_000L).coerceAtLeast(1L)
                             val speed = if (bytesRead > 0L) (bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L) else 0L
-                            source.copy(pingMs = headerTimeMs, speedKbps = speed, isReachable = bytesRead > 0L)
+                            source.copy(pingMs = headerTimeMs, connectMs = connectMs, responseMs = headerTimeMs, speedKbps = speed, isReachable = bytesRead > 0L)
                         }
                     } catch (_: Exception) {
                         source.copy(isReachable = false)
@@ -192,7 +225,8 @@ private fun sortSourcesLikeWebsite(list: List<StreamSource>, title: String, lang
     list.sortedWith(compareBy<StreamSource> { when (it.isReachable) { true -> 0; null -> 1; false -> 2 } }
         .thenByDescending { isPlavioHdSource(it) }
         .thenByDescending { scoreServerChoice(it, title, language) }
-        .thenBy { it.pingMs ?: Long.MAX_VALUE }
+        .thenBy { it.connectMs ?: Long.MAX_VALUE }
+        .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
         .thenByDescending { it.speedKbps ?: -1L })
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -659,7 +693,7 @@ private fun ServerSourceCard(
                     Text(source.sizeLabel, color = AvoColors.TextMuted, fontSize = 10.sp)
                 }
                 if (source.isReachable == true) {
-                    Text("PING ${source.pingMs ?: "—"} ms", color = Color(0xFF86EFAC), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Text("RESP ${source.responseMs ?: source.pingMs ?: "—"} ms", color = Color(0xFF86EFAC), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if ((source.speedKbps ?: 0L) >= 1024L) "${"%.1f".format(java.util.Locale.US, (source.speedKbps ?: 0L) / 1024f)} MB/s"
                         else "${source.speedKbps ?: 0L} KB/s",
@@ -669,6 +703,21 @@ private fun ServerSourceCard(
                     )
                 } else if (source.isReachable == false) {
                     Text("UNREACHABLE", color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (source.isReachable == true) {
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(
+                        text = "CONNECT " + (source.connectMs?.let { it.toString() + " ms" } ?: "reused / n/a"),
+                        color = Color(0xFFC4B5FD),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "PING " + (source.pingMs?.toString() ?: "—") + " ms",
+                        color = AvoColors.TextMuted,
+                        fontSize = 9.sp
+                    )
                 }
             }
         }

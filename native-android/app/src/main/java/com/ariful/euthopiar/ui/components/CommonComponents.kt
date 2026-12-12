@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.ariful.euthopiar.R
 import com.ariful.euthopiar.data.AvoRepository
@@ -491,7 +492,7 @@ fun ScallopActionButton(
 @Composable
 fun ShimmerBox(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(16.dp)
+    shape: Shape = RoundedCornerShape(16.dp)
 ) {
     val transition = rememberInfiniteTransition(label = "liquidShimmer")
     val translate by transition.animateFloat(
@@ -580,6 +581,14 @@ fun PosterMediaCard(
     val accent = LocalAccentColor.current
     val context = LocalContext.current
     val posterUrl = AvoRepository.tmdbImageUrl(item.posterPath ?: item.backdropPath, "w500")
+    val posterPainter = posterUrl?.let { url ->
+        rememberAsyncImagePainter(
+            model = ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(220)
+                .build()
+        )
+    }
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
 
     Box(
@@ -592,35 +601,64 @@ fun PosterMediaCard(
             .background(AvoColors.CardDark)
             .border(1.dp, AvoColors.GlassBorder, MaterialTheme.shapes.medium)
     ) {
-        if (posterUrl != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(posterUrl)
-                    .crossfade(220)
-                    .build(),
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF192033), Color(0xFF0A0D16))
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = item.title,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(12.dp)
+        when {
+            posterPainter == null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+            posterPainter.state is coil.compose.AsyncImagePainter.State.Loading ||
+                posterPainter.state is coil.compose.AsyncImagePainter.State.Empty -> {
+                ShimmerBox(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = MaterialTheme.shapes.medium
+                )
+            }
+            posterPainter.state is coil.compose.AsyncImagePainter.State.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+            else -> {
+                Image(
+                    painter = posterPainter,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -672,13 +710,53 @@ fun LandscapeContinueCard(
                 .background(AvoColors.CardDark)
                 .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(16.dp))
         ) {
-            if (imageUrl != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(imageUrl).crossfade(200).build(),
-                    contentDescription = progress.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+            val backdropPainter = imageUrl?.let { url ->
+                rememberAsyncImagePainter(
+                    model = ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(220)
+                        .build()
                 )
+            }
+            when {
+                backdropPainter == null ||
+                    backdropPainter.state is coil.compose.AsyncImagePainter.State.Error -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = progress.title,
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                        )
+                    }
+                }
+                backdropPainter.state is coil.compose.AsyncImagePainter.State.Loading ||
+                    backdropPainter.state is coil.compose.AsyncImagePainter.State.Empty -> {
+                    ShimmerBox(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                }
+                else -> {
+                    Image(
+                        painter = backdropPainter,
+                        contentDescription = progress.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             Box(
@@ -786,9 +864,13 @@ fun LandscapeContinueCard(
                 modifier = Modifier.weight(1f)
             )
             if (progress.durationSec > 0) {
-                val remMin = ((progress.durationSec - progress.currentTimeSec).coerceAtLeast(60L) / 60L)
+                val remainingSec = (progress.durationSec - progress.currentTimeSec).coerceAtLeast(0L)
                 Text(
-                    text = "${remMin}m left",
+                    text = if (remainingSec == 0L) {
+                        "Completed"
+                    } else {
+                        "${(remainingSec + 59L) / 60L}m left"
+                    },
                     color = AvoColors.TextSecondary,
                     fontSize = 11.sp
                 )
@@ -901,6 +983,7 @@ private data class DockEntry(
 
 private val DOCK_ENTRIES = listOf(
     DockEntry(NavTab.HOME, "Home", Icons.Rounded.Home),
+    DockEntry(NavTab.SEARCH, "Search", Icons.Rounded.Search),
     DockEntry(NavTab.ANIME, "Anime", Icons.Rounded.LocalFireDepartment),
     DockEntry(NavTab.MUSIC, "Music", Icons.Rounded.MusicNote),
     DockEntry(NavTab.LIVE, "Live TV", Icons.Rounded.LiveTv),

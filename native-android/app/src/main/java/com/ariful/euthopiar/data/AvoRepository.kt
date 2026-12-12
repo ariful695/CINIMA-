@@ -48,7 +48,6 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
             return clean
         }
-        if (clean.startsWith("//")) return "https:$clean"
         return if (clean.startsWith("/")) "${baseUrl()}$clean" else "${baseUrl()}/$clean"
     }
 
@@ -1189,7 +1188,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (u.isBlank()) return true
         if (u.startsWith("stremio-lazy://", ignoreCase = true)) return false
         val low = u.lowercase()
-        if (!low.startsWith("http://") && !low.startsWith("https://") && !low.startsWith("//")) return true
+        if (!low.startsWith("http://") && !low.startsWith("https://")) return true
         if (low.contains("video.twimg.com/amplify_video/2068980653379764224")) return true
         if (low.endsWith("/no-link") || low.contains("no-link.m3u8")) return true
         if (low.endsWith("/configure") || low.contains("/configure?")) return true
@@ -1766,10 +1765,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 buildList {
                     for (i in 0 until arr.length()) {
                         val e = arr.optJSONObject(i) ?: continue
-                        val publishValue = e.opt("publish")
-                        if (publishValue != null && publishValue != JSONObject.NULL &&
-                            publishValue.toString().trim().lowercase() !in setOf("1", "true", "yes", "published")
-                        ) continue
+                        if (e.optString("publish", "1") != "1") continue
                         val info = e.optJSONObject("eventInfo")
                         val id = e.optString("id").trim()
                         val rawTitle = e.optString("title").ifBlank { info?.optString("eventName") ?: "Live Match" }.trim()

@@ -52,15 +52,12 @@ class MusicPlayerController(
     private var pendingRestoreWasPlaying: Boolean = false
     private var lastSnapshotWriteAtMs: Long = 0L
 
-    var visualizerLevels by mutableStateOf(List(24) { 0.02f })
+    var visualizerLevels by mutableStateOf(List(24) { 0.08f })
         private set
     var visualizerHasSignal by mutableStateOf(false)
         private set
     var visualizerBassEnergy by mutableStateOf(0f)
         private set
-    var visualizerPhase by androidx.compose.runtime.mutableFloatStateOf(0f)
-        private set
-    private var smoothedVisualizerLevels = FloatArray(24) { 0.02f }
     var beatSequence by mutableIntStateOf(0)
         private set
 
@@ -177,11 +174,12 @@ class MusicPlayerController(
             var bassFloor = 0.035f
             var lastBeatAtMs = 0L
             val captureRange = Visualizer.getCaptureSizeRange()
-            // A 512-point FFT is sufficient for this 24-band display and lighter on older phones.
-            val captureSize = 512.coerceIn(captureRange[0], captureRange[1])
+            // 1024-point FFT gives useful bass separation without using the maximum
+            // capture size on every device.
+            val captureSize = 1024.coerceIn(captureRange[0], captureRange[1])
             effect = Visualizer(sessionId).also { visualizer ->
                 visualizer.captureSize = captureSize
-                val captureRate = Visualizer.getMaxCaptureRate().coerceAtMost(20_000).coerceAtLeast(10_000)
+                val captureRate = Visualizer.getMaxCaptureRate().coerceAtMost(30_000).coerceAtLeast(10_000)
                 val listenerResult = visualizer.setDataCaptureListener(
                     object : Visualizer.OnDataCaptureListener {
                         override fun onWaveFormDataCapture(
@@ -197,33 +195,34 @@ class MusicPlayerController(
                         ) {
                             if (!isPlaying || fft.size < 16) return
                             val binCount = fft.size / 2
-                            if (binCount < 8) return
                             val magnitudes = FloatArray(binCount)
-                            var strongestBin = 0f
                             for (bin in 1 until binCount) {
                                 val real = fft[bin * 2].toInt()
                                 val imaginary = fft[bin * 2 + 1].toInt()
-                                val magnitude = kotlin.math.sqrt(
+                                magnitudes[bin] = kotlin.math.sqrt(
                                     (real * real + imaginary * imaginary).toFloat()
                                 )
-                                magnitudes[bin] = magnitude
-                                strongestBin = maxOf(strongestBin, magnitude)
                             }
 
-                            // Logarithmic buckets cover the full bass-to-treble FFT range.
-                            val logMax = kotlin.math.ln((binCount - 1).toFloat().coerceAtLeast(2f))
-                            val levels = List(24) { index ->
-                                val first = kotlin.math.exp(logMax * (index.toFloat() / 24f))
-                                    .toInt().coerceIn(1, binCount - 1)
-                                val last = kotlin.math.exp(logMax * ((index + 1).toFloat() / 24f))
-                                    .toInt().coerceIn(first + 1, binCount)
-                                var peak = 0f
-                                for (bin in first until last) peak = maxOf(peak, magnitudes[bin])
-                                // Suppress the noise floor and preserve useful movement.
-                                ((peak - 3.5f) / 105f).coerceIn(0f, 1f)
+                            val bassEnd = minOf(13, binCount)
+                            var bassTotal = 0f
+                            var bassBins = 0
+                            for (bin in 2 until bassEnd) {
+                                bassTotal += magnitudes[bin]
+                                bassBins++
                             }
-                            val bassEnergy = levels.take(5).average().toFloat().coerceIn(0f, 1f)
-                            val hasSignal = strongestBin > 5f && levels.any { it > 0.025f }
+                            val bassEnergy = if (bassBins > 0) {
+                                (bassTotal / bassBins / 72f).coerceIn(0f, 1f)
+                            } else 0f
+
+                            // Build frequency-shaped values for internal motion only.
+                            val levels = List(24) { index ->
+                                val start = (2 + index * 2).coerceAtMost(binCount - 1)
+                                val end = (start + 2).coerceAtMost(binCount)
+                                var peak = 0f
+                                for (bin in start until end) peak = maxOf(peak, magnitudes[bin])
+                                (peak / 92f).coerceIn(0.06f, 1f)
+                            }
 
                             val now = android.os.SystemClock.elapsedRealtime()
                             val isBeat = bassEnergy > maxOf(0.14f, bassFloor * 1.34f) &&
@@ -232,19 +231,10 @@ class MusicPlayerController(
                             bassFloor = bassFloor * 0.94f + bassEnergy * 0.06f
                             if (isBeat) lastBeatAtMs = now
 
-                            // Fast attack + slower release keeps bars fluid without synthetic motion.
-                            val smoothed = FloatArray(levels.size) { index ->
-                                val previous = smoothedVisualizerLevels[index]
-                                val target = levels[index]
-                                val response = if (target > previous) 0.48f else 0.20f
-                                (previous + (target - previous) * response).coerceIn(0.04f, 1f)
-                            }
-                            smoothedVisualizerLevels = smoothed
                             scope.launch {
-                                visualizerLevels = smoothed.toList()
+                                visualizerLevels = levels
                                 visualizerBassEnergy = bassEnergy
-                                visualizerPhase = (visualizerPhase + 0.16f) % 6.2831855f
-                                visualizerHasSignal = hasSignal
+                                visualizerHasSignal = true
                                 if (isBeat) beatSequence++
                             }
                         }
@@ -263,8 +253,6 @@ class MusicPlayerController(
             audioVisualizer = null
             visualizerHasSignal = false
             visualizerBassEnergy = 0f
-            visualizerPhase = 0f
-            smoothedVisualizerLevels = FloatArray(24) { 0.06f }
         }
     }
 
@@ -273,11 +261,9 @@ class MusicPlayerController(
         runCatching { audioVisualizer?.enabled = false }
         runCatching { audioVisualizer?.release() }
         audioVisualizer = null
-        visualizerLevels = List(24) { 0.02f }
+        visualizerLevels = List(24) { 0.06f }
         visualizerBassEnergy = 0f
         visualizerHasSignal = false
-        visualizerPhase = 0f
-        smoothedVisualizerLevels = FloatArray(24) { 0.06f }
     }
 
 

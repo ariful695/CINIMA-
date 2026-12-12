@@ -160,7 +160,6 @@ import com.ariful.euthopiar.data.DownloadedMusicTrack
 import kotlin.math.PI
 import kotlin.math.sin
 import com.ariful.euthopiar.ui.components.EqualizerBars
-import com.ariful.euthopiar.ui.components.NeonAudioVisualizer
 import com.ariful.euthopiar.ui.components.PeanutDoubleShape
 import com.ariful.euthopiar.ui.components.ScallopActionButton
 import com.ariful.euthopiar.ui.components.ScallopCookieShape
@@ -1644,7 +1643,7 @@ private fun RhythmHeroSpotlightBanner(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ShimmerBox(modifier = Modifier.width(108.dp).height(36.dp), shape = RoundedCornerShape(50))
+                    ShimmerBox(modifier = Modifier.width(108.dp).height(42.dp), shape = RoundedCornerShape(50))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         repeat(6) { i ->
                             Box(
@@ -2124,6 +2123,7 @@ fun MusicNowPlayingSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val liked = likedTracks.any { it.id == track.id }
+    val scroll = rememberScrollState()
     var activeModalView by remember(initialView) { mutableStateOf(initialView) } // player | lyrics | queue | quality
 
     val visualizerPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -2234,7 +2234,8 @@ fun MusicNowPlayingSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Top Header matching MusicPlayerModal.tsx
@@ -2377,7 +2378,7 @@ fun MusicNowPlayingSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 if (activeModalView == "queue") {
                     Column(
@@ -2516,12 +2517,12 @@ fun MusicNowPlayingSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(208.dp),
+                            .height(274.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             Modifier
-                                .size(width = 188.dp, height = 196.dp)
+                                .size(width = 242.dp, height = 252.dp)
                                 .graphicsLayer {
                                     scaleX = 1f + artworkGlow * 0.035f
                                     scaleY = 1f + artworkGlow * 0.035f
@@ -2656,16 +2657,7 @@ fun MusicNowPlayingSheet(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    NeonAudioVisualizer(
-                        controller = controller,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(7.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
 
                     // Title + Artist Left, Lyrics & Like Rounded Square Buttons Right (exact layout + slide meta + heart burst)
                     Row(
@@ -2790,7 +2782,7 @@ fun MusicNowPlayingSheet(
                         Text(controller.errorMessage!!, color = Color(0xFFFCA5A5), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                     }
 
-                    Spacer(modifier = Modifier.height(7.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     // Elevated Control Deck Card (#1D1B22) — Exact Layout + Luminous Beautification
                     Column(
@@ -2803,8 +2795,8 @@ fun MusicNowPlayingSheet(
                                 )
                             )
                             .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         // Top Deck Row: Wide Morphing Purple Play/Pause Pill/RoundedRect + Scallop Next Button
                         Row(
@@ -2815,7 +2807,7 @@ fun MusicNowPlayingSheet(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(54.dp)
+                                    .height(66.dp)
                                     .clip(RoundedCornerShape(playShapeRadius))
                                     .background(
                                         Brush.horizontalGradient(
@@ -2875,7 +2867,7 @@ fun MusicNowPlayingSheet(
                                     trackNavDir = 1
                                     controller.playNext()
                                 },
-                                size = 54.dp,
+                                size = 66.dp,
                                 containerColor = Color(0xFF34303D),
                                 iconTint = Color.White
                             )
@@ -2924,7 +2916,7 @@ fun MusicNowPlayingSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(7.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Bottom Auxiliary Bar: Audio Output Pill + Queue Counter Pill
                     Row(
@@ -2989,7 +2981,7 @@ fun MusicNowPlayingSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(26.dp))
             }
         }
     }
