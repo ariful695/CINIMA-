@@ -38,8 +38,22 @@ try {
 const existingCode = Number(existingConfig.latestVersionCode) || 0;
 const runNumber = Number(process.env.GITHUB_RUN_NUMBER) || 1;
 
-// Strictly monotonically increasing versionCode
-const nextVersionCode = Math.max(existingCode + 1, gradleVersionCode + 1, 10 + runNumber);
+// An explicit versionCode is used for controlled rebuilds from a known source snapshot.
+// It must be a positive integer and newer than the currently published build.
+const inputVersionCodeRaw = (process.env.INPUT_VERSION_CODE || '').trim();
+let nextVersionCode;
+if (inputVersionCodeRaw) {
+  if (!/^\\d+$/.test(inputVersionCodeRaw)) {
+    throw new Error(`Invalid versionCode override: ${inputVersionCodeRaw}`);
+  }
+  nextVersionCode = Number(inputVersionCodeRaw);
+  if (!Number.isSafeInteger(nextVersionCode) || nextVersionCode <= existingCode) {
+    throw new Error(`versionCode override must be a positive integer greater than published versionCode ${existingCode}`);
+  }
+} else {
+  // Strictly monotonically increasing versionCode for automatic releases.
+  nextVersionCode = Math.max(existingCode + 1, gradleVersionCode + 1, 10 + runNumber);
+}
 
 // Determine versionName
 const inputVersionName = (process.env.INPUT_VERSION_NAME || '').trim();
