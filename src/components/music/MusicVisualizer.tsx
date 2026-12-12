@@ -17,7 +17,6 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
   const phaseRef = useRef(0);
-  const rafRef = useRef<number | null>(null);
 
   // Keep playback state current without restarting the drawing loop.
   useEffect(() => {
