@@ -43,7 +43,7 @@ const runNumber = Number(process.env.GITHUB_RUN_NUMBER) || 1;
 const inputVersionCodeRaw = (process.env.INPUT_VERSION_CODE || '').trim();
 let nextVersionCode;
 if (inputVersionCodeRaw) {
-  if (!/^\\d+$/.test(inputVersionCodeRaw)) {
+  if (!/^\d+$/.test(inputVersionCodeRaw)) {
     throw new Error(`Invalid versionCode override: ${inputVersionCodeRaw}`);
   }
   nextVersionCode = Number(inputVersionCodeRaw);
