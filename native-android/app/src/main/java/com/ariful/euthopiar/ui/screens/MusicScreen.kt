@@ -131,6 +131,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -151,8 +152,10 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -203,8 +206,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val MetrolistPureBlack = Color(0xFF000000)
 private val MetrolistElevatedSurface = Color(0xFF101014)
@@ -2432,9 +2441,49 @@ fun MusicMiniPlayerBar(
     val scope = rememberCoroutineScope()
     val palette = rememberMetrolistArtworkPalette(track.coverUrl)
 
-    val progress = if (controller.durationMs > 0L) {
+    val targetProgress = if (controller.durationMs > 0L) {
         (controller.currentPosMs.toFloat() / controller.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val isTrackPlaying = controller.isPlaying
+
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    var displayProgress by remember(track.id) { mutableFloatStateOf(targetProgress) }
+    var waveAmpFactor by remember { mutableFloatStateOf(if (isTrackPlaying) 1f else 0f) }
+
+    LaunchedEffect(track.id, isTrackPlaying) {
+        var lastNs = 0L
+        while (isTrackPlaying || waveAmpFactor > 0.01f || abs(targetProgress - displayProgress) > 0.002f) {
+            withFrameNanos { frameNs ->
+                if (lastNs == 0L) lastNs = frameNs
+                val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNs = frameNs
+
+                val targetAmp = if (isTrackPlaying) 1f else 0f
+                val ampStep = (dt * 8.5f).coerceIn(0f, 1f)
+                waveAmpFactor += (targetAmp - waveAmpFactor) * ampStep
+
+                val diff = targetProgress - displayProgress
+                displayProgress = if (abs(diff) > 0.22f) {
+                    targetProgress
+                } else {
+                    displayProgress + diff * (dt * 10f).coerceIn(0f, 1f)
+                }
+
+                if (isTrackPlaying || waveAmpFactor > 0.02f) {
+                    wavePhase = (wavePhase + dt * 3.4f) % (2f * PI.toFloat())
+                }
+            }
+        }
+    }
+
+    // Keep displayProgress synced smoothly even when paused & user scrubs
+    LaunchedEffect(targetProgress, isTrackPlaying) {
+        if (!isTrackPlaying) {
+            displayProgress = targetProgress
+        }
+    }
+
+    val wavyPath = remember { Path() }
 
     val playBtnCorner by animateDpAsState(
         targetValue = if (controller.isPlaying) 14.dp else 22.dp,
@@ -2451,7 +2500,7 @@ fun MusicMiniPlayerBar(
             .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = palette.seedColor.copy(alpha = 0.25f))
             .clip(RoundedCornerShape(32.dp))
             .background(palette.miniPlayerContainer)
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(32.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(32.dp))
             .pointerInput(track.id) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -2480,38 +2529,85 @@ fun MusicMiniPlayerBar(
                 )
             }
             .clickable { onOpenSheet() }
-            .padding(horizontal = 10.dp, vertical = 9.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Circular Artwork wrapped in Metrolist progress arc + glowing dot
+            // Circular Artwork wrapped in Metrolist Expressive Geometry Wave Progress Ring
             Box(
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(50.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val strokePx = 2.6.dp.toPx()
-                    drawCircle(
-                        color = palette.inactiveTrack.copy(alpha = 0.72f),
-                        style = Stroke(width = strokePx)
-                    )
-                    if (progress > 0.002f) {
-                        drawArc(
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val baseRadius = (min(size.width, size.height) / 2f) - 3.6.dp.toPx()
+                    val maxWaveAmp = 1.8.dp.toPx() * waveAmpFactor
+                    val waveCount = 10f
+                    val twoPi = 2f * PI.toFloat()
+                    val startRad = (-PI / 2.0).toFloat()
+                    val sweepRad = displayProgress.coerceIn(0f, 1f) * twoPi
+
+                    // Inactive remaining track with Material 3 Expressive endpoint gap
+                    if (displayProgress <= 0.008f) {
+                        drawCircle(
+                            color = palette.inactiveTrack.copy(alpha = 0.56f),
+                            radius = baseRadius,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = strokePx)
+                        )
+                    } else if (displayProgress < 0.965f) {
+                        val gapDeg = 8f
+                        val startDeg = -90f + displayProgress * 360f + gapDeg
+                        val remDeg = (360f - displayProgress * 360f - gapDeg * 2f).coerceAtLeast(0f)
+                        if (remDeg > 3f) {
+                            val arcTopLeft = Offset(cx - baseRadius, cy - baseRadius)
+                            val arcSize = Size(baseRadius * 2f, baseRadius * 2f)
+                            drawArc(
+                                color = palette.inactiveTrack.copy(alpha = 0.56f),
+                                startAngle = startDeg,
+                                sweepAngle = remDeg,
+                                useCenter = false,
+                                topLeft = arcTopLeft,
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    // Active sinusoidal geometry wave arc
+                    if (sweepRad > 0.015f) {
+                        wavyPath.reset()
+                        val steps = max(16, ceil((sweepRad * 180f / PI.toFloat()) / 2.2f).toInt())
+                        val taperRad = min(0.18f, sweepRad * 0.25f)
+                        for (i in 0..steps) {
+                            val t = i.toFloat() / steps.toFloat()
+                            val localAngle = t * sweepRad
+                            val theta = startRad + localAngle
+                            val edgeDist = min(localAngle, sweepRad - localAngle)
+                            val linearTaper = if (taperRad > 0.001f) min(1f, edgeDist / taperRad) else 1f
+                            val smoothTaper = linearTaper * linearTaper * (3f - 2f * linearTaper)
+                            val r = baseRadius + maxWaveAmp * smoothTaper * sin(waveCount * localAngle - wavePhase)
+                            val px = cx + r * cos(theta)
+                            val py = cy + r * sin(theta)
+                            if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
+                        }
+                        drawPath(
+                            path = wavyPath,
                             color = palette.accentContainer,
-                            startAngle = -90f,
-                            sweepAngle = 360f * progress,
-                            useCenter = false,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
-                    // Accent indicator dot at top edge matching Metrolist mini player
+
+                    // Accent origin indicator dot at 12 o'clock matching Metrolist mini player
                     drawCircle(
                         color = palette.accentContainer,
-                        radius = 2.6.dp.toPx(),
-                        center = Offset(size.width / 2f, strokePx / 2f + 0.5.dp.toPx())
+                        radius = 2.4.dp.toPx(),
+                        center = Offset(cx, cy - baseRadius)
                     )
                 }
                 AsyncImage(
@@ -2519,7 +2615,7 @@ fun MusicMiniPlayerBar(
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(palette.gradientMid)
                 )

@@ -1,67 +1,268 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Play, Pause, SkipBack, SkipForward } from 'lucide-react';
 import { useMusic, useMusicProgress } from '../../state/MusicContext';
 import { useMetrolistPalette } from '../../utils/metrolistPalette';
 import { MusicArtwork } from './MusicArtwork';
 
+function buildWavyArcPath(
+  cx: number,
+  cy: number,
+  baseRadius: number,
+  startAngleRad: number,
+  sweepRad: number,
+  amplitude: number,
+  phase: number,
+  waveCount: number
+): string {
+  if (sweepRad <= 0.004) return '';
+  const steps = Math.max(16, Math.ceil((sweepRad * 180) / Math.PI / 2.2));
+  const taperRad = Math.min(0.18, sweepRad * 0.25);
+  let d = '';
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const localAngle = t * sweepRad;
+    const theta = startAngleRad + localAngle;
+    const edgeDist = Math.min(localAngle, sweepRad - localAngle);
+    const taper = taperRad > 0.001 ? Math.min(1, edgeDist / taperRad) : 1;
+    const smoothTaper = taper * taper * (3 - 2 * taper);
+    const r =
+      baseRadius +
+      amplitude * smoothTaper * Math.sin(waveCount * localAngle - phase);
+    const x = cx + r * Math.cos(theta);
+    const y = cy + r * Math.sin(theta);
+    d += `${i === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`;
+  }
+  return d;
+}
+
+function buildPlainArcPath(
+  cx: number,
+  cy: number,
+  radius: number,
+  startAngleRad: number,
+  sweepRad: number
+): string {
+  if (sweepRad <= 0.01) return '';
+  if (sweepRad >= Math.PI * 2 - 0.01) {
+    return `M${(cx + radius).toFixed(2)} ${cy.toFixed(2)} A${radius} ${radius} 0 1 1 ${(cx - radius).toFixed(2)} ${cy.toFixed(2)} A${radius} ${radius} 0 1 1 ${(cx + radius).toFixed(2)} ${cy.toFixed(2)}`;
+  }
+  const endAngle = startAngleRad + sweepRad;
+  const x1 = cx + radius * Math.cos(startAngleRad);
+  const y1 = cy + radius * Math.sin(startAngleRad);
+  const x2 = cx + radius * Math.cos(endAngle);
+  const y2 = cy + radius * Math.sin(endAngle);
+  const largeArc = sweepRad > Math.PI ? 1 : 0;
+  return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${radius} ${radius} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+}
+
 const CircularProgressArtwork: React.FC<{
   coverUrl: string;
   title: string;
+  isPlaying: boolean;
   accentColor: string;
   trackColor: string;
-}> = React.memo(({ coverUrl, title, accentColor, trackColor }) => {
+}> = React.memo(({ coverUrl, title, isPlaying, accentColor, trackColor }) => {
   const { currentTime, duration } = useMusicProgress();
-  const progress = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
+  const targetProgress =
+    duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
 
-  const size = 48;
-  const strokeWidth = 2.5;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - progress);
+  const size = 50;
+  const cx = size / 2;
+  const cy = size / 2;
+  const strokeWidth = 2.6;
+  const baseRadius = 21.4;
+  const maxAmplitude = 1.85;
+  const waveCount = 10;
+
+  const activePathRef = useRef<SVGPathElement | null>(null);
+  const trackPathRef = useRef<SVGPathElement | null>(null);
+  const targetProgressRef = useRef(targetProgress);
+  const isPlayingRef = useRef(isPlaying);
+  const phaseRef = useRef(0);
+  const displayAmpRef = useRef(isPlaying ? maxAmplitude : 0);
+  const displayProgressRef = useRef(targetProgress);
+  const rafIdRef = useRef<number>(0);
+  const lastTsRef = useRef<number>(0);
+
+  targetProgressRef.current = targetProgress;
+  isPlayingRef.current = isPlaying;
+
+  useEffect(() => {
+    lastTsRef.current = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTsRef.current) / 1000));
+      lastTsRef.current = now;
+
+      const playing = isPlayingRef.current;
+      const tgtProg = targetProgressRef.current;
+      const tgtAmp = playing ? maxAmplitude : 0;
+
+      const ampBlend = 1 - Math.exp(-8.5 * dt);
+      displayAmpRef.current += (tgtAmp - displayAmpRef.current) * ampBlend;
+
+      const progDiff = tgtProg - displayProgressRef.current;
+      if (Math.abs(progDiff) > 0.22) {
+        displayProgressRef.current = tgtProg;
+      } else {
+        displayProgressRef.current += progDiff * (1 - Math.exp(-10 * dt));
+      }
+
+      if (playing || displayAmpRef.current > 0.03) {
+        phaseRef.current = (phaseRef.current + dt * 3.4) % (Math.PI * 2);
+      }
+
+      const startAngle = -Math.PI / 2;
+      const sweepRad = displayProgressRef.current * Math.PI * 2;
+      const activeEl = activePathRef.current;
+      const trackEl = trackPathRef.current;
+
+      if (activeEl) {
+        activeEl.setAttribute(
+          'd',
+          sweepRad > 0.015
+            ? buildWavyArcPath(
+                cx,
+                cy,
+                baseRadius,
+                startAngle,
+                sweepRad,
+                displayAmpRef.current,
+                phaseRef.current,
+                waveCount
+              )
+            : ''
+        );
+      }
+
+      if (trackEl) {
+        if (displayProgressRef.current <= 0.008) {
+          trackEl.setAttribute(
+            'd',
+            buildPlainArcPath(cx, cy, baseRadius, startAngle, Math.PI * 2 - 0.005)
+          );
+        } else if (displayProgressRef.current >= 0.965) {
+          trackEl.setAttribute('d', '');
+        } else {
+          const gapRad = 0.14;
+          const remStart = startAngle + sweepRad + gapRad;
+          const remSweep = Math.PI * 2 - sweepRad - gapRad * 2;
+          trackEl.setAttribute(
+            'd',
+            remSweep > 0.05
+              ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep)
+              : ''
+          );
+        }
+      }
+
+      const shouldContinue =
+        playing ||
+        Math.abs(tgtAmp - displayAmpRef.current) > 0.015 ||
+        Math.abs(tgtProg - displayProgressRef.current) > 0.002;
+
+      if (shouldContinue) {
+        rafIdRef.current = requestAnimationFrame(step);
+      } else {
+        rafIdRef.current = 0;
+      }
+    };
+
+    if (!rafIdRef.current) {
+      rafIdRef.current = requestAnimationFrame(step);
+    }
+
+    return () => {
+      if (rafIdRef.current) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = 0;
+      }
+    };
+  }, [isPlaying]);
+
+  // Redraw immediately when track changes or user scrubs while paused
+  useEffect(() => {
+    if (isPlayingRef.current || rafIdRef.current) return;
+    displayProgressRef.current = targetProgress;
+    const startAngle = -Math.PI / 2;
+    const sweepRad = targetProgress * Math.PI * 2;
+    if (activePathRef.current) {
+      activePathRef.current.setAttribute(
+        'd',
+        sweepRad > 0.015
+          ? buildWavyArcPath(
+              cx,
+              cy,
+              baseRadius,
+              startAngle,
+              sweepRad,
+              displayAmpRef.current,
+              phaseRef.current,
+              waveCount
+            )
+          : ''
+      );
+    }
+    if (trackPathRef.current) {
+      if (targetProgress <= 0.008) {
+        trackPathRef.current.setAttribute(
+          'd',
+          buildPlainArcPath(cx, cy, baseRadius, startAngle, Math.PI * 2 - 0.005)
+        );
+      } else if (targetProgress >= 0.965) {
+        trackPathRef.current.setAttribute('d', '');
+      } else {
+        const gapRad = 0.14;
+        const remStart = startAngle + sweepRad + gapRad;
+        const remSweep = Math.PI * 2 - sweepRad - gapRad * 2;
+        trackPathRef.current.setAttribute(
+          'd',
+          remSweep > 0.05
+            ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep)
+            : ''
+        );
+      }
+    }
+  }, [targetProgress]);
 
   return (
-    <div className="relative h-12 w-12 shrink-0 flex items-center justify-center">
+    <div className="relative h-[50px] w-[50px] shrink-0 flex items-center justify-center">
       <svg
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="absolute inset-0 -rotate-90 pointer-events-none"
+        className="absolute inset-0 pointer-events-none"
         aria-hidden="true"
       >
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
+        <path
+          ref={trackPathRef}
           fill="none"
           stroke={trackColor}
           strokeWidth={strokeWidth}
-          opacity={0.45}
+          strokeLinecap="round"
+          opacity={0.48}
         />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
+        <path
+          ref={activePathRef}
           fill="none"
           stroke={accentColor}
           strokeWidth={strokeWidth}
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
           strokeLinecap="round"
-          className="transition-[stroke-dashoffset] duration-150 ease-linear"
+          strokeLinejoin="round"
         />
       </svg>
       {/* 12 o'clock accent indicator dot matching Metrolist MiniPlayer */}
       <span
         aria-hidden="true"
-        className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[1px] h-1.5 w-1.5 rounded-full pointer-events-none"
+        className="absolute top-[1px] left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full pointer-events-none"
         style={{ backgroundColor: accentColor }}
       />
       <MusicArtwork
         src={coverUrl}
         alt={title}
         variant="circle"
-        className="h-[38px] w-[38px]"
+        className="h-[36px] w-[36px]"
         iconClassName="h-4 w-4"
       />
     </div>
@@ -147,6 +348,7 @@ export const MusicMiniPlayer: React.FC = () => {
           <CircularProgressArtwork
             coverUrl={currentTrack.coverUrl}
             title={currentTrack.title}
+            isPlaying={isPlaying}
             accentColor={palette.accentContainer}
             trackColor={palette.inactiveTrack}
           />
