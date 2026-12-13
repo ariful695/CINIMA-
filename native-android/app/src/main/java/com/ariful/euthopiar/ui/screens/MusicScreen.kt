@@ -4662,7 +4662,7 @@ private fun Material3MusicSearchScreen(
                                 fontSize = 22.sp,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 18.dp, top = 10.dp, bottom = 2.dp)
+                                modifier = Modifier.padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 2.dp)
                             )
                         }
                         items(recommendedFallback, key = { "rec-empty-${it.id}" }) { track ->
@@ -4785,7 +4785,7 @@ private fun Material3MusicSearchScreen(
                                 fontSize = 23.sp,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 18.dp, top = 6.dp, bottom = 2.dp)
+                                modifier = Modifier.padding(start = 18.dp, top = 6.dp, end = 18.dp, bottom = 2.dp)
                             )
                         }
                         item(key = "m3TopResultCard") {
@@ -4981,7 +4981,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, top = 8.dp, bottom = 2.dp),
+                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5042,7 +5042,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, top = 8.dp, bottom = 2.dp),
+                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5103,7 +5103,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, top = 8.dp, bottom = 2.dp),
+                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5195,7 +5195,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, top = 8.dp, bottom = 2.dp),
+                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5281,7 +5281,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, top = 8.dp, bottom = 2.dp),
+                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
