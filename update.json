@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.288",
-  "latestVersionCode": 288,
+  "latestVersion": "1.2.289",
+  "latestVersionCode": 289,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.288-288/AVOPLAY.apk",
-  "sha256": "3d7bfe4b36813e23fde7f883b4d38dece5910e6ac481c2e193084cc0792a7b02",
-  "fileSizeBytes": 18365195,
-  "releaseNotes": "• fix(ui): update horizontal padding on music screen headings\n• feat(music): add wavy arc path rendering for music player UI\n• feat(music): enhance music streaming, metadata parsing, and search support\n• fix(music): slightly enlarge player artwork and improve decode resolution",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.289-289/AVOPLAY.apk",
+  "sha256": "a11ab6c72404e252fb9032fa26c9ff8d2bede44bb99a76cc6f5b3db0e1f0b45c",
+  "fileSizeBytes": 18348811,
+  "releaseNotes": "• feat(music): upgrade YouTube Music artwork URLs and resolution\n• fix(ui): update horizontal padding on music screen headings\n• feat(music): add wavy arc path rendering for music player UI\n• feat(music): enhance music streaming, metadata parsing, and search support",
   "forceUpdate": false,
-  "updatedAt": "2026-12-13T13:24:05.731Z"
+  "updatedAt": "2026-12-13T14:57:30.774Z"
 }
