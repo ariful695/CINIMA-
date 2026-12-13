@@ -236,7 +236,7 @@ private fun AvoPlayNativeApp(
 
     // Brief branded launch cover while the first screen initializes.
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(3000L)
+        kotlinx.coroutines.delay(4200L)
         showLaunchSplash = false
     }
 
@@ -934,129 +934,35 @@ private fun AvoPlayNativeApp(
 
 @Composable
 private fun AvoPlayOpeningSplash() {
-    var stage by remember { mutableIntStateOf(0) }
-    val transition = rememberInfiniteTransition(label = "avoplay-loading")
-    val pulse by transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "loading-pulse"
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        factory = { context ->
+            android.widget.FrameLayout(context).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                val video = android.widget.VideoView(context).apply {
+                    layoutParams = android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    ).apply {
+                        gravity = android.view.Gravity.CENTER
+                    }
+                    setVideoURI(
+                        android.net.Uri.parse(
+                            "android.resource://${context.packageName}/${com.ariful.euthopiar.R.raw.avoplay_loading}"
+                        )
+                    )
+                    setMediaController(null)
+                    setOnPreparedListener { player ->
+                        player.isLooping = false
+                        player.setVolume(0f, 0f)
+                        start()
+                    }
+                }
+                addView(video)
+            }
+        },
+        update = {}
     )
-    val wave by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(760),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "visualizer-wave"
-    )
-
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(950L)
-        stage = 1
-        kotlinx.coroutines.delay(950L)
-        stage = 2
-    }
-
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black),
-        contentAlignment = Alignment.Center
-    ) {
-        androidx.compose.animation.AnimatedContent(
-            targetState = stage,
-            transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(220)) },
-            label = "loading-stage"
-        ) { currentStage ->
-            when (currentStage) {
-                0 -> FilmStripMark(modifier = Modifier.graphicsLayer {
-                    scaleX = pulse
-                    scaleY = pulse
-                })
-                1 -> CharacterVisualizerMark(wave = wave)
-                else -> FinalAvoPlayLogo()
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilmStripMark(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(154.dp)) {
-        val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
-        val w = size.width
-        val h = size.height
-        val strip = Color.White
-        listOf(
-            androidx.compose.ui.geometry.Rect(w * .15f, h * .16f, w * .76f, h * .52f),
-            androidx.compose.ui.geometry.Rect(w * .24f, h * .34f, w * .85f, h * .70f),
-            androidx.compose.ui.geometry.Rect(w * .33f, h * .52f, w * .94f, h * .88f)
-        ).forEachIndexed { index, rect ->
-            drawRoundRect(strip, rect.topLeft, rect.size, androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()), style = stroke)
-            val holeW = rect.width * .12f
-            val holeH = rect.height * .18f
-            for (i in 0..3) {
-                val x = rect.left + rect.width * (.13f + i * .24f)
-                drawRoundRect(strip, androidx.compose.ui.geometry.Offset(x, rect.top - holeH * .65f),
-                    androidx.compose.ui.geometry.Size(holeW, holeH), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = stroke)
-                drawRoundRect(strip, androidx.compose.ui.geometry.Offset(x, rect.bottom - holeH * .35f),
-                    androidx.compose.ui.geometry.Size(holeW, holeH), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = stroke)
-            }
-            if (index == 1) {
-                drawRect(Color.Black, androidx.compose.ui.geometry.Offset(rect.left + rect.width * .3f, rect.top + rect.height * .22f),
-                    androidx.compose.ui.geometry.Size(rect.width * .4f, rect.height * .52f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CharacterVisualizerMark(wave: Float) {
-    Canvas(modifier = Modifier.size(184.dp)) {
-        val white = Color.White
-        val lavender = Color(0xFFB9A7FF)
-        val centerX = size.width * .45f
-        val centerY = size.height * .52f
-        val face = Path().apply {
-            moveTo(centerX - 30.dp.toPx(), centerY + 47.dp.toPx())
-            cubicTo(centerX - 58.dp.toPx(), centerY + 24.dp.toPx(), centerX - 52.dp.toPx(), centerY - 26.dp.toPx(), centerX - 13.dp.toPx(), centerY - 44.dp.toPx())
-            cubicTo(centerX + 20.dp.toPx(), centerY - 60.dp.toPx(), centerX + 46.dp.toPx(), centerY - 33.dp.toPx(), centerX + 37.dp.toPx(), centerY - 5.dp.toPx())
-            lineTo(centerX + 58.dp.toPx(), centerY + 3.dp.toPx())
-            lineTo(centerX + 30.dp.toPx(), centerY + 15.dp.toPx())
-            cubicTo(centerX + 25.dp.toPx(), centerY + 39.dp.toPx(), centerX + 1.dp.toPx(), centerY + 54.dp.toPx(), centerX - 30.dp.toPx(), centerY + 47.dp.toPx())
-        }
-        drawPath(face, white, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
-        val heights = listOf(0.30f, 0.52f, 0.78f, 0.42f, 0.90f, 0.58f, 0.34f, 0.64f, 0.46f)
-        val barWidth = 5.dp.toPx()
-        heights.forEachIndexed { index, value ->
-            val x = size.width * .22f + index * 10.dp.toPx()
-            val barHeight = size.height * (.18f + value * .24f * wave)
-            drawRoundRect(lavender, androidx.compose.ui.geometry.Offset(x, centerY - barHeight / 2),
-                androidx.compose.ui.geometry.Size(barWidth, barHeight), androidx.compose.ui.geometry.CornerRadius(barWidth / 2))
-        }
-    }
-}
-
-@Composable
-private fun FinalAvoPlayLogo() {
-    Box(contentAlignment = Alignment.Center) {
-        Text(
-            text = "AVOPLAY",
-            color = Color.White,
-            fontSize = 28.sp,
-            letterSpacing = 2.2.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold
-        )
-        Box(
-            modifier = Modifier
-                .size(width = 8.dp, height = 36.dp)
-                .graphicsLayer(rotationZ = 28f)
-                .background(Color(0xFFB9A7FF))
-                .align(Alignment.CenterStart)
-                .offset(x = 4.dp)
-        )
-    }
 }
