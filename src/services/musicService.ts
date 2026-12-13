@@ -33,6 +33,8 @@ class MusicService {
   private downloadedTracksKey = 'nocturne_downloaded_tracks_v1';
   private qualityKey = 'nocturne_audio_quality_v1';
   private lastfmKey = 'nocturne_lastfm_username_v1';
+  private recentSearchesKey = 'metrolist_recent_searches_v1';
+  private playCountsKey = 'metrolist_play_counts_v1';
 
   async getTrending(): Promise<TrendingResponse> {
     const res = await fetch('/api/music/trending');
@@ -223,9 +225,51 @@ class MusicService {
       const list = this.getHistory().filter((t) => t.id !== track.id);
       list.unshift(track);
       localStorage.setItem(this.historyKey, JSON.stringify(list.slice(0, 30)));
+      const counts = this.getPlayCounts();
+      counts[track.id] = (counts[track.id] || 0) + 1;
+      localStorage.setItem(this.playCountsKey, JSON.stringify(counts));
     } catch {
       // ignore
     }
+  }
+
+  getPlayCounts(): Record<string, number> {
+    try {
+      const raw = localStorage.getItem(this.playCountsKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  getRecentSearches(): string[] {
+    try {
+      const raw = localStorage.getItem(this.recentSearchesKey);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  addRecentSearch(query: string): string[] {
+    try {
+      const clean = query.trim();
+      if (!clean) return this.getRecentSearches();
+      const next = [clean, ...this.getRecentSearches().filter((q) => q.toLowerCase() !== clean.toLowerCase())].slice(0, 12);
+      localStorage.setItem(this.recentSearchesKey, JSON.stringify(next));
+      return next;
+    } catch {
+      return [];
+    }
+  }
+
+  clearRecentSearches(): string[] {
+    try {
+      localStorage.removeItem(this.recentSearchesKey);
+    } catch {
+      // ignore
+    }
+    return [];
   }
 
   getCustomPlaylists(): MusicPlaylist[] {

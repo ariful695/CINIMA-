@@ -64,12 +64,13 @@ object AvoColors {
     val ImdbYellow = Color(0xFFF5C518)
     val Emerald = Color(0xFF34D399)
 
-    // Rhythm Music Palette
-    val MusicCanvas = Color(0xFF100E14)
-    val MusicCapsule = Color(0xFF1C1A22)
-    val MusicPurple = Color(0xFF5842B8)
-    val MusicLavender = Color(0xFFDFD7FF)
-    val MusicLavenderText = Color(0xFF1C1538)
+    // Metrolist Pure-Black OLED Music Palette
+    val MusicCanvas = Color(0xFF000000)
+    val MusicSurface = Color(0xFF0D0D10)
+    val MusicCapsule = Color(0xFF16161A)
+    val MusicPurple = Color(0xFFEAEAEF)
+    val MusicLavender = Color(0xFFEAEAEF)
+    val MusicLavenderText = Color(0xFF101013)
 }
 
 val LocalAccentColor = compositionLocalOf { AvoColors.RedAccent }

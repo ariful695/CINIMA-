@@ -46,6 +46,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.font-metrolist-serif {
+  font-family: "Playfair Display", Georgia, serif;
+}
+
 /* Clean horizontal carousel scrollbars */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

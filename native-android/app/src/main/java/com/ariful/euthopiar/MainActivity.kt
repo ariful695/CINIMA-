@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material3.AlertDialog
@@ -99,6 +100,7 @@ import com.ariful.euthopiar.update.UpdateDialog
 import com.ariful.euthopiar.update.UpdateManager
 import com.ariful.euthopiar.update.UpdatePhase
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -202,6 +204,8 @@ private fun AvoPlayNativeApp(
     var continueWatching by remember { mutableStateOf(prefs.getContinueWatching()) }
     var favoriteChannelIds by remember { mutableStateOf(prefs.getFavoriteChannelIds()) }
     var recentSearches by remember { mutableStateOf(prefs.getRecentSearches()) }
+    var recentMusicSearches by remember { mutableStateOf(prefs.getRecentMusicSearches()) }
+    var musicSearchClickCounts by remember { mutableStateOf(prefs.getMusicSearchClickCounts()) }
     var likedTracks by remember { mutableStateOf(prefs.getLikedTracks()) }
     var downloadedMusicTracks by remember { mutableStateOf(prefs.getDownloadedMusicTracks()) }
     var musicPlaylists by remember { mutableStateOf(prefs.getMusicPlaylists()) }
@@ -211,6 +215,7 @@ private fun AvoPlayNativeApp(
     var newProfileName by remember { mutableStateOf("") }
     var disabledProviderIds by remember { mutableStateOf(prefs.getDisabledProviderIds()) }
     var customProviders by remember { mutableStateOf(prefs.getCustomProviders()) }
+    val appScope = rememberCoroutineScope()
 
     val detailStack = remember { mutableStateListOf<MediaItem>() }
     var serverPickerTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
@@ -311,31 +316,58 @@ private fun AvoPlayNativeApp(
 
 
     fun downloadMusicTrack(track: MusicTrack) {
-        if (track.audioUrl.isBlank()) {
-            Toast.makeText(context, "This track has no downloadable audio URL.", Toast.LENGTH_SHORT).show()
-            return
-        }
         if (downloadedMusicTracks.any { it.track.id == track.id }) {
             Toast.makeText(context, "This song is already in Downloads.", Toast.LENGTH_SHORT).show()
             return
         }
-        runCatching {
-            val safeName = track.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "AVOPLAY_Track" }
-            val request = DownloadManager.Request(Uri.parse(track.audioUrl))
-                .setTitle(track.title)
-                .setDescription("Downloading ${track.artist} · AVOPLAY")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(false)
-                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MUSIC, "AVOPLAY_$safeName.mp3")
-            val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
-            val downloadId = manager.enqueue(request)
-            val next = listOf(DownloadedMusicTrack(track, downloadId)) + downloadedMusicTracks
-            downloadedMusicTracks = next
-            prefs.saveDownloadedMusicTracks(next)
-            Toast.makeText(context, "Download started: ${track.title}", Toast.LENGTH_SHORT).show()
-        }.onFailure {
-            Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Preparing download: ${track.title}", Toast.LENGTH_SHORT).show()
+        appScope.launch {
+            val resolved = runCatching {
+                repository.resolveMusicStream(track, musicController.audioQuality)
+            }.getOrNull()
+            val downloadUrl = resolved?.url?.takeIf { it.isNotBlank() } ?: track.audioUrl.trim()
+            if (downloadUrl.isBlank() ||
+                downloadUrl.contains("youtube.com/embed", ignoreCase = true) ||
+                downloadUrl.contains("m3u8", ignoreCase = true)
+            ) {
+                Toast.makeText(context, "Unable to find a downloadable audio file for ${track.title}.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            runCatching {
+                val safeName = track.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "AVOPLAY_Track" }
+                val mime = resolved?.mimeType.orEmpty()
+                val ext = when {
+                    mime.contains("webm", ignoreCase = true) || downloadUrl.contains("mime=audio%2Fwebm", true) -> "webm"
+                    mime.contains("mp4", ignoreCase = true) || downloadUrl.contains("mime=audio%2Fmp4", true) || downloadUrl.contains(".m4a", true) -> "m4a"
+                    else -> "mp3"
+                }
+                val request = DownloadManager.Request(Uri.parse(downloadUrl))
+                    .setTitle(track.title)
+                    .setDescription("Downloading ${track.artist} · AVOPLAY")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setAllowedOverMetered(true)
+                    .setAllowedOverRoaming(false)
+                    .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MUSIC, "AVOPLAY_$safeName.$ext")
+                resolved?.headers?.forEach { (key, value) ->
+                    if (key.isNotBlank() && value.isNotBlank()) {
+                        request.addRequestHeader(key, value)
+                    }
+                }
+                val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
+                val downloadId = manager.enqueue(request)
+                val updatedTrack = if (resolved != null && resolved.durationSec > 0 && track.durationSec <= 0) {
+                    track.copy(
+                        durationSec = resolved.durationSec,
+                        durationFormatted = "%d:%02d".format(resolved.durationSec / 60, resolved.durationSec % 60)
+                    )
+                } else track
+                val next = listOf(DownloadedMusicTrack(updatedTrack, downloadId)) + downloadedMusicTracks
+                downloadedMusicTracks = next
+                prefs.saveDownloadedMusicTracks(next)
+                Toast.makeText(context, "Download started: ${track.title}", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -402,6 +434,8 @@ private fun AvoPlayNativeApp(
         continueWatching = prefs.getContinueWatching()
         favoriteChannelIds = prefs.getFavoriteChannelIds()
         recentSearches = prefs.getRecentSearches()
+        recentMusicSearches = prefs.getRecentMusicSearches()
+        musicSearchClickCounts = prefs.getMusicSearchClickCounts()
         likedTracks = prefs.getLikedTracks()
         downloadedMusicTracks = prefs.getDownloadedMusicTracks()
         musicPlaylists = prefs.getMusicPlaylists()
@@ -568,6 +602,20 @@ private fun AvoPlayNativeApp(
                     likedTracks = likedTracks,
                     downloadedTracks = downloadedMusicTracks,
                     playlists = musicPlaylists,
+                    recentMusicSearches = recentMusicSearches,
+                    searchClickCounts = musicSearchClickCounts,
+                    onAddRecentMusicSearch = { q ->
+                        prefs.addRecentMusicSearch(q)
+                        recentMusicSearches = prefs.getRecentMusicSearches()
+                    },
+                    onClearRecentMusicSearches = {
+                        prefs.clearRecentMusicSearches()
+                        recentMusicSearches = emptyList()
+                    },
+                    onRecordMusicSearchClick = { key ->
+                        prefs.recordMusicSearchClick(key)
+                        musicSearchClickCounts = prefs.getMusicSearchClickCounts()
+                    },
                     onToggleLike = ::toggleLikeTrack,
                     onDownloadTrack = ::downloadMusicTrack,
                     onRemoveDownload = ::removeMusicDownload,
@@ -577,6 +625,10 @@ private fun AvoPlayNativeApp(
                     onDeletePlaylist = ::deleteMusicPlaylist,
                     onOpenNowPlaying = {
                         nowPlayingInitialView = "player"
+                        showNowPlayingSheet = true
+                    },
+                    onOpenLyrics = {
+                        nowPlayingInitialView = "lyrics"
                         showNowPlayingSheet = true
                     }
                 )

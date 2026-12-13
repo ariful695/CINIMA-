@@ -1,7 +1,19 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Search, Library, ListMusic, SlidersHorizontal, Bluetooth, Speaker } from 'lucide-react';
+import {
+  Home,
+  Search,
+  Library,
+  History,
+  ListMusic,
+  SlidersHorizontal,
+  Bluetooth,
+  Speaker,
+  MessageSquareText,
+} from 'lucide-react';
 import { useMusic } from '../../state/MusicContext';
+import { musicService } from '../../services/musicService';
+import { useMetrolistPalette } from '../../utils/metrolistPalette';
 import { MusicHomeScreen } from './MusicHomeScreen';
 import { MusicSearchScreen } from './MusicSearchScreen';
 import { MusicLibraryScreen } from './MusicLibraryScreen';
@@ -12,154 +24,181 @@ export const MusicScreen: React.FC = () => {
   const {
     activeMusicView,
     setActiveMusicView,
+    openPlaylistView,
     openQueue,
+    openLyrics,
     openQualityModal,
+    currentTrack,
     externalAudioConnected,
     activeAudioOutput,
     audioOutputNotice,
+    isPlayerOpen,
+    isLyricsOpen,
+    isQueueOpen,
+    isQualityModalOpen,
   } = useMusic();
+
+  const palette = useMetrolistPalette(currentTrack?.coverUrl);
 
   const isHomeTab =
     activeMusicView === 'home' ||
     activeMusicView === 'playlist' ||
     activeMusicView === 'artist';
-  const isLibraryTab = activeMusicView === 'library';
   const isSearchTab = activeMusicView === 'search';
+  const isLibraryTab = activeMusicView === 'library';
+
+  const anyModalOpen =
+    isPlayerOpen || isLyricsOpen || isQueueOpen || isQualityModalOpen;
+
+  const handleOpenHistory = () => {
+    const historyTracks = musicService.getHistory();
+    openPlaylistView({
+      id: 'history-songs',
+      title: 'Listening History',
+      creator: 'Metrolist',
+      description: 'Recently played songs in order.',
+      coverUrl: historyTracks[0]?.coverUrl || '',
+      trackCount: historyTracks.length,
+      tracks: historyTracks,
+    });
+  };
 
   return (
-    <div className="relative min-h-screen bg-[#100E14] pb-32">
-      {/* Sticky Top Rhythm Navigation Bar (Slightly Zoomed & Always Accessible Without Bottom Overlap) */}
-      <header className="sticky top-0 z-20 bg-[#100E14]/96 border-b border-white/[0.06] px-3.5 sm:px-6 py-3">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
-          {/* Left: Enlarged / Zoomed Rhythm Navigation Capsule + Search Button */}
-          <div className="flex items-center gap-2 sm:gap-3 origin-left scale-[1.03] sm:scale-[1.06]">
-            <div className="flex items-center gap-1 p-1 rounded-full bg-[#1C1A22] border border-white/10 shadow-lg">
+    <div className="relative min-h-screen bg-black text-white pb-36 select-none [tap-highlight-color:transparent]">
+      {/* Sleek Pure-Black Metrolist Sticky Header + Borderless 3-Tab Navigation */}
+      <header className="sticky top-0 z-20 bg-black/95 px-4 sm:px-6 pt-3 pb-2.5">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          {/* Top Row (Mobile) / Left+Right (Desktop): Editorial Serif Brand + Action Icons */}
+          <div className="flex items-center justify-between gap-3 sm:contents">
+            <button
+              type="button"
+              onClick={() => setActiveMusicView('home')}
+              className="font-metrolist-serif text-2xl sm:text-[26px] font-bold tracking-tight text-white whitespace-nowrap outline-none sm:order-1"
+            >
+              Metrolist
+            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0 sm:order-3">
               <button
                 type="button"
-                onClick={() => setActiveMusicView('home')}
-                aria-label="Rhythm Home"
-                className={`relative h-11 px-4 sm:px-5 rounded-full text-sm font-semibold flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap ${
-                  isHomeTab ? 'text-white' : 'text-slate-300 hover:text-white'
-                }`}
+                onClick={handleOpenHistory}
+                aria-label="Listening history"
+                title="History"
+                className="h-10 w-10 rounded-full bg-[#141418] hover:bg-[#1E1E24] flex items-center justify-center text-white/85 transition-colors outline-none"
               >
-                {isHomeTab && (
-                  <motion.span
-                    layoutId="rhythm-topnav-pill"
-                    transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                    className="absolute inset-0 rounded-full bg-[#5842B8] shadow-md"
-                  />
-                )}
-                <Home className="relative z-10 h-4.5 w-4.5" />
-                <span className="relative z-10">Home</span>
+                <History className="h-[18px] w-[18px]" />
               </button>
 
               <button
                 type="button"
-                onClick={() => setActiveMusicView('library')}
-                aria-label="Rhythm Library"
-                className={`relative h-11 px-4 sm:px-5 rounded-full text-sm font-semibold flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap ${
-                  isLibraryTab ? 'text-white' : 'text-slate-300 hover:text-white'
+                onClick={openQueue}
+                aria-label="Open queue"
+                title="Queue"
+                className="h-10 w-10 rounded-full bg-[#141418] hover:bg-[#1E1E24] flex items-center justify-center text-white/85 transition-colors outline-none"
+              >
+                <ListMusic className="h-[18px] w-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={openQualityModal}
+                aria-label={
+                  externalAudioConnected
+                    ? `Connected: ${activeAudioOutput.label}`
+                    : 'Audio output and quality'
+                }
+                title={
+                  externalAudioConnected
+                    ? `Connected: ${activeAudioOutput.label}`
+                    : 'Audio Output & Quality'
+                }
+                style={
+                  externalAudioConnected
+                    ? {
+                        backgroundColor: palette.accentContainer,
+                        color: palette.onAccentContent,
+                      }
+                    : undefined
+                }
+                className={`relative h-10 w-10 rounded-full flex items-center justify-center transition-colors outline-none ${
+                  externalAudioConnected
+                    ? ''
+                    : 'bg-[#141418] hover:bg-[#1E1E24] text-white/85'
                 }`}
               >
-                {isLibraryTab && (
-                  <motion.span
-                    layoutId="rhythm-topnav-pill"
-                    transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                    className="absolute inset-0 rounded-full bg-[#5842B8] shadow-md"
-                  />
+                {externalAudioConnected ? (
+                  activeAudioOutput.category === 'bluetooth' ? (
+                    <Bluetooth className="h-[18px] w-[18px]" />
+                  ) : (
+                    <Speaker className="h-[18px] w-[18px]" />
+                  )
+                ) : (
+                  <SlidersHorizontal className="h-[18px] w-[18px]" />
                 )}
-                <Library className="relative z-10 h-4.5 w-4.5" />
-                <span className="relative z-10">Library</span>
               </button>
             </div>
-
-            {/* Slightly Zoomed Circular Search Button */}
-            <motion.button
-              whileHover={{ scale: 1.07 }}
-              whileTap={{ scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 18 }}
-              type="button"
-              onClick={() => setActiveMusicView('search')}
-              aria-label="Search Rhythm Music"
-              className={`h-12 w-12 rounded-full flex items-center justify-center shadow-lg transition-colors shrink-0 ${
-                isSearchTab
-                  ? 'bg-[#5842B8] text-white ring-2 ring-[#DFD7FF]/60'
-                  : 'bg-[#DFD7FF] hover:bg-[#ECE6FF] text-[#1C1538]'
-              }`}
-            >
-              <Search className="h-5 w-5 stroke-[2.2]" />
-            </motion.button>
           </div>
 
-          {/* Right: Queue & Quality Quick Actions */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <motion.button
-              whileHover={{ scale: 1.07 }}
-              whileTap={{ scale: 0.88, rotate: 6 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 18 }}
-              type="button"
-              onClick={openQueue}
-              aria-label="Open Playback Queue"
-              className="h-10 w-10 sm:h-11 sm:w-11 rounded-full bg-[#24212B] hover:bg-[#312D3A] flex items-center justify-center text-slate-200 transition-colors"
-            >
-              <ListMusic className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-            </motion.button>
-
-            <motion.button
-              whileHover={{ scale: 1.07 }}
-              whileTap={{ scale: 0.88, rotate: -6 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 18 }}
-              type="button"
-              onClick={openQualityModal}
-              aria-label={
-                externalAudioConnected
-                  ? `Connected: ${activeAudioOutput.label}`
-                  : 'Sound System & Audio Quality'
-              }
-              title={
-                externalAudioConnected
-                  ? `Connected: ${activeAudioOutput.label}`
-                  : 'Sound System & Audio Quality'
-              }
-              className={`relative h-10 w-10 sm:h-11 sm:w-11 rounded-full flex items-center justify-center transition-colors shadow-md ${
-                externalAudioConnected
-                  ? 'bg-[#2C621D] hover:bg-[#357524] text-[#CFF8C9]'
-                  : 'bg-[#4B3D96] hover:bg-[#5B4BB0] text-[#E4DCFF]'
-              }`}
-            >
-              {externalAudioConnected ? (
-                activeAudioOutput.category === 'bluetooth' ? (
-                  <Bluetooth className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-                ) : (
-                  <Speaker className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-                )
-              ) : (
-                <SlidersHorizontal className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-              )}
-              {externalAudioConnected && (
-                <span className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-[#8DE084] ring-2 ring-[#100E14]" />
-              )}
-            </motion.button>
-          </div>
+          {/* Borderless Material 3 Expressive 3-Tab Pills: Home | Search | Library */}
+          <nav
+            aria-label="Music navigation"
+            className="grid grid-cols-3 sm:flex sm:items-center gap-2 sm:order-2"
+          >
+            {(
+              [
+                { id: 'home', label: 'Home', icon: Home, active: isHomeTab },
+                { id: 'search', label: 'Search', icon: Search, active: isSearchTab },
+                { id: 'library', label: 'Library', icon: Library, active: isLibraryTab },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveMusicView(tab.id)}
+                  style={
+                    tab.active
+                      ? {
+                          backgroundColor: palette.accentContainer,
+                          color: palette.onAccentContent,
+                        }
+                      : undefined
+                  }
+                  className={`h-9 sm:h-10 px-4 rounded-full text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap outline-none ${
+                    tab.active
+                      ? 'shadow-sm'
+                      : 'bg-[#141418] text-white/75 hover:bg-[#1E1E24] hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
-      {/* Real-time Sound System Connect / Disconnect Toast */}
+      {/* Audio Output Notice Banner */}
       <AnimatePresence>
         {audioOutputNotice && (
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="fixed top-18 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-[#2C621D] border border-[#8DE084]/40 text-[#E5FCE2] text-xs font-semibold shadow-xl whitespace-nowrap flex items-center gap-2"
+            style={{
+              backgroundColor: palette.accentContainer,
+              color: palette.onAccentContent,
+            }}
+            className="fixed top-24 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full text-xs font-bold shadow-xl whitespace-nowrap"
           >
-            <span className="h-2 w-2 rounded-full bg-[#8DE084]" />
-            <span>{audioOutputNotice}</span>
+            {audioOutputNotice}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Dynamic Screen View (instant lightweight transition, no layout wait blocking) */}
+      {/* Active Metrolist Screen */}
       <AnimatePresence mode="sync">
         <motion.div
           key={activeMusicView}
@@ -173,6 +212,29 @@ export const MusicScreen: React.FC = () => {
           {activeMusicView === 'playlist' && <MusicPlaylistScreen />}
           {activeMusicView === 'artist' && <MusicArtistScreen />}
         </motion.div>
+      </AnimatePresence>
+
+      {/* Floating Lyrics FAB anchored cleanly above Mini Player (Matches Android Metrolist) */}
+      <AnimatePresence>
+        {currentTrack && !anyModalOpen && (
+          <motion.button
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.8, opacity: 0 }}
+            whileTap={{ scale: 0.9 }}
+            type="button"
+            onClick={openLyrics}
+            aria-label="Open Lyrics"
+            title="Lyrics"
+            style={{
+              backgroundColor: palette.tonalContainer,
+              color: palette.onTonalContent,
+            }}
+            className="fixed bottom-[144px] lg:bottom-[86px] right-4 lg:right-8 z-30 h-[52px] w-[52px] rounded-2xl border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.85)] flex items-center justify-center transition-colors outline-none"
+          >
+            <MessageSquareText className="h-5 w-5" />
+          </motion.button>
+        )}
       </AnimatePresence>
     </div>
   );

@@ -8,7 +8,11 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -18,6 +22,9 @@ class MusicPlaybackService : MediaSessionService() {
     companion object {
         @Volatile
         var audioSessionId: Int = 0
+
+        @Volatile
+        var streamHeaders: Map<String, String> = emptyMap()
 
         @Volatile
         var onSkipNextRequested: (() -> Unit)? = null
@@ -31,14 +38,40 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(18_000)
+
+        val dynamicHttpFactory = DataSource.Factory {
+            val headersCopy = HashMap(streamHeaders)
+            val customUa = headersCopy.remove("User-Agent") ?: headersCopy.remove("user-agent")
+            httpDataSourceFactory.setUserAgent(
+                customUa?.takeIf { it.isNotBlank() }
+                    ?: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+            httpDataSourceFactory.setDefaultRequestProperties(headersCopy)
+            httpDataSourceFactory.createDataSource()
+        }
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(
+            DefaultDataSource.Factory(this, dynamicHttpFactory)
+        )
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .build()
+
+        // Music player is strictly audio-only (even when playing YouTube video muxed fallbacks).
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
             .build()
 
         audioSessionId = exoPlayer.audioSessionId

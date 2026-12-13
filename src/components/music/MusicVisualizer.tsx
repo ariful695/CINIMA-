@@ -2,21 +2,30 @@ import React, { useEffect, useRef } from 'react';
 
 interface MusicVisualizerProps {
   active: boolean;
+  color?: string;
 }
 
 const BAR_COUNT = 40;
-const GREEN = '#9BEA72';
+const DEFAULT_ACCENT = '#EBEBF0';
 const analyserCache = new WeakMap<
   HTMLAudioElement,
   { analyser: AnalyserNode; context: AudioContext }
 >();
 
-export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
+export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({
+  active,
+  color = DEFAULT_ACCENT,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeRef = useRef(active);
+  const colorRef = useRef(color);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
   const phaseRef = useRef(0);
+
+  useEffect(() => {
+    colorRef.current = color || DEFAULT_ACCENT;
+  }, [color]);
 
   // Keep playback state current without restarting the drawing loop.
   useEffect(() => {
@@ -92,7 +101,7 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
 
-    let data: Uint8Array | null = null;
+    let data: Uint8Array<ArrayBuffer> | null = null;
     let raf = 0;
 
     const draw = () => {
@@ -121,6 +130,7 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
       const gap = 2.5;
       const barWidth = Math.max(2, Math.min(4, (width * 0.44 - gap * 20) / 20));
       const maxHeight = height - 4;
+      const fill = colorRef.current || DEFAULT_ACCENT;
 
       for (let i = 0; i < BAR_COUNT / 2; i++) {
         let magnitude = 0;
@@ -132,8 +142,6 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
             magnitude = Math.max(magnitude, data[bin] / 255);
           }
         } else if (active) {
-          // YouTube iframe audio is cross-origin and cannot expose PCM samples.
-          // This is a playback animation, not a claim of measured frequencies.
           const envelope = 0.18 + 0.42 * (0.5 + 0.5 * Math.sin(phaseRef.current * 1.7));
           const wave = 0.5 + 0.5 * Math.sin(phaseRef.current + i * 0.48);
           magnitude = envelope * wave * (1 - i / 27);
@@ -141,7 +149,7 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
 
         const barHeight = active ? Math.max(2, magnitude * maxHeight) : 2;
         const offset = i * (barWidth + gap);
-        ctx.fillStyle = GREEN;
+        ctx.fillStyle = fill;
         ctx.globalAlpha = active ? 0.55 + magnitude * 0.45 : 0.35;
         ctx.beginPath();
         ctx.roundRect(center - offset - barWidth, (height - barHeight) / 2, barWidth, barHeight, barWidth / 2);
@@ -159,7 +167,7 @@ export const MusicVisualizer: React.FC<MusicVisualizerProps> = ({ active }) => {
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
     };
-  }, [active]);
+  }, [active, color]);
 
   return (
     <div

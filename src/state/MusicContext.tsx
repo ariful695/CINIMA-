@@ -15,7 +15,6 @@ import {
   requestBluetoothAudioDevice,
   subscribeAudioDeviceChanges,
 } from '../services/audioOutputService';
-import { RhythmSvgDefs } from '../components/music/MusicArtwork';
 import { resolveApiUrl } from '../utils/apiBase';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -52,6 +51,7 @@ interface MusicContextValue {
 
   // UI state & Modals
   isPlayerOpen: boolean;
+  playerInitialTab: 'player' | 'lyrics' | 'queue' | 'quality';
   isQueueOpen: boolean;
   isLyricsOpen: boolean;
   isQualityModalOpen: boolean;
@@ -60,6 +60,14 @@ interface MusicContextValue {
   selectedArtistId: string | null;
   selectedArtistName: string | null;
   activeGenreQuery: string | null;
+  recentSearches: string[];
+
+  // Sleep Timer
+  sleepTimerRemainingMs: number | null;
+  sleepAfterCurrentSong: boolean;
+  setSleepTimerMinutes: (minutes: number) => void;
+  setSleepAfterCurrentSong: (enabled: boolean) => void;
+  cancelSleepTimer: () => void;
 
   // Actions
   playTrack: (
@@ -67,6 +75,7 @@ interface MusicContextValue {
     newQueue?: MusicTrack[],
     context?: PlaybackContextInfo
   ) => void;
+  playShuffled: (tracks: MusicTrack[], context?: PlaybackContextInfo) => void;
   playAlbum: (albumId: string, startTrackIndex?: number) => Promise<void>;
   togglePlayPause: () => void;
   seekTo: (seconds: number) => void;
@@ -80,13 +89,16 @@ interface MusicContextValue {
   toggleLike: (track: MusicTrack) => void;
   toggleFollow: (artistId: string) => void;
   addToQueue: (track: MusicTrack) => void;
+  playNextInQueue: (track: MusicTrack) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
   setQuality: (quality: MusicQuality) => void;
+  addRecentSearch: (query: string) => void;
+  clearRecentSearches: () => void;
 
   // Modal openers
-  openPlayer: () => void;
+  openPlayer: (tab?: 'player' | 'lyrics' | 'queue' | 'quality') => void;
   closePlayer: () => void;
   openQueue: () => void;
   closeQueue: () => void;
@@ -175,6 +187,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Views & Modals
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
+  const [playerInitialTab, setPlayerInitialTab] = useState<'player' | 'lyrics' | 'queue' | 'quality'>('player');
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [isQualityModalOpen, setIsQualityModalOpen] = useState(false);
@@ -183,6 +196,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
   const [selectedArtistName, setSelectedArtistName] = useState<string | null>(null);
   const [activeGenreQuery, setActiveGenreQuery] = useState<string | null>(null);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    musicService.getRecentSearches()
+  );
+
+  // Sleep Timer state
+  const [sleepTimerRemainingMs, setSleepTimerRemainingMs] = useState<number | null>(null);
+  const [sleepAfterCurrentSong, setSleepAfterCurrentSongState] = useState(false);
+  const sleepAfterCurrentSongRef = useRef(false);
 
   // Audio Output / Bluetooth / External Sound System Detection State
   const [audioOutputs, setAudioOutputs] = useState<AudioOutputDevice[]>([
@@ -214,10 +235,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const initialAudioScanDoneRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
 
-  // Playback Context & Spotify-style Autoplay Radio state
+  // Playback Context & Metrolist Automix Radio state
   const [playbackContext, setPlaybackContext] = useState<PlaybackContextInfo>({
     type: 'single',
-    label: 'Rhythm',
+    label: 'Metrolist',
   });
   const [autoplayEnabled, setAutoplayEnabledState] = useState<boolean>(() =>
     musicService.getAutoplayEnabled()
@@ -392,6 +413,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const onEnded = () => {
       if (ytActiveRef.current) return;
+      if (sleepAfterCurrentSongRef.current) {
+        sleepAfterCurrentSongRef.current = false;
+        setSleepAfterCurrentSongState(false);
+        wantPlayingRef.current = false;
+        explicitPauseRef.current = true;
+        setIsPlaying(false);
+        return;
+      }
       if (repeatModeRef.current === 'one') {
         audio.currentTime = 0;
         audio.play().catch(() => {});
@@ -537,7 +566,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               setIsBuffering(true);
             } else if (ev.data === YTState.ENDED) {
               setIsBuffering(false);
-              if (repeatModeRef.current === 'one') {
+              if (sleepAfterCurrentSongRef.current) {
+                sleepAfterCurrentSongRef.current = false;
+                setSleepAfterCurrentSongState(false);
+                wantPlayingRef.current = false;
+                explicitPauseRef.current = true;
+                setIsPlaying(false);
+              } else if (repeatModeRef.current === 'one') {
                 ev.target.seekTo(0, true);
                 ev.target.playVideo();
               } else {
@@ -1423,13 +1458,96 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [currentTrack, ytActiveId, resolveAudioUrl]
   );
 
-  const openPlayer = useCallback(() => setIsPlayerOpen(true), []);
+  const playShuffled = useCallback(
+    (tracks: MusicTrack[], context?: PlaybackContextInfo) => {
+      if (!tracks || tracks.length === 0) return;
+      const copy = [...tracks];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      setIsShuffled(true);
+      playTrack(copy[0], copy, context);
+    },
+    [playTrack]
+  );
+
+  const playNextInQueue = useCallback((track: MusicTrack) => {
+    setQueue((prev) => {
+      const insertAt = Math.min(queueIndexRef.current + 1, prev.length);
+      const next = [...prev];
+      next.splice(insertAt, 0, track);
+      return next;
+    });
+  }, []);
+
+  const addRecentSearch = useCallback((query: string) => {
+    setRecentSearches(musicService.addRecentSearch(query));
+  }, []);
+
+  const clearRecentSearches = useCallback(() => {
+    setRecentSearches(musicService.clearRecentSearches());
+  }, []);
+
+  const setSleepTimerMinutes = useCallback((minutes: number) => {
+    sleepAfterCurrentSongRef.current = false;
+    setSleepAfterCurrentSongState(false);
+    setSleepTimerRemainingMs(Math.max(1, minutes) * 60 * 1000);
+  }, []);
+
+  const setSleepAfterCurrentSong = useCallback((enabled: boolean) => {
+    setSleepTimerRemainingMs(null);
+    sleepAfterCurrentSongRef.current = enabled;
+    setSleepAfterCurrentSongState(enabled);
+  }, []);
+
+  const cancelSleepTimer = useCallback(() => {
+    setSleepTimerRemainingMs(null);
+    sleepAfterCurrentSongRef.current = false;
+    setSleepAfterCurrentSongState(false);
+  }, []);
+
+  useEffect(() => {
+    if (sleepTimerRemainingMs === null) return;
+    const timer = window.setInterval(() => {
+      setSleepTimerRemainingMs((prev) => {
+        if (prev === null) return null;
+        const next = prev - 1000;
+        if (next <= 0) {
+          pausePlaybackRef.current();
+          return null;
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [sleepTimerRemainingMs !== null]);
+
+  const openPlayer = useCallback((tab: 'player' | 'lyrics' | 'queue' | 'quality' = 'player') => {
+    setPlayerInitialTab(tab);
+    setIsPlayerOpen(true);
+    setIsQueueOpen(false);
+    setIsLyricsOpen(false);
+    setIsQualityModalOpen(false);
+  }, []);
   const closePlayer = useCallback(() => setIsPlayerOpen(false), []);
-  const openQueue = useCallback(() => setIsQueueOpen(true), []);
+  const openQueue = useCallback(() => {
+    setPlayerInitialTab('queue');
+    setIsPlayerOpen(true);
+    setIsQueueOpen(false);
+  }, []);
   const closeQueue = useCallback(() => setIsQueueOpen(false), []);
-  const openLyrics = useCallback(() => setIsLyricsOpen(true), []);
+  const openLyrics = useCallback(() => {
+    setPlayerInitialTab('lyrics');
+    setIsPlayerOpen(true);
+    setIsLyricsOpen(false);
+  }, []);
   const closeLyrics = useCallback(() => setIsLyricsOpen(false), []);
-  const openQualityModal = useCallback(() => setIsQualityModalOpen(true), []);
+  const openQualityModal = useCallback(() => {
+    setPlayerInitialTab('quality');
+    setIsPlayerOpen(true);
+    setIsQualityModalOpen(false);
+  }, []);
   const closeQualityModal = useCallback(() => setIsQualityModalOpen(false), []);
 
   const openPlaylistView = useCallback((playlist: MusicPlaylist) => {
@@ -1583,6 +1701,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       detectedMood,
 
       isPlayerOpen,
+      playerInitialTab,
       isQueueOpen,
       isLyricsOpen,
       isQualityModalOpen,
@@ -1591,8 +1710,16 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       selectedArtistId,
       selectedArtistName,
       activeGenreQuery,
+      recentSearches,
+
+      sleepTimerRemainingMs,
+      sleepAfterCurrentSong,
+      setSleepTimerMinutes,
+      setSleepAfterCurrentSong,
+      cancelSleepTimer,
 
       playTrack,
+      playShuffled,
       playAlbum,
       togglePlayPause,
       seekTo,
@@ -1606,10 +1733,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       toggleLike,
       toggleFollow,
       addToQueue,
+      playNextInQueue,
       removeFromQueue,
       reorderQueue,
       clearQueue,
       setQuality,
+      addRecentSearch,
+      clearRecentSearches,
 
       openPlayer,
       closePlayer,
@@ -1657,6 +1787,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       detectedGenre,
       detectedMood,
       isPlayerOpen,
+      playerInitialTab,
       isQueueOpen,
       isLyricsOpen,
       isQualityModalOpen,
@@ -1665,7 +1796,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       selectedArtistId,
       selectedArtistName,
       activeGenreQuery,
+      recentSearches,
+      sleepTimerRemainingMs,
+      sleepAfterCurrentSong,
+      setSleepTimerMinutes,
+      setSleepAfterCurrentSong,
+      cancelSleepTimer,
       playTrack,
+      playShuffled,
       playAlbum,
       togglePlayPause,
       seekTo,
@@ -1679,10 +1817,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       toggleLike,
       toggleFollow,
       addToQueue,
+      playNextInQueue,
       removeFromQueue,
       reorderQueue,
       clearQueue,
       setQuality,
+      addRecentSearch,
+      clearRecentSearches,
       openPlayer,
       closePlayer,
       openQueue,
@@ -1716,7 +1857,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <MusicContext.Provider value={value}>
       <MusicProgressContext.Provider value={progressValue}>
-        <RhythmSvgDefs />
         {children}
         {/* Persistent DOM-mounted audio element for uninterrupted mobile/background playback */}
         <audio

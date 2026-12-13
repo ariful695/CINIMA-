@@ -2119,9 +2119,15 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     data class MusicSearchPayload(
         val songs: List<MusicTrack> = emptyList(),
+        val videos: List<MusicTrack> = emptyList(),
         val albums: List<MusicAlbum> = emptyList(),
         val artists: List<MusicArtist> = emptyList(),
         val playlists: List<MusicPlaylist> = emptyList()
+    )
+
+    data class MusicSearchSuggestions(
+        val queries: List<String> = emptyList(),
+        val recommendedTracks: List<MusicTrack> = emptyList()
     )
 
     private fun parseMusicTracks(arr: JSONArray?): List<MusicTrack> {
@@ -2129,20 +2135,34 @@ class AvoRepository(private val prefs: AppPreferences) {
         return buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val durSec = o.optInt("duration", o.optInt("durationSec", 0)).coerceAtLeast(0)
+                val rawDurFmt = o.optString("durationFormatted", "").trim()
+                val cleanDurFmt = when {
+                    rawDurFmt.isNotBlank() && rawDurFmt != "0:00" -> rawDurFmt
+                    durSec > 0 -> "%d:%02d".format(durSec / 60, durSec % 60)
+                    else -> ""
+                }
                 add(
                     MusicTrack(
                         id = o.optString("id").ifBlank { "track-$i" },
                         title = o.optString("title").ifBlank { "Unknown Track" },
                         artist = o.optString("artist").ifBlank { "Artist" },
                         album = o.optString("album"),
-                        durationSec = o.optInt("duration"),
-                        durationFormatted = o.optString("durationFormatted", "0:00"),
+                        durationSec = durSec,
+                        durationFormatted = cleanDurFmt,
                         coverUrl = o.optString("coverUrl"),
                         audioUrl = o.optString("audioUrl"),
                         releaseYear = o.optString("releaseYear"),
                         language = o.optString("language", "English"),
                         genre = o.optString("genre"),
-                        mood = o.optString("mood")
+                        mood = o.optString("mood"),
+                        albumId = o.optString("albumId"),
+                        artistId = o.optString("artistId"),
+                        trackNumber = o.optInt("trackNumber", 0),
+                        discNumber = o.optInt("discNumber", 1).coerceAtLeast(1),
+                        explicit = o.optBoolean("explicit", false),
+                        isVideo = o.optBoolean("isVideo", false),
+                        subtitleMeta = o.optString("subtitleMeta")
                     )
                 )
             }
@@ -2166,7 +2186,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 title = a.optString("title").ifBlank { a.optString("name") },
                                 artist = a.optString("artist"),
                                 coverUrl = a.optString("coverUrl"),
-                                year = a.optString("year")
+                                year = a.optString("year"),
+                                artistId = a.optString("artistId"),
+                                albumType = a.optString("albumType").ifBlank { "Album" }
                             )
                         )
                     }
@@ -2221,11 +2243,15 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
-    suspend fun searchMusicCatalog(query: String): MusicSearchPayload {
+    suspend fun searchMusicSuggestions(query: String): MusicSearchSuggestions {
         val clean = query.trim()
-        if (clean.isBlank()) return MusicSearchPayload()
-        val body = getText("${baseUrl()}/api/music/search?q=${encode(clean)}", 18)
-            ?: return MusicSearchPayload()
+        if (clean.length < 2) return MusicSearchSuggestions()
+        return runCatching { YouTubeMusicSearchClient.suggestions(clean) }
+            .getOrDefault(MusicSearchSuggestions())
+    }
+
+    private fun parseServerSearchPayload(body: String?): MusicSearchPayload {
+        if (body.isNullOrBlank()) return MusicSearchPayload()
         return try {
             val json = JSONObject(body)
             val songs = parseMusicTracks(json.optJSONArray("songs"))
@@ -2242,7 +2268,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                             title = title,
                             artist = a.optString("artist"),
                             coverUrl = a.optString("coverUrl"),
-                            year = a.optString("year")
+                            year = a.optString("year"),
+                            artistId = a.optString("artistId"),
+                            albumType = a.optString("albumType").ifBlank { "Album" }
                         )
                     )
                 }
@@ -2275,10 +2303,163 @@ class AvoRepository(private val prefs: AppPreferences) {
                     )
                 }
             }.distinctBy { it.id }
-            MusicSearchPayload(songs, albums, artists, playlists)
+            MusicSearchPayload(
+                songs = songs,
+                videos = emptyList(),
+                albums = albums,
+                artists = artists,
+                playlists = playlists
+            )
         } catch (_: Exception) {
             MusicSearchPayload()
         }
+    }
+
+    suspend fun searchMusicCatalog(query: String): MusicSearchPayload {
+        val clean = query.trim()
+        if (clean.isBlank()) return MusicSearchPayload()
+
+        return coroutineScope {
+            val ytDeferred = async {
+                runCatching { YouTubeMusicSearchClient.search(clean) }.getOrDefault(MusicSearchPayload())
+            }
+            val serverDeferred = async {
+                val body = getText("${baseUrl()}/api/music/search?q=${encode(clean)}", 18)
+                parseServerSearchPayload(body)
+            }
+            val yt = ytDeferred.await()
+            val srv = serverDeferred.await()
+
+            val songById = LinkedHashMap<String, MusicTrack>()
+            (yt.songs + srv.songs).forEach { track ->
+                val existing = songById[track.id]
+                if (existing == null) {
+                    songById[track.id] = track
+                } else {
+                    val durSec = if (existing.durationSec > 0) existing.durationSec else track.durationSec
+                    val durFmt = when {
+                        existing.durationFormatted.isNotBlank() && existing.durationFormatted != "0:00" -> existing.durationFormatted
+                        track.durationFormatted.isNotBlank() && track.durationFormatted != "0:00" -> track.durationFormatted
+                        durSec > 0 -> "%d:%02d".format(durSec / 60, durSec % 60)
+                        else -> ""
+                    }
+                    songById[track.id] = existing.copy(
+                        durationSec = durSec,
+                        durationFormatted = durFmt,
+                        coverUrl = existing.coverUrl.ifBlank { track.coverUrl },
+                        audioUrl = existing.audioUrl.ifBlank { track.audioUrl },
+                        album = existing.album.ifBlank { track.album },
+                        albumId = existing.albumId.ifBlank { track.albumId },
+                        artistId = existing.artistId.ifBlank { track.artistId },
+                        explicit = existing.explicit || track.explicit,
+                    )
+                }
+            }
+
+            MusicSearchPayload(
+                songs = songById.values.toList(),
+                videos = yt.videos.distinctBy { it.id },
+                albums = (yt.albums + srv.albums).distinctBy { it.id },
+                artists = (yt.artists + srv.artists).distinctBy { it.id },
+                playlists = (yt.playlists + srv.playlists).distinctBy { it.id },
+            )
+        }
+    }
+
+    suspend fun getMusicAlbumDetails(album: MusicAlbum): MusicAlbumDetails {
+        val cleanId = album.id.trim()
+        if (cleanId.isNotBlank() && !cleanId.startsWith("MPRE") && !cleanId.startsWith("OLAK")) {
+            val url = "${baseUrl()}/api/music/album?id=${encode(cleanId)}&title=${encode(album.title)}&artist=${encode(album.artist)}"
+            val body = getText(url, 18)
+            if (!body.isNullOrBlank()) {
+                try {
+                    val json = JSONObject(body)
+                    val songs = parseMusicTracks(json.optJSONArray("songs"))
+                        .sortedWith(compareBy<MusicTrack> { it.discNumber }.thenBy { it.trackNumber })
+                    if (songs.isNotEmpty()) {
+                        return MusicAlbumDetails(
+                            id = json.optString("id").ifBlank { cleanId },
+                            title = json.optString("title").ifBlank { album.title },
+                            artist = json.optString("artist").ifBlank { album.artist },
+                            artistId = json.optString("artistId").ifBlank { album.artistId },
+                            coverUrl = json.optString("coverUrl").ifBlank { album.coverUrl },
+                            year = json.optString("year").ifBlank { album.year },
+                            albumType = album.albumType.ifBlank { "Album" },
+                            genre = json.optString("genre"),
+                            tracks = songs
+                        )
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        val query = "${album.title} ${album.artist}".trim()
+        val catalog = if (query.isNotBlank()) searchMusicCatalog(query) else MusicSearchPayload()
+        val ordered = catalog.songs
+            .sortedWith(compareBy<MusicTrack> { it.discNumber }.thenBy { it.trackNumber })
+        return MusicAlbumDetails(
+            id = album.id,
+            title = album.title,
+            artist = album.artist,
+            artistId = album.artistId,
+            coverUrl = album.coverUrl.ifBlank { ordered.firstOrNull()?.coverUrl.orEmpty() },
+            year = album.year,
+            albumType = album.albumType.ifBlank { "Album" },
+            tracks = ordered
+        )
+    }
+
+    suspend fun getMusicArtistDetails(artist: MusicArtist): MusicArtistDetails {
+        val cleanId = artist.id.trim()
+        if (cleanId.isNotBlank() && !cleanId.startsWith("UC")) {
+            val url = "${baseUrl()}/api/music/artist?id=${encode(cleanId)}&name=${encode(artist.name)}"
+            val body = getText(url, 18)
+            if (!body.isNullOrBlank()) {
+                try {
+                    val json = JSONObject(body)
+                    val popular = parseMusicTracks(json.optJSONArray("popularTracks"))
+                    val albums = buildList {
+                        json.optJSONArray("albums")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                val a = arr.optJSONObject(i) ?: continue
+                                add(
+                                    MusicAlbum(
+                                        id = a.optString("id").ifBlank { "alb-$i" },
+                                        title = a.optString("title"),
+                                        artist = a.optString("artist").ifBlank { artist.name },
+                                        coverUrl = a.optString("coverUrl"),
+                                        year = a.optString("year"),
+                                        artistId = cleanId,
+                                        albumType = a.optString("albumType").ifBlank { "Album" }
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (popular.isNotEmpty() || albums.isNotEmpty()) {
+                        return MusicArtistDetails(
+                            id = json.optString("id").ifBlank { cleanId },
+                            name = json.optString("name").ifBlank { artist.name },
+                            imageUrl = json.optString("imageUrl").ifBlank { artist.imageUrl },
+                            monthlyListeners = json.optString("monthlyListeners"),
+                            followers = json.optString("followers"),
+                            bio = json.optString("bio"),
+                            popularTracks = popular,
+                            albums = albums
+                        )
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        val catalog = if (artist.name.isNotBlank()) searchMusicCatalog(artist.name) else MusicSearchPayload()
+        return MusicArtistDetails(
+            id = artist.id,
+            name = artist.name,
+            imageUrl = artist.imageUrl.ifBlank { catalog.songs.firstOrNull()?.coverUrl.orEmpty() },
+            popularTracks = catalog.songs.take(20),
+            albums = catalog.albums.take(15)
+        )
     }
 
     suspend fun getMusicPlaylistDetails(id: String): MusicPlaylist? {
@@ -2334,19 +2515,49 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
-    suspend fun resolveMusicAudioUrl(track: MusicTrack): String? {
+    suspend fun resolveMusicStream(
+        track: MusicTrack,
+        audioQuality: String = "MAX",
+        forceRefresh: Boolean = false
+    ): ResolvedMusicStream? {
         val exactAudioUrl = track.audioUrl.trim()
-        if (exactAudioUrl.startsWith("http", ignoreCase = true) &&
-            !exactAudioUrl.contains("preview", ignoreCase = true) &&
-            !exactAudioUrl.contains("youtube.com/embed", ignoreCase = true)
-        ) {
-            return exactAudioUrl
+        val isLocalFile = exactAudioUrl.startsWith("content://", ignoreCase = true) ||
+            exactAudioUrl.startsWith("file://", ignoreCase = true)
+        if (!forceRefresh && isLocalFile) {
+            return ResolvedMusicStream(
+                url = exactAudioUrl,
+                durationSec = track.durationSec,
+                sourceType = "local"
+            )
         }
+        if (!forceRefresh &&
+            isPlayableMusicUrl(exactAudioUrl) &&
+            YouTubePlayerExtractor.extractVideoId(exactAudioUrl) == null
+        ) {
+            return ResolvedMusicStream(
+                url = exactAudioUrl,
+                durationSec = track.durationSec,
+                sourceType = "direct"
+            )
+        }
+
+        // 1. On-device Metrolist-style YouTube InnerTube extractor (supports Music tracks & YouTube videos, audio-only)
+        val extracted = YouTubePlayerExtractor.resolveByMetadata(
+            track = track,
+            audioQuality = audioQuality,
+            forceRefresh = forceRefresh
+        )
+        if (extracted != null) {
+            return extracted
+        }
+
+        // 2. Fallback to backend resolve-stream (JioSaavn / Audius / YouTube ID lookup)
         val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}&duration=${track.durationSec.coerceAtLeast(0)}"
         val body = getText(url, 15)
         if (!body.isNullOrBlank()) {
             try {
                 val json = JSONObject(body)
+                val serverDur = json.optInt("duration", 0).coerceAtLeast(track.durationSec)
                 val direct = json.optString("audioUrl320").ifBlank {
                     json.optString("directAudioUrl").ifBlank {
                         json.optString("mediaUrl").ifBlank {
@@ -2358,16 +2569,41 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
                 val resolved = resolveServerUrl(direct)
                 if (isPlayableMusicUrl(resolved)) {
-                    return resolved
+                    return ResolvedMusicStream(
+                        url = resolved,
+                        durationSec = serverDur,
+                        sourceType = "server"
+                    )
+                }
+                val ytIds = json.optJSONArray("youtubeIds")
+                val ytCandidate = ytIds?.optString(0)?.takeIf { it.isNotBlank() }
+                    ?: YouTubePlayerExtractor.extractVideoId(direct)
+                if (!ytCandidate.isNullOrBlank()) {
+                    YouTubePlayerExtractor.resolveDirectAudio(
+                        videoId = ytCandidate,
+                        audioQuality = audioQuality,
+                        preferVideoClients = track.isVideo,
+                        forceRefresh = forceRefresh
+                    )?.let { stream ->
+                        return if (stream.durationSec > 0) stream else stream.copy(durationSec = serverDur)
+                    }
                 }
             } catch (_: Exception) {}
         }
-        return track.audioUrl.takeIf { isPlayableMusicUrl(it) }
+
+        return exactAudioUrl.takeIf { isPlayableMusicUrl(it) }?.let {
+            ResolvedMusicStream(url = it, durationSec = track.durationSec, sourceType = "fallback")
+        }
     }
+
+    suspend fun resolveMusicAudioUrl(track: MusicTrack): String? =
+        resolveMusicStream(track)?.url
 
     private fun isPlayableMusicUrl(url: String): Boolean {
         val clean = url.trim()
-        return clean.startsWith("http", ignoreCase = true) &&
+        return (clean.startsWith("http", ignoreCase = true) ||
+            clean.startsWith("content://", ignoreCase = true) ||
+            clean.startsWith("file://", ignoreCase = true)) &&
             !clean.contains("preview", ignoreCase = true) &&
             !clean.contains("youtube.com/embed", ignoreCase = true) &&
             !clean.contains("youtu.be/", ignoreCase = true)

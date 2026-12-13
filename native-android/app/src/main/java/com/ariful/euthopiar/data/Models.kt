@@ -217,13 +217,39 @@ data class MusicTrack(
     val artist: String,
     val album: String = "",
     val durationSec: Int = 0,
-    val durationFormatted: String = "0:00",
+    val durationFormatted: String = "",
     val coverUrl: String = "",
     val audioUrl: String = "",
     val releaseYear: String = "",
     val language: String = "English",
     val genre: String = "",
-    val mood: String = ""
+    val mood: String = "",
+    val albumId: String = "",
+    val artistId: String = "",
+    val trackNumber: Int = 0,
+    val discNumber: Int = 1,
+    val explicit: Boolean = false,
+    val isVideo: Boolean = false,
+    val subtitleMeta: String = ""
+)
+
+data class ResolvedMusicStream(
+    val url: String,
+    val mimeType: String = "",
+    val durationSec: Int = 0,
+    val sourceType: String = "",
+    val headers: Map<String, String> = emptyMap()
+)
+
+data class MusicListeningInsights(
+    val totalPlays: Int = 0,
+    val countedPlays: Int = 0,
+    val recommendedPlays: Int = 0,
+    val recommendedHits: Int = 0,
+    val recommendedSkips: Int = 0,
+    val normalSkips: Int = 0,
+    val decayedTopTracks: List<MusicTrack> = emptyList(),
+    val allTimeTopTracks: List<Pair<MusicTrack, Int>> = emptyList()
 )
 
 data class MusicAlbum(
@@ -231,7 +257,21 @@ data class MusicAlbum(
     val title: String,
     val artist: String,
     val coverUrl: String,
-    val year: String = ""
+    val year: String = "",
+    val artistId: String = "",
+    val albumType: String = "Album"
+)
+
+data class MusicAlbumDetails(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artistId: String = "",
+    val coverUrl: String = "",
+    val year: String = "",
+    val albumType: String = "Album",
+    val genre: String = "",
+    val tracks: List<MusicTrack> = emptyList()
 )
 
 data class MusicArtist(
@@ -240,10 +280,21 @@ data class MusicArtist(
     val imageUrl: String
 )
 
+data class MusicArtistDetails(
+    val id: String,
+    val name: String,
+    val imageUrl: String = "",
+    val monthlyListeners: String = "",
+    val followers: String = "",
+    val bio: String = "",
+    val popularTracks: List<MusicTrack> = emptyList(),
+    val albums: List<MusicAlbum> = emptyList()
+)
+
 data class MusicPlaylist(
     val id: String,
     val title: String,
-    val creator: String = "Rhythm",
+    val creator: String = "Metrolist",
     val coverUrl: String = "",
     val trackCount: Int = 0,
     val tracks: List<MusicTrack> = emptyList()

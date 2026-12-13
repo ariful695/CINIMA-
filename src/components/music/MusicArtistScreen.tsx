@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   ArrowLeft,
   Play,
@@ -12,6 +11,7 @@ import {
 import { useMusic } from '../../state/MusicContext';
 import { musicService } from '../../services/musicService';
 import { MusicArtist } from '../../types/music';
+import { useMetrolistPalette } from '../../utils/metrolistPalette';
 import { MusicArtwork, EqualizerBars } from './MusicArtwork';
 
 export const MusicArtistScreen: React.FC = () => {
@@ -29,7 +29,8 @@ export const MusicArtistScreen: React.FC = () => {
 
   const [artist, setArtist] = useState<MusicArtist | null>(null);
   const [loading, setLoading] = useState(true);
-  const [shuffleTapCount, setShuffleTapCount] = useState(0);
+
+  const palette = useMetrolistPalette(artist?.imageUrl || currentTrack?.coverUrl);
 
   useEffect(() => {
     let isMounted = true;
@@ -43,9 +44,8 @@ export const MusicArtistScreen: React.FC = () => {
         setArtist(data);
         setLoading(false);
       })
-      .catch((err) => {
+      .catch(() => {
         if (!isMounted) return;
-        console.warn('Failed to load artist:', err);
         setLoading(false);
       });
 
@@ -58,34 +58,44 @@ export const MusicArtistScreen: React.FC = () => {
 
   const handlePlayAll = () => {
     if (artist && artist.popularTracks.length > 0) {
-      playTrack(artist.popularTracks[0], artist.popularTracks);
+      playTrack(artist.popularTracks[0], artist.popularTracks, {
+        type: 'artist',
+        label: artist.name,
+      });
     }
   };
 
   const handleShuffle = () => {
     if (artist && artist.popularTracks.length > 0) {
       const shuffled = [...artist.popularTracks].sort(() => Math.random() - 0.5);
-      playTrack(shuffled[0], shuffled);
+      playTrack(shuffled[0], shuffled, {
+        type: 'artist',
+        label: artist.name,
+      });
     }
   };
 
   if (loading) {
     return (
-      <div className="min-h-[70vh] bg-[#100E14] flex flex-col items-center justify-center text-slate-400 gap-3">
-        <Loader2 className="h-8 w-8 text-[#C9BEFF] animate-spin" />
-        <p className="text-sm">Loading artist discography...</p>
+      <div className="min-h-[70vh] bg-black flex flex-col items-center justify-center text-white/60 gap-3">
+        <Loader2 className="h-7 w-7 animate-spin" style={{ color: palette.accentContainer }} />
+        <p className="text-xs">Loading artist discography...</p>
       </div>
     );
   }
 
   if (!artist) {
     return (
-      <div className="min-h-[70vh] bg-[#100E14] p-8 text-center text-slate-400 flex flex-col items-center justify-center">
+      <div className="min-h-[70vh] bg-black p-8 text-center text-white/60 flex flex-col items-center justify-center">
         <p className="text-base font-semibold text-white">Artist not found</p>
         <button
           type="button"
           onClick={() => setActiveMusicView('home')}
-          className="mt-4 h-11 px-6 rounded-full bg-[#5842B8] text-white text-xs font-semibold"
+          style={{
+            backgroundColor: palette.accentContainer,
+            color: palette.onAccentContent,
+          }}
+          className="mt-4 h-11 px-6 rounded-full text-xs font-bold"
         >
           Return Home
         </button>
@@ -94,140 +104,122 @@ export const MusicArtistScreen: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#100E14] pb-36 text-white">
-      {/* Hero Banner */}
-      <div className="relative h-72 sm:h-84 w-full overflow-hidden">
-        {artist.imageUrl ? (
-          <motion.img
-            initial={{ opacity: 0, scale: 1.08 }}
-            animate={{ opacity: 1, scale: 1.02 }}
-            transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
-            src={artist.imageUrl}
-            alt={artist.name}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center filter brightness-75"
-          />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#3E2F82] to-[#100E14]" />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#100E14] via-[#100E14]/55 to-transparent" />
+    <div className="min-h-screen bg-black pb-36 text-white">
+      {/* Metrolist Dynamic Artwork Header melting into #000000 */}
+      <div
+        style={{
+          background: `linear-gradient(180deg, ${palette.gradientTop} 0%, ${palette.gradientMid} 55%, #000000 100%)`,
+        }}
+        className="pt-4 pb-6 px-4 sm:px-6 transition-colors duration-500"
+      >
+        <div className="max-w-5xl mx-auto space-y-5">
+          <button
+            type="button"
+            onClick={() => setActiveMusicView('home')}
+            aria-label="Back"
+            style={{ backgroundColor: palette.tonalContainer }}
+            className="h-11 w-11 rounded-full flex items-center justify-center text-white outline-none"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
 
-        <motion.button
-          whileTap={{ scale: 0.9 }}
-          type="button"
-          onClick={() => setActiveMusicView('home')}
-          aria-label="Back"
-          className="absolute top-4 left-4 z-20 h-11 w-11 rounded-full bg-[#24212B]/90 hover:bg-[#312D3A] flex items-center justify-center text-white transition-colors"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </motion.button>
+          <div className="flex flex-col items-center text-center space-y-3">
+            <MusicArtwork
+              src={artist.imageUrl}
+              alt={artist.name}
+              variant="circle"
+              className="h-40 w-40 sm:h-44 sm:w-44 shadow-2xl ring-2 ring-white/10"
+            />
 
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="absolute bottom-6 inset-x-6 z-20 max-w-5xl mx-auto"
-        >
-          <div className="flex items-center gap-1.5 text-[#DFD7FF] text-xs font-semibold mb-1">
-            <BadgeCheck className="h-4 w-4 fill-[#C9BEFF] text-[#100E14]" />
-            <span>Verified Artist</span>
+            <div className="space-y-1">
+              <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-white/80">
+                <BadgeCheck className="h-4 w-4" style={{ color: palette.accentContainer }} />
+                <span>Artist</span>
+              </div>
+
+              <h1 className="font-metrolist-serif text-3xl sm:text-4xl font-bold text-white tracking-tight">
+                {artist.name}
+              </h1>
+
+              <p className="text-xs text-white/65">
+                {artist.followers || 'Verified Artist'} · {artist.monthlyListeners || 'Global'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handlePlayAll}
+                style={{
+                  backgroundColor: palette.accentContainer,
+                  color: palette.onAccentContent,
+                }}
+                className="h-11 px-7 rounded-full font-bold text-sm flex items-center gap-2 shadow-lg outline-none"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Play</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleShuffle}
+                aria-label="Shuffle artist"
+                style={{ backgroundColor: palette.tonalContainer }}
+                className="h-11 px-5 rounded-full text-white text-sm font-semibold flex items-center gap-2 outline-none"
+              >
+                <Shuffle className="h-4 w-4" />
+                <span>Shuffle</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleFollow(artist.id)}
+                style={
+                  isFollowed
+                    ? {
+                        backgroundColor: palette.accentContainer,
+                        color: palette.onAccentContent,
+                      }
+                    : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
+                }
+                className="h-11 px-5 rounded-full text-xs font-semibold flex items-center gap-1.5 outline-none"
+              >
+                {isFollowed ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    <span>Following</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4" />
+                    <span>Follow</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-
-          <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold text-white tracking-tight">
-            {artist.name}
-          </h1>
-
-          <div className="flex items-center gap-2.5 text-xs text-slate-300 mt-2 font-medium">
-            <span>{artist.followers || 'Verified Artist'}</span>
-            <span aria-hidden="true">·</span>
-            <span>{artist.monthlyListeners || 'Global Catalog'}</span>
-          </div>
-        </motion.div>
+        </div>
       </div>
 
-      {/* Main Content Area */}
-      <div className="px-5 sm:px-6 max-w-5xl mx-auto space-y-8 mt-4">
-        <div className="flex items-center gap-3">
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.91 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 20 }}
-            type="button"
-            onClick={handlePlayAll}
-            className="h-11 px-7 rounded-full bg-[#5842B8] hover:bg-[#664FD0] text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition-colors"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            <span>Play</span>
-          </motion.button>
-
-          <motion.button
-            whileHover={{ scale: 1.06 }}
-            whileTap={{ scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 18 }}
-            type="button"
-            onClick={() => {
-              setShuffleTapCount((c) => c + 1);
-              handleShuffle();
-            }}
-            aria-label="Shuffle artist"
-            className="h-11 w-12 rounded-2xl bg-[#DFD7FF] hover:bg-[#EAE4FF] text-[#1C1438] flex items-center justify-center transition-colors"
-          >
-            <motion.span
-              key={shuffleTapCount}
-              animate={shuffleTapCount > 0 ? { rotate: [0, -18, 14, 0], scale: [1, 1.2, 1] } : {}}
-              transition={{ duration: 0.28 }}
-              className="flex items-center justify-center"
-            >
-              <Shuffle className="h-4.5 w-4.5" />
-            </motion.span>
-          </motion.button>
-
-          <motion.button
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.92 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 20 }}
-            type="button"
-            onClick={() => toggleFollow(artist.id)}
-            className={`h-11 px-5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-              isFollowed
-                ? 'bg-[#3E2F82] text-[#E4DCFF]'
-                : 'bg-[#1D1B22] text-white hover:bg-[#272430]'
-            }`}
-          >
-            {isFollowed ? (
-              <>
-                <Check className="h-4 w-4" />
-                <span>Following</span>
-              </>
-            ) : (
-              <>
-                <Plus className="h-4 w-4" />
-                <span>Follow</span>
-              </>
-            )}
-          </motion.button>
-        </div>
-
-        {/* Popular Tracks */}
+      {/* Main Content */}
+      <div className="px-4 sm:px-6 max-w-5xl mx-auto space-y-8 mt-2">
         {artist.popularTracks && artist.popularTracks.length > 0 && (
           <div className="space-y-3">
-            <h2 className="font-display text-lg font-semibold text-white">Popular Tracks</h2>
-            <div className="space-y-2">
+            <h2 className="font-metrolist-serif text-xl font-bold text-white">Top songs</h2>
+            <div className="space-y-1.5">
               {artist.popularTracks.slice(0, 12).map((track, i) => {
                 const isCurrent = currentTrack?.id === track.id;
                 return (
-                  <motion.div
+                  <div
                     key={track.id}
-                    whileTap={{ scale: 0.99 }}
                     onClick={() => playTrack(track, artist.popularTracks)}
-                    className={`p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                      isCurrent
-                        ? 'bg-[#2A243D] ring-1 ring-[#C9BEFF]/40'
-                        : 'bg-[#1D1B22] hover:bg-[#25222C]'
+                    style={isCurrent ? { backgroundColor: palette.tonalContainer } : undefined}
+                    className={`p-2.5 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                      isCurrent ? 'border border-white/15' : 'hover:bg-[#121217]'
                     }`}
                   >
-                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                      <span className="text-xs font-mono-tabular text-slate-400 w-5 text-center shrink-0">
+                    <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
+                      <span className="text-xs font-mono-tabular text-white/45 w-5 text-center shrink-0">
                         {i + 1}
                       </span>
 
@@ -235,51 +227,41 @@ export const MusicArtistScreen: React.FC = () => {
                         <MusicArtwork
                           src={track.coverUrl}
                           alt={track.title}
-                          variant="scallop"
-                          className="h-12 w-12"
+                          variant="square"
+                          className="h-12 w-12 rounded-xl"
                         />
                         {isCurrent && isPlaying && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/45 rounded-full">
-                            <EqualizerBars active />
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/50 rounded-xl">
+                            <EqualizerBars active color={palette.accentContainer} />
                           </div>
                         )}
                       </div>
 
-                      <div className="min-w-0">
-                        <h4
-                          className={`text-sm font-semibold truncate ${
-                            isCurrent ? 'text-[#DFD7FF]' : 'text-white'
-                          }`}
-                        >
-                          {track.title}
-                        </h4>
-                        <p className="text-xs text-slate-400 truncate mt-0.5">
+                      <div className="min-w-0 flex-1 overflow-hidden">
+                        <h4 className="text-sm font-semibold text-white truncate">{track.title}</h4>
+                        <p className="text-xs text-white/60 truncate mt-0.5">
                           {track.album || artist.name}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs font-mono-tabular text-slate-400 shrink-0">
-                      <span>{track.durationFormatted}</span>
-                    </div>
-                  </motion.div>
+                    <span className="text-xs font-mono-tabular text-white/50 shrink-0">
+                      {track.durationFormatted}
+                    </span>
+                  </div>
                 );
               })}
             </div>
           </div>
         )}
 
-        {/* Albums & Singles */}
         {artist.albums && artist.albums.length > 0 && (
           <div className="space-y-3">
-            <h2 className="font-display text-lg font-semibold text-white">Albums & Singles</h2>
+            <h2 className="font-metrolist-serif text-xl font-bold text-white">Albums</h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
               {artist.albums.map((album) => (
-                <motion.div
+                <div
                   key={album.id}
-                  whileHover={{ y: -3 }}
-                  whileTap={{ scale: 0.96 }}
-                  transition={{ type: 'spring', stiffness: 380, damping: 24 }}
                   onClick={() =>
                     openPlaylistView({
                       id: album.id,
@@ -292,21 +274,21 @@ export const MusicArtistScreen: React.FC = () => {
                       year: album.year,
                     })
                   }
-                  className="p-3 rounded-2xl bg-[#1D1B22] hover:bg-[#25222C] cursor-pointer transition-colors"
+                  className="cursor-pointer space-y-2"
                 >
                   <MusicArtwork
                     src={album.coverUrl}
                     alt={album.title}
                     variant="rounded"
-                    className="w-full aspect-square mb-2.5"
+                    className="w-full aspect-square rounded-2xl"
                   />
-                  <h3 className="text-xs font-semibold text-white truncate">{album.title}</h3>
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5">
-                    <span>{album.year || 'Album'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{album.songCount || 8} songs</span>
-                  </div>
-                </motion.div>
+                  <h3 className="text-xs sm:text-sm font-semibold text-white truncate">
+                    {album.title}
+                  </h3>
+                  <p className="text-[11px] text-white/55">
+                    {album.year || 'Album'} · {album.songCount || 8} songs
+                  </p>
+                </div>
               ))}
             </div>
           </div>

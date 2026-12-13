@@ -2150,7 +2150,7 @@ musicRouter.get('/album', async (req: Request, res: Response) => {
       const payload = {
         id: plRes.id || id,
         title: cleanHtmlEntities(plRes.title),
-        artist: cleanHtmlEntities(plRes.subtitle || 'Rhythm Curated'),
+        artist: cleanHtmlEntities(plRes.subtitle || 'Metrolist Curated'),
         coverUrl: getHighResImage(plRes.image),
         songCount: tracks.length,
         genre: tracks[0]?.genre,
@@ -2268,7 +2268,7 @@ musicRouter.get('/playlist', async (req: Request, res: Response) => {
       const payload = {
         id: data.id || id,
         title: cleanHtmlEntities(data.title),
-        creator: cleanHtmlEntities(data.subtitle || 'Rhythm Curated'),
+        creator: cleanHtmlEntities(data.subtitle || 'Metrolist Curated'),
         description: cleanHtmlEntities(data.header_desc || data.description || ''),
         coverUrl: getHighResImage(data.image),
         trackCount: tracks.length,
@@ -3248,7 +3248,7 @@ async function buildFlixMusicDiscoverData(username = '', country = 'us') {
   const saavnPlaylists = (saavnPlaylistsRes?.results || []).map((pl: any) => ({
     id: pl.id,
     title: cleanHtmlEntities(pl.title),
-    creator: cleanHtmlEntities(pl.subtitle || 'Rhythm Charts'),
+    creator: cleanHtmlEntities(pl.subtitle || 'Metrolist Charts'),
     coverUrl: getHighResImage(pl.image),
     trackCount: pl.list_count ? Number(pl.list_count) : 12,
   }));

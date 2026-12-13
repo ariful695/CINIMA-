@@ -453,19 +453,34 @@ class AppPreferences(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val durSec = o.optInt("durationSec", 0).coerceAtLeast(0)
+                    val rawFmt = o.optString("durationFormatted", "").trim()
+                    val cleanFmt = when {
+                        durSec > 0 && (rawFmt.isBlank() || rawFmt == "0:00") -> "%d:%02d".format(durSec / 60, durSec % 60)
+                        rawFmt == "0:00" -> ""
+                        else -> rawFmt
+                    }
                     add(
                         MusicTrack(
                             id = o.optString("id"),
                             title = o.optString("title"),
                             artist = o.optString("artist"),
                             album = o.optString("album"),
-                            durationSec = o.optInt("durationSec"),
-                            durationFormatted = o.optString("durationFormatted", "0:00"),
+                            durationSec = durSec,
+                            durationFormatted = cleanFmt,
                             coverUrl = o.optString("coverUrl"),
                             audioUrl = o.optString("audioUrl"),
                             releaseYear = o.optString("releaseYear"),
                             language = o.optString("language", "English"),
-                            genre = o.optString("genre")
+                            genre = o.optString("genre"),
+                            mood = o.optString("mood"),
+                            albumId = o.optString("albumId"),
+                            artistId = o.optString("artistId"),
+                            trackNumber = o.optInt("trackNumber", 0),
+                            discNumber = o.optInt("discNumber", 1).coerceAtLeast(1),
+                            explicit = o.optBoolean("explicit", false),
+                            isVideo = o.optBoolean("isVideo", false),
+                            subtitleMeta = o.optString("subtitleMeta")
                         )
                     )
                 }
@@ -490,6 +505,14 @@ class AppPreferences(context: Context) {
                 put("releaseYear", t.releaseYear)
                 put("language", t.language)
                 put("genre", t.genre)
+                put("mood", t.mood)
+                put("albumId", t.albumId)
+                put("artistId", t.artistId)
+                put("trackNumber", t.trackNumber)
+                put("discNumber", t.discNumber)
+                put("explicit", t.explicit)
+                put("isVideo", t.isVideo)
+                put("subtitleMeta", t.subtitleMeta)
             })
         }
         return arr.toString()
@@ -604,5 +627,71 @@ class AppPreferences(context: Context) {
         val next = (listOf(track) + getRecentMusicTracks().filterNot { it.id == track.id }).take(25)
         prefs.edit().putString(profileKey("recent_music_tracks_json"), serializeTrackJsonList(next, 25)).apply()
         return next
+    }
+
+    fun getExcludedTasteTrackIds(): Set<String> =
+        prefs.getStringSet(profileKey("excluded_taste_track_ids"), emptySet())?.toSet() ?: emptySet()
+
+    fun toggleExcludedTasteTrackId(trackId: String): Set<String> {
+        val next = getExcludedTasteTrackIds().toMutableSet()
+        if (trackId in next) next.remove(trackId) else next.add(trackId)
+        prefs.edit().putStringSet(profileKey("excluded_taste_track_ids"), next).apply()
+        return next
+    }
+
+    fun getRecentMusicSearches(): List<String> {
+        val raw = prefs.getString(profileKey("recent_music_searches_json"), null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addRecentMusicSearch(query: String): List<String> {
+        val clean = query.trim()
+        if (clean.length < 2) return getRecentMusicSearches()
+        val next = (listOf(clean) + getRecentMusicSearches().filterNot { it.equals(clean, ignoreCase = true) }).take(12)
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        prefs.edit().putString(profileKey("recent_music_searches_json"), arr.toString()).apply()
+        return next
+    }
+
+    fun clearRecentMusicSearches() {
+        prefs.edit().remove(profileKey("recent_music_searches_json")).apply()
+    }
+
+    fun getMusicSearchClickCounts(): Map<String, Int> {
+        val raw = prefs.getString(profileKey("music_search_clicks_json"), null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optInt(k, 0)
+                    if (v > 0) put(k, v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun recordMusicSearchClick(key: String): Map<String, Int> {
+        if (key.isBlank()) return getMusicSearchClickCounts()
+        val next = getMusicSearchClickCounts().toMutableMap()
+        next[key] = (next[key] ?: 0) + 1
+        val trimmed = next.entries.sortedByDescending { it.value }.take(200)
+        val obj = JSONObject()
+        trimmed.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(profileKey("music_search_clicks_json"), obj.toString()).apply()
+        return trimmed.associate { it.key to it.value }
     }
 }
