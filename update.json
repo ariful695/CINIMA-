@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.281",
-  "latestVersionCode": 281,
+  "latestVersion": "1.2.288",
+  "latestVersionCode": 288,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.281-281/AVOPLAY.apk",
-  "sha256": "1e89b3ecb9e266ea776f6f26795247906fb99094bd9db4de783dbfc09273ada7",
-  "fileSizeBytes": 18168587,
-  "releaseNotes": "• fix(player): stabilize visualizer animation and playback fallback\n• revert(music): remove app launch autoplay\n• fix(music): place visualizer beneath player artwork",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.288-288/AVOPLAY.apk",
+  "sha256": "3d7bfe4b36813e23fde7f883b4d38dece5910e6ac481c2e193084cc0792a7b02",
+  "fileSizeBytes": 18365195,
+  "releaseNotes": "• fix(ui): update horizontal padding on music screen headings\n• feat(music): add wavy arc path rendering for music player UI\n• feat(music): enhance music streaming, metadata parsing, and search support\n• fix(music): slightly enlarge player artwork and improve decode resolution",
   "forceUpdate": false,
-  "updatedAt": "2026-12-12T04:29:22.190Z"
+  "updatedAt": "2026-12-13T13:24:05.731Z"
 }
