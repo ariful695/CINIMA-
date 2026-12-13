@@ -995,15 +995,15 @@ private fun FilmStripMark(modifier: Modifier = Modifier) {
             androidx.compose.ui.geometry.Rect(w * .24f, h * .34f, w * .85f, h * .70f),
             androidx.compose.ui.geometry.Rect(w * .33f, h * .52f, w * .94f, h * .88f)
         ).forEachIndexed { index, rect ->
-            drawRoundRect(strip, rect.topLeft, rect.size, 8.dp.toPx(), 8.dp.toPx(), style = stroke)
+            drawRoundRect(strip, rect.topLeft, rect.size, androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()), style = stroke)
             val holeW = rect.width * .12f
             val holeH = rect.height * .18f
             for (i in 0..3) {
                 val x = rect.left + rect.width * (.13f + i * .24f)
                 drawRoundRect(strip, androidx.compose.ui.geometry.Offset(x, rect.top - holeH * .65f),
-                    androidx.compose.ui.geometry.Size(holeW, holeH), 2.dp.toPx(), 2.dp.toPx(), style = stroke)
+                    androidx.compose.ui.geometry.Size(holeW, holeH), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = stroke)
                 drawRoundRect(strip, androidx.compose.ui.geometry.Offset(x, rect.bottom - holeH * .35f),
-                    androidx.compose.ui.geometry.Size(holeW, holeH), 2.dp.toPx(), 2.dp.toPx(), style = stroke)
+                    androidx.compose.ui.geometry.Size(holeW, holeH), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = stroke)
             }
             if (index == 1) {
                 drawRect(Color.Black, androidx.compose.ui.geometry.Offset(rect.left + rect.width * .3f, rect.top + rect.height * .22f),
@@ -1035,7 +1035,7 @@ private fun CharacterVisualizerMark(wave: Float) {
             val x = size.width * .22f + index * 10.dp.toPx()
             val barHeight = size.height * (.18f + value * .24f * wave)
             drawRoundRect(lavender, androidx.compose.ui.geometry.Offset(x, centerY - barHeight / 2),
-                androidx.compose.ui.geometry.Size(barWidth, barHeight), barWidth / 2, barWidth / 2)
+                androidx.compose.ui.geometry.Size(barWidth, barHeight), androidx.compose.ui.geometry.CornerRadius(barWidth / 2))
         }
     }
 }
