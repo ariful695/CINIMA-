@@ -2150,7 +2150,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         album = o.optString("album"),
                         durationSec = durSec,
                         durationFormatted = cleanDurFmt,
-                        coverUrl = o.optString("coverUrl"),
+                        coverUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(o.optString("coverUrl")),
                         audioUrl = o.optString("audioUrl"),
                         releaseYear = o.optString("releaseYear"),
                         language = o.optString("language", "English"),
@@ -2185,7 +2185,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 id = a.optString("id"),
                                 title = a.optString("title").ifBlank { a.optString("name") },
                                 artist = a.optString("artist"),
-                                coverUrl = a.optString("coverUrl"),
+                                coverUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(a.optString("coverUrl")),
                                 year = a.optString("year"),
                                 artistId = a.optString("artistId"),
                                 albumType = a.optString("albumType").ifBlank { "Album" }
@@ -2202,7 +2202,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             MusicArtist(
                                 id = ar.optString("id"),
                                 name = ar.optString("name"),
-                                imageUrl = ar.optString("imageUrl").ifBlank { ar.optString("image") }
+                                imageUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(ar.optString("imageUrl").ifBlank { ar.optString("image") })
                             )
                         )
                     }
@@ -2229,8 +2229,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                             MusicPlaylist(
                                 id = p.optString("id").ifBlank { "pl-$i" },
                                 title = p.optString("title"),
-                                creator = p.optString("creator", "Flix-Music"),
-                                coverUrl = p.optString("coverUrl"),
+                                creator = p.optString("creator", "YouTube Music"),
+                                coverUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(p.optString("coverUrl")),
                                 trackCount = p.optInt("trackCount")
                             )
                         )

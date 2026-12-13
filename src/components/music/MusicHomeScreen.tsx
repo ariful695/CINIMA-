@@ -33,7 +33,6 @@ export const MusicHomeScreen: React.FC = () => {
   const {
     playTrack,
     playShuffled,
-    playNextInQueue,
     addToQueue,
     likedTrackIds,
     toggleLike,
@@ -48,8 +47,6 @@ export const MusicHomeScreen: React.FC = () => {
   const palette = useMetrolistPalette(currentTrack?.coverUrl);
 
   const [data, setData] = useState<TrendingResponse | null>(null);
-  const [flixData, setFlixData] = useState<FlixMusicDiscoverResponse | null>(null);
-  const [flixTab, setFlixTab] = useState<'top' | 'trending' | 'audius' | 'playlists'>('top');
   const [recentHistory, setRecentHistory] = useState<MusicTrack[]>(() => musicService.getHistory());
   const [loading, setLoading] = useState(true);
 
@@ -72,14 +69,6 @@ export const MusicHomeScreen: React.FC = () => {
         if (!isMounted) return;
         setLoading(false);
       });
-
-    musicService
-      .getFlixMusicDiscover()
-      .then((res) => {
-        if (!isMounted) return;
-        setFlixData(res);
-      })
-      .catch(() => {});
 
     return () => {
       isMounted = false;
@@ -592,180 +581,59 @@ export const MusicHomeScreen: React.FC = () => {
           </section>
         )}
 
-        {/* Charts & Global Discovery (Flix-Music) */}
-        {flixData &&
-          (flixData.topTracks.length > 0 ||
-            flixData.audiusTracks.length > 0 ||
-            flixData.playlists.length > 0) && (
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    style={{
-                      backgroundColor: palette.tonalContainer,
-                      color: palette.accentContainer,
-                    }}
-                    className="h-10 w-10 rounded-2xl flex items-center justify-center shrink-0"
-                  >
-                    <Radio className="h-4.5 w-4.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="font-metrolist-serif text-xl font-bold text-white truncate">
-                      Charts & Mixes
-                    </h2>
-                    <p className="text-xs text-white/55 truncate">
-                      Global Top, Trending & Direct Audio
-                    </p>
-                  </div>
-                </div>
-
-                {flixTab !== 'playlists' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const list =
-                        flixTab === 'audius'
-                          ? flixData.audiusTracks
-                          : flixTab === 'trending'
-                          ? flixData.trendingTracks
-                          : flixData.topTracks;
-                      if (list.length > 0) {
-                        playTrack(list[0], list, { type: 'playlist', label: 'Global Charts' });
-                      }
-                    }}
-                    style={{
-                      backgroundColor: palette.accentContainer,
-                      color: palette.onAccentContent,
-                    }}
-                    className="h-9 px-4 rounded-full text-xs font-bold flex items-center gap-1.5 outline-none"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    <span>Play all</span>
-                  </button>
-                )}
+        {/* YouTube Music Featured Playlists & Charts */}
+        {data?.playlists && data.playlists.length > 0 && (
+          <section className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-metrolist-serif text-xl sm:text-2xl font-bold text-white">
+                  Featured Playlists
+                </h2>
+                <p className="text-xs text-white/55 mt-0.5">Curated YouTube Music mixes</p>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveMusicView('search')}
+                className="text-xs font-semibold text-white/70 hover:text-white flex items-center gap-1"
+              >
+                <span>Explore</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
 
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                {(
-                  [
-                    { id: 'top', label: 'Global Top' },
-                    { id: 'trending', label: 'Trending' },
-                    { id: 'audius', label: 'Direct Streams' },
-                    { id: 'playlists', label: 'Playlists' },
-                  ] as const
-                ).map((tab) => {
-                  const active = flixTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setFlixTab(tab.id)}
-                      style={
-                        active
-                          ? {
-                              backgroundColor: palette.accentContainer,
-                              color: palette.onAccentContent,
-                            }
-                          : undefined
-                      }
-                      className={`h-9 px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors outline-none ${
-                        active ? '' : 'bg-[#141418] text-white/75 hover:text-white'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {flixTab === 'playlists' ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-3.5">
-                  {flixData.playlists.slice(0, 12).map((pl) => (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+              {data.playlists.slice(0, 12).map((pl) => (
+                <div
+                  key={pl.id}
+                  onClick={() => openPlaylistView(pl)}
+                  className="cursor-pointer space-y-2 group"
+                >
+                  <div className="relative">
+                    <MusicArtwork
+                      src={pl.coverUrl}
+                      alt={pl.title}
+                      variant="rounded"
+                      className="w-full aspect-square rounded-2xl"
+                    />
                     <div
-                      key={pl.id}
-                      onClick={() => openPlaylistView(pl)}
-                      className="cursor-pointer space-y-2"
+                      style={{
+                        backgroundColor: palette.accentContainer,
+                        color: palette.onAccentContent,
+                      }}
+                      className="absolute bottom-2.5 right-2.5 h-10 w-10 rounded-full shadow-xl flex items-center justify-center opacity-95 sm:opacity-0 group-hover:opacity-100 transition-opacity"
                     >
-                      <MusicArtwork
-                        src={pl.coverUrl}
-                        alt={pl.title}
-                        variant="rounded"
-                        className="w-full aspect-square rounded-2xl"
-                      />
-                      <h3 className="text-xs font-semibold text-white truncate">{pl.title}</h3>
-                      <p className="text-[11px] text-white/55 truncate">{pl.creator}</p>
+                      <Play className="h-4 w-4 fill-current translate-x-[1px]" />
                     </div>
-                  ))}
+                  </div>
+                  <h3 className="text-xs sm:text-sm font-semibold text-white truncate">
+                    {pl.title}
+                  </h3>
+                  <p className="text-[11px] text-white/55 truncate">{pl.creator}</p>
                 </div>
-              ) : (
-                (() => {
-                  const list =
-                    flixTab === 'audius'
-                      ? flixData.audiusTracks
-                      : flixTab === 'trending'
-                      ? flixData.trendingTracks
-                      : flixData.topTracks;
-
-                  return (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1">
-                      {list.slice(0, 10).map((track, idx) => {
-                        const isCurrent = currentTrack?.id === track.id;
-                        return (
-                          <div
-                            key={`chart-${flixTab}-${track.id}-${idx}`}
-                            onClick={() =>
-                              playTrack(track, list, { type: 'playlist', label: 'Charts' })
-                            }
-                            style={
-                              isCurrent ? { backgroundColor: palette.tonalContainer } : undefined
-                            }
-                            className={`px-2 py-2 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                              isCurrent ? '' : 'hover:bg-white/[0.05]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
-                              <span className="text-xs font-mono-tabular text-white/45 w-5 text-center shrink-0">
-                                {idx + 1}
-                              </span>
-                              <MusicArtwork
-                                src={track.coverUrl}
-                                alt={track.title}
-                                variant="square"
-                                className="h-12 w-12 rounded-xl shrink-0"
-                              />
-                              <div className="min-w-0 flex-1 overflow-hidden">
-                                <h3
-                                  style={isCurrent ? { color: palette.accentContainer } : undefined}
-                                  className="text-sm font-semibold text-white truncate"
-                                >
-                                  {track.title}
-                                </h3>
-                                <p className="text-xs text-white/60 truncate mt-0.5">
-                                  {track.artist}
-                                </p>
-                              </div>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActionTrack(track);
-                              }}
-                              aria-label="Track options"
-                              className="h-9 w-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/55 shrink-0"
-                            >
-                              <MoreVertical className="h-4 w-4" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()
-              )}
-            </section>
-          )}
+              ))}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Track Quick Actions Bottom Sheet */}
@@ -800,18 +668,6 @@ export const MusicHomeScreen: React.FC = () => {
                   <p className="text-xs text-white/60 truncate">{actionTrack.artist}</p>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  playNextInQueue(actionTrack);
-                  setActionTrack(null);
-                }}
-                className="w-full h-12 px-3 rounded-2xl hover:bg-white/[0.06] flex items-center gap-3 text-sm font-medium text-white"
-              >
-                <Forward className="h-4.5 w-4.5" style={{ color: palette.accentContainer }} />
-                <span>Play next</span>
-              </button>
 
               <button
                 type="button"

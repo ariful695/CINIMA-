@@ -89,7 +89,6 @@ interface MusicContextValue {
   toggleLike: (track: MusicTrack) => void;
   toggleFollow: (artistId: string) => void;
   addToQueue: (track: MusicTrack) => void;
-  playNextInQueue: (track: MusicTrack) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
@@ -238,7 +237,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Playback Context & Metrolist Automix Radio state
   const [playbackContext, setPlaybackContext] = useState<PlaybackContextInfo>({
     type: 'single',
-    label: 'Metrolist',
+    label: 'YouTube Music',
   });
   const [autoplayEnabled, setAutoplayEnabledState] = useState<boolean>(() =>
     musicService.getAutoplayEnabled()
@@ -934,13 +933,24 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
         .catch(() => {});
 
-      if (track.sourceType === 'itunes' || track.sourceType === 'flix-music') {
-        // If track already has full direct studio audio (Saavn or Audius), play HTML5 audio directly!
-        if (
-          track.audioUrl &&
-          audio &&
-          (track.audioUrl.includes('saavn') || track.audioUrl.includes('audius.co'))
-        ) {
+      if (
+        track.sourceType === 'youtube' ||
+        track.sourceType === 'itunes' ||
+        track.sourceType === 'flix-music' ||
+        Boolean(track.youtubeId) ||
+        (track.youtubeIds && track.youtubeIds.length > 0) ||
+        !track.audioUrl
+      ) {
+        const candidates =
+          track.youtubeIds && track.youtubeIds.length > 0
+            ? track.youtubeIds
+            : track.youtubeId
+            ? [track.youtubeId]
+            : /^[A-Za-z0-9_-]{11}$/.test(track.id)
+            ? [track.id]
+            : [];
+
+        if (track.audioUrl && audio && track.audioUrl.startsWith('/api/music/stream-proxy')) {
           setYtActiveId(null);
           ytActiveRef.current = null;
           audio.src = resolveApiUrl(track.audioUrl);
@@ -948,13 +958,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           audio.play().catch(() => setIsPlaying(false));
           return;
         }
-
-        const candidates =
-          track.youtubeIds && track.youtubeIds.length > 0
-            ? track.youtubeIds
-            : track.youtubeId
-            ? [track.youtubeId]
-            : [];
 
         if (candidates.length > 0) {
           if (audio) audio.pause();
@@ -966,18 +969,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } else {
           setYtActiveId(null);
           ytActiveRef.current = null;
-          if (track.audioUrl && audio) {
-            audio.src = resolveApiUrl(track.audioUrl);
-            audio.currentTime = 0;
-            audio.play().catch(() => {});
-          }
 
           musicService
-            .resolveStream(track.title, track.artist, track.duration)
+            .resolveStream(track.title, track.artist, track.duration, track.youtubeId || track.id)
             .then((res) => {
               if (playSessionIdRef.current !== sessionId) return;
 
-              // If authentic 320kbps JioSaavn studio audio was found, play through native HTML5 <audio> for uninterrupted background playback!
               if (res.directAudioUrl && audio) {
                 setYtActiveId(null);
                 ytActiveRef.current = null;
@@ -1010,7 +1007,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   durationRef.current = res.duration;
                   setDuration(res.duration);
                 }
-              } else if (!track.audioUrl) {
+              } else {
                 if (
                   consecutiveAutoSkipRef.current < 3 &&
                   (queueRef.current.length > 1 || autoplayEnabledRef.current)
@@ -1472,15 +1469,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [playTrack]
   );
 
-  const playNextInQueue = useCallback((track: MusicTrack) => {
-    setQueue((prev) => {
-      const insertAt = Math.min(queueIndexRef.current + 1, prev.length);
-      const next = [...prev];
-      next.splice(insertAt, 0, track);
-      return next;
-    });
-  }, []);
-
   const addRecentSearch = useCallback((query: string) => {
     setRecentSearches(musicService.addRecentSearch(query));
   }, []);
@@ -1733,7 +1721,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       toggleLike,
       toggleFollow,
       addToQueue,
-      playNextInQueue,
       removeFromQueue,
       reorderQueue,
       clearQueue,
@@ -1817,7 +1804,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       toggleLike,
       toggleFollow,
       addToQueue,
-      playNextInQueue,
       removeFromQueue,
       reorderQueue,
       clearQueue,

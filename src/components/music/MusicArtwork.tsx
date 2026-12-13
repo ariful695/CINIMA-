@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Music2 } from 'lucide-react';
+import { upgradeArtworkUrl, getArtworkFallbackUrl } from '../../utils/artworkUrl';
 
 interface MusicArtworkProps {
   src?: string;
@@ -17,9 +18,12 @@ export const MusicArtwork: React.FC<MusicArtworkProps> = ({
   className = '',
   iconClassName = 'h-6 w-6',
 }) => {
+  const upgraded = upgradeArtworkUrl(src);
+  const [activeSrc, setActiveSrc] = useState(upgraded);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    setActiveSrc(upgradeArtworkUrl(src));
     setFailed(false);
   }, [src]);
 
@@ -34,12 +38,21 @@ export const MusicArtwork: React.FC<MusicArtworkProps> = ({
     <div
       className={`relative overflow-hidden bg-[#121216] flex items-center justify-center select-none ${shapeClass} ${className}`}
     >
-      {src && !failed ? (
+      {activeSrc && !failed ? (
         <img
-          src={src}
+          src={activeSrc}
           alt={alt}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={() => {
+            const next = getArtworkFallbackUrl(activeSrc);
+            if (next && next !== activeSrc) {
+              setActiveSrc(next);
+            } else {
+              setFailed(true);
+            }
+          }}
           className="h-full w-full object-cover"
         />
       ) : (

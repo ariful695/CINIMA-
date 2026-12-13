@@ -607,12 +607,14 @@ internal object YouTubeMusicSearchClient {
         return ""
     }
 
-    private fun bestThumbnailUrl(thumbnails: JSONArray): String =
-        (0 until thumbnails.length())
+    private fun bestThumbnailUrl(thumbnails: JSONArray): String {
+        val raw = (0 until thumbnails.length())
             .mapNotNull { thumbnails.optJSONObject(it) }
             .maxByOrNull { it.optInt("width", 0) * it.optInt("height", 0) }
             ?.optString("url")
             .orEmpty()
+        return ArtworkUrlUtils.upgradeYtmArtworkUrl(raw)
+    }
 
     private fun findString(root: Any?, key: String): String {
         when (root) {

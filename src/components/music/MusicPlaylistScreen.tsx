@@ -74,8 +74,8 @@ export const MusicPlaylistScreen: React.FC = () => {
 
     const isAlbumId = Boolean(
       selectedPlaylist.isAlbum ||
-        selectedPlaylist.id.startsWith('itunes-alb-') ||
-        selectedPlaylist.id.startsWith('audius-alb-') ||
+        selectedPlaylist.id.startsWith('MPRE') ||
+        selectedPlaylist.id.startsWith('OLAK') ||
         selectedPlaylist.id.startsWith('alb-')
     );
 
@@ -208,8 +208,8 @@ export const MusicPlaylistScreen: React.FC = () => {
 
   const isAlbumContext = Boolean(
     playlist?.isAlbum ||
-      playlist?.id?.startsWith('itunes-alb-') ||
-      playlist?.id?.startsWith('audius-alb-') ||
+      playlist?.id?.startsWith('MPRE') ||
+      playlist?.id?.startsWith('OLAK') ||
       playlist?.id?.startsWith('alb-')
   );
 

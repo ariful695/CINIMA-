@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { upgradeArtworkUrl, getArtworkFallbackUrl } from './artworkUrl';
 
 export interface MetrolistPalette {
   seedColor: string;
@@ -20,7 +21,7 @@ export interface MetrolistPalette {
 export const DEFAULT_METROLIST_PALETTE: MetrolistPalette = {
   seedColor: '#DEDEE4',
   gradientTop: '#1A1A1E',
-  gradientMid: '#070709',
+  gradientMid: '#08080A',
   gradientBottom: '#000000',
   accentContainer: '#EBEBF0',
   onAccentContent: '#101013',
@@ -106,58 +107,54 @@ function relativeLuminance(hex: string): number {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
-function isAllowedColor(r: number, g: number, b: number): boolean {
-  const rn = r / 255;
-  const gn = g / 255;
-  const bn = b / 255;
-  const max = Math.max(rn, gn, bn);
-  const min = Math.min(rn, gn, bn);
-  const delta = max - min;
-  const valSat = max === 0 ? 0 : delta / max;
-  const lightness = max * (1 - valSat / 2);
-  if (lightness <= 0.05 || lightness >= 0.95) return false;
-
-  let hue = 0;
-  if (delta !== 0) {
-    if (max === rn) hue = (((gn - bn) / delta + 6) % 6) * 60;
-    else if (max === gn) hue = ((bn - rn) / delta + 2) * 60;
-    else hue = ((rn - gn) / delta + 4) * 60;
-  }
-  const denom = 1 - Math.abs(2 * lightness - 1);
-  const sat = denom <= 0.001 ? 0 : clamp((max * valSat) / denom, 0, 1);
-  return hue < 10 || hue > 37 || sat > 0.82;
-}
-
+/**
+ * Metrolist / Material You perceptual color extraction:
+ * - Preserves warm orange/amber/gold hues (fixes prior 10°..37° exclusion bug)
+ * - Detects true B&W monochrome artwork when <4.5% of opaque pixels carry chroma
+ * - Scores clusters perceptually by chroma * population so expressive cover tones stand out
+ */
 function extractPaletteFromPixels(data: Uint8ClampedArray): MetrolistPalette {
   const counts = new Map<number, number>();
   const sumR = new Map<number, number>();
   const sumG = new Map<number, number>();
   const sumB = new Map<number, number>();
-  let filteredCount = 0;
+
+  let totalOpaque = 0;
+  let coloredCount = 0;
 
   for (let i = 0; i < data.length; i += 4) {
     const a = data[i + 3];
     if (a < 128) continue;
+    totalOpaque++;
+
     const r = data[i];
     const g = data[i + 1];
     const b = data[i + 2];
-    if (!isAllowedColor(r, g, b)) continue;
+    const [, sat, val] = rgbToHsv(r, g, b);
+    const maxCh = Math.max(r, g, b);
+    const minCh = Math.min(r, g, b);
+    const chroma = (maxCh - minCh) / 255;
 
+    // Exclude near-pure black, near-pure white, and flat neutral greys
+    if (val < 0.08 || (val > 0.96 && chroma < 0.08) || sat < 0.08 || chroma < 0.045) {
+      continue;
+    }
+
+    coloredCount++;
     const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
     counts.set(key, (counts.get(key) || 0) + 1);
     sumR.set(key, (sumR.get(key) || 0) + r);
     sumG.set(key, (sumG.get(key) || 0) + g);
     sumB.set(key, (sumB.get(key) || 0) + b);
-    filteredCount++;
   }
 
-  if (filteredCount === 0 || counts.size === 0) {
+  if (totalOpaque === 0 || coloredCount === 0 || coloredCount / totalOpaque < 0.045 || counts.size === 0) {
     return MONOCHROME_METROLIST_PALETTE;
   }
 
   const clusters = Array.from(counts.entries())
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 16)
+    .slice(0, 24)
     .map(([key, count]) => {
       const r = clamp(Math.round((sumR.get(key) || 0) / count), 0, 255);
       const g = clamp(Math.round((sumG.get(key) || 0) / count), 0, 255);
@@ -165,49 +162,48 @@ function extractPaletteFromPixels(data: Uint8ClampedArray): MetrolistPalette {
       return { r, g, b, count, hsv: rgbToHsv(r, g, b) };
     });
 
-  const dominant = clusters[0];
-  let best = dominant;
-  let bestWeight = -1;
-  for (const cluster of clusters) {
-    const [, s, v] = cluster.hsv;
-    const vibrancyBonus = s > 0.3 && v > 0.3 ? 1.5 : 1.0;
-    const weight = cluster.count * vibrancyBonus * (s + v);
-    if (weight > bestWeight) {
-      bestWeight = weight;
-      best = cluster;
+  let best = clusters[0];
+  let bestScore = -1;
+  let maxObservedSat = 0;
+
+  for (const c of clusters) {
+    const [, s, v] = c.hsv;
+    if (s > maxObservedSat) maxObservedSat = s;
+    const popFraction = c.count / coloredCount;
+    const midLightBonus = v >= 0.25 && v <= 0.92 ? 1.35 : 0.85;
+    const vividChroma = Math.pow(s, 1.35) * Math.min(1, v * 1.15);
+    const score = (popFraction * 0.48 + vividChroma * 0.52) * midLightBonus * (0.4 + s * 1.4);
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
     }
   }
 
-  const maxSaturation = Math.max(dominant.hsv[1], best.hsv[1]);
-  if (maxSaturation < 0.14) {
+  if (maxObservedSat < 0.14) {
     return MONOCHROME_METROLIST_PALETTE;
   }
 
-  const chosenHsv =
-    best.hsv[1] > 0.22 && best.hsv[2] > 0.18 && best.hsv[2] < 0.94
-      ? best.hsv
-      : dominant.hsv;
+  const [hue, rawSat] = best.hsv;
+  const vibrantSat = clamp(rawSat * 1.12, 0.36, 0.84);
+  const bgSat = clamp(rawSat * 0.84, 0.26, 0.72);
 
-  const [hue, rawSat] = chosenHsv;
-  const vibrantSat = clamp(rawSat * 1.15, 0.32, 0.78);
-  const bgSat = clamp(rawSat * 0.78, 0.22, 0.68);
-
-  const accentContainer = hsvToHex(hue, clamp(vibrantSat * 0.85, 0.36, 0.72), 0.94);
+  // Expressive Material 3 dark surface & vibrant pill tones inspired by Metrolist
+  const accentContainer = hsvToHex(hue, clamp(vibrantSat * 0.82, 0.38, 0.74), 0.96);
   const onAccentContent =
     relativeLuminance(accentContainer) > 0.36
-      ? hsvToHex(hue, clamp(vibrantSat * 0.65, 0.15, 0.55), 0.12)
+      ? hsvToHex(hue, clamp(vibrantSat * 0.7, 0.22, 0.6), 0.11)
       : '#FDFCFE';
 
-  const tonalContainer = hsvToHex(hue, clamp(bgSat * 0.8, 0.2, 0.58), 0.27);
-  const pillSwitchTrack = hsvToHex(hue, clamp(bgSat * 0.7, 0.18, 0.52), 0.24);
-  const inactiveTrack = hsvToHex(hue, clamp(bgSat * 0.45, 0.1, 0.38), 0.3);
+  const tonalContainer = hsvToHex(hue, clamp(bgSat * 0.82, 0.24, 0.62), 0.33);
+  const pillSwitchTrack = hsvToHex(hue, clamp(bgSat * 0.72, 0.2, 0.54), 0.26);
+  const inactiveTrack = hsvToHex(hue, clamp(bgSat * 0.48, 0.12, 0.4), 0.34);
 
-  const gradientTop = hsvToHex(hue, clamp(bgSat, 0.24, 0.72), 0.23);
-  const gradientMid = hsvToHex(hue, clamp(bgSat * 0.65, 0.14, 0.45), 0.08);
+  const gradientTop = hsvToHex(hue, clamp(bgSat * 0.92, 0.28, 0.76), 0.29);
+  const gradientMid = hsvToHex(hue, clamp(bgSat * 0.68, 0.16, 0.48), 0.10);
   const gradientBottom = '#000000';
 
-  const miniPlayerContainer = hsvToHex(hue, clamp(bgSat * 0.7, 0.16, 0.48), 0.17);
-  const miniPlayerSubText = hsvToHex(hue, clamp(bgSat * 0.28, 0.08, 0.24), 0.78);
+  const miniPlayerContainer = hsvToHex(hue, clamp(bgSat * 0.74, 0.2, 0.52), 0.20);
+  const miniPlayerSubText = hsvToHex(hue, clamp(bgSat * 0.3, 0.08, 0.28), 0.82);
 
   return {
     seedColor: `#${best.r.toString(16).padStart(2, '0')}${best.g
@@ -219,7 +215,7 @@ function extractPaletteFromPixels(data: Uint8ClampedArray): MetrolistPalette {
     accentContainer,
     onAccentContent,
     tonalContainer,
-    onTonalContent: '#F6F5FA',
+    onTonalContent: '#F7F7FB',
     pillSwitchTrack,
     inactiveTrack,
     miniPlayerContainer,
@@ -257,8 +253,29 @@ function loadBitmapPixels(url: string): Promise<Uint8ClampedArray> {
   });
 }
 
+async function loadBitmapWithFallback(url: string): Promise<Uint8ClampedArray> {
+  const candidates = [url];
+  const fb = getArtworkFallbackUrl(url);
+  if (fb && fb !== url) candidates.push(fb);
+
+  for (const cand of candidates) {
+    try {
+      return await loadBitmapPixels(cand);
+    } catch {
+      if (cand.startsWith('http')) {
+        try {
+          return await loadBitmapPixels(`/api/proxy?url=${encodeURIComponent(cand)}`);
+        } catch {
+          // try next candidate
+        }
+      }
+    }
+  }
+  throw new Error('All palette image loads failed');
+}
+
 export async function extractMetrolistPalette(coverUrl?: string | null): Promise<MetrolistPalette> {
-  const cleanUrl = (coverUrl || '').trim();
+  const cleanUrl = upgradeArtworkUrl(coverUrl);
   if (!cleanUrl) return DEFAULT_METROLIST_PALETTE;
 
   const cached = paletteCache.get(cleanUrl);
@@ -270,23 +287,14 @@ export async function extractMetrolistPalette(coverUrl?: string | null): Promise
 
   let palette = DEFAULT_METROLIST_PALETTE;
   try {
-    const pixels = await loadBitmapPixels(cleanUrl);
+    const pixels = await loadBitmapWithFallback(cleanUrl);
     palette = extractPaletteFromPixels(pixels);
   } catch {
-    // Fallback via backend proxy if cover host lacks CORS Access-Control-Allow-Origin
-    if (cleanUrl.startsWith('http')) {
-      try {
-        const proxied = `/api/proxy?url=${encodeURIComponent(cleanUrl)}`;
-        const pixels = await loadBitmapPixels(proxied);
-        palette = extractPaletteFromPixels(pixels);
-      } catch {
-        palette = DEFAULT_METROLIST_PALETTE;
-      }
-    }
+    palette = DEFAULT_METROLIST_PALETTE;
   }
 
   paletteCache.set(cleanUrl, palette);
-  if (paletteCache.size > 36) {
+  if (paletteCache.size > 48) {
     const firstKey = paletteCache.keys().next().value;
     if (firstKey) paletteCache.delete(firstKey);
   }
@@ -295,13 +303,13 @@ export async function extractMetrolistPalette(coverUrl?: string | null): Promise
 
 export function useMetrolistPalette(coverUrl?: string | null): MetrolistPalette {
   const [palette, setPalette] = useState<MetrolistPalette>(() => {
-    const clean = (coverUrl || '').trim();
+    const clean = upgradeArtworkUrl(coverUrl);
     return (clean && paletteCache.get(clean)) || DEFAULT_METROLIST_PALETTE;
   });
 
   useEffect(() => {
     let cancelled = false;
-    const clean = (coverUrl || '').trim();
+    const clean = upgradeArtworkUrl(coverUrl);
     if (!clean) {
       setPalette(DEFAULT_METROLIST_PALETTE);
       return;

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useMusic } from '../../state/MusicContext';
 import { musicService } from '../../services/musicService';
-import { MusicTrack, MusicPlaylist, FlixMusicDiscoverResponse } from '../../types/music';
+import { MusicTrack, MusicPlaylist } from '../../types/music';
 import { useMetrolistPalette } from '../../utils/metrolistPalette';
 import { MusicArtwork } from './MusicArtwork';
 
@@ -41,9 +41,6 @@ export const MusicLibraryScreen: React.FC = () => {
   const [customPlaylists, setCustomPlaylists] = useState<MusicPlaylist[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
-  const [lastfmInput, setLastfmInput] = useState(() => musicService.getLastFmUsername());
-  const [flixDiscover, setFlixDiscover] = useState<FlixMusicDiscoverResponse | null>(null);
-  const [syncingLastFm, setSyncingLastFm] = useState(false);
 
   const refreshData = () => {
     setLikedTracks(musicService.getLikedTracks());
@@ -55,13 +52,6 @@ export const MusicLibraryScreen: React.FC = () => {
   useEffect(() => {
     refreshData();
   }, [likedTrackIds]);
-
-  useEffect(() => {
-    musicService
-      .getFlixMusicDiscover()
-      .then((res) => setFlixDiscover(res))
-      .catch(() => {});
-  }, []);
 
   const topPlayedTracks = useMemo(() => {
     const counts = musicService.getPlayCounts();
@@ -89,43 +79,28 @@ export const MusicLibraryScreen: React.FC = () => {
   const artistsList = useMemo(() => {
     const base = [
       {
-        id: 'itunes-art-390647681',
+        id: 'UCx9h_5pCgm6tK6_6Hh8589w',
         name: 'Sabrina Carpenter',
-        img: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a1/1c/ca/a11ccab6-7d4c-e041-d028-998bcebeb709/24UMGIM61704.rgb.jpg/600x600bb.jpg',
+        img: 'https://lh3.googleusercontent.com/s6w06gW193e_E0pB_8VpE_s=w720-h720-l90-rj',
       },
       {
-        id: '459320',
+        id: 'UC-9-kyTW8ZkZNDHQJ6FgpwQ',
         name: 'Arijit Singh',
-        img: 'https://c.saavncdn.com/artists/Arijit_Singh_004_20241118063717_500x500.jpg',
+        img: 'https://lh3.googleusercontent.com/4QzFp37E-JzV_7lA_YQpB_w=w720-h720-l90-rj',
       },
       {
-        id: 'itunes-art-479756766',
+        id: 'UC0C-w0YjGpqDXGB8IHb662A',
         name: 'The Weeknd',
-        img: 'https://c.saavncdn.com/artists/The_Weeknd_500x500.jpg',
+        img: 'https://lh3.googleusercontent.com/mQy43FkQ21x-8P4pE_s=w720-h720-l90-rj',
       },
       {
-        id: 'itunes-art-183313439',
-        name: 'Ed Sheeran',
-        img: 'https://c.saavncdn.com/artists/Ed_Sheeran_500x500.jpg',
+        id: 'UCqECaJ8Gagnn7YCbPEzWH6g',
+        name: 'Taylor Swift',
+        img: 'https://lh3.googleusercontent.com/tQh_Yk_4f8_18P_s=w720-h720-l90-rj',
       },
     ];
     return sortAZ ? [...base].sort((a, b) => a.name.localeCompare(b.name)) : base;
   }, [sortAZ]);
-
-  const handleSaveLastFm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = lastfmInput.trim();
-    musicService.setLastFmUsername(cleaned);
-    setSyncingLastFm(true);
-    try {
-      const res = await musicService.getFlixMusicDiscover(cleaned);
-      setFlixDiscover(res);
-    } catch {
-      // ignore transient error
-    } finally {
-      setSyncingLastFm(false);
-    }
-  };
 
   const handleCreatePlaylist = (e: React.FormEvent) => {
     e.preventDefault();
@@ -451,40 +426,35 @@ export const MusicLibraryScreen: React.FC = () => {
         )}
 
         {/* Albums View */}
-        {filter === 'albums' && flixDiscover?.topAlbums && (
+        {filter === 'albums' && (
           <section className="space-y-3">
             <h2 className="font-metrolist-serif text-lg font-bold text-white">Albums</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-              {flixDiscover.topAlbums.slice(0, 8).map((alb) => (
-                <div
-                  key={alb.id}
-                  onClick={() =>
-                    openPlaylistView({
-                      id: alb.id,
-                      title: alb.title,
-                      creator: alb.artist,
-                      coverUrl: alb.coverUrl,
-                      trackCount: alb.songCount || 8,
-                      tracks: [],
-                      isAlbum: true,
-                      year: alb.year,
-                    })
-                  }
-                  className="cursor-pointer space-y-2"
-                >
-                  <MusicArtwork
-                    src={alb.coverUrl}
-                    alt={alb.title}
-                    variant="rounded"
-                    className="w-full aspect-square rounded-2xl"
-                  />
-                  <h4 className="text-xs sm:text-sm font-semibold text-white truncate">
-                    {alb.title}
-                  </h4>
-                  <p className="text-xs text-white/55 truncate">{alb.artist}</p>
-                </div>
-              ))}
-            </div>
+            {customPlaylists.filter((p) => p.isAlbum).length === 0 ? (
+              <p className="text-xs text-white/50 py-6">Save albums from Search to view them here.</p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+                {customPlaylists
+                  .filter((p) => p.isAlbum)
+                  .map((alb) => (
+                    <div
+                      key={alb.id}
+                      onClick={() => openPlaylistView(alb)}
+                      className="cursor-pointer space-y-2"
+                    >
+                      <MusicArtwork
+                        src={alb.coverUrl}
+                        alt={alb.title}
+                        variant="rounded"
+                        className="w-full aspect-square rounded-2xl"
+                      />
+                      <h4 className="text-xs sm:text-sm font-semibold text-white truncate">
+                        {alb.title}
+                      </h4>
+                      <p className="text-xs text-white/55 truncate">{alb.creator}</p>
+                    </div>
+                  ))}
+              </div>
+            )}
           </section>
         )}
 
@@ -513,118 +483,6 @@ export const MusicLibraryScreen: React.FC = () => {
             </div>
           </section>
         )}
-
-        {/* Flix-Music Discovery & Last.fm Sync Card */}
-        <section className="p-5 rounded-3xl bg-[#131317] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div
-                style={{
-                  backgroundColor: palette.tonalContainer,
-                  color: palette.accentContainer,
-                }}
-                className="h-10 w-10 rounded-2xl flex items-center justify-center shrink-0"
-              >
-                <Radio className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="font-metrolist-serif text-base font-bold text-white">
-                  Charts & Last.fm Sync
-                </h2>
-                <p className="text-xs text-white/55">
-                  Link Last.fm username or open Global Charts
-                </p>
-              </div>
-            </div>
-
-            {flixDiscover && flixDiscover.topTracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  openPlaylistView({
-                    id: 'flixmusic-global-top',
-                    title: 'Global Charts',
-                    creator: 'Flix-Music',
-                    description: 'Top global tracks & direct audio',
-                    coverUrl: flixDiscover.topTracks[0]?.coverUrl || '',
-                    trackCount: flixDiscover.topTracks.length,
-                    tracks: flixDiscover.topTracks,
-                  })
-                }
-                style={{
-                  backgroundColor: palette.accentContainer,
-                  color: palette.onAccentContent,
-                }}
-                className="h-9 px-4 rounded-full text-xs font-bold flex items-center gap-1.5"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>Open Charts</span>
-              </button>
-            )}
-          </div>
-
-          <form onSubmit={handleSaveLastFm} className="flex items-center gap-2.5">
-            <input
-              type="text"
-              value={lastfmInput}
-              onChange={(e) => setLastfmInput(e.target.value)}
-              placeholder="Last.fm username (optional)"
-              className="flex-1 h-11 px-4 rounded-full bg-[#1B1B22] text-white text-xs placeholder-white/40 focus:outline-none focus:ring-1 focus:ring-white/30"
-            />
-            <button
-              type="submit"
-              disabled={syncingLastFm}
-              style={{
-                backgroundColor: palette.accentContainer,
-                color: palette.onAccentContent,
-              }}
-              className="h-11 px-5 rounded-full disabled:opacity-60 text-xs font-bold flex items-center gap-1.5 shrink-0"
-            >
-              {syncingLastFm ? (
-                <span>Syncing...</span>
-              ) : (
-                <>
-                  <Check className="h-3.5 w-3.5" />
-                  <span>Save</span>
-                </>
-              )}
-            </button>
-          </form>
-
-          {flixDiscover && flixDiscover.lastfmTracks.length > 0 && (
-            <div className="space-y-2 pt-1">
-              <p className="text-xs font-semibold text-white/75">
-                Recent Last.fm Tracks · {flixDiscover.lastfmUsername}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {flixDiscover.lastfmTracks.slice(0, 6).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() =>
-                      playTrack(t, flixDiscover.lastfmTracks, {
-                        type: 'playlist',
-                        label: `Last.fm · ${flixDiscover.lastfmUsername}`,
-                      })
-                    }
-                    className="p-2.5 rounded-2xl bg-[#1A1A20] hover:bg-[#22222B] flex items-center gap-3 text-left transition-colors"
-                  >
-                    <MusicArtwork
-                      src={t.coverUrl}
-                      alt={t.title}
-                      variant="square"
-                      className="h-10 w-10 rounded-xl shrink-0"
-                    />
-                    <div className="min-w-0 flex-1 overflow-hidden">
-                      <p className="text-xs font-semibold text-white truncate">{t.title}</p>
-                      <p className="text-[11px] text-white/55 truncate">{t.artist}</p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
 
         {/* Create Playlist Modal */}
         {showCreateModal && (

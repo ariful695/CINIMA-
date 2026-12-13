@@ -586,83 +586,6 @@ fun MusicScreen(
                             .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Metrolist",
-                                color = Color.White,
-                                fontSize = 25.sp,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val historyTap = rememberSpringTapModifier(
-                                    onClick = {
-                                        musicSubView = "library"
-                                        libraryFilter = "songs"
-                                        librarySongBucket = "history"
-                                    },
-                                    scaleDown = 0.9f
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .then(historyTap)
-                                        .clip(CircleShape)
-                                        .background(MetrolistElevatedSurface),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.History,
-                                        contentDescription = "Listening History",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-
-                                val queueTap = rememberSpringTapModifier(onClick = { showQueueSheet = true }, scaleDown = 0.9f)
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .then(queueTap)
-                                        .clip(CircleShape)
-                                        .background(MetrolistElevatedSurface),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlaylistPlay,
-                                        contentDescription = "Queue",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-
-                                val tuneTap = rememberSpringTapModifier(onClick = { showQualitySheet = true }, scaleDown = 0.9f)
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .then(tuneTap)
-                                        .clip(CircleShape)
-                                        .background(palette.tonalContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = "Audio Quality",
-                                        tint = palette.onTonalContent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-
                         // Borderless Material 3 Expressive Navigation Pills: Home | Search | Library
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1843,7 +1766,7 @@ fun MusicScreen(
                                             listOf(
                                                 "top" to "Global Top",
                                                 "trending" to "Trending Mix",
-                                                "audius" to "Audius Direct",
+                                                "featured" to "Featured Hits",
                                                 "playlists" to "Playlists"
                                             )
                                         ) { (id, label) ->
@@ -1896,7 +1819,7 @@ fun MusicScreen(
                                     } else {
                                         val flixTracks = when (flixTab) {
                                             "trending" -> flixDiscover.trendingTracks.ifEmpty { flixDiscover.topTracks }
-                                            "audius" -> flixDiscover.audiusTracks.ifEmpty { flixDiscover.topTracks }
+                                            "featured" -> flixDiscover.topTracks.ifEmpty { flixDiscover.trendingTracks }
                                             else -> flixDiscover.topTracks
                                         }
                                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2355,13 +2278,6 @@ private fun MusicTrackRow(
                     onDismissRequest = { showMenu = false },
                     modifier = Modifier.background(MetrolistElevatedSurface)
                 ) {
-                    onPlayNext?.let { fn ->
-                        DropdownMenuItem(
-                            text = { Text("Play Next", color = Color.White, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = palette.accentContainer) },
-                            onClick = { showMenu = false; fn() }
-                        )
-                    }
                     onAddToQueue?.let { fn ->
                         DropdownMenuItem(
                             text = { Text("Add to Queue", color = Color.White, fontSize = 13.sp) },
@@ -2538,16 +2454,16 @@ fun MusicMiniPlayerBar(
         ) {
             // Circular Artwork wrapped in Metrolist Expressive Geometry Wave Progress Ring
             Box(
-                modifier = Modifier.size(50.dp),
+                modifier = Modifier.size(52.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 2.6.dp.toPx()
+                    val strokePx = 2.8.dp.toPx()
                     val cx = size.width / 2f
                     val cy = size.height / 2f
-                    val baseRadius = (min(size.width, size.height) / 2f) - 3.6.dp.toPx()
-                    val maxWaveAmp = 1.8.dp.toPx() * waveAmpFactor
-                    val waveCount = 10f
+                    val baseRadius = (min(size.width, size.height) / 2f) - 3.8.dp.toPx()
+                    val maxWaveAmp = 2.0.dp.toPx() * waveAmpFactor
+                    val waveCount = 7.5f
                     val twoPi = 2f * PI.toFloat()
                     val startRad = (-PI / 2.0).toFloat()
                     val sweepRad = displayProgress.coerceIn(0f, 1f) * twoPi
@@ -2555,7 +2471,7 @@ fun MusicMiniPlayerBar(
                     // Inactive remaining track with Material 3 Expressive endpoint gap
                     if (displayProgress <= 0.008f) {
                         drawCircle(
-                            color = palette.inactiveTrack.copy(alpha = 0.56f),
+                            color = palette.inactiveTrack.copy(alpha = 0.52f),
                             radius = baseRadius,
                             center = Offset(cx, cy),
                             style = Stroke(width = strokePx)
@@ -2568,7 +2484,7 @@ fun MusicMiniPlayerBar(
                             val arcTopLeft = Offset(cx - baseRadius, cy - baseRadius)
                             val arcSize = Size(baseRadius * 2f, baseRadius * 2f)
                             drawArc(
-                                color = palette.inactiveTrack.copy(alpha = 0.56f),
+                                color = palette.inactiveTrack.copy(alpha = 0.52f),
                                 startAngle = startDeg,
                                 sweepAngle = remDeg,
                                 useCenter = false,
@@ -2579,11 +2495,11 @@ fun MusicMiniPlayerBar(
                         }
                     }
 
-                    // Active sinusoidal geometry wave arc
+                    // Active sinusoidal dual-harmonic geometry wave arc
                     if (sweepRad > 0.015f) {
                         wavyPath.reset()
-                        val steps = max(16, ceil((sweepRad * 180f / PI.toFloat()) / 2.2f).toInt())
-                        val taperRad = min(0.18f, sweepRad * 0.25f)
+                        val steps = max(20, ceil((sweepRad * 180f / PI.toFloat()) / 2.0f).toInt())
+                        val taperRad = min(0.22f, sweepRad * 0.28f)
                         for (i in 0..steps) {
                             val t = i.toFloat() / steps.toFloat()
                             val localAngle = t * sweepRad
@@ -2591,7 +2507,8 @@ fun MusicMiniPlayerBar(
                             val edgeDist = min(localAngle, sweepRad - localAngle)
                             val linearTaper = if (taperRad > 0.001f) min(1f, edgeDist / taperRad) else 1f
                             val smoothTaper = linearTaper * linearTaper * (3f - 2f * linearTaper)
-                            val r = baseRadius + maxWaveAmp * smoothTaper * sin(waveCount * localAngle - wavePhase)
+                            val rawSin = sin(waveCount * localAngle - wavePhase) + 0.28f * sin(waveCount * 2f * localAngle - wavePhase * 1.4f)
+                            val r = baseRadius + (maxWaveAmp * 0.82f) * smoothTaper * rawSin
                             val px = cx + r * cos(theta)
                             val py = cy + r * sin(theta)
                             if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
@@ -2600,6 +2517,21 @@ fun MusicMiniPlayerBar(
                             path = wavyPath,
                             color = palette.accentContainer,
                             style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+
+                        // Glowing bead at wave tip
+                        val tipTheta = startRad + sweepRad
+                        val tipX = cx + baseRadius * cos(tipTheta)
+                        val tipY = cy + baseRadius * sin(tipTheta)
+                        drawCircle(
+                            color = palette.accentContainer.copy(alpha = 0.35f),
+                            radius = 4.2.dp.toPx(),
+                            center = Offset(tipX, tipY)
+                        )
+                        drawCircle(
+                            color = palette.accentContainer,
+                            radius = 2.2.dp.toPx(),
+                            center = Offset(tipX, tipY)
                         )
                     }
 
@@ -2611,11 +2543,11 @@ fun MusicMiniPlayerBar(
                     )
                 }
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(track.coverUrl).crossfade(true).build(),
+                    model = ImageRequest.Builder(context).data(com.ariful.euthopiar.data.ArtworkUrlUtils.upgradeYtmArtworkUrl(track.coverUrl)).crossfade(true).build(),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(palette.gradientMid)
                 )
@@ -4495,7 +4427,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -4593,7 +4525,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 2.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -4662,7 +4594,7 @@ private fun Material3MusicSearchScreen(
                                 fontSize = 22.sp,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 2.dp)
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
                             )
                         }
                         items(recommendedFallback, key = { "rec-empty-${it.id}" }) { track ->
@@ -4785,7 +4717,7 @@ private fun Material3MusicSearchScreen(
                                 fontSize = 23.sp,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(start = 18.dp, top = 6.dp, end = 18.dp, bottom = 2.dp)
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
                             )
                         }
                         item(key = "m3TopResultCard") {
@@ -4887,11 +4819,6 @@ private fun Material3MusicSearchScreen(
                                             )
                                             if (top is TopSearchResult.Song) {
                                                 DropdownMenuItem(
-                                                    text = { Text("Play Next", color = textPrimary, fontSize = 13.5.sp) },
-                                                    leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = accentBg) },
-                                                    onClick = { showTopMenu = false; onPlayNext(top.track) }
-                                                )
-                                                DropdownMenuItem(
                                                     text = { Text("Add to Queue", color = textPrimary, fontSize = 13.5.sp) },
                                                     leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = accentBg) },
                                                     onClick = { showTopMenu = false; onAddToQueue(top.track) }
@@ -4981,7 +4908,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5042,7 +4969,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5103,7 +5030,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5195,7 +5122,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5281,7 +5208,7 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 2.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5563,11 +5490,6 @@ private fun M3SearchTrackRow(
                 onDismissRequest = { showMenu = false },
                 modifier = Modifier.background(cardSurface)
             ) {
-                DropdownMenuItem(
-                    text = { Text("Play Next", color = textPrimary, fontSize = 13.5.sp) },
-                    leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null, tint = accentColor) },
-                    onClick = { showMenu = false; onPlayNext() }
-                )
                 DropdownMenuItem(
                     text = { Text("Add to Queue", color = textPrimary, fontSize = 13.5.sp) },
                     leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = accentColor) },

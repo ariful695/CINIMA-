@@ -4775,7 +4775,7 @@ async function startServer() {
         );
       const proxyHeaders: Record<string, string> = {
         'User-Agent': DEFAULT_UA,
-        Accept: 'application/json, text/html, text/plain, */*',
+        Accept: 'image/avif,image/webp,image/png,image/*,application/json,text/html,text/plain,*/*',
       };
       if (isStremioAddonTarget) {
         proxyHeaders['Origin'] = 'https://web.stremio.com';

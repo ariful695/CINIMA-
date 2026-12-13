@@ -408,11 +408,12 @@ internal object MetrolistAutoplayClient {
 
     private fun bestThumbnailUrl(thumbnails: JSONArray?): String {
         if (thumbnails == null) return ""
-        return (0 until thumbnails.length())
+        val raw = (0 until thumbnails.length())
             .mapNotNull { thumbnails.optJSONObject(it) }
             .maxByOrNull { it.optInt("width", 0) * it.optInt("height", 0) }
             ?.optString("url")
             .orEmpty()
+        return ArtworkUrlUtils.upgradeYtmArtworkUrl(raw)
     }
 
     private fun collectObjects(root: Any?, key: String): List<JSONObject> {

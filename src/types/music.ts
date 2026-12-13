@@ -16,9 +16,10 @@ export interface MusicTrack {
   hasLyrics?: boolean;
   plays?: string;
   isLiked?: boolean;
-  sourceType?: 'saavn' | 'itunes' | 'youtube' | 'audius' | 'flix-music';
+  sourceType?: 'youtube' | 'itunes' | 'flix-music';
   youtubeId?: string;
   youtubeIds?: string[];
+  isVideo?: boolean;
   score?: number;
   genre?: string;
   mood?: string;

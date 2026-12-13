@@ -13,6 +13,7 @@ export interface TrendingResponse {
   trendingSongs: MusicTrack[];
   featuredAlbums: MusicAlbum[];
   popularArtists: MusicArtist[];
+  playlists?: MusicPlaylist[];
   genres: MusicGenre[];
   recentlyPlayed: MusicTrack[];
 }
@@ -20,6 +21,7 @@ export interface TrendingResponse {
 export interface SearchResponse {
   query: string;
   songs: MusicTrack[];
+  videos?: MusicTrack[];
   albums: MusicAlbum[];
   artists: MusicArtist[];
   playlists: MusicPlaylist[];
@@ -51,19 +53,30 @@ class MusicService {
     if (targetUser) params.set('username', targetUser);
     if (country) params.set('country', country);
     const res = await fetch(`/api/music/flix-music/discover?${params.toString()}`);
-    if (!res.ok) throw new Error('Failed to fetch Flix-Music discovery catalog');
+    if (!res.ok) throw new Error('Failed to fetch YouTube Music charts');
     return res.json();
   }
 
   async search(
     query: string,
-    type: 'all' | 'songs' | 'albums' | 'artists' | 'playlists' = 'all',
+    type: 'all' | 'songs' | 'videos' | 'albums' | 'artists' | 'playlists' = 'all',
     signal?: AbortSignal
   ): Promise<SearchResponse> {
     const res = await fetch(`/api/music/search?q=${encodeURIComponent(query)}&type=${type}`, {
       signal,
     });
     if (!res.ok) throw new Error('Search request failed');
+    return res.json();
+  }
+
+  async getSuggestions(
+    query: string,
+    signal?: AbortSignal
+  ): Promise<{ queries: string[]; recommendedTracks: MusicTrack[] }> {
+    const clean = query.trim();
+    if (clean.length < 2) return { queries: [], recommendedTracks: [] };
+    const res = await fetch(`/api/music/suggestions?q=${encodeURIComponent(clean)}`, { signal });
+    if (!res.ok) return { queries: [], recommendedTracks: [] };
     return res.json();
   }
 
@@ -76,12 +89,11 @@ class MusicService {
   async resolveStream(
     title: string,
     artist: string,
-    duration?: number
+    duration?: number,
+    videoId?: string
   ): Promise<{
-    sourceType?: 'saavn' | 'youtube' | 'audius';
+    sourceType?: 'youtube';
     directAudioUrl?: string;
-    audioUrl160?: string;
-    audioUrl96?: string;
     youtubeId?: string;
     youtubeIds?: string[];
     duration?: number;
@@ -90,6 +102,7 @@ class MusicService {
     try {
       const params = new URLSearchParams({ title, artist });
       if (duration && duration > 0) params.set('duration', String(Math.round(duration)));
+      if (videoId) params.set('videoId', videoId);
       const res = await fetch(`/api/music/resolve-stream?${params.toString()}`);
       if (!res.ok) return {};
       return await res.json();

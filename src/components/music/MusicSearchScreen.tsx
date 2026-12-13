@@ -95,7 +95,6 @@ export const MusicSearchScreen: React.FC = () => {
   const {
     activeGenreQuery,
     playTrack,
-    playNextInQueue,
     addToQueue,
     currentTrack,
     isPlaying,
@@ -119,6 +118,7 @@ export const MusicSearchScreen: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [songs, setSongs] = useState<MusicTrack[]>([]);
+  const [videos, setVideos] = useState<MusicTrack[]>([]);
   const [albums, setAlbums] = useState<MusicAlbum[]>([]);
   const [artists, setArtists] = useState<MusicArtist[]>([]);
   const [playlists, setPlaylists] = useState<MusicPlaylist[]>([]);
@@ -167,13 +167,12 @@ export const MusicSearchScreen: React.FC = () => {
     setLoading(true);
     setErrorMsg(null);
 
-    const apiType = type === 'videos' ? 'songs' : type;
-
     musicService
-      .search(q.trim(), apiType, controller.signal)
+      .search(q.trim(), type, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
         setSongs(res.songs || []);
+        setVideos(res.videos || (res.songs || []).filter((s) => Boolean(s.isVideo || s.youtubeId)));
         setAlbums(res.albums || []);
         setArtists(res.artists || []);
         setPlaylists(res.playlists || []);
@@ -229,8 +228,8 @@ export const MusicSearchScreen: React.FC = () => {
   };
 
   const videoTracks = useMemo(
-    () => songs.filter((s) => Boolean(s.youtubeId || s.youtubeIds?.length)),
-    [songs]
+    () => (videos.length > 0 ? videos : songs.filter((s) => Boolean(s.isVideo || s.youtubeId))),
+    [videos, songs]
   );
 
   const displayedSongs = filterType === 'videos' ? videoTracks : songs;
@@ -1084,17 +1083,6 @@ export const MusicSearchScreen: React.FC = () => {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playNextInQueue(actionTarget.track);
-                      setActionTarget(null);
-                    }}
-                    className="w-full h-12 px-3 rounded-2xl hover:bg-white/[0.06] flex items-center gap-3 text-sm font-medium text-white outline-none"
-                  >
-                    <Forward className="h-4.5 w-4.5" style={{ color: palette.accentContainer }} />
-                    <span>Play next</span>
-                  </button>
 
                   <button
                     type="button"

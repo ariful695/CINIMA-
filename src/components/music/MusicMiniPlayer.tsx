@@ -14,11 +14,14 @@ function buildWavyArcPath(
   amplitude: number,
   phase: number,
   waveCount: number
-): string {
-  if (sweepRad <= 0.004) return '';
-  const steps = Math.max(16, Math.ceil((sweepRad * 180) / Math.PI / 2.2));
-  const taperRad = Math.min(0.18, sweepRad * 0.25);
+): { path: string; tipX: number; tipY: number } {
+  if (sweepRad <= 0.004) return { path: '', tipX: cx, tipY: cy - baseRadius };
+  const steps = Math.max(24, Math.ceil((sweepRad * 180) / Math.PI / 1.8));
+  const taperRad = Math.min(0.24, sweepRad * 0.3);
   let d = '';
+  let tipX = cx;
+  let tipY = cy - baseRadius;
+
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const localAngle = t * sweepRad;
@@ -26,14 +29,27 @@ function buildWavyArcPath(
     const edgeDist = Math.min(localAngle, sweepRad - localAngle);
     const taper = taperRad > 0.001 ? Math.min(1, edgeDist / taperRad) : 1;
     const smoothTaper = taper * taper * (3 - 2 * taper);
-    const r =
-      baseRadius +
-      amplitude * smoothTaper * Math.sin(waveCount * localAngle - phase);
+
+    // Expressive dual-harmonic wave: fluid liquid motion matching Metrolist
+    const wave =
+      Math.sin(waveCount * localAngle - phase) * 0.82 +
+      Math.sin(waveCount * 2 * localAngle + phase * 0.7) * 0.18;
+    const r = baseRadius + amplitude * smoothTaper * wave;
     const x = cx + r * Math.cos(theta);
     const y = cy + r * Math.sin(theta);
-    d += `${i === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`;
+
+    if (i === 0) {
+      d += `M${x.toFixed(2)} ${y.toFixed(2)}`;
+    } else {
+      d += ` L${x.toFixed(2)} ${y.toFixed(2)}`;
+    }
+
+    if (i === steps) {
+      tipX = x;
+      tipY = y;
+    }
   }
-  return d;
+  return { path: d, tipX, tipY };
 }
 
 function buildPlainArcPath(
@@ -67,16 +83,17 @@ const CircularProgressArtwork: React.FC<{
   const targetProgress =
     duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
 
-  const size = 50;
+  const size = 52;
   const cx = size / 2;
   const cy = size / 2;
-  const strokeWidth = 2.6;
-  const baseRadius = 21.4;
-  const maxAmplitude = 1.85;
-  const waveCount = 10;
+  const strokeWidth = 2.8;
+  const baseRadius = 22.2;
+  const maxAmplitude = 1.95;
+  const waveCount = 7.5;
 
   const activePathRef = useRef<SVGPathElement | null>(null);
   const trackPathRef = useRef<SVGPathElement | null>(null);
+  const tipCircleRef = useRef<SVGCircleElement | null>(null);
   const targetProgressRef = useRef(targetProgress);
   const isPlayingRef = useRef(isPlaying);
   const phaseRef = useRef(0);
@@ -99,41 +116,48 @@ const CircularProgressArtwork: React.FC<{
       const tgtProg = targetProgressRef.current;
       const tgtAmp = playing ? maxAmplitude : 0;
 
-      const ampBlend = 1 - Math.exp(-8.5 * dt);
+      const ampBlend = 1 - Math.exp(-7.5 * dt);
       displayAmpRef.current += (tgtAmp - displayAmpRef.current) * ampBlend;
 
       const progDiff = tgtProg - displayProgressRef.current;
-      if (Math.abs(progDiff) > 0.22) {
+      if (Math.abs(progDiff) > 0.2) {
         displayProgressRef.current = tgtProg;
       } else {
-        displayProgressRef.current += progDiff * (1 - Math.exp(-10 * dt));
+        displayProgressRef.current += progDiff * (1 - Math.exp(-9.5 * dt));
       }
 
-      if (playing || displayAmpRef.current > 0.03) {
-        phaseRef.current = (phaseRef.current + dt * 3.4) % (Math.PI * 2);
+      if (playing || displayAmpRef.current > 0.02) {
+        phaseRef.current = (phaseRef.current + dt * 3.6) % (Math.PI * 2);
       }
 
       const startAngle = -Math.PI / 2;
       const sweepRad = displayProgressRef.current * Math.PI * 2;
       const activeEl = activePathRef.current;
       const trackEl = trackPathRef.current;
+      const tipEl = tipCircleRef.current;
 
       if (activeEl) {
-        activeEl.setAttribute(
-          'd',
-          sweepRad > 0.015
-            ? buildWavyArcPath(
-                cx,
-                cy,
-                baseRadius,
-                startAngle,
-                sweepRad,
-                displayAmpRef.current,
-                phaseRef.current,
-                waveCount
-              )
-            : ''
-        );
+        if (sweepRad > 0.012) {
+          const wavy = buildWavyArcPath(
+            cx,
+            cy,
+            baseRadius,
+            startAngle,
+            sweepRad,
+            displayAmpRef.current,
+            phaseRef.current,
+            waveCount
+          );
+          activeEl.setAttribute('d', wavy.path);
+          if (tipEl) {
+            tipEl.setAttribute('cx', wavy.tipX.toFixed(2));
+            tipEl.setAttribute('cy', wavy.tipY.toFixed(2));
+            tipEl.setAttribute('opacity', displayProgressRef.current > 0.02 ? '1' : '0');
+          }
+        } else {
+          activeEl.setAttribute('d', '');
+          if (tipEl) tipEl.setAttribute('opacity', '0');
+        }
       }
 
       if (trackEl) {
@@ -145,12 +169,12 @@ const CircularProgressArtwork: React.FC<{
         } else if (displayProgressRef.current >= 0.965) {
           trackEl.setAttribute('d', '');
         } else {
-          const gapRad = 0.14;
+          const gapRad = 0.12;
           const remStart = startAngle + sweepRad + gapRad;
           const remSweep = Math.PI * 2 - sweepRad - gapRad * 2;
           trackEl.setAttribute(
             'd',
-            remSweep > 0.05
+            remSweep > 0.04
               ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep)
               : ''
           );
@@ -181,28 +205,34 @@ const CircularProgressArtwork: React.FC<{
     };
   }, [isPlaying]);
 
-  // Redraw immediately when track changes or user scrubs while paused
+  // Redraw immediately when targetProgress updates while paused
   useEffect(() => {
     if (isPlayingRef.current || rafIdRef.current) return;
     displayProgressRef.current = targetProgress;
     const startAngle = -Math.PI / 2;
     const sweepRad = targetProgress * Math.PI * 2;
     if (activePathRef.current) {
-      activePathRef.current.setAttribute(
-        'd',
-        sweepRad > 0.015
-          ? buildWavyArcPath(
-              cx,
-              cy,
-              baseRadius,
-              startAngle,
-              sweepRad,
-              displayAmpRef.current,
-              phaseRef.current,
-              waveCount
-            )
-          : ''
-      );
+      if (sweepRad > 0.012) {
+        const wavy = buildWavyArcPath(
+          cx,
+          cy,
+          baseRadius,
+          startAngle,
+          sweepRad,
+          displayAmpRef.current,
+          phaseRef.current,
+          waveCount
+        );
+        activePathRef.current.setAttribute('d', wavy.path);
+        if (tipCircleRef.current) {
+          tipCircleRef.current.setAttribute('cx', wavy.tipX.toFixed(2));
+          tipCircleRef.current.setAttribute('cy', wavy.tipY.toFixed(2));
+          tipCircleRef.current.setAttribute('opacity', targetProgress > 0.02 ? '1' : '0');
+        }
+      } else {
+        activePathRef.current.setAttribute('d', '');
+        if (tipCircleRef.current) tipCircleRef.current.setAttribute('opacity', '0');
+      }
     }
     if (trackPathRef.current) {
       if (targetProgress <= 0.008) {
@@ -213,12 +243,12 @@ const CircularProgressArtwork: React.FC<{
       } else if (targetProgress >= 0.965) {
         trackPathRef.current.setAttribute('d', '');
       } else {
-        const gapRad = 0.14;
+        const gapRad = 0.12;
         const remStart = startAngle + sweepRad + gapRad;
         const remSweep = Math.PI * 2 - sweepRad - gapRad * 2;
         trackPathRef.current.setAttribute(
           'd',
-          remSweep > 0.05
+          remSweep > 0.04
             ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep)
             : ''
         );
@@ -227,7 +257,7 @@ const CircularProgressArtwork: React.FC<{
   }, [targetProgress]);
 
   return (
-    <div className="relative h-[50px] w-[50px] shrink-0 flex items-center justify-center">
+    <div className="relative h-[52px] w-[52px] shrink-0 flex items-center justify-center">
       <svg
         width={size}
         height={size}
@@ -241,7 +271,7 @@ const CircularProgressArtwork: React.FC<{
           stroke={trackColor}
           strokeWidth={strokeWidth}
           strokeLinecap="round"
-          opacity={0.48}
+          opacity={0.42}
         />
         <path
           ref={activePathRef}
@@ -250,19 +280,27 @@ const CircularProgressArtwork: React.FC<{
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeLinejoin="round"
+          className="filter drop-shadow-[0_0_3px_rgba(255,255,255,0.22)]"
+        />
+        <circle
+          ref={tipCircleRef}
+          r={2.2}
+          fill={accentColor}
+          opacity={0}
+          className="transition-opacity duration-150"
         />
       </svg>
       {/* 12 o'clock accent indicator dot matching Metrolist MiniPlayer */}
       <span
         aria-hidden="true"
-        className="absolute top-[1px] left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full pointer-events-none"
+        className="absolute top-[1.5px] left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full pointer-events-none shadow-sm"
         style={{ backgroundColor: accentColor }}
       />
       <MusicArtwork
         src={coverUrl}
         alt={title}
         variant="circle"
-        className="h-[36px] w-[36px]"
+        className="h-[38px] w-[38px]"
         iconClassName="h-4 w-4"
       />
     </div>

@@ -72,7 +72,7 @@ export const MusicQueueModal: React.FC = () => {
                   {playbackContext?.type === 'album'
                     ? `Album · ${playbackContext.label}`
                     : playbackContext?.type === 'radio'
-                    ? `Metrolist Automix · ${detectedGenre || 'Similar Vibes'}`
+                    ? `Automix Radio · ${detectedGenre || 'Similar Vibes'}`
                     : playbackContext?.type === 'playlist'
                     ? `Playlist · ${playbackContext.label}`
                     : 'Playing Queue'}
@@ -90,7 +90,7 @@ export const MusicQueueModal: React.FC = () => {
                   />
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-white truncate">
-                      Metrolist Automix Autoplay
+                      Auto Next Radio
                     </p>
                     <p className="text-[11px] text-white/55 truncate">
                       Continue seamlessly with similar tracks
@@ -253,7 +253,7 @@ export const MusicQueueModal: React.FC = () => {
                       onClick={() =>
                         playTrack(track, undefined, {
                           type: 'radio',
-                          label: detectedGenre || 'Metrolist Automix',
+                          label: detectedGenre || 'Automix Radio',
                         })
                       }
                       className="p-2.5 rounded-2xl bg-[#121216] hover:bg-[#191920] flex items-center justify-between gap-3 cursor-pointer"
