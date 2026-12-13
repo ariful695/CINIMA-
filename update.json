@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.291",
-  "latestVersionCode": 291,
+  "latestVersion": "1.2.292",
+  "latestVersionCode": 292,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.291-291/AVOPLAY.apk",
-  "sha256": "daad6b58c394d216f90d960ab4b938301016adba516e221bede17eb6163e02eb",
-  "fileSizeBytes": 18365195,
-  "releaseNotes": "• Fix Compose loading animation canvas calls\n• Add Android loading screen CI workflow\n• feat(music): upgrade YouTube Music artwork URLs and resolution",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.292-292/AVOPLAY.apk",
+  "sha256": "11dd5351b994b5db331f45db9cbe9ba782a8c9435f5a7519841db7c0bab61c1c",
+  "fileSizeBytes": 20737159,
+  "releaseNotes": "• Match loading screen to reference video\n• Fix Compose loading animation canvas calls\n• Add Android loading screen CI workflow",
   "forceUpdate": false,
-  "updatedAt": "2026-12-13T17:34:10.148Z"
+  "updatedAt": "2026-12-13T17:40:53.391Z"
 }
