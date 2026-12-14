@@ -93,15 +93,37 @@ export interface MusicGenre {
   iconName?: string;
 }
 
+export interface WordTiming {
+  text: string;
+  time: number; // in seconds
+  endTime?: number;
+}
+
+export type LyricsProviderSource =
+  | 'Lyprio'
+  | 'BetterLyrics'
+  | 'lrc.red'
+  | 'Unison'
+  | 'LrcLib'
+  | 'KuGou'
+  | 'YouTube Music';
+
 export interface SyncedLyricLine {
   time: number; // in seconds
+  endTime?: number;
   text: string;
+  words?: WordTiming[];
+  singer?: string;
+  isBackground?: boolean;
 }
 
 export interface LyricsData {
   synced: boolean;
+  hasWordSync?: boolean;
+  provider?: LyricsProviderSource;
   lines: SyncedLyricLine[];
   plainLyrics?: string;
+  sourceUrl?: string;
 }
 
 export type MusicQuality = '320' | '160' | '96';

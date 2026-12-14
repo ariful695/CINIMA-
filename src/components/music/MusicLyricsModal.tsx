@@ -15,10 +15,11 @@ import {
 } from 'lucide-react';
 import { useMusic, useMusicProgress } from '../../state/MusicContext';
 import { musicService } from '../../services/musicService';
-import { LyricsData } from '../../types/music';
+import { LyricsData, LyricsProviderSource } from '../../types/music';
 import { useMetrolistPalette, MetrolistPalette } from '../../utils/metrolistPalette';
 import { MusicArtwork } from './MusicArtwork';
 import { MetrolistLyricsView } from './MetrolistLyricsView';
+import { MetrolistLyricsSourcesModal } from './MetrolistLyricsSourcesModal';
 
 function formatTime(sec: number) {
   if (!sec || isNaN(sec)) return '0:00';
@@ -94,42 +95,49 @@ export const MusicLyricsModal: React.FC = () => {
     toggleShuffle,
     toggleRepeat,
     openQualityModal,
-    openQueue,
   } = useMusic();
 
   const palette = useMetrolistPalette(currentTrack?.coverUrl);
   const [lyricsData, setLyricsData] = useState<LyricsData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isSourcesOpen, setIsSourcesOpen] = useState(false);
+  const [selectedProvider, setSelectedProvider] = useState<LyricsProviderSource | undefined>(undefined);
+
+  const loadLyrics = (provider?: LyricsProviderSource) => {
+    if (!currentTrack) return;
+    setLoading(true);
+    musicService
+      .getLyrics(
+        currentTrack.title,
+        currentTrack.artist,
+        currentTrack.id,
+        currentTrack.duration,
+        provider
+      )
+      .then((data) => {
+        setLyricsData(data);
+        setLoading(false);
+      })
+      .catch(() => {
+        setLyricsData({
+          synced: false,
+          lines: [],
+          plainLyrics: `Lyrics could not be loaded for "${currentTrack.title}".`,
+        });
+        setLoading(false);
+      });
+  };
 
   useEffect(() => {
     if (!isLyricsOpen || !currentTrack) return;
-    let isMounted = true;
-    setLoading(true);
-    setLyricsData(null);
+    loadLyrics(selectedProvider);
+  }, [isLyricsOpen, currentTrack?.id, selectedProvider]);
 
-    musicService
-      .getLyrics(currentTrack.title, currentTrack.artist, currentTrack.id, currentTrack.duration)
-      .then((data) => {
-        if (isMounted) {
-          setLyricsData(data);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (isMounted) {
-          setLyricsData({
-            synced: false,
-            lines: [],
-            plainLyrics: `Lyrics could not be loaded for "${currentTrack.title}".`,
-          });
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isLyricsOpen, currentTrack?.id]);
+  const handleSelectProvider = (prov: LyricsProviderSource) => {
+    setSelectedProvider(prov);
+    setIsSourcesOpen(false);
+    loadLyrics(prov);
+  };
 
   return (
     <AnimatePresence>
@@ -151,7 +159,7 @@ export const MusicLyricsModal: React.FC = () => {
               onClick={closeLyrics}
               aria-label="Close lyrics"
               style={{ backgroundColor: palette.tonalContainer }}
-              className="h-11 w-11 rounded-full flex items-center justify-center text-white"
+              className="h-11 w-11 rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
             >
               <ChevronDown className="h-5 w-5" />
             </button>
@@ -163,10 +171,10 @@ export const MusicLyricsModal: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={openQualityModal}
-              aria-label="Audio output and quality"
+              onClick={() => setIsSourcesOpen(true)}
+              aria-label="Manual lyrics sources"
               style={{ backgroundColor: palette.tonalContainer }}
-              className="h-11 w-11 rounded-full flex items-center justify-center text-white"
+              className="h-11 w-11 rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
             >
               <SlidersHorizontal className="h-4.5 w-4.5" />
             </button>
@@ -179,6 +187,7 @@ export const MusicLyricsModal: React.FC = () => {
               isPlaying={isPlaying}
               palette={palette}
               seekTo={seekTo}
+              onOpenSources={() => setIsSourcesOpen(true)}
             />
           </div>
 
@@ -206,7 +215,7 @@ export const MusicLyricsModal: React.FC = () => {
                 onClick={playPrevious}
                 aria-label="Previous"
                 style={{ backgroundColor: palette.tonalContainer }}
-                className="h-14 w-14 rounded-full flex items-center justify-center text-white shrink-0"
+                className="h-14 w-14 rounded-full flex items-center justify-center text-white shrink-0 active:scale-95 transition-transform"
               >
                 <SkipBack className="h-5 w-5 fill-current" />
               </button>
@@ -219,7 +228,7 @@ export const MusicLyricsModal: React.FC = () => {
                   backgroundColor: palette.accentContainer,
                   color: palette.onAccentContent,
                 }}
-                className="h-14 flex-1 max-w-[180px] rounded-full font-bold text-base flex items-center justify-center gap-2 shadow-lg"
+                className="h-14 flex-1 max-w-[180px] rounded-full font-bold text-base flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-transform"
               >
                 {isPlaying ? (
                   <Pause className="h-5 w-5 fill-current" />
@@ -234,7 +243,7 @@ export const MusicLyricsModal: React.FC = () => {
                 onClick={playNext}
                 aria-label="Next"
                 style={{ backgroundColor: palette.tonalContainer }}
-                className="h-14 w-14 rounded-full flex items-center justify-center text-white shrink-0"
+                className="h-14 w-14 rounded-full flex items-center justify-center text-white shrink-0 active:scale-95 transition-transform"
               >
                 <SkipForward className="h-5 w-5 fill-current" />
               </button>
@@ -243,11 +252,12 @@ export const MusicLyricsModal: React.FC = () => {
             <div className="flex items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={openQueue}
+                onClick={() => setIsSourcesOpen(true)}
                 style={{ backgroundColor: palette.tonalContainer }}
-                className="h-11 w-11 rounded-2xl flex items-center justify-center text-white"
+                className="h-11 w-11 rounded-2xl flex items-center justify-center text-white active:scale-95 transition-transform"
+                title="Lyrics Sources"
               >
-                <ListMusic className="h-4.5 w-4.5" />
+                <SlidersHorizontal className="h-4.5 w-4.5" />
               </button>
               <button
                 type="button"
@@ -257,7 +267,7 @@ export const MusicLyricsModal: React.FC = () => {
                     ? { backgroundColor: palette.accentContainer, color: palette.onAccentContent }
                     : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
                 }
-                className="h-11 w-11 rounded-2xl flex items-center justify-center"
+                className="h-11 w-11 rounded-2xl flex items-center justify-center active:scale-95 transition-transform"
               >
                 <Shuffle className="h-4.5 w-4.5" />
               </button>
@@ -268,7 +278,7 @@ export const MusicLyricsModal: React.FC = () => {
                   backgroundColor: palette.accentContainer,
                   color: palette.onAccentContent,
                 }}
-                className="h-11 w-11 rounded-full flex items-center justify-center"
+                className="h-11 w-11 rounded-full flex items-center justify-center active:scale-95 transition-transform"
               >
                 <MessageSquareText className="h-4.5 w-4.5" />
               </button>
@@ -280,7 +290,7 @@ export const MusicLyricsModal: React.FC = () => {
                     ? { backgroundColor: palette.accentContainer, color: palette.onAccentContent }
                     : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
                 }
-                className="h-11 w-11 rounded-full flex items-center justify-center"
+                className="h-11 w-11 rounded-full flex items-center justify-center active:scale-95 transition-transform"
               >
                 {repeatMode === 'one' ? (
                   <Repeat1 className="h-4.5 w-4.5" />
@@ -290,6 +300,14 @@ export const MusicLyricsModal: React.FC = () => {
               </button>
             </div>
           </footer>
+
+          <MetrolistLyricsSourcesModal
+            isOpen={isSourcesOpen}
+            onClose={() => setIsSourcesOpen(false)}
+            palette={palette}
+            currentProvider={lyricsData?.provider}
+            onSelectProvider={handleSelectProvider}
+          />
         </motion.div>
       )}
     </AnimatePresence>

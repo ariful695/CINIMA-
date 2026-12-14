@@ -2610,7 +2610,7 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun getMusicLyrics(track: MusicTrack): MusicLyricsData {
-        val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}"
+        val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}&id=${encode(track.id)}&duration=${track.durationSec}"
         val body = getText(url, 12) ?: return MusicLyricsData()
         return try {
             val json = JSONObject(body)

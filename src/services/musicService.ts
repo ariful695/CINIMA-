@@ -160,7 +160,8 @@ class MusicService {
     track: string,
     artist?: string,
     songId?: string,
-    duration?: number
+    duration?: number,
+    provider?: string
   ): Promise<LyricsData> {
     const params = new URLSearchParams({
       track,
@@ -168,6 +169,7 @@ class MusicService {
       id: songId || '',
       duration: String(duration || 0),
     });
+    if (provider) params.set('provider', provider);
     const res = await fetch(`/api/music/lyrics?${params.toString()}`);
     if (!res.ok) throw new Error('Failed to fetch lyrics');
     return res.json();

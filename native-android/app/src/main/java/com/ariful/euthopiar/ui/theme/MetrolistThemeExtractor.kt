@@ -145,16 +145,22 @@ object MetrolistArtworkExtractor {
         val sumB = HashMap<Int, Long>(256)
         var totalOpaque = 0
         var coloredCount = 0
+        var totalChroma = 0.0
 
         for (argb in pixels) {
             val alpha = argb ushr 24
             if (alpha < 128) continue
             totalOpaque++
-            if (!isAllowedColor(argb)) continue
-            coloredCount++
             val r = (argb ushr 16) and 0xFF
             val g = (argb ushr 8) and 0xFF
             val b = argb and 0xFF
+            val maxCh = maxOf(r, g, b)
+            val minCh = minOf(r, g, b)
+            val chroma = (maxCh - minCh) / 255.0
+            totalChroma += chroma
+
+            if (!isAllowedColor(argb)) continue
+            coloredCount++
             val key = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
             counts[key] = (counts[key] ?: 0) + 1
             sumR[key] = (sumR[key] ?: 0L) + r
@@ -162,7 +168,10 @@ object MetrolistArtworkExtractor {
             sumB[key] = (sumB[key] ?: 0L) + b
         }
 
-        if (totalOpaque == 0 || coloredCount == 0 || (coloredCount.toFloat() / totalOpaque) < 0.045f || counts.isEmpty()) {
+        val avgChroma = if (totalOpaque > 0) totalChroma / totalOpaque else 0.0
+        val chromaticRatio = if (totalOpaque > 0) coloredCount.toFloat() / totalOpaque else 0f
+
+        if (totalOpaque == 0 || coloredCount == 0 || chromaticRatio < 0.10f || avgChroma < 0.055 || counts.isEmpty()) {
             return monochromePalette()
         }
 
@@ -187,29 +196,36 @@ object MetrolistArtworkExtractor {
         val bestHsv = toHsv(Color(bestEntry.first))
         val maxSaturation = maxOf(dominantHsv[1], bestHsv[1])
 
-        if (maxSaturation < 0.14f) {
+        if (maxSaturation < 0.24f) {
             return monochromePalette()
         }
 
-        val chosenHsv = if (bestHsv[1] > 0.22f && bestHsv[2] > 0.18f && bestHsv[2] < 0.94f) {
+        val chosenHsv = if (bestHsv[1] > 0.24f && bestHsv[2] > 0.20f && bestHsv[2] < 0.94f) {
             bestHsv
         } else {
             dominantHsv
         }
 
+        if (chosenHsv[1] < 0.20f) {
+            return monochromePalette()
+        }
+
         val hue = chosenHsv[0]
         val rawSat = chosenHsv[1]
-        val vibrantSat = (rawSat * 1.12f).coerceIn(0.36f, 0.84f)
-        val bgSat = (rawSat * 0.84f).coerceIn(0.26f, 0.72f)
+
+        // Smooth non-linear saturation scaling without artificial floor (fixes reddish button on dark/gray cover)
+        val satScale = if (rawSat < 0.35f) Math.pow((rawSat / 0.35f).toDouble(), 1.4).toFloat() else 1.0f
+        val vibrantSat = (rawSat * 1.05f * satScale).coerceIn(0.16f, 0.82f)
+        val bgSat = (rawSat * 0.72f * satScale).coerceIn(0.10f, 0.65f)
 
         // Primary expressive pill accent (Material 3 vibrant light-accent pills on pure-black player gradient)
         val accentContainer = Color.hsv(
             hue = hue,
-            saturation = (vibrantSat * 0.82f).coerceIn(0.38f, 0.74f),
+            saturation = vibrantSat * 0.80f,
             value = 0.96f
         )
         val onAccent = if (accentContainer.luminance() > 0.36f) {
-            Color.hsv(hue, (vibrantSat * 0.70f).coerceIn(0.22f, 0.60f), 0.11f)
+            Color.hsv(hue, vibrantSat * 0.65f, 0.11f)
         } else {
             Color(0xFFFDFCFE)
         }
@@ -217,41 +233,41 @@ object MetrolistArtworkExtractor {
         // Tonal containers (Prev/Next circles, Share pill, action buttons)
         val tonalContainer = Color.hsv(
             hue = hue,
-            saturation = (bgSat * 0.82f).coerceIn(0.24f, 0.62f),
-            value = 0.33f
+            saturation = bgSat * 0.78f,
+            value = 0.32f
         )
         val pillTrack = Color.hsv(
             hue = hue,
-            saturation = (bgSat * 0.72f).coerceIn(0.20f, 0.54f),
-            value = 0.26f
+            saturation = bgSat * 0.68f,
+            value = 0.24f
         )
         val inactiveTrack = Color.hsv(
             hue = hue,
-            saturation = (bgSat * 0.48f).coerceIn(0.12f, 0.40f),
-            value = 0.34f
+            saturation = bgSat * 0.44f,
+            value = 0.32f
         )
 
         // Artwork-tinted gradient backdrop melting cleanly into pure-black OLED (#000000)
         val gradientTop = Color.hsv(
             hue = hue,
-            saturation = (bgSat * 0.92f).coerceIn(0.28f, 0.76f),
-            value = 0.29f
+            saturation = bgSat * 0.88f,
+            value = 0.27f
         )
         val gradientMid = Color.hsv(
             hue = hue,
-            saturation = (bgSat * 0.68f).coerceIn(0.16f, 0.48f),
-            value = 0.10f
+            saturation = bgSat * 0.60f,
+            value = 0.09f
         )
         val gradientBottom = Color.Black
 
         val miniContainer = Color.hsv(
             hue = hue,
-            saturation = (bgSat * 0.74f).coerceIn(0.20f, 0.52f),
-            value = 0.20f
+            saturation = bgSat * 0.66f,
+            value = 0.19f
         )
         val miniSub = Color.hsv(
             hue = hue,
-            saturation = (bgSat * 0.30f).coerceIn(0.08f, 0.28f),
+            saturation = bgSat * 0.26f,
             value = 0.82f
         )
 
@@ -274,23 +290,23 @@ object MetrolistArtworkExtractor {
     }
 
     private fun monochromePalette(): MetrolistArtworkPalette = MetrolistArtworkPalette(
-        seedColor = Color(0xFFE0E0E4),
-        gradientTop = Color(0xFF1F1F22),
+        seedColor = Color(0xFFE0E0E6),
+        gradientTop = Color(0xFF1E1E22),
         gradientMid = Color(0xFF0A0A0C),
         gradientBottom = Color.Black,
         accentContainer = Color(0xFFEAEAEF),
-        onAccentContent = Color(0xFF101012),
-        tonalContainer = Color(0xFF28282C),
+        onAccentContent = Color(0xFF101013),
+        tonalContainer = Color(0xFF242429),
         onTonalContent = Color(0xFFF5F5F7),
-        pillSwitchTrack = Color(0xFF1E1E22),
-        inactiveTrack = Color(0xFF38383E),
-        miniPlayerContainer = Color(0xFF18181B),
+        pillSwitchTrack = Color(0xFF1C1C20),
+        inactiveTrack = Color(0xFF36363D),
+        miniPlayerContainer = Color(0xFF161619),
         miniPlayerText = Color.White,
-        miniPlayerSubText = Color(0xFFB5B5BC),
+        miniPlayerSubText = Color(0xFFA4A4AF),
         isMonochrome = true
     )
 
-    /** Allows all natural artwork colors (including warm amber, orange, red) while rejecting murky mud or extremes. */
+    /** Allows genuine artwork colors while rejecting murky near-black noise or low-chroma muddy pixels. */
     private fun isAllowedColor(argb: Int): Boolean {
         val red = ((argb shr 16) and 0xFF) / 255f
         val green = ((argb shr 8) and 0xFF) / 255f
@@ -300,8 +316,8 @@ object MetrolistArtworkExtractor {
         val chroma = max - min
         val valueSaturation = if (max == 0f) 0f else chroma / max
         val lightness = max * (1f - valueSaturation / 2f)
-        if (lightness <= 0.06f || lightness >= 0.94f) return false
-        if (chroma < 0.045f || valueSaturation < 0.08f) return false
+        if (lightness <= 0.14f || lightness >= 0.94f) return false
+        if (chroma < 0.12f || valueSaturation < 0.22f) return false
         return true
     }
 

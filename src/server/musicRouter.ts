@@ -431,104 +431,81 @@ musicRouter.get('/artist', async (req: Request, res: Response) => {
   }
 });
 
-// 9. Lyrics (Synced LRCLib + YouTube Music /next Lyrics tab fallback)
+// 9. Multi-Provider Lyrics (Metrolist waterfall: BetterLyrics, Lyprio, lrc.red, Unison, LrcLib, KuGou, YouTube Music)
+musicRouter.get('/lyrics/providers', (_req: Request, res: Response) => {
+  res.json([
+    {
+      id: 'BetterLyrics',
+      name: 'BetterLyrics',
+      description: 'Word-synced TTML with singer roles, background vocals, and transliterations when available',
+      hasWordSync: true,
+      defaultPriority: 1,
+    },
+    {
+      id: 'Lyprio',
+      name: 'Lyprio',
+      description: 'Multi-backend source with word or line timing, singer roles, background vocals, and transliterations',
+      hasWordSync: true,
+      defaultPriority: 2,
+    },
+    {
+      id: 'lrc.red',
+      name: 'lrc.red',
+      description: 'Database of line-level and word-by-word lyrics with timestamps or automatic syncing',
+      hasWordSync: true,
+      defaultPriority: 3,
+    },
+    {
+      id: 'Unison',
+      name: 'Unison',
+      description: 'This crowdsourced source matches by YouTube ID or metadata. It can return word-synced, line-synced or plain lyrics.',
+      hasWordSync: true,
+      defaultPriority: 4,
+    },
+    {
+      id: 'LrcLib',
+      name: 'LrcLib',
+      description: 'Community database with line-synced or plain lyrics',
+      hasWordSync: false,
+      defaultPriority: 5,
+    },
+    {
+      id: 'KuGou',
+      name: 'KuGou',
+      description: 'Line-synced LRC with pinyin/translation',
+      hasWordSync: false,
+      defaultPriority: 6,
+    },
+    {
+      id: 'YouTube Music',
+      name: 'YouTube Music',
+      description: 'Native InnerTube timed lyrics tab and caption tracks',
+      hasWordSync: false,
+      defaultPriority: 7,
+    },
+  ]);
+});
+
 musicRouter.get('/lyrics', async (req: Request, res: Response) => {
   const rawTrack = String(req.query.track || '').trim();
   const rawArtist = String(req.query.artist || '').trim();
-  const songId = String(req.query.id || '').trim();
+  const songId = String(req.query.id || req.query.videoId || '').trim();
   const durationSec = Number(req.query.duration || 0);
+  const preferredProvider = (req.query.provider as any) || undefined;
 
   if (!rawTrack) return res.status(400).json({ error: 'Missing track parameter' });
 
-  const cleanTrack = stripTrackSuffixes(rawTrack);
-  const primaryArtist = rawArtist.split(',')[0].trim();
-
   try {
-    // 1. LRCLib synced match
-    const lrcRes = await fetch(
-      `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTrack)}&artist_name=${encodeURIComponent(primaryArtist)}`,
-      { headers: { 'User-Agent': 'YouTubeMusicPlayer/1.0' }, signal: AbortSignal.timeout(4000) }
-    ).catch(() => null);
-
-    if (lrcRes?.ok) {
-      const lrcData = await lrcRes.json().catch(() => null);
-      if (lrcData?.syncedLyrics) {
-        const lines = parseLrcLines(lrcData.syncedLyrics);
-        if (lines.length > 0) {
-          return res.json({
-            synced: true,
-            lines,
-            plainLyrics: lrcData.plainLyrics || lines.map((l) => l.text).join('\n'),
-          });
-        }
-      }
-    }
-
-    // 2. LRCLib search fallback
-    const lrcSearchRes = await fetch(
-      `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanTrack} ${primaryArtist}`.trim())}`,
-      { headers: { 'User-Agent': 'YouTubeMusicPlayer/1.0' }, signal: AbortSignal.timeout(4500) }
-    ).catch(() => null);
-
-    if (lrcSearchRes?.ok) {
-      const hits: any[] = await lrcSearchRes.json().catch(() => []);
-      const withSynced = hits.find((h) => h?.syncedLyrics);
-      if (withSynced) {
-        const lines = parseLrcLines(withSynced.syncedLyrics);
-        if (lines.length > 0) {
-          return res.json({
-            synced: true,
-            lines,
-            plainLyrics: withSynced.plainLyrics || lines.map((l) => l.text).join('\n'),
-          });
-        }
-      }
-      const withPlain = hits.find((h) => h?.plainLyrics);
-      if (withPlain) {
-        const rawLines = String(withPlain.plainLyrics)
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const songDur = durationSec > 30 ? durationSec : 200;
-        const interval = (songDur - 15) / Math.max(1, rawLines.length);
-        return res.json({
-          synced: true,
-          lines: rawLines.map((text, idx) => ({
-            time: Math.round((6 + idx * interval) * 10) / 10,
-            text,
-          })),
-          plainLyrics: withPlain.plainLyrics,
-        });
-      }
-    }
-
-    // 3. Pure YouTube Music /next lyrics tab fallback
-    const videoId = VIDEO_ID_RE.test(songId) ? songId : '';
-    if (videoId) {
-      const ytmText = await getYtmLyricsText(videoId);
-      if (ytmText) {
-        const rawLines = ytmText
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const songDur = durationSec > 30 ? durationSec : 200;
-        const interval = (songDur - 15) / Math.max(1, rawLines.length);
-        return res.json({
-          synced: true,
-          lines: rawLines.map((text, idx) => ({
-            time: Math.round((6 + idx * interval) * 10) / 10,
-            text,
-          })),
-          plainLyrics: ytmText,
-        });
-      }
-    }
-
-    res.json({
-      synced: false,
-      lines: [],
-      plainLyrics: `Lyrics unavailable for "${rawTrack}".`,
+    const { resolveMultiProviderLyrics } = await import('./lyricsProviders');
+    const result = await resolveMultiProviderLyrics({
+      title: rawTrack,
+      artist: rawArtist,
+      videoId: VIDEO_ID_RE.test(songId) ? songId : undefined,
+      durationSec,
+      preferredProvider,
+      ytmFallbackFetcher: getYtmLyricsText,
     });
+    res.json(result);
   } catch (err) {
     console.error('[MusicRouter] Lyrics error:', err);
     res.status(500).json({ error: 'Failed to resolve lyrics' });
