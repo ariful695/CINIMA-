@@ -132,6 +132,8 @@ fun SettingsScreen(
     var customNameInput by remember { mutableStateOf("") }
     var customUrlInput by remember { mutableStateOf("") }
     var customKind by remember { mutableStateOf(ProviderKind.STREMIO) }
+    var providerSearch by remember { mutableStateOf("") }
+    var providerFilter by remember { mutableStateOf("All") }
 
     val allProviders = remember(customProviders) {
         DefaultProviders.NUVIO_REPOS + DefaultProviders.CLOUDSTREAM_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders
@@ -473,17 +475,118 @@ fun SettingsScreen(
                 }
             }
 
-            if (customProviders.isNotEmpty()) {
+            item(key = "providerFilterBar") {
+                val filterOptions = remember(allProviders) {
+                    listOf(
+                        "All" to allProviders.size,
+                        "Nuvio" to DefaultProviders.NUVIO_REPOS.size,
+                        "CloudStream" to DefaultProviders.CLOUDSTREAM_REPOS.size,
+                        "Stremio" to DefaultProviders.STREMIO_ADDONS.size,
+                        "Hindi & Regional" to allProviders.count { it.category.equals("Hindi & Regional", true) },
+                        "Anime" to allProviders.count { it.category.equals("Anime", true) },
+                        "Live TV" to allProviders.count { it.category.contains("Live", true) || it.kind == ProviderKind.LIVE }
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0E1320))
+                            .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = AvoColors.TextSecondary, modifier = Modifier.size(17.dp))
+                        BasicTextField(
+                            value = providerSearch,
+                            onValueChange = { providerSearch = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(accent),
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                if (providerSearch.isEmpty()) {
+                                    Text(
+                                        "Filter ${allProviders.size} repos & addons (e.g. Vega, Torrentio, CNCVerse)...",
+                                        color = AvoColors.TextMuted,
+                                        fontSize = 12.5.sp
+                                    )
+                                }
+                                inner()
+                            }
+                        )
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filterOptions, key = { it.first }) { (label, count) ->
+                            val active = providerFilter == label
+                            val tapMod = rememberSpringTapModifier(onClick = { providerFilter = label }, scaleDown = 0.95f)
+                            Box(
+                                modifier = Modifier
+                                    .then(tapMod)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (active) accent else AvoColors.TileDark)
+                                    .border(
+                                        1.dp,
+                                        if (active) Color.White.copy(alpha = 0.45f) else AvoColors.GlassBorder,
+                                        RoundedCornerShape(50)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "$label ($count)",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val qTrim = providerSearch.trim().lowercase()
+            fun matchesFilter(p: ProviderConfig): Boolean {
+                val catOk = when (providerFilter) {
+                    "All" -> true
+                    "Nuvio" -> p.kind == ProviderKind.NUVIO
+                    "CloudStream" -> p.kind == ProviderKind.CLOUDSTREAM
+                    "Stremio" -> p.kind == ProviderKind.STREMIO
+                    "Hindi & Regional" -> p.category.equals("Hindi & Regional", true)
+                    "Anime" -> p.category.equals("Anime", true)
+                    "Live TV" -> p.category.contains("Live", true) || p.kind == ProviderKind.LIVE
+                    else -> true
+                }
+                if (!catOk) return false
+                if (qTrim.isEmpty()) return true
+                return p.name.lowercase().contains(qTrim) ||
+                    p.author.lowercase().contains(qTrim) ||
+                    p.description.lowercase().contains(qTrim) ||
+                    p.category.lowercase().contains(qTrim)
+            }
+
+            val filteredCustom = customProviders.filter(::matchesFilter)
+            val filteredNuvio = DefaultProviders.NUVIO_REPOS.filter(::matchesFilter)
+            val filteredCloudStream = DefaultProviders.CLOUDSTREAM_REPOS.filter(::matchesFilter)
+            val filteredStremio = DefaultProviders.STREMIO_ADDONS.filter(::matchesFilter)
+
+            if (filteredCustom.isNotEmpty()) {
                 item(key = "customGroupLabel") {
                     Text(
-                        text = "Custom Installed Providers (${customProviders.size})",
+                        text = "Custom Installed Providers (${filteredCustom.size})",
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
-                items(customProviders, key = { it.id }) { p ->
+                items(filteredCustom, key = { it.id }) { p ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ProviderCard(
                             provider = p,
@@ -514,61 +617,78 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "nuvioGroupLabel") {
-                Text(
-                    text = "Nuvio Scraper Repositories (${DefaultProviders.NUVIO_REPOS.size})",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+            if (filteredNuvio.isNotEmpty()) {
+                item(key = "nuvioGroupLabel") {
+                    Text(
+                        text = "Nuvio Scraper Repositories (${filteredNuvio.size})",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+
+                items(filteredNuvio, key = { it.id }) { p ->
+                    ProviderCard(
+                        provider = p,
+                        enabled = !disabledProviderIds.contains(p.id),
+                        health = providerHealth[p.id],
+                        onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                    )
+                }
             }
 
-            items(DefaultProviders.NUVIO_REPOS, key = { it.id }) { p ->
-                ProviderCard(
-                    provider = p,
-                    enabled = !disabledProviderIds.contains(p.id),
-                    health = providerHealth[p.id],
-                    onToggle = { enabled -> onToggleProvider(p.id, enabled) }
-                )
+            if (filteredCloudStream.isNotEmpty()) {
+                item(key = "cloudstreamGroupLabel") {
+                    Text(
+                        text = "CloudStream Hindi & Anime Repos (${filteredCloudStream.size})",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+
+                items(filteredCloudStream, key = { it.id }) { p ->
+                    ProviderCard(
+                        provider = p,
+                        enabled = !disabledProviderIds.contains(p.id),
+                        health = providerHealth[p.id],
+                        onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                    )
+                }
             }
 
-            item(key = "cloudstreamGroupLabel") {
-                Text(
-                    text = "CloudStream Hindi & Anime Repos (${DefaultProviders.CLOUDSTREAM_REPOS.size})",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+            if (filteredStremio.isNotEmpty()) {
+                item(key = "stremioGroupLabel") {
+                    Text(
+                        text = "Stremio, Anime & Live Addons (${filteredStremio.size})",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+
+                items(filteredStremio, key = { it.id }) { p ->
+                    ProviderCard(
+                        provider = p,
+                        enabled = !disabledProviderIds.contains(p.id),
+                        health = providerHealth[p.id],
+                        onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                    )
+                }
             }
 
-            items(DefaultProviders.CLOUDSTREAM_REPOS, key = { it.id }) { p ->
-                ProviderCard(
-                    provider = p,
-                    enabled = !disabledProviderIds.contains(p.id),
-                    health = providerHealth[p.id],
-                    onToggle = { enabled -> onToggleProvider(p.id, enabled) }
-                )
-            }
-
-            item(key = "stremioGroupLabel") {
-                Text(
-                    text = "Stremio, Anime & Live Addons (${DefaultProviders.STREMIO_ADDONS.size})",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-
-            items(DefaultProviders.STREMIO_ADDONS, key = { it.id }) { p ->
-                ProviderCard(
-                    provider = p,
-                    enabled = !disabledProviderIds.contains(p.id),
-                    health = providerHealth[p.id],
-                    onToggle = { enabled -> onToggleProvider(p.id, enabled) }
-                )
+            if (filteredCustom.isEmpty() && filteredNuvio.isEmpty() && filteredCloudStream.isEmpty() && filteredStremio.isEmpty()) {
+                item(key = "emptyProviderSearch") {
+                    Text(
+                        text = "No providers match your current search or filter.",
+                        color = AvoColors.TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                    )
+                }
             }
         } else if (subTab == "mylist") {
             if (watchlist.isEmpty()) {

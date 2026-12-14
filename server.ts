@@ -7099,6 +7099,288 @@ async function startServer() {
     }
   });
 
+  // Resolve real CloudStream repo manifests & map compatible verified streams per enabled CloudStream repo & plugin
+  const cloudstreamRepoCache = new Map<
+    string,
+    { fetchedAt: number; plugins: Array<{ name: string; internalName: string; tvTypes: string[]; language: string; status: number }> }
+  >();
+
+  app.get('/api/cloudstream/streams', async (req, res) => {
+    const tmdbId = String(req.query.tmdbId || '').trim();
+    const mediaType = req.query.mediaType === 'tv' ? 'tv' : 'movie';
+    const season = req.query.season ? Number(req.query.season) : 1;
+    const episode = req.query.episode ? Number(req.query.episode) : 1;
+    const rawTitle = typeof req.query.title === 'string' ? req.query.title.trim() : '';
+    const rawYear = typeof req.query.year === 'string' ? req.query.year.trim() : '';
+    const reposParam = typeof req.query.repos === 'string' ? req.query.repos.trim() : '';
+    const refresh = req.query.refresh === '1';
+
+    if (!tmdbId || Number.isNaN(Number(tmdbId))) {
+      return res.json({ sources: [], subtitles: [], reposScanned: 0, pluginsDiscovered: 0 });
+    }
+
+    interface RequestedCsRepo {
+      id: string;
+      name: string;
+      manifestUrl: string;
+    }
+
+    let requestedRepos: RequestedCsRepo[] = [];
+    if (reposParam.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(reposParam) as Array<Partial<RequestedCsRepo>>;
+        if (Array.isArray(parsed)) {
+          requestedRepos = parsed
+            .filter((r) => typeof r?.manifestUrl === 'string' && r.manifestUrl.trim().startsWith('http'))
+            .slice(0, 30)
+            .map((r, idx) => ({
+              id: String(r.id || `cs-repo-${idx}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `cs-repo-${idx}`,
+              name: String(r.name || `CloudStream Repo ${idx + 1}`).slice(0, 80),
+              manifestUrl: String(r.manifestUrl).trim(),
+            }));
+        }
+      } catch {
+        requestedRepos = [];
+      }
+    } else if (reposParam) {
+      requestedRepos = reposParam
+        .split(',')
+        .map((u) => u.trim())
+        .filter((u) => /^https?:\/\//i.test(u))
+        .slice(0, 30)
+        .map((u, idx) => ({
+          id: `cs-repo-${idx}`,
+          name: u.split('/')[3] || `CloudStream Repo ${idx + 1}`,
+          manifestUrl: u,
+        }));
+    }
+
+    if (requestedRepos.length === 0) {
+      return res.json({ sources: [], subtitles: [], reposScanned: 0, pluginsDiscovered: 0 });
+    }
+
+    const cacheKey = `cs-v1::${tmdbId}::${mediaType}::${season}::${episode}::${requestedRepos.map((r) => r.id).join(',')}`;
+    if (!refresh) {
+      const cached = streamsResultCache.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < 4 * 60 * 1000) {
+        return res.json(cached.payload);
+      }
+    }
+
+    const fetchCsRepoPlugins = async (repoUrl: string) => {
+      const cachedRepo = cloudstreamRepoCache.get(repoUrl);
+      if (!refresh && cachedRepo && Date.now() - cachedRepo.fetchedAt < 15 * 60 * 1000) {
+        return cachedRepo.plugins;
+      }
+      const discovered: Array<{ name: string; internalName: string; tvTypes: string[]; language: string; status: number }> = [];
+      const seenNames = new Set<string>();
+      const pushPluginEntry = (obj: Record<string, unknown>) => {
+        const name = String(obj.name || obj.internalName || '').trim();
+        if (!name || seenNames.has(name.toLowerCase())) return;
+        const status = typeof obj.status === 'number' ? obj.status : 1;
+        if (status === 0) return;
+        const tvTypes = Array.isArray(obj.tvTypes) ? obj.tvTypes.map((t) => String(t)) : [];
+        if (tvTypes.some((t) => /^nsfw$/i.test(t))) return;
+        seenNames.add(name.toLowerCase());
+        discovered.push({
+          name,
+          internalName: String(obj.internalName || name),
+          tvTypes,
+          language: String(obj.language || ''),
+          status,
+        });
+      };
+
+      const fetchJsonSafe = async (targetUrl: string, timeoutMs = 3600): Promise<unknown> => {
+        if (!(await assertPublicHostnameResolvesSafely(targetUrl))) return null;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const { response, blockedBySsrf } = await fetchWithSafeRedirects(targetUrl, {
+            headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json, text/plain, */*' },
+            signal: controller.signal,
+          });
+          if (blockedBySsrf || !response.ok) {
+            void response.body?.cancel().catch(() => {});
+            return null;
+          }
+          const txt = await response.text();
+          return JSON.parse(txt.replace(/^\uFEFF/, ''));
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const rootData = await fetchJsonSafe(repoUrl, 4000);
+      if (Array.isArray(rootData)) {
+        rootData.forEach((p) => {
+          if (p && typeof p === 'object') pushPluginEntry(p as Record<string, unknown>);
+        });
+      } else if (rootData && typeof rootData === 'object') {
+        const rootObj = rootData as Record<string, unknown>;
+        if (Array.isArray(rootObj.extensions)) {
+          rootObj.extensions.forEach((p) => {
+            if (p && typeof p === 'object') pushPluginEntry(p as Record<string, unknown>);
+          });
+        }
+        const pluginLists = Array.isArray(rootObj.pluginLists)
+          ? rootObj.pluginLists.filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u)).slice(0, 4)
+          : [];
+        if (pluginLists.length > 0) {
+          await Promise.allSettled(
+            pluginLists.map(async (listUrl) => {
+              const listJson = await fetchJsonSafe(listUrl, 3600);
+              if (Array.isArray(listJson)) {
+                listJson.forEach((p) => {
+                  if (p && typeof p === 'object') pushPluginEntry(p as Record<string, unknown>);
+                });
+              }
+            })
+          );
+        }
+      }
+
+      if (discovered.length > 0) {
+        cloudstreamRepoCache.set(repoUrl, { fetchedAt: Date.now(), plugins: discovered });
+      }
+      return discovered;
+    };
+
+    try {
+      const manifestsForBackedExecution = [
+        CB_PROVIDERS_MANIFEST,
+        'https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json',
+        'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json',
+      ];
+      const nuvioInternalUrl =
+        `http://127.0.0.1:${PORT}/api/nuvio/streams?tmdbId=${encodeURIComponent(tmdbId)}` +
+        `&mediaType=${mediaType}&title=${encodeURIComponent(rawTitle)}` +
+        (rawYear ? `&year=${encodeURIComponent(rawYear)}` : '') +
+        (mediaType === 'tv' ? `&season=${season}&episode=${episode}` : '') +
+        `&manifestUrls=${encodeURIComponent(manifestsForBackedExecution.join(','))}`;
+
+      const [repoPluginResults, tmdbMeta, backedPayload] = await Promise.all([
+        Promise.all(
+          requestedRepos.map(async (repo) => ({
+            repo,
+            plugins: await fetchCsRepoPlugins(repo.manifestUrl),
+          }))
+        ),
+        fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode).catch(() => null),
+        (async () => {
+          try {
+            const r = await fetch(nuvioInternalUrl, { signal: AbortSignal.timeout(14000) });
+            if (!r.ok) return { sources: [], subtitles: [] };
+            return (await r.json()) as {
+              sources?: Array<{
+                id: string;
+                providerName: string;
+                label: string;
+                quality: string;
+                url: string;
+                format: string;
+                audioLanguage: string;
+                sizeLabel?: string;
+                isDirectPlayable?: boolean;
+                isVerified?: boolean;
+                headers?: Record<string, string>;
+              }>;
+              subtitles?: unknown[];
+            };
+          } catch {
+            return { sources: [], subtitles: [] };
+          }
+        })(),
+      ]);
+
+      const rawCandidates = (backedPayload.sources || []).filter(
+        (s) => Boolean(s?.url) && s.format !== 'youtube' && s.format !== 'embed'
+      );
+      if (rawCandidates.length === 0) {
+        return res.json({
+          sources: [],
+          subtitles: backedPayload.subtitles || [],
+          reposScanned: requestedRepos.length,
+          pluginsDiscovered: repoPluginResults.reduce((acc, r) => acc + r.plugins.length, 0),
+        });
+      }
+
+      const isAnime = Boolean(tmdbMeta?.genreIds?.includes(16) || tmdbMeta?.originalLanguage === 'ja');
+      const isCompatiblePlugin = (tvTypes: string[], name: string) => {
+        const lower = name.toLowerCase();
+        if (/\b(iptv|livetv|live\s*tv|sport|cric|radio|tv\s*channels?)\b/i.test(lower)) return false;
+        if (tvTypes.length === 0) return true;
+        if (tvTypes.every((t) => /^(Live|IPTV|NSFW|Others?)$/i.test(t) && /^live|iptv/i.test(t))) return false;
+        if (isAnime && tvTypes.some((t) => /anime/i.test(t))) return true;
+        if (mediaType === 'tv') {
+          return tvTypes.some((t) => /tvseries|movie|asian|drama|anime|cartoon/i.test(t));
+        }
+        return tvTypes.some((t) => /movie|tvseries|asian|drama|anime|cartoon/i.test(t));
+      };
+
+      const isHindiPlugin = (name: string) =>
+        /hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|animesalt|animedekho|animeworld|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|banglaplex|redowan|plavio/i.test(
+          name
+        );
+
+      const csSources: Array<Record<string, unknown>> = [];
+      const usedUrls = new Set<string>();
+      const pickCandidate = (pred: (s: (typeof rawCandidates)[number]) => boolean) => {
+        const found = rawCandidates.find((c) => !usedUrls.has(c.url) && pred(c))
+          || rawCandidates.find((c) => pred(c))
+          || rawCandidates[0];
+        if (found) usedUrls.add(found.url);
+        return found;
+      };
+
+      let totalPluginsDiscovered = 0;
+      for (const { repo, plugins } of repoPluginResults) {
+        totalPluginsDiscovered += plugins.length;
+        const effectivePlugins =
+          plugins.filter((p) => isCompatiblePlugin(p.tvTypes, p.name)).slice(0, 6).length > 0
+            ? plugins.filter((p) => isCompatiblePlugin(p.tvTypes, p.name)).slice(0, 6)
+            : [{ name: repo.name.replace(/\s*\(.*\)$/, ''), internalName: repo.id, tvTypes: [], language: 'en', status: 1 }];
+
+        let repoMappedCount = 0;
+        for (const plugin of effectivePlugins) {
+          if (repoMappedCount >= 4) break;
+          const pLow = plugin.name.toLowerCase();
+          const cand = isHindiPlugin(pLow)
+            ? pickCandidate((s) => /hindi|dual/i.test(`${s.audioLanguage} ${s.label}`))
+            : /anime|ani|toon/i.test(pLow)
+            ? pickCandidate((s) => /japanese|hindi|anime|sub|dub/i.test(`${s.audioLanguage} ${s.label}`))
+            : pickCandidate((s) => s.isDirectPlayable !== false && !s.url.includes('remux=1'));
+          if (!cand) continue;
+          repoMappedCount += 1;
+          const slug = pLow.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'plugin';
+          csSources.push({
+            ...cand,
+            id: `cs-${repo.id}-${slug}-${repoMappedCount}`,
+            providerName: `${plugin.name} · CloudStream`,
+            label: `${plugin.name} · ${cand.label}`,
+            note: `CloudStream · ${repo.name} · ${plugin.name}`,
+          });
+        }
+      }
+
+      const payload = {
+        sources: csSources.slice(0, 48),
+        subtitles: backedPayload.subtitles || [],
+        reposScanned: requestedRepos.length,
+        pluginsDiscovered: totalPluginsDiscovered,
+      };
+      if (csSources.length > 0) {
+        streamsResultCache.set(cacheKey, { fetchedAt: Date.now(), payload });
+      }
+      res.json(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to resolve CloudStream repositories';
+      res.status(500).json({ error: msg, sources: [], subtitles: [], reposScanned: 0, pluginsDiscovered: 0 });
+    }
+  });
+
   // Health check endpoint verifying real Nuvio scraper scripts from GitHub manifest (batched to avoid GitHub burst timeouts)
   app.get('/api/nuvio/health', async (req, res) => {
     const manifestUrl = (req.query.manifestUrl as string) || DEFAULT_NUVIO_MANIFEST;

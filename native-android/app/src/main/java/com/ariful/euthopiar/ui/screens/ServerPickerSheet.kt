@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,44 +75,47 @@ import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
+import com.ariful.euthopiar.player.PlayerPlaybackNetworking
+import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.ShimmerBox
+import com.ariful.euthopiar.ui.components.gpuStaggeredEntrance
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
 
 
-private val serverProbeClient = OkHttpClient.Builder()
-    .connectTimeout(5, TimeUnit.SECONDS)
-    .readTimeout(5, TimeUnit.SECONDS)
-    .writeTimeout(5, TimeUnit.SECONDS)
-    .followRedirects(true)
-    .followSslRedirects(true)
-    .build()
-
-/** Benchmarks every source with a bounded ranged GET; no full video is downloaded. */
+/** Benchmarks direct HTTP sources cleanly via PlayerPlaybackNetworking; leaves P2P swarm links neutral. */
 private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<StreamSource> = coroutineScope {
-    val gate = Semaphore(4)
+    val gate = Semaphore(5)
     sources.map { source ->
         async {
             gate.withPermit {
                 withContext(Dispatchers.IO) {
-                    val cleanUrl = source.url.trim()
+                    val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(
+                        source.url,
+                        source.headers
+                    )
+                    val isP2P = source.isP2P ||
+                        cleanUrl.contains("/api/torrent/stream", true) ||
+                        cleanUrl.contains("infoHash=", true)
+                    if (isP2P) {
+                        // P2P swarm URLs prebuffer on play launch; do not fail them with an HTTP range test
+                        return@withContext source.copy(isReachable = null)
+                    }
                     if (!cleanUrl.startsWith("https://", true) && !cleanUrl.startsWith("http://", true)) {
                         return@withContext source.copy(isReachable = false, connectMs = null, responseMs = null)
                     }
                     try {
+                        val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
                         val requestBuilder = Request.Builder()
                             .url(cleanUrl)
                             .get()
-                            .header("Range", "bytes=0-262143")
-                            .header("Accept", "*/*")
-                            .header("User-Agent", "AVOPLAY-Android/1.2")
-                        source.headers.forEach { (key, value) ->
-                            if (key.isNotBlank() && value.isNotBlank()) requestBuilder.header(key, value)
-                        }
+                            .header("Range", "bytes=0-131071")
+                        safeHeaders.forEach { (key, value) -> requestBuilder.header(key, value) }
+
                         val connectStartedAt = AtomicLong(0L)
                         val measuredConnectMs = AtomicLong(-1L)
-                        val probeClient = serverProbeClient.newBuilder()
+                        val probeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
                             .eventListenerFactory {
                                 object : EventListener() {
                                     override fun connectStart(call: okhttp3.Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
@@ -136,7 +140,20 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                         probeClient.newCall(requestBuilder.build()).execute().use { response ->
                             val headerTimeMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
                             val connectMs = measuredConnectMs.get().takeIf { it >= 0L }
-                            if (!response.isSuccessful) {
+                            if (response.code in listOf(405, 416, 501)) {
+                                // Server rejects byte-range probing; confirm via HEAD instead
+                                val headReq = Request.Builder().url(cleanUrl).head()
+                                safeHeaders.forEach { (key, value) -> headReq.header(key, value) }
+                                probeClient.newCall(headReq.build()).execute().use { headRes ->
+                                    return@withContext source.copy(
+                                        pingMs = headerTimeMs,
+                                        connectMs = connectMs,
+                                        responseMs = headerTimeMs,
+                                        isReachable = headRes.isSuccessful
+                                    )
+                                }
+                            }
+                            if (!response.isSuccessful && response.code != 206) {
                                 return@withContext source.copy(
                                     pingMs = headerTimeMs,
                                     connectMs = connectMs,
@@ -148,8 +165,8 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                             val readStartedAt = System.nanoTime()
                             response.body?.byteStream()?.use { input ->
                                 val buffer = ByteArray(16 * 1024)
-                                while (bytesRead < 256L * 1024L) {
-                                    val remaining = (256L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
+                                while (bytesRead < 128L * 1024L) {
+                                    val remaining = (128L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
                                     val count = input.read(buffer, 0, remaining)
                                     if (count <= 0) break
                                     bytesRead += count
@@ -157,7 +174,13 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                             }
                             val elapsedMs = ((System.nanoTime() - readStartedAt) / 1_000_000L).coerceAtLeast(1L)
                             val speed = if (bytesRead > 0L) (bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L) else 0L
-                            source.copy(pingMs = headerTimeMs, connectMs = connectMs, responseMs = headerTimeMs, speedKbps = speed, isReachable = bytesRead > 0L)
+                            source.copy(
+                                pingMs = headerTimeMs,
+                                connectMs = connectMs,
+                                responseMs = headerTimeMs,
+                                speedKbps = speed,
+                                isReachable = bytesRead > 0L || response.isSuccessful
+                            )
                         }
                     } catch (_: Exception) {
                         source.copy(isReachable = false)
@@ -202,32 +225,61 @@ private fun websiteSourceType(source: StreamSource): String {
     if (source.id.startsWith("stremio-", true)) return "Stremio"
     return if (!source.url.contains("remux=1", true) && !source.format.equals("embed", true) && !source.format.equals("youtube", true)) "Direct" else "Other"
 }
-private fun scoreServerChoice(source: StreamSource, targetTitle: String, preferredLanguage: String): Int {
+private fun scoreServerChoice(
+    source: StreamSource,
+    targetTitle: String,
+    preferredLanguage: String,
+    preferredQuality: String
+): Int {
     val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true)
     val remux = source.url.contains("remux=1", true)
     val hls = source.format.equals("hls", true) || source.url.contains(".m3u8", true)
     var score = 0
-    if (isPlavioHdSource(source)) score += if (remux) 700 else 950
+    if (isPlavioHdSource(source)) score += if (remux) 360 else 580
     if (source.isVerified) score += 500
-    if (source.isDirectPlayable && !p2p) score += 300
+    if (source.isDirectPlayable && !p2p) score += 320
     if (hls) score += 200
     if (remux) score -= 220
     if (!source.isDirectPlayable) score -= 350
-    if (p2p) score -= 120
-    if (preferredLanguage != "All") score += if (websiteLanguageTags(source.audioLanguage).contains(preferredLanguage)) 450 else -200
+    if (p2p) score -= 90
+    if (preferredLanguage != "All") {
+        score += if (websiteLanguageTags(source.audioLanguage + " " + source.label).contains(preferredLanguage)) 620 else -240
+    }
+    val prefQ = preferredQuality.lowercase()
+    val srcQ = source.quality.lowercase()
+    if (prefQ.isNotBlank() && prefQ != "auto") {
+        val qualityMatched = (prefQ.contains("4k") || prefQ.contains("2160")) && (srcQ.contains("4k") || srcQ.contains("2160")) ||
+            prefQ.contains("1080") && srcQ.contains("1080") ||
+            prefQ.contains("720") && srcQ.contains("720") ||
+            prefQ.contains("480") && srcQ.contains("480")
+        if (qualityMatched) score += 260
+    }
     val words = targetTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").split(Regex("\\s+")).filter { it.length >= 3 }
     if (words.isNotEmpty() && words.all { source.label.lowercase().contains(it) }) score += 120
-    score += websiteQualityRank(source.quality) * 40
-    if ((source.seeders ?: 0) > 0) score += minOf(60, kotlin.math.round((source.seeders ?: 0) / 8.0).toInt())
+    score += websiteQualityRank(source.quality) * 45
+    if ((source.seeders ?: 0) > 0) score += minOf(90, kotlin.math.round((source.seeders ?: 0) / 6.0).toInt())
     return score
 }
-private fun sortSourcesLikeWebsite(list: List<StreamSource>, title: String, language: String): List<StreamSource> =
-    list.sortedWith(compareBy<StreamSource> { when (it.isReachable) { true -> 0; null -> 1; false -> 2 } }
-        .thenByDescending { isPlavioHdSource(it) }
-        .thenByDescending { scoreServerChoice(it, title, language) }
-        .thenBy { it.connectMs ?: Long.MAX_VALUE }
-        .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
-        .thenByDescending { it.speedKbps ?: -1L })
+
+private fun sortSourcesLikeWebsite(
+    list: List<StreamSource>,
+    title: String,
+    language: String,
+    preferredQuality: String = "Auto"
+): List<StreamSource> =
+    list.sortedWith(
+        compareBy<StreamSource> {
+            when (it.isReachable) {
+                true -> 0
+                null -> 1
+                false -> 2
+            }
+        }
+            .thenByDescending { scoreServerChoice(it, title, language, preferredQuality) }
+            .thenBy { it.connectMs ?: Long.MAX_VALUE }
+            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
+            .thenByDescending { it.speedKbps ?: -1L }
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -258,12 +310,20 @@ fun ServerPickerSheet(
         isBenchmarking = false
         sources = emptyList()
         subtitles = emptyList()
+        var prewarmedTop = false
         try {
             repository.resolveStreamsProgressive(target).collect { batch ->
                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                    sources = sortSourcesLikeWebsite(batch.sources, target.item.title, selectedLanguage)
+                    val sorted = sortSourcesLikeWebsite(batch.sources, target.item.title, selectedLanguage, preferredQuality)
+                    sources = sorted
                     subtitles = batch.subtitles
                     isFastLoading = false
+                    if (!prewarmedTop && sorted.isNotEmpty()) {
+                        prewarmedTop = true
+                        sorted.filter { !it.isP2P && !it.url.contains("/api/torrent/stream", true) }
+                            .take(2)
+                            .forEach { StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers) }
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -272,7 +332,11 @@ fun ServerPickerSheet(
         isFullScanning = false
         if (sources.isNotEmpty()) {
             isBenchmarking = true
-            sources = sortSourcesLikeWebsite(benchmarkServerSources(sources), target.item.title, selectedLanguage)
+            val probed = sortSourcesLikeWebsite(benchmarkServerSources(sources), target.item.title, selectedLanguage, preferredQuality)
+            sources = probed
+            probed.filter { it.isReachable == true && !it.isP2P }.take(2).forEach {
+                StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers)
+            }
             isBenchmarking = false
         }
     }
@@ -289,7 +353,7 @@ fun ServerPickerSheet(
         }
         counts
     }
-    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter, activeQualityFilter) {
+    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter, activeQualityFilter, preferredQuality) {
         sources.filter { src ->
             val langOk = when (selectedLanguage) {
                 "All" -> true
@@ -311,7 +375,7 @@ fun ServerPickerSheet(
                 else -> true
             }
             langOk && typeOk && qualityOk
-        }.let { sortSourcesLikeWebsite(it, target.item.title, selectedLanguage) }
+        }.let { sortSourcesLikeWebsite(it, target.item.title, selectedLanguage, preferredQuality) }
     }
 
     ModalBottomSheet(
@@ -554,7 +618,6 @@ fun ServerPickerSheet(
                                         selectedLanguage = "All"
                                         activeTypeFilter = "All"
                                         activeQualityFilter = "All"
-                                        selectedLanguage = "All"
                                         refreshSeed++
                                     }
                                     .padding(horizontal = 18.dp, vertical = 9.dp)
@@ -564,9 +627,10 @@ fun ServerPickerSheet(
                         }
                     }
                 } else {
-                    items(filteredSources, key = { "${it.id}-${it.url}-${it.audioLanguage}" }) { src ->
+                    itemsIndexed(filteredSources, key = { _, it -> "${it.id}-${it.url}-${it.audioLanguage}" }) { idx, src ->
                         ServerSourceCard(
                             source = src,
+                            index = idx,
                             onClick = { onSelectStream(src, filteredSources.ifEmpty { sources }, subtitles) }
                         )
                     }
@@ -579,10 +643,11 @@ fun ServerPickerSheet(
 @Composable
 private fun ServerSourceCard(
     source: StreamSource,
+    index: Int = 0,
     onClick: () -> Unit
 ) {
     val accent = LocalAccentColor.current
-    val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.98f)
+    val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.975f)
     val isP2P = source.isP2P || source.url.contains("/api/torrent/stream", true)
     val providerDisplayName = if (isPlavioHdSource(source)) "PLAVIO HD" else source.providerName
     val qColor = when {
@@ -594,6 +659,7 @@ private fun ServerSourceCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .gpuStaggeredEntrance(index)
             .then(tapMod)
             .clip(RoundedCornerShape(15.dp))
             .background(AvoColors.TileDark)

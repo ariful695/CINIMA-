@@ -477,7 +477,13 @@ private fun AvoPlayNativeApp(
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_URL", selected.url)
             putExtra("EXTRA_FORMAT", selected.format)
+            putExtra("EXTRA_PROVIDER_NAME", "${selected.providerName} (${selected.quality})")
+            putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", ArrayList(fallbackSources.map { it.format }))
+            putStringArrayListExtra(
+                "EXTRA_FALLBACK_PROVIDER_NAMES",
+                ArrayList(fallbackSources.map { "${it.providerName} (${it.quality})" })
+            )
             putExtra("EXTRA_TITLE", title)
             putExtra("EXTRA_IS_LIVE", false)
             putExtra("EXTRA_START_POS_MS", target.initialTimeSec * 1000L)
@@ -512,8 +518,14 @@ private fun AvoPlayNativeApp(
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_URL", channel.streamUrl)
             putExtra("EXTRA_TITLE", "${channel.name} · LIVE")
+            putExtra("EXTRA_PROVIDER_NAME", "${channel.name} (Primary)")
+            putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putExtra("EXTRA_IS_LIVE", true)
             putStringArrayListExtra("EXTRA_FALLBACK_URLS", ArrayList(channel.fallbackUrls))
+            putStringArrayListExtra(
+                "EXTRA_FALLBACK_PROVIDER_NAMES",
+                ArrayList(channel.fallbackUrls.mapIndexed { idx, _ -> "${channel.name} (Mirror ${idx + 2})" })
+            )
             if (channel.headers.isNotEmpty()) {
                 val bundle = Bundle()
                 channel.headers.forEach { (k, v) -> bundle.putString(k, v) }

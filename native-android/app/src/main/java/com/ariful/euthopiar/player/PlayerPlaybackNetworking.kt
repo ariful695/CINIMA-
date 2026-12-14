@@ -1,0 +1,323 @@
+package com.ariful.euthopiar.player
+
+import android.net.Uri
+import okhttp3.ConnectionPool
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONObject
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * Shared OkHttp networking layer adapted from Euthopiar for Media3 & server probing:
+ * - Single shared ConnectionPool + zero-handshake socket reuse between probe & playback
+ * - Split-Horizon IPv4-first DNS with Cloudflare DoH fallback against ISP sinkholes
+ * - Pre-signed cloud storage header stripping (R2/S3/GCS/Backblaze) on cross-host redirects
+ * - Adaptive 403/428 libmpv UA fallback & inline `url|Header=Value` parser
+ */
+object PlayerPlaybackNetworking {
+
+    const val DEFAULT_MOBILE_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    const val NATIVE_PLAYER_USER_AGENT = "libmpv"
+
+    val sharedConnectionPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+
+    private data class CachedDnsEntry(val addresses: List<InetAddress>, val timestampMs: Long)
+    private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    private const val DNS_CACHE_TTL_MS = 5 * 60 * 1000L
+
+    private val nativeUaPreferredHosts = ConcurrentHashMap.newKeySet<String>()
+
+    private val dohBootstrapClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private class SplitHorizonDns : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            dnsCache[hostname]?.let { cached ->
+                if (now - cached.timestampMs < DNS_CACHE_TTL_MS && cached.addresses.isNotEmpty()) {
+                    return cached.addresses
+                }
+            }
+            if (isLoopbackHost(hostname)) {
+                val loopback = Dns.SYSTEM.lookup(hostname)
+                dnsCache[hostname] = CachedDnsEntry(loopback, now)
+                return loopback
+            }
+            val resolved: List<InetAddress> = try {
+                val sys = Dns.SYSTEM.lookup(hostname)
+                if (sys.isEmpty() || sys.all { it.isLoopbackAddress || it.isAnyLocalAddress }) {
+                    resolveViaCloudflareDoh(hostname).ifEmpty { sys }
+                } else {
+                    sys
+                }
+            } catch (e: UnknownHostException) {
+                resolveViaCloudflareDoh(hostname).ifEmpty { throw e }
+            } catch (t: Throwable) {
+                resolveViaCloudflareDoh(hostname).ifEmpty { throw t }
+            }
+            val ordered = interleaveIpv4First(resolved)
+            if (ordered.isNotEmpty()) dnsCache[hostname] = CachedDnsEntry(ordered, now)
+            return ordered
+        }
+
+        private fun resolveViaCloudflareDoh(hostname: String): List<InetAddress> {
+            val out = mutableListOf<InetAddress>()
+            for (qType in listOf("A", "AAAA")) {
+                try {
+                    val req = Request.Builder()
+                        .url("https://1.1.1.1/dns-query?name=$hostname&type=$qType")
+                        .header("Accept", "application/dns-json")
+                        .build()
+                    dohBootstrapClient.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use
+                        val body = res.body?.string().orEmpty()
+                        val ans = JSONObject(body).optJSONArray("Answer") ?: return@use
+                        for (i in 0 until ans.length()) {
+                            val data = ans.optJSONObject(i)?.optString("data").orEmpty().trim()
+                            if (data.isNotBlank()) {
+                                runCatching { InetAddress.getByName(data) }.getOrNull()?.let { addr ->
+                                    if (!addr.isLoopbackAddress && !addr.isAnyLocalAddress) out.add(addr)
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            return out
+        }
+
+        private fun interleaveIpv4First(addresses: List<InetAddress>): List<InetAddress> {
+            if (addresses.size <= 1) return addresses
+            val v4 = ArrayList<InetAddress>(addresses.size)
+            val v6 = ArrayList<InetAddress>(addresses.size)
+            for (addr in addresses) {
+                if (addr is Inet4Address) v4.add(addr) else v6.add(addr)
+            }
+            return if (v4.isNotEmpty()) v4 + v6 else addresses
+        }
+    }
+
+    val playbackDns: Dns = SplitHorizonDns()
+
+    private data class OriginRequestMetadata(
+        val originalHost: String,
+        val referer: String?,
+        val origin: String?,
+        val authorization: String?,
+        val cookie: String?
+    )
+
+    fun isLoopbackHost(host: String): Boolean = when (host.lowercase()) {
+        "127.0.0.1", "localhost", "::1" -> true
+        else -> false
+    }
+
+    fun isPreSignedStorageUrl(url: HttpUrl): Boolean {
+        val host = url.host.lowercase()
+        val fullUrl = url.toString().lowercase()
+        val isStorageHost = host.contains("r2.cloudflarestorage.com") ||
+            host.contains(".r2.dev") ||
+            host.contains("amazonaws.com") ||
+            host.contains("storage.googleapis.com") ||
+            host.contains("blob.core.windows.net") ||
+            host.contains("digitaloceanspaces.com") ||
+            host.contains("backblazeb2.com")
+        val hasSigParams = url.queryParameterNames.any { name ->
+            val l = name.lowercase()
+            l.startsWith("x-amz-") || l == "sig" || l == "signature" || l.contains("signature") || l == "googleaccessid"
+        } || fullUrl.contains("x-amz-signature") || fullUrl.contains("signature=")
+        return isStorageHost || hasSigParams
+    }
+
+    private fun requiresNativePlayerUserAgent(host: String): Boolean {
+        val h = host.lowercase()
+        return h in nativeUaPreferredHosts ||
+            h.contains("hakunaymatata.com") ||
+            h.contains("aoneroom.com") ||
+            h.contains("inmoviebox.com")
+    }
+
+    private fun nextFallbackRequest(request: Request, response: Response): Request? {
+        val isUaBlocked = response.code == 428 || response.code == 403
+        val hasBrowserUa = (request.header("User-Agent") ?: "").startsWith("Mozilla/5.0")
+        if (isUaBlocked && hasBrowserUa) {
+            nativeUaPreferredHosts.add(request.url.host.lowercase())
+            return request.newBuilder()
+                .header("User-Agent", NATIVE_PLAYER_USER_AGENT)
+                .removeHeader("Referer")
+                .removeHeader("Origin")
+                .build()
+        }
+        if (response.code == 403 && isPreSignedStorageUrl(request.url)) {
+            val hasSensitive = !request.header("Referer").isNullOrBlank() ||
+                !request.header("Origin").isNullOrBlank() ||
+                !request.header("Authorization").isNullOrBlank() ||
+                !request.header("Cookie").isNullOrBlank()
+            if (hasSensitive) {
+                return request.newBuilder()
+                    .removeHeader("Referer")
+                    .removeHeader("Origin")
+                    .removeHeader("Authorization")
+                    .removeHeader("Cookie")
+                    .build()
+            }
+        }
+        return null
+    }
+
+    val playbackHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(sharedConnectionPool)
+            .dns(playbackDns)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(42, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .addInterceptor { chain ->
+                val originalRequest = chain.request()
+                val isLoopback = isLoopbackHost(originalRequest.url.host)
+                val reqChain = if (isLoopback) {
+                    chain.withConnectTimeout(65, TimeUnit.SECONDS)
+                        .withReadTimeout(65, TimeUnit.SECONDS)
+                        .withWriteTimeout(65, TimeUnit.SECONDS)
+                } else chain
+
+                var current = originalRequest.newBuilder().apply {
+                    if (originalRequest.header("User-Agent").isNullOrBlank()) {
+                        header("User-Agent", DEFAULT_MOBILE_USER_AGENT)
+                    }
+                    if (originalRequest.tag(OriginRequestMetadata::class.java) == null) {
+                        tag(
+                            OriginRequestMetadata::class.java,
+                            OriginRequestMetadata(
+                                originalHost = originalRequest.url.host,
+                                referer = originalRequest.header("Referer"),
+                                origin = originalRequest.header("Origin"),
+                                authorization = originalRequest.header("Authorization"),
+                                cookie = originalRequest.header("Cookie")
+                            )
+                        )
+                    }
+                }.build()
+
+                val targetHost = current.url.host.lowercase()
+                if (requiresNativePlayerUserAgent(targetHost)) {
+                    val ua = current.header("User-Agent").orEmpty()
+                    if (ua.startsWith("Mozilla/5.0") || ua.isBlank()) {
+                        current = current.newBuilder()
+                            .header("User-Agent", NATIVE_PLAYER_USER_AGENT)
+                            .removeHeader("Referer")
+                            .removeHeader("Origin")
+                            .build()
+                    }
+                }
+                if (isPreSignedStorageUrl(current.url)) {
+                    current = current.newBuilder()
+                        .removeHeader("Referer")
+                        .removeHeader("Origin")
+                        .removeHeader("Authorization")
+                        .removeHeader("Cookie")
+                        .build()
+                }
+
+                var response = reqChain.proceed(current)
+                var attempts = 0
+                while (!response.isSuccessful && attempts < 2) {
+                    val retryReq = nextFallbackRequest(current, response) ?: break
+                    response.close()
+                    current = retryReq
+                    attempts++
+                    response = reqChain.proceed(current)
+                }
+                response
+            }
+            .addNetworkInterceptor { chain ->
+                val req = chain.request()
+                val meta = req.tag(OriginRequestMetadata::class.java)
+                val reqHost = req.url.host
+                val isCrossHost = meta != null && !meta.originalHost.equals(reqHost, ignoreCase = true)
+                val isPreSigned = isPreSignedStorageUrl(req.url)
+                val updated = req.newBuilder().apply {
+                    if (isPreSigned || (isCrossHost && (req.url.toString().contains("x-amz-", true) || req.url.toString().contains("signature=", true)))) {
+                        removeHeader("Referer")
+                        removeHeader("Origin")
+                        removeHeader("Authorization")
+                        removeHeader("Cookie")
+                    }
+                }.build()
+                chain.proceed(updated)
+            }
+            .build()
+    }
+
+    val probeHttpClient: OkHttpClient by lazy {
+        playbackHttpClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun parseUrlAndInlineHeaders(
+        rawUrl: String,
+        baseHeaders: Map<String, String> = emptyMap()
+    ): Pair<String, Map<String, String>> {
+        val merged = LinkedHashMap<String, String>(baseHeaders.size + 4)
+        baseHeaders.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) merged[k.trim()] = v.trim()
+        }
+        val pipeIdx = rawUrl.indexOf('|')
+        if (pipeIdx <= 0) return rawUrl.trim() to merged
+        val cleanUrl = rawUrl.substring(0, pipeIdx).trim()
+        val headerPart = rawUrl.substring(pipeIdx + 1).trim()
+        if (headerPart.isNotBlank()) {
+            headerPart.split('&').forEach { pair ->
+                val eq = pair.indexOf('=')
+                if (eq > 0) {
+                    val key = Uri.decode(pair.substring(0, eq)).trim()
+                    val value = Uri.decode(pair.substring(eq + 1)).trim()
+                    if (key.isNotBlank() && value.isNotBlank()) {
+                        merged[key] = value
+                    }
+                }
+            }
+        }
+        return cleanUrl to merged
+    }
+
+    fun sanitizeOutboundHeaders(headers: Map<String, String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>(headers.size + 2)
+        var hasUa = false
+        var hasAccept = false
+        headers.forEach { (k, v) ->
+            val key = k.trim()
+            val value = v.trim()
+            if (key.isNotBlank() && value.isNotBlank()) {
+                if (key.equals("user-agent", true)) hasUa = true
+                if (key.equals("accept", true)) hasAccept = true
+                out[key] = value
+            }
+        }
+        if (!hasUa) out["User-Agent"] = DEFAULT_MOBILE_USER_AGENT
+        if (!hasAccept) out["Accept"] = "*/*"
+        return out
+    }
+}

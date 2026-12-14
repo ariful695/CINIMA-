@@ -1,30 +1,38 @@
 package com.ariful.euthopiar
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.Environment
-import android.os.Bundle
 import android.util.Rational
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
-import androidx.appcompat.app.AlertDialog
-import androidx.media3.ui.CaptionStyleCompat
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -36,25 +44,34 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.player.DisguisedHlsDataSource
+import com.ariful.euthopiar.player.MasqueradedMimeDataSource
+import com.ariful.euthopiar.player.PlayerPlaybackNetworking
+import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.cos
 
 @OptIn(UnstableApi::class)
 class NativePlayerActivity : AppCompatActivity() {
@@ -69,16 +86,80 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var errorOverlay: FrameLayout
     private lateinit var errorText: TextView
     private lateinit var skipIntroButton: TextView
+
+    // Euthopiar-inspired Failover Pill & Buffer Telemetry HUD
+    private lateinit var failoverPill: LinearLayout
+    private lateinit var failoverPillText: TextView
+    private lateinit var bufferStatsBadge: TextView
+    private var failoverDismissRunnable: Runnable? = null
+
+    // Euthopiar 3-chevron double-tap seek indicator views
+    private lateinit var seekLeftContainer: LinearLayout
+    private lateinit var seekRightContainer: LinearLayout
+    private lateinit var seekLeftText: TextView
+    private lateinit var seekRightText: TextView
+    private val seekLeftChevrons = mutableListOf<TextView>()
+    private val seekRightChevrons = mutableListOf<TextView>()
+    private var seekChevronAnimator: ValueAnimator? = null
+    private var accumulatedSeekSec = 0
+    private var lastSeekDirection = 0
+
     private var skipIntroDismissed = false
     private val uiHandler = Handler(Looper.getMainLooper())
+
     private val skipIntroTicker = object : Runnable {
         override fun run() {
             if (::skipIntroButton.isInitialized) {
                 val position = player?.currentPosition ?: 0L
                 val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
-                skipIntroButton.visibility = if (prefs.getSettingBoolean("auto_skip_intro", false) && isEpisode && !skipIntroDismissed && !isInPictureInPictureMode && position in 30_000L..180_000L) View.VISIBLE else View.GONE
+                skipIntroButton.visibility =
+                    if (prefs.getSettingBoolean("auto_skip_intro", false) && isEpisode && !skipIntroDismissed && !isInPictureInPictureMode && position in 30_000L..180_000L) {
+                        View.VISIBLE
+                    } else {
+                        View.GONE
+                    }
             }
             if (!isFinishing && !isDestroyed) uiHandler.postDelayed(this, 1_000L)
+        }
+    }
+
+    private val bufferTelemetryTicker = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed && ::bufferStatsBadge.isInitialized) {
+                val active = player
+                if (active != null && (active.playbackState == Player.STATE_BUFFERING || loadingIndicator.visibility == View.VISIBLE)) {
+                    val bufferedSec = ((active.bufferedPosition - active.currentPosition).coerceAtLeast(0L) / 1000.0)
+                    val kbps = StreamingPlaybackCacheManager.currentThroughputKbps
+                    val speedStr = if (kbps >= 1024L) {
+                        String.format(java.util.Locale.US, "%.1f MB/s", kbps / 1024.0)
+                    } else if (kbps > 0L) {
+                        "$kbps KB/s"
+                    } else {
+                        "Connecting"
+                    }
+                    val providerLabel = currentActiveProviderLabel()
+                    bufferStatsBadge.text = buildString {
+                        if (providerLabel.isNotBlank()) {
+                            append(providerLabel)
+                            append(" · ")
+                        }
+                        append(speedStr)
+                        if (bufferedSec > 0.1) {
+                            append(String.format(java.util.Locale.US, " · Buffer %.1fs", bufferedSec))
+                        }
+                    }
+                    if (bufferStatsBadge.visibility != View.VISIBLE && prebufferOverlay.visibility != View.VISIBLE && !isInPictureInPictureMode) {
+                        bufferStatsBadge.alpha = 0f
+                        bufferStatsBadge.visibility = View.VISIBLE
+                        bufferStatsBadge.animate().alpha(1f).setDuration(200L).start()
+                    }
+                } else if (bufferStatsBadge.visibility == View.VISIBLE) {
+                    bufferStatsBadge.animate().alpha(0f).setDuration(220L).withEndAction {
+                        if (!isFinishing && !isDestroyed) bufferStatsBadge.visibility = View.GONE
+                    }.start()
+                }
+                uiHandler.postDelayed(this, 500L)
+            }
         }
     }
 
@@ -91,37 +172,49 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var prefs: AppPreferences
     private val prebufferExecutor = Executors.newSingleThreadExecutor()
     private var prebufferCancelFlag: AtomicBoolean? = null
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
-            .build()
-    }
 
     private var streamUrl: String = ""
     private var streamTitle: String = "AVOPLAY Player"
     private var streamFormatHint: String = ""
+    private var primaryProviderName: String = ""
+    private var respectUserSelection: Boolean = true
     private var fallbackFormatHints: List<String> = emptyList()
+    private var fallbackProviderNames: List<String> = emptyList()
     private var isLive: Boolean = false
     private var fallbackUrls: List<String> = emptyList()
     private var currentFallbackIdx: Int = -1
     private var fallbackHeaderBundles: ArrayList<Bundle> = arrayListOf()
-    private var httpSourceFactory: DefaultHttpDataSource.Factory? = null
+
+    private var okHttpSourceFactory: OkHttpDataSource.Factory? = null
+    private var disguisedHlsFactory: DisguisedHlsDataSource.Factory? = null
+    private var directMediaSourceFactory: DefaultMediaSourceFactory? = null
+    private var cachedMediaSourceFactory: DefaultMediaSourceFactory? = null
+
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
     private var subtitleConfigs: List<MediaItem.SubtitleConfiguration> = emptyList()
     private var startPosMs: Long = 0L
     private var activeServerStartedAt: Long = 0L
+
+    // Per-server self-healing recovery flags
+    private var mimeSniffRetried: Boolean = false
+    private var proxyRelayAttempted: Boolean = false
+    private var textTrackDisabled: Boolean = false
+    private var forcedMimeOverride: String? = null
+    private var activePlaybackUrlOverride: String? = null
+
     private val streamHealthPrefs by lazy { getSharedPreferences("avoplay_stream_health", MODE_PRIVATE) }
     private val streamProbeExecutor = Executors.newFixedThreadPool(4)
     private var subtitleScale = 1.0f
     private var subtitleForeground = Color.WHITE
     private var subtitleBackground = Color.TRANSPARENT
     private var subtitleBottomPadding = 0.08f
+
     private val bufferingTimeout = Runnable {
         val active = player ?: return@Runnable
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
-            if (currentFallbackIdx + 1 < fallbackUrls.size) {
-                advanceToNextFallbackOrError("This server did not start playback within 35 seconds")
+            if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
+            if (currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)) {
+                advanceToNextFallbackOrError("This server did not start playback within 32 seconds")
             } else {
                 showPlaybackError("Playback timed out. Check your connection or choose another server.")
             }
@@ -172,7 +265,10 @@ class NativePlayerActivity : AppCompatActivity() {
         streamUrl = intent.getStringExtra("EXTRA_URL") ?: intent.dataString.orEmpty()
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
         streamFormatHint = intent.getStringExtra("EXTRA_FORMAT").orEmpty()
+        primaryProviderName = intent.getStringExtra("EXTRA_PROVIDER_NAME").orEmpty()
+        respectUserSelection = intent.getBooleanExtra("EXTRA_RESPECT_USER_SELECTION", true)
         fallbackFormatHints = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
+        fallbackProviderNames = intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
         isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
         startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
         fallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS")?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
@@ -237,12 +333,12 @@ class NativePlayerActivity : AppCompatActivity() {
         })
     }
 
-    private fun makePillBg(fillHex: String = "#990D1220"): GradientDrawable {
+    private fun makePillBg(fillHex: String = "#990D1220", strokeHex: String = "#33FFFFFF"): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 36f
             setColor(Color.parseColor(fillHex))
-            setStroke(2, Color.parseColor("#33FFFFFF"))
+            setStroke(2, Color.parseColor(strokeHex))
         }
     }
 
@@ -260,6 +356,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
+        setupDoubleTapSeekGestures()
         root.addView(playerView)
 
         loadingIndicator = ProgressBar(this).apply {
@@ -271,6 +368,71 @@ class NativePlayerActivity : AppCompatActivity() {
             visibility = View.VISIBLE
         }
         root.addView(loadingIndicator)
+
+        // Live throughput & buffer seconds pill below center spinner
+        bufferStatsBadge = TextView(this).apply {
+            text = "Connecting..."
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            background = makePillBg("#CC0B101B", "#4460A5FA")
+            setPadding(28, 10, 28, 10)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply {
+                topMargin = 104
+            }
+        }
+        root.addView(bufferStatsBadge)
+
+        // Euthopiar animated Failover Pill at top center
+        failoverPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makePillBg("#E6111827", "#66F59E0B")
+            setPadding(30, 14, 30, 14)
+            visibility = View.GONE
+            elevation = 16f
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = 44
+            }
+        }
+        val failoverDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#F59E0B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(16, 16).apply { rightMargin = 16 }
+        }
+        failoverPillText = TextView(this).apply {
+            text = "Switching server..."
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+        }
+        failoverPill.addView(failoverDot)
+        failoverPill.addView(failoverPillText)
+        root.addView(failoverPill)
+
+        // Euthopiar 3-chevron double-tap seek overlays
+        seekLeftContainer = buildSeekChevronOverlay(isForward = false).also { (container, label, chevrons) ->
+            seekLeftText = label
+            seekLeftChevrons.addAll(chevrons)
+            root.addView(container)
+        }.first
+        seekRightContainer = buildSeekChevronOverlay(isForward = true).also { (container, label, chevrons) ->
+            seekRightText = label
+            seekRightChevrons.addAll(chevrons)
+            root.addView(container)
+        }.first
 
         // P2P Prebuffer Overlay
         prebufferOverlay = FrameLayout(this).apply {
@@ -365,7 +527,7 @@ class NativePlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#334155"))
             setPadding(32, 12, 32, 12)
             setOnClickListener {
-                advanceToNextFallbackOrError("No playable fallback server remaining.")
+                advanceToNextFallbackOrError("Skipped server.")
             }
         }
         btnRow.addView(skipServerBtn)
@@ -527,7 +689,14 @@ class NativePlayerActivity : AppCompatActivity() {
 
         playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
-                topBar.visibility = visibility
+                if (visibility == View.VISIBLE) {
+                    topBar.visibility = View.VISIBLE
+                    topBar.animate().alpha(1f).translationY(0f).setDuration(180L)
+                        .setInterpolator(DecelerateInterpolator(2f)).start()
+                } else {
+                    topBar.animate().alpha(0f).translationY(-18f).setDuration(150L)
+                        .withEndAction { if (topBar.alpha < 0.05f) topBar.visibility = View.GONE }.start()
+                }
             }
         )
 
@@ -553,6 +722,7 @@ class NativePlayerActivity : AppCompatActivity() {
         errorText = TextView(this).apply {
             setTextColor(Color.parseColor("#FFB4AB"))
             textSize = 14f
+            gravity = Gravity.CENTER
             text = "Playback Error"
             setPadding(32, 0, 32, 32)
         }
@@ -567,6 +737,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 errorOverlay.visibility = View.GONE
                 loadingIndicator.visibility = View.VISIBLE
                 currentFallbackIdx = -1
+                resetPerServerRecoveryFlags()
                 beginLoadUrl(streamUrl)
             }
         }
@@ -578,8 +749,8 @@ class NativePlayerActivity : AppCompatActivity() {
             text = "SKIP INTRO  ›"
             setTextColor(Color.WHITE)
             textSize = 13f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            background = makePillBg("#E66D45D9")
+            typeface = Typeface.DEFAULT_BOLD
+            background = makePillBg("#E66D45D9", "#88C4B5FD")
             setPadding(30, 18, 30, 18)
             visibility = View.GONE
             elevation = 18f
@@ -605,12 +776,156 @@ class NativePlayerActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    private fun buildSeekChevronOverlay(isForward: Boolean): Triple<LinearLayout, TextView, List<TextView>> {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = makePillBg("#CC0B101B", "#44FFFFFF")
+            setPadding(34, 22, 34, 22)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL or if (isForward) Gravity.END else Gravity.START
+            ).apply {
+                if (isForward) rightMargin = 84 else leftMargin = 84
+            }
+        }
+        val chevronsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val chevrons = List(3) {
+            TextView(this).apply {
+                text = if (isForward) "›" else "‹"
+                setTextColor(Color.WHITE)
+                textSize = 24f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(6, 0, 6, 0)
+            }
+        }
+        chevrons.forEach { chevronsRow.addView(it) }
+        val label = TextView(this).apply {
+            text = if (isForward) "+10s" else "-10s"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 4, 0, 0)
+        }
+        container.addView(chevronsRow)
+        container.addView(label)
+        return Triple(container, label, chevrons)
+    }
+
+    private fun setupDoubleTapSeekGestures() {
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (isLive || player == null || isInPictureInPictureMode) return false
+                val width = playerView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+                val isForward = e.x >= width * 0.5f
+                val stepSec = prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)
+                triggerAnimatedSeek(isForward, stepSec)
+                return true
+            }
+        })
+        playerView.setOnTouchListener { _, event ->
+            detector.onTouchEvent(event)
+            false
+        }
+    }
+
+    private fun triggerAnimatedSeek(isForward: Boolean, stepSec: Int) {
+        val exo = player ?: return
+        val dir = if (isForward) 1 else -1
+        if (lastSeekDirection != dir) {
+            accumulatedSeekSec = 0
+            lastSeekDirection = dir
+        }
+        accumulatedSeekSec += stepSec
+        val targetPos = (exo.currentPosition + dir * stepSec * 1000L).let { pos ->
+            if (exo.duration > 0L) pos.coerceIn(0L, exo.duration) else pos.coerceAtLeast(0L)
+        }
+        exo.seekTo(targetPos)
+
+        val activeContainer = if (isForward) seekRightContainer else seekLeftContainer
+        val otherContainer = if (isForward) seekLeftContainer else seekRightContainer
+        val activeLabel = if (isForward) seekRightText else seekLeftText
+        val chevrons = if (isForward) seekRightChevrons else seekLeftChevrons
+        otherContainer.visibility = View.GONE
+        activeLabel.text = if (isForward) "+${accumulatedSeekSec}s" else "-${accumulatedSeekSec}s"
+        activeContainer.alpha = 1f
+        activeContainer.visibility = View.VISIBLE
+
+        // Euthopiar PlayerMotionMath cosine wave phase across the 3 chevrons
+        val sigma = if (isForward) 1f else -1f
+        val twoPiOverThree = (2.0 * PI / 3.0).toFloat()
+        seekChevronAnimator?.cancel()
+        seekChevronAnimator = ValueAnimator.ofFloat(0f, (2.0 * PI).toFloat()).apply {
+            duration = 620L
+            interpolator = LinearInterpolator()
+            addUpdateListener { anim ->
+                val phi = anim.animatedValue as Float
+                chevrons.forEachIndexed { i, tv ->
+                    val phase = phi - sigma * i * twoPiOverThree
+                    val raw = cos(phase.toDouble()).toFloat()
+                    val alphaVal = (raw * 0.5f + 0.5f).coerceIn(0.22f, 1.0f)
+                    tv.alpha = alphaVal
+                    tv.translationX = sigma * ((raw * 4f).coerceIn(-4f, 4f))
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    activeContainer.animate().alpha(0f).setDuration(180L).withEndAction {
+                        activeContainer.visibility = View.GONE
+                        accumulatedSeekSec = 0
+                    }.start()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun showFailoverPill(message: String) {
+        if (!::failoverPill.isInitialized || isInPictureInPictureMode) return
+        failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }
+        failoverPillText.text = message
+        failoverPill.visibility = View.VISIBLE
+        failoverPill.alpha = 0f
+        failoverPill.translationY = -48f
+        failoverPill.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(OvershootInterpolator(1.1f))
+            .start()
+        val dismiss = Runnable {
+            failoverPill.animate()
+                .alpha(0f)
+                .translationY(-28f)
+                .setDuration(200L)
+                .withEndAction {
+                    if (!isFinishing && !isDestroyed) failoverPill.visibility = View.GONE
+                }
+                .start()
+        }
+        failoverDismissRunnable = dismiss
+        uiHandler.postDelayed(dismiss, 2_800L)
+    }
+
+    private fun currentActiveProviderLabel(): String {
+        return if (currentFallbackIdx in fallbackProviderNames.indices) {
+            fallbackProviderNames[currentFallbackIdx]
+        } else {
+            primaryProviderName
+        }
+    }
+
     private fun enqueueCurrentDownload() {
         if (isLive) {
             android.widget.Toast.makeText(this, "Live streams cannot be saved as a file.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        val url = currentActiveUrl()
+        val (url, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(currentActiveUrl(), customHeaders)
         val uri = Uri.parse(url)
         val path = uri.path.orEmpty().lowercase()
         val extension = listOf(".mp4", ".mkv", ".webm", ".mp3", ".m4a").firstOrNull { path.endsWith(it) }
@@ -626,7 +941,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 .setDescription("AVOPLAY download")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, safeName)
-            customHeaders.forEach { (key, value) -> request.addRequestHeader(key, value) }
+            PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders).forEach { (key, value) ->
+                request.addRequestHeader(key, value)
+            }
             val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
             manager.enqueue(request)
             android.widget.Toast.makeText(this, "Download added to Android Download Manager.", android.widget.Toast.LENGTH_SHORT).show()
@@ -636,10 +953,18 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun currentActiveUrl(): String {
-        return if (currentFallbackIdx in fallbackUrls.indices) fallbackUrls[currentFallbackIdx] else streamUrl
+        return activePlaybackUrlOverride ?: if (currentFallbackIdx in fallbackUrls.indices) fallbackUrls[currentFallbackIdx] else streamUrl
     }
 
-    private fun buildMediaItem(url: String): MediaItem {
+    private fun resetPerServerRecoveryFlags() {
+        mimeSniffRetried = false
+        proxyRelayAttempted = false
+        textTrackDisabled = false
+        forcedMimeOverride = null
+        activePlaybackUrlOverride = null
+    }
+
+    private fun buildMediaItem(url: String, mimeOverride: String? = null): MediaItem {
         val uri = Uri.parse(url)
         val decodedInnerUrl = try {
             Uri.decode(uri.getQueryParameter("url").orEmpty())
@@ -654,23 +979,23 @@ class NativePlayerActivity : AppCompatActivity() {
             .setUri(uri)
             .setMediaId(url)
 
-        if (subtitleConfigs.isNotEmpty() && !isLive) {
+        if (subtitleConfigs.isNotEmpty() && !isLive && !textTrackDisabled) {
             builder.setSubtitleConfigurations(subtitleConfigs)
         }
 
-        // Provider format metadata is more reliable than URL suffixes: many providers
-        // hide HLS/DASH/MP4 behind opaque API routes or encoded proxy URLs.
-        when {
-            isRemuxMp4 || format in listOf("mp4", "video/mp4", "direct mp4") ->
-                builder.setMimeType(MimeTypes.VIDEO_MP4)
+        val effectiveMime = mimeOverride ?: when {
+            isRemuxMp4 || format in listOf("mp4", "video/mp4", "direct mp4") -> MimeTypes.VIDEO_MP4
+            format in listOf("mkv", "matroska", "video/x-matroska") || probe.substringBefore("?").endsWith(".mkv", ignoreCase = true) -> MimeTypes.VIDEO_MATROSKA
+            format in listOf("webm", "video/webm") || probe.substringBefore("?").endsWith(".webm", ignoreCase = true) -> MimeTypes.VIDEO_WEBM
             format in listOf("hls", "m3u8", "application/vnd.apple.mpegurl", "application/x-mpegurl") ||
-                probe.contains(".m3u8", ignoreCase = true) || probe.contains("chunklist", ignoreCase = true) ->
-                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                probe.contains(".m3u8", ignoreCase = true) || probe.contains("chunklist", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
             format in listOf("dash", "mpd", "application/dash+xml") ||
-                probe.contains(".mpd", ignoreCase = true) ->
-                builder.setMimeType(MimeTypes.APPLICATION_MPD)
-            probe.substringBefore("?").endsWith(".mp4", ignoreCase = true) ->
-                builder.setMimeType(MimeTypes.VIDEO_MP4)
+                probe.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
+            probe.substringBefore("?").endsWith(".mp4", ignoreCase = true) -> MimeTypes.VIDEO_MP4
+            else -> null
+        }
+        if (effectiveMime != null) {
+            builder.setMimeType(effectiveMime)
         }
 
         if (isLive && !isRemuxMp4) {
@@ -691,29 +1016,42 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(18_000)
-            .setReadTimeoutMs(35_000)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
-        httpSourceFactory = httpFactory
-        if (customHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(customHeaders)
+        val throughputListener = StreamingPlaybackCacheManager.createThroughputListener()
+        val okHttpFactory = OkHttpDataSource.Factory(PlayerPlaybackNetworking.playbackHttpClient)
+            .setTransferListener(throughputListener)
+            .setDefaultRequestProperties(PlayerPlaybackNetworking.sanitizeOutboundHeaders(customHeaders))
+        okHttpSourceFactory = okHttpFactory
+
+        val masqueradedFactory = MasqueradedMimeDataSource.Factory(okHttpFactory, isMasqueradingEnabled = true)
+        val disguisedFactory = DisguisedHlsDataSource.Factory(masqueradedFactory)
+        disguisedHlsFactory = disguisedFactory
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+            )
+
+        val directFactory = DefaultMediaSourceFactory(disguisedFactory, extractorsFactory)
+        val cachedDataSourceFactory = StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
+        val cachedFactory = DefaultMediaSourceFactory(cachedDataSourceFactory, extractorsFactory)
+
+        directMediaSourceFactory = directFactory
+        cachedMediaSourceFactory = cachedFactory
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
-        val bufferMb = prefs.getPlayerBufferMb()
-        val maxBufferMs = (bufferMb * 1_000).coerceIn(25_000, 100_000)
-        // Fast-start thresholds (450ms playback start) while retaining rich max buffer
-        val minBufferMs = if (isLive) 6_000 else 12_000
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(minBufferMs, maxBufferMs, 450, 1_500)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        val loadControl = StreamingPlaybackCacheManager.buildAdaptiveLoadControl(
+            context = this,
+            bufferMbPref = prefs.getPlayerBufferMb(),
+            isLive = isLive
+        )
 
         val exo = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setMediaSourceFactory(directFactory)
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
@@ -723,13 +1061,15 @@ class NativePlayerActivity : AppCompatActivity() {
         playerView.player = exo
         uiHandler.removeCallbacks(skipIntroTicker)
         uiHandler.postDelayed(skipIntroTicker, 1_000L)
+        uiHandler.removeCallbacks(bufferTelemetryTicker)
+        uiHandler.postDelayed(bufferTelemetryTicker, 500L)
 
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> {
                         uiHandler.removeCallbacks(bufferingTimeout)
-                        uiHandler.postDelayed(bufferingTimeout, 35_000L)
+                        uiHandler.postDelayed(bufferingTimeout, 32_000L)
                         if (prebufferOverlay.visibility != View.VISIBLE) {
                             loadingIndicator.visibility = View.VISIBLE
                         }
@@ -755,8 +1095,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 uiHandler.removeCallbacks(bufferingTimeout)
-                recordServerResult(currentActiveUrl(), false)
-                if (prefs.getSettingBoolean("smart_failover", true)) advanceToNextFallbackOrError(error.message ?: "Unable to stream source (${error.errorCodeName})") else showPlaybackError(error.message ?: "Unable to stream source (${error.errorCodeName})")
+                handleRecoverableOrFailoverError(error)
             }
         })
 
@@ -766,7 +1105,167 @@ class NativePlayerActivity : AppCompatActivity() {
                 .setPreferredAudioLanguages(*preferredAudio.toTypedArray())
                 .build()
         }
-        beginServerHealthCheck()
+
+        if (respectUserSelection) {
+            // Honor the user's explicit selection from ServerPickerSheet immediately,
+            // while warming up top fallback TLS sockets & head bytes in the background!
+            warmUpFallbackCandidates()
+            beginLoadUrl(streamUrl)
+        } else {
+            beginServerHealthCheck()
+        }
+    }
+
+    private fun warmUpFallbackCandidates() {
+        fallbackUrls.take(2).forEachIndexed { idx, rawFallbackUrl ->
+            val hdrs = mutableMapOf<String, String>()
+            fallbackHeaderBundles.getOrNull(idx)?.let { b ->
+                b.keySet().forEach { k -> b.getString(k)?.let { hdrs[k] = it } }
+            }
+            StreamingPlaybackCacheManager.prebufferHeadAsync(rawFallbackUrl, hdrs)
+        }
+    }
+
+    private fun handleRecoverableOrFailoverError(error: PlaybackException) {
+        val exo = player
+        val cause = error.cause
+
+        // 1. Live window behind edge -> seek to live edge & recover cleanly
+        if (cause is BehindLiveWindowException && exo != null) {
+            exo.seekToDefaultPosition()
+            exo.prepare()
+            exo.playWhenReady = true
+            return
+        }
+
+        // 2. Subtitle/text track parse failure -> disable text track and keep video playing
+        val causeSummary = "${cause?.javaClass?.simpleName.orEmpty()} ${cause?.message.orEmpty()} ${error.message.orEmpty()}"
+        if (!textTrackDisabled && exo != null && (
+                causeSummary.contains("TextRenderer", true) ||
+                    causeSummary.contains("Subtitle", true) ||
+                    causeSummary.contains("Subrip", true) ||
+                    causeSummary.contains("Webvtt", true) ||
+                    causeSummary.contains("Ssa", true)
+                )
+        ) {
+            textTrackDisabled = true
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            exo.setMediaItem(buildMediaItem(currentActiveUrl(), forcedMimeOverride))
+            exo.prepare()
+            exo.playWhenReady = true
+            showFailoverPill("Disabled broken subtitles to keep playing")
+            return
+        }
+
+        // 3. Opaque/extensionless URL threw UnrecognizedInputFormatException -> byte-sniff MIME & retry same server once
+        if (!mimeSniffRetried && (cause is UnrecognizedInputFormatException || causeSummary.contains("None of the available extractors", true))) {
+            mimeSniffRetried = true
+            sniffMimeAndRetryCurrentServer(error)
+            return
+        }
+
+        // 4. Direct external URL blocked/TLS-blocked/HTTP 403/5xx -> try 1 proxy relay attempt via backend before switching servers
+        if (!proxyRelayAttempted && tryProxyRelayForCurrentServer(error.errorCodeName)) {
+            return
+        }
+
+        recordServerResult(currentActiveUrl(), false)
+        val msg = error.message ?: "Unable to stream source (${error.errorCodeName})"
+        if (prefs.getSettingBoolean("smart_failover", true)) {
+            advanceToNextFallbackOrError(msg)
+        } else {
+            showPlaybackError(msg)
+        }
+    }
+
+    private fun sniffMimeAndRetryCurrentServer(originalError: PlaybackException) {
+        val rawUrl = currentActiveUrl()
+        val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
+        if (!cleanUrl.startsWith("http", true)) {
+            recordServerResult(rawUrl, false)
+            if (prefs.getSettingBoolean("smart_failover", true)) {
+                advanceToNextFallbackOrError(originalError.message ?: "Unsupported source format")
+            } else {
+                showPlaybackError(originalError.message ?: "Unsupported source format")
+            }
+            return
+        }
+        streamProbeExecutor.execute {
+            var detectedMime: String? = null
+            try {
+                val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+                val reqBuilder = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-1023")
+                safeHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                PlayerPlaybackNetworking.probeHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                    if (res.isSuccessful || res.code == 206) {
+                        val ct = res.header("Content-Type").orEmpty().lowercase()
+                        val bytes = res.body?.bytes() ?: ByteArray(0)
+                        val headStr = if (bytes.isNotEmpty()) String(bytes, 0, minOf(bytes.size, 256), Charsets.US_ASCII) else ""
+                        detectedMime = when {
+                            headStr.contains("#EXTM3U", true) || ct.contains("mpegurl", true) -> MimeTypes.APPLICATION_M3U8
+                            headStr.contains("<MPD", true) || ct.contains("dash+xml", true) -> MimeTypes.APPLICATION_MPD
+                            bytes.size >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" -> MimeTypes.VIDEO_MP4
+                            bytes.size >= 4 && bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() && bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte() -> MimeTypes.VIDEO_MATROSKA
+                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> MimeTypes.APPLICATION_M3U8
+                            ct.startsWith("video/mp4") -> MimeTypes.VIDEO_MP4
+                            ct.startsWith("video/webm") -> MimeTypes.VIDEO_WEBM
+                            ct.contains("matroska") -> MimeTypes.VIDEO_MATROSKA
+                            else -> null
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (detectedMime != null) {
+                    forcedMimeOverride = detectedMime
+                    startPlaybackUrl(rawUrl)
+                } else if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format")) {
+                    // Proxy relay triggered
+                } else {
+                    recordServerResult(rawUrl, false)
+                    if (prefs.getSettingBoolean("smart_failover", true)) {
+                        advanceToNextFallbackOrError(originalError.message ?: "Unrecognized stream format")
+                    } else {
+                        showPlaybackError(originalError.message ?: "Unrecognized stream format")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun tryProxyRelayForCurrentServer(reason: String): Boolean {
+        val rawUrl = currentActiveUrl()
+        val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
+        val serverBase = prefs.getServerBaseUrl().trimEnd('/')
+        if (serverBase.isBlank()) return false
+        if (!cleanUrl.startsWith("http", true)) return false
+        if (cleanUrl.contains("/api/stream-proxy", true) ||
+            cleanUrl.contains("/api/torrent/stream", true) ||
+            PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
+            cleanUrl.startsWith(serverBase, true)
+        ) {
+            return false
+        }
+
+        proxyRelayAttempted = true
+        val proxyBuilder = Uri.parse("$serverBase/api/stream-proxy").buildUpon()
+            .appendQueryParameter("url", cleanUrl)
+        mergedHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value?.let {
+            proxyBuilder.appendQueryParameter("referer", it)
+        }
+        mergedHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value?.let {
+            proxyBuilder.appendQueryParameter("ua", it)
+        }
+        val proxiedUrl = proxyBuilder.build().toString()
+        activePlaybackUrlOverride = proxiedUrl
+        showFailoverPill("Retrying via Stream Relay ($reason)...")
+        startPlaybackUrl(proxiedUrl)
+        return true
     }
 
     private fun showPlaybackError(message: String) {
@@ -780,6 +1279,12 @@ class NativePlayerActivity : AppCompatActivity() {
             put(streamUrl, streamFormatHint)
             fallbackUrls.forEachIndexed { index, url ->
                 put(url, fallbackFormatHints.getOrNull(index).orEmpty())
+            }
+        }
+        val namesByUrl = buildMap {
+            put(streamUrl, primaryProviderName)
+            fallbackUrls.forEachIndexed { index, url ->
+                put(url, fallbackProviderNames.getOrNull(index).orEmpty())
             }
         }
         val candidates = buildList {
@@ -796,62 +1301,63 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         loadingIndicator.visibility = View.VISIBLE
         streamProbeExecutor.execute {
-            val probeClient = OkHttpClient.Builder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(3, TimeUnit.SECONDS)
-                .callTimeout(7, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .build()
-            val ranked = candidates.map { candidate ->
-                val (url, headers) = candidate
+            val ranked = candidates.mapIndexed { originalIndex, candidate ->
+                val (rawCandidateUrl, bundleHeaders) = candidate
+                val headerMap = mutableMapOf<String, String>()
+                bundleHeaders.keySet().forEach { key -> bundleHeaders.getString(key)?.let { headerMap[key] = it } }
+                val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawCandidateUrl, headerMap)
+                val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+                val isP2P = cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("infoHash=", true)
+
                 val started = System.nanoTime()
-                var reachable = false
-                var latencyMs = 9_999L
-                if (!url.contains("/api/torrent/stream", true) &&
-                    !url.contains("infoHash=", true) &&
-                    (url.startsWith("http://") || url.startsWith("https://"))) {
+                var reachable = isP2P
+                var latencyMs = if (isP2P) 1_200L else 9_999L
+                if (!isP2P && (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://"))) {
                     try {
-                        val requestBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-0")
-                        headers.keySet().forEach { key -> headers.getString(key)?.let { requestBuilder.header(key, it) } }
-                        probeClient.newCall(requestBuilder.build()).execute().use { response ->
-                            reachable = response.isSuccessful || response.code == 206
-                            response.body?.byteStream()?.use { it.read() }
+                        val requestBuilder = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-1023")
+                        safeHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
+                        PlayerPlaybackNetworking.probeHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                            if (response.isSuccessful || response.code == 206) {
+                                reachable = true
+                                response.body?.byteStream()?.use { it.read() }
+                            } else if (response.code in listOf(405, 416, 501)) {
+                                val headReq = Request.Builder().url(cleanUrl).head()
+                                safeHeaders.forEach { (k, v) -> headReq.header(k, v) }
+                                PlayerPlaybackNetworking.probeHttpClient.newCall(headReq.build()).execute().use { headRes ->
+                                    reachable = headRes.isSuccessful
+                                }
+                            }
                         }
                         latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                     } catch (_: Exception) {
                         latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtMost(9_999L)
                     }
-                } else {
-                    // P2P/proxy endpoints cannot be proven healthy by a simple HTTP range probe.
-                    // Keep them as unverified fallbacks; the player will validate the swarm itself.
-                    reachable = false
-                    latencyMs = 30_000L
                 }
-                val key = "server_" + url.hashCode()
+                val key = "server_" + rawCandidateUrl.hashCode()
                 val successes = streamHealthPrefs.getInt(key + "_ok", 0)
                 val failures = streamHealthPrefs.getInt(key + "_fail", 0)
                 val historyPenalty = if (successes + failures == 0) 0L else failures * 1_500L / (successes + failures)
-                Triple(candidate, if (reachable) latencyMs + historyPenalty else 30_000L + historyPenalty, reachable)
+                val score = if (reachable) latencyMs + historyPenalty + originalIndex * 5L else 30_000L + historyPenalty + originalIndex * 5L
+                Triple(candidate, score, reachable)
             }.sortedBy { it.second }
+
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (ranked.isNotEmpty()) {
                     val ordered = ranked.map { it.first }
                     streamUrl = ordered.first().first
                     streamFormatHint = formatsByUrl[streamUrl].orEmpty()
+                    primaryProviderName = namesByUrl[streamUrl].orEmpty()
                     customHeaders.clear()
                     ordered.first().second.keySet().forEach { key ->
                         ordered.first().second.getString(key)?.let { customHeaders[key] = it }
                     }
                     fallbackUrls = ordered.drop(1).map { it.first }
                     fallbackFormatHints = ordered.drop(1).map { formatsByUrl[it.first].orEmpty() }
+                    fallbackProviderNames = ordered.drop(1).map { namesByUrl[it.first].orEmpty() }
                     fallbackHeaderBundles = ArrayList(ordered.drop(1).map { it.second })
-                    android.widget.Toast.makeText(
-                        this,
-                        if (ranked.first().third) "Smart server selected · " + ranked.first().second + " ms score" else "Using fallback order · probe unavailable",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
                 }
+                warmUpFallbackCandidates()
                 beginLoadUrl(streamUrl)
             }
         }
@@ -880,15 +1386,37 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun startPlaybackUrl(url: String) {
+    private fun startPlaybackUrl(rawUrl: String) {
         val exo = player ?: return
         loadingIndicator.visibility = View.VISIBLE
         errorOverlay.visibility = View.GONE
-        httpSourceFactory?.setDefaultRequestProperties(customHeaders)
+
+        val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
+        val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+
+        okHttpSourceFactory?.setDefaultRequestProperties(safeHeaders)
+        disguisedHlsFactory?.updateActiveSource(cleanUrl, safeHeaders)
         activeServerStartedAt = System.currentTimeMillis()
-        exo.setMediaItem(buildMediaItem(url))
-        if (startPosMs > 0L && !isLive) {
-            exo.seekTo(startPosMs)
+
+        val mediaItem = buildMediaItem(cleanUrl, forcedMimeOverride)
+        val isRemuxOrP2P = cleanUrl.contains("remux=1", true) || cleanUrl.contains("/api/torrent/stream", true)
+        val useDirectOnly = isLive || isRemuxOrP2P
+        val factory = if (useDirectOnly) directMediaSourceFactory else cachedMediaSourceFactory
+        val mediaSource = factory?.createMediaSource(mediaItem)
+
+        val safeStartPos = if (startPosMs > 0L && !isLive && !cleanUrl.contains("remux=1", true)) startPosMs else 0L
+        if (mediaSource != null) {
+            if (safeStartPos > 0L) {
+                exo.setMediaSource(mediaSource, safeStartPos)
+            } else {
+                exo.setMediaSource(mediaSource, true)
+            }
+        } else {
+            if (safeStartPos > 0L) {
+                exo.setMediaItem(mediaItem, safeStartPos)
+            } else {
+                exo.setMediaItem(mediaItem)
+            }
         }
         exo.prepare()
         exo.playWhenReady = true
@@ -907,6 +1435,8 @@ class NativePlayerActivity : AppCompatActivity() {
         loadingIndicator.visibility = View.GONE
         errorOverlay.visibility = View.GONE
         prebufferOverlay.visibility = View.VISIBLE
+        prebufferOverlay.alpha = 0f
+        prebufferOverlay.animate().alpha(1f).setDuration(220L).start()
         prebufferProgressBar.progress = 5
         prebufferStatusText.text = "Connecting to BitTorrent swarm & peers..."
         prebufferStatsText.text = "Preparing metadata & initial video pieces..."
@@ -916,7 +1446,7 @@ class NativePlayerActivity : AppCompatActivity() {
             try {
                 val emptyBody = "{}".toRequestBody("application/json; charset=utf-8".toMediaType())
                 val req = Request.Builder().url(prepareUrl).post(emptyBody).build()
-                httpClient.newCall(req).execute().use { /* prepare triggered */ }
+                PlayerPlaybackNetworking.probeHttpClient.newCall(req).execute().use { /* prepare triggered */ }
             } catch (_: Exception) {
             }
 
@@ -932,7 +1462,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
                 try {
                     val statusReq = Request.Builder().url(statusUrl).get().build()
-                    httpClient.newCall(statusReq).execute().use { res ->
+                    PlayerPlaybackNetworking.probeHttpClient.newCall(statusReq).execute().use { res ->
                         if (res.isSuccessful) {
                             val bodyStr = res.body?.string()
                             if (!bodyStr.isNullOrBlank()) {
@@ -962,7 +1492,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         prebufferProgressBar.progress = pct
                         prebufferStatusText.text = when {
                             readyToPlay -> "Prebuffer ready! Launching player..."
-                            peers > 0 -> "Prebuffering initial video chunks (${pct}%)..."
+                            peers > 0 -> "Prebuffering initial video chunks ($pct%)..."
                             else -> "Discovering swarm peers & trackers..."
                         }
                         prebufferStatsText.text = String.format(
@@ -1026,20 +1556,31 @@ class NativePlayerActivity : AppCompatActivity() {
         val nextIdx = currentFallbackIdx + 1
         if (nextIdx < fallbackUrls.size) {
             currentFallbackIdx = nextIdx
+            resetPerServerRecoveryFlags()
             streamFormatHint = fallbackFormatHints.getOrNull(nextIdx).orEmpty()
             customHeaders.clear()
             fallbackHeaderBundles.getOrNull(nextIdx)?.let { headers ->
                 headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }
             }
             val nextUrl = fallbackUrls[nextIdx]
+            val nextLabel = fallbackProviderNames.getOrNull(nextIdx).orEmpty()
+                .ifBlank { "Server ${nextIdx + 2}/${fallbackUrls.size + 1}" }
             errorOverlay.visibility = View.GONE
             loadingIndicator.visibility = View.VISIBLE
-            android.widget.Toast.makeText(this, "Server ${nextIdx + 2}/${fallbackUrls.size + 1} failed. Trying next source…", android.widget.Toast.LENGTH_SHORT).show()
+            showFailoverPill("Switching to $nextLabel")
+            // Pre-warm the subsequent fallback too
+            if (nextIdx + 1 < fallbackUrls.size) {
+                val upcomingHdrs = mutableMapOf<String, String>()
+                fallbackHeaderBundles.getOrNull(nextIdx + 1)?.let { b ->
+                    b.keySet().forEach { k -> b.getString(k)?.let { upcomingHdrs[k] = it } }
+                }
+                StreamingPlaybackCacheManager.prebufferHeadAsync(fallbackUrls[nextIdx + 1], upcomingHdrs)
+            }
             beginLoadUrl(nextUrl)
             return
         }
         loadingIndicator.visibility = View.GONE
-        errorText.text = "$errorMsg. All ${fallbackUrls.size + 1} available servers were tried."
+        errorText.text = "$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried."
         errorOverlay.visibility = View.VISIBLE
     }
 
@@ -1118,7 +1659,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     Color.TRANSPARENT,
                     CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                     Color.BLACK,
-                    android.graphics.Typeface.DEFAULT_BOLD
+                    Typeface.DEFAULT_BOLD
                 )
             )
             setFractionalTextSize(0.0533f * subtitleScale, true)
@@ -1168,9 +1709,9 @@ class NativePlayerActivity : AppCompatActivity() {
                     builder.setAutoEnterEnabled(true)
                     builder.setSeamlessResizeEnabled(true)
                 }
-                val params = builder.build()
-                enterPictureInPictureMode(params)
-            } catch (_: Exception) {}
+                enterPictureInPictureMode(builder.build())
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1178,6 +1719,8 @@ class NativePlayerActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         topBar.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         if (isInPictureInPictureMode && ::skipIntroButton.isInitialized) skipIntroButton.visibility = View.GONE
+        if (isInPictureInPictureMode && ::failoverPill.isInitialized) failoverPill.visibility = View.GONE
+        if (isInPictureInPictureMode && ::bufferStatsBadge.isInitialized) bufferStatsBadge.visibility = View.GONE
         playerView.useController = !isInPictureInPictureMode
     }
 
@@ -1202,9 +1745,12 @@ class NativePlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()
+        seekChevronAnimator?.cancel()
         uiHandler.removeCallbacks(skipIntroTicker)
+        uiHandler.removeCallbacks(bufferTelemetryTicker)
         uiHandler.removeCallbacks(progressTicker)
         uiHandler.removeCallbacks(bufferingTimeout)
+        failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }
         streamProbeExecutor.shutdownNow()
         saveCurrentProgress()
         super.onDestroy()

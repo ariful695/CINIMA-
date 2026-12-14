@@ -10,7 +10,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,6 +25,7 @@ import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class AvoRepository(private val prefs: AppPreferences) {
@@ -37,6 +40,13 @@ class AvoRepository(private val prefs: AppPreferences) {
     private val logoCache = mutableMapOf<String, String?>()
     private val imdbCache = mutableMapOf<String, String?>()
     private val playfyCategoryLogos = mutableMapOf<String, String>()
+    private val csPluginCache = ConcurrentHashMap<String, Pair<Long, List<CloudStreamPluginMeta>>>()
+
+    private data class CloudStreamPluginMeta(
+        val name: String,
+        val tvTypes: List<String>,
+        val language: String
+    )
 
     fun getPlayFyCategoryLogos(): Map<String, String> = playfyCategoryLogos.toMap()
 
@@ -951,6 +961,162 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    private suspend fun fetchCloudStreamPluginsForRepo(repo: ProviderConfig): List<CloudStreamPluginMeta> {
+        val now = System.currentTimeMillis()
+        csPluginCache[repo.manifestUrl]?.let { (fetchedAt, cached) ->
+            if (now - fetchedAt < 15 * 60 * 1000L && cached.isNotEmpty()) return cached
+        }
+        val discovered = mutableListOf<CloudStreamPluginMeta>()
+        val seen = mutableSetOf<String>()
+
+        fun addPluginObj(obj: JSONObject?) {
+            if (obj == null) return
+            if (obj.optInt("status", 1) == 0) return
+            val name = obj.optString("name").ifBlank { obj.optString("internalName") }.trim()
+            if (name.isBlank() || !seen.add(name.lowercase())) return
+            val tvArr = obj.optJSONArray("tvTypes")
+            val tvTypes = buildList {
+                if (tvArr != null) {
+                    for (i in 0 until tvArr.length()) {
+                        val t = tvArr.optString(i).trim()
+                        if (t.isNotBlank()) add(t)
+                    }
+                }
+            }
+            if (tvTypes.any { it.equals("NSFW", true) }) return
+            discovered.add(
+                CloudStreamPluginMeta(
+                    name = name,
+                    tvTypes = tvTypes,
+                    language = obj.optString("language", "")
+                )
+            )
+        }
+
+        val rootText = getText(repo.manifestUrl, 6)
+            ?: getText("${baseUrl()}/api/proxy?url=${encode(repo.manifestUrl)}", 8)
+        if (!rootText.isNullOrBlank()) {
+            val clean = rootText.trim().removePrefix("\uFEFF")
+            try {
+                if (clean.startsWith("[")) {
+                    val arr = JSONArray(clean)
+                    for (i in 0 until arr.length()) addPluginObj(arr.optJSONObject(i))
+                } else if (clean.startsWith("{")) {
+                    val rootObj = JSONObject(clean)
+                    rootObj.optJSONArray("extensions")?.let { arr ->
+                        for (i in 0 until arr.length()) addPluginObj(arr.optJSONObject(i))
+                    }
+                    val listsArr = rootObj.optJSONArray("pluginLists")
+                    if (listsArr != null) {
+                        val listUrls = buildList {
+                            for (i in 0 until minOf(3, listsArr.length())) {
+                                val u = listsArr.optString(i).trim()
+                                if (u.startsWith("http", true)) add(u)
+                            }
+                        }
+                        listUrls.forEach { listUrl ->
+                            val listBody = getText(listUrl, 5)
+                                ?: getText("${baseUrl()}/api/proxy?url=${encode(listUrl)}", 7)
+                            if (!listBody.isNullOrBlank()) {
+                                val trimmedList = listBody.trim().removePrefix("\uFEFF")
+                                if (trimmedList.startsWith("[")) {
+                                    val arr = JSONArray(trimmedList)
+                                    for (i in 0 until arr.length()) addPluginObj(arr.optJSONObject(i))
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val finalPlugins = if (discovered.isNotEmpty()) {
+            discovered
+        } else {
+            listOf(
+                CloudStreamPluginMeta(
+                    name = repo.name.substringBefore(" (").trim().ifBlank { repo.name },
+                    tvTypes = listOf("Movie", "TvSeries", "Anime"),
+                    language = repo.tags.firstOrNull().orEmpty()
+                )
+            )
+        }
+        csPluginCache[repo.manifestUrl] = now to finalPlugins
+        return finalPlugins
+    }
+
+    private fun mapCloudStreamReposToCandidates(
+        reposWithPlugins: List<Pair<ProviderConfig, List<CloudStreamPluginMeta>>>,
+        candidates: List<StreamSource>,
+        mediaType: MediaType,
+        isAnimeMedia: Boolean
+    ): List<StreamSource> {
+        val playable = candidates.filter { src ->
+            !src.id.startsWith("cs-", ignoreCase = true) &&
+                src.url.isNotBlank() &&
+                !src.format.equals("embed", true) &&
+                !src.format.equals("youtube", true)
+        }
+        if (playable.isEmpty() || reposWithPlugins.isEmpty()) return emptyList()
+
+        val usedUrls = mutableSetOf<String>()
+        fun pickCandidate(predicate: (StreamSource) -> Boolean): StreamSource? {
+            val fresh = playable.firstOrNull { !usedUrls.contains(it.url) && predicate(it) }
+                ?: playable.firstOrNull(predicate)
+                ?: playable.firstOrNull()
+            if (fresh != null) usedUrls.add(fresh.url)
+            return fresh
+        }
+
+        val hindiRegex = Regex(
+            "hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|animesalt|animedekho|animeworld|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|banglaplex|redowan|plavio",
+            RegexOption.IGNORE_CASE
+        )
+
+        val out = mutableListOf<StreamSource>()
+        for ((repo, plugins) in reposWithPlugins) {
+            val compatible = plugins.filter { p ->
+                val low = p.name.lowercase()
+                if (Regex("\\b(iptv|livetv|live\\s*tv|sport|cric|radio|tv\\s*channels?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+                    false
+                } else if (p.tvTypes.isEmpty()) {
+                    true
+                } else if (isAnimeMedia && p.tvTypes.any { it.contains("anime", true) }) {
+                    true
+                } else if (mediaType == MediaType.TV) {
+                    p.tvTypes.any { Regex("tvseries|movie|asian|drama|anime|cartoon", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                } else {
+                    p.tvTypes.any { Regex("movie|tvseries|asian|drama|anime|cartoon", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                }
+            }.ifEmpty { plugins }
+
+            var addedForRepo = 0
+            for (plugin in compatible.take(5)) {
+                if (addedForRepo >= 3) break
+                val pLow = plugin.name.lowercase()
+                val match = when {
+                    hindiRegex.containsMatchIn(pLow) ->
+                        pickCandidate { Regex("hindi|dual", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
+                    pLow.contains("anime") || pLow.contains("ani") || pLow.contains("toon") ->
+                        pickCandidate { Regex("japanese|hindi|anime|sub|dub", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
+                    else ->
+                        pickCandidate { it.isDirectPlayable && !it.url.contains("remux=1", true) }
+                } ?: continue
+                addedForRepo += 1
+                val slug = pLow.replace(Regex("[^a-z0-9]+"), "-").trim('-').take(24).ifBlank { "plugin" }
+                out.add(
+                    match.copy(
+                        id = "cs-${repo.id}-$slug-$addedForRepo",
+                        providerName = "${plugin.name} · CloudStream",
+                        label = "${plugin.name} · ${match.label}",
+                        note = "CloudStream · ${repo.name} · ${plugin.name}"
+                    )
+                )
+            }
+        }
+        return out.take(48)
+    }
+
     fun resolveStreamsProgressive(target: ServerPickerTarget): Flow<StreamResolutionResult> = channelFlow {
         val item = target.item
         val season = target.seasonNumber ?: 1
@@ -958,12 +1124,16 @@ class AvoRepository(private val prefs: AppPreferences) {
         val year = item.releaseDate.take(4)
         val disabledIds = prefs.getDisabledProviderIds()
         val customProviders = prefs.getCustomProviders()
+        val isAnimeMedia = item.genreIds.contains(16) || item.originalLanguage.equals("ja", ignoreCase = true)
 
         val allNuvio = (DefaultProviders.NUVIO_REPOS + customProviders.filter { it.kind == ProviderKind.NUVIO })
             .filter { !disabledIds.contains(it.id) }
         val hindiPriorityUrls = allNuvio.take(5).map { it.manifestUrl }
         val generalUrls = allNuvio.drop(5).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
+
+        val enabledCloudStream = (DefaultProviders.CLOUDSTREAM_REPOS + customProviders.filter { it.kind == ProviderKind.CLOUDSTREAM })
+            .filter { !disabledIds.contains(it.id) }
 
         fun buildNuvioUrl(manifests: List<String>, extra: String): String = buildString {
             append("${baseUrl()}/api/nuvio/streams")
@@ -985,9 +1155,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         suspend fun emitBatch(newSources: List<StreamSource>, newSubs: List<SubtitleTrack>) {
             if (newSources.isEmpty() && newSubs.isEmpty()) return
             val snapshot = mutex.withLock {
-                val existingUrls = accumulatedSources.map { "${it.url}::${it.audioLanguage}" }.toSet()
+                val existingKeys = accumulatedSources.map { "${it.id}::${it.url}::${it.audioLanguage}" }.toSet()
                 newSources.forEach { src ->
-                    if (!existingUrls.contains("${src.url}::${src.audioLanguage}")) {
+                    if (!existingKeys.contains("${src.id}::${src.url}::${src.audioLanguage}")) {
                         accumulatedSources.add(src)
                     }
                 }
@@ -998,7 +1168,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
                 StreamResolutionResult(
-                    sources = accumulatedSources.distinctBy { "${it.url}::${it.audioLanguage}" },
+                    sources = accumulatedSources.distinctBy { "${it.id}::${it.url}::${it.audioLanguage}" },
                     subtitles = accumulatedSubs.distinctBy { it.url }
                 )
             }
@@ -1006,6 +1176,18 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         coroutineScope {
+            // Track live CloudStream repo manifests in parallel while streams arrive
+            val csPluginsJob = if (enabledCloudStream.isNotEmpty()) {
+                async {
+                    val csGate = Semaphore(6)
+                    enabledCloudStream.map { repo ->
+                        async {
+                            csGate.withPermit { repo to fetchCloudStreamPluginsForRepo(repo) }
+                        }
+                    }.awaitAll()
+                }
+            } else null
+
             // Wave 1A: Hindi-priority Nuvio fast-lane
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
@@ -1025,6 +1207,43 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
+            // Wave CS: CloudStream backend execution across ALL enabled CloudStream repositories
+            if (enabledCloudStream.isNotEmpty()) {
+                launch {
+                    val reposJson = JSONArray().apply {
+                        enabledCloudStream.forEach { r ->
+                            put(JSONObject().apply {
+                                put("id", r.id)
+                                put("name", r.name)
+                                put("manifestUrl", r.manifestUrl)
+                            })
+                        }
+                    }.toString()
+                    val csUrl = buildString {
+                        append("${baseUrl()}/api/cloudstream/streams")
+                        append("?tmdbId=${item.id}")
+                        append("&mediaType=${item.mediaType.value}")
+                        append("&title=${encode(item.title)}")
+                        if (year.length == 4) append("&year=$year")
+                        if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
+                        append("&repos=${encode(reposJson)}")
+                    }
+                    val backendCs = parseNuvioResponse(getText(csUrl, 22))
+                    if (backendCs.sources.isNotEmpty()) {
+                        emitBatch(backendCs.sources, backendCs.subtitles)
+                    } else if (csPluginsJob != null) {
+                        val reposWithPlugins = csPluginsJob.await()
+                        // Wait briefly for initial Nuvio/Stremio waves if still populating
+                        if (accumulatedSources.isEmpty()) kotlinx.coroutines.delay(2500L)
+                        val baseSnapshot = mutex.withLock { accumulatedSources.toList() }
+                        val mapped = mapCloudStreamReposToCandidates(reposWithPlugins, baseSnapshot, item.mediaType, isAnimeMedia)
+                        if (mapped.isNotEmpty()) {
+                            emitBatch(mapped, emptyList())
+                        }
+                    }
+                }
+            }
+
             // Wave 2: Deep / Multi-hop Nuvio scrapers across all enabled repos
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
@@ -1033,19 +1252,37 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 3: All Stremio Addons (Direct HTTPS, Hindi, Anime & P2P Torrents)
+            // Wave 3: All Stream-Capable Stremio Addons (Direct HTTPS, Hindi, Anime & P2P Torrents) with bounded Semaphore(10)
+            val priorityAddonOrder = listOf(
+                "stremio-plaviohd", "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
+                "stremio-raghav-sources", "stremio-showbox", "stremio-hianime", "stremio-torrentio",
+                "stremio-torrentsdb", "stremio-meteor", "stremio-peerflix", "stremio-nuvio-streams",
+                "stremio-webstreamr-hayduk", "stremio-mediafusion", "stremio-comet", "stremio-orion"
+            )
             val enabledStremio = (DefaultProviders.STREMIO_ADDONS + customProviders)
-                .filter { it.kind == ProviderKind.STREMIO && !disabledIds.contains(it.id) }
+                .filter { addon ->
+                    addon.kind == ProviderKind.STREMIO &&
+                        !disabledIds.contains(addon.id) &&
+                        addon.category !in setOf("Catalogs", "Subtitles", "Music", "Live TV & Sports")
+                }
+                .sortedBy { addon ->
+                    val idx = priorityAddonOrder.indexOf(addon.id)
+                    if (idx >= 0) idx else priorityAddonOrder.size
+                }
+
             if (enabledStremio.isNotEmpty()) {
                 launch {
                     val resolvedImdb = resolveImdbId(item)
                     val epMapping = resolveEpisodeMapping(item, resolvedImdb, season, episode)
                     val finalImdb = epMapping.imdbId ?: resolvedImdb
+                    val stremioGate = Semaphore(10)
                     enabledStremio.map { addon ->
                         async {
-                            val list = queryStremioAddon(addon, target, finalImdb, epMapping)
-                            if (list.isNotEmpty()) {
-                                emitBatch(list, emptyList())
+                            stremioGate.withPermit {
+                                val list = queryStremioAddon(addon, target, finalImdb, epMapping)
+                                if (list.isNotEmpty()) {
+                                    emitBatch(list, emptyList())
+                                }
                             }
                         }
                     }.awaitAll()
@@ -2641,45 +2878,51 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     // ==================== PROVIDER HEALTH & SERVER STATUS ====================
 
-    suspend fun checkProvidersHealth(providers: List<ProviderConfig>): Map<String, ProviderHealthEntry> {
-        if (providers.isEmpty()) return emptyMap()
-        val arr = JSONArray()
-        providers.forEach { p ->
-            arr.put(JSONObject().apply {
-                put("key", p.id)
-                put("kind", when (p.kind) {
-                    ProviderKind.NUVIO -> "nuvio"
-                    ProviderKind.CLOUDSTREAM -> "cloudstream"
-                    ProviderKind.STREMIO, ProviderKind.LIVE -> "stremio"
-                })
-                put("url", resolveServerUrl(p.manifestUrl))
-                put("name", p.name)
-            })
-        }
-        val payload = JSONObject().put("targets", arr).toString()
-        val resBody = postJson("${baseUrl()}/api/providers/health", payload, 25) ?: return emptyMap()
-        return try {
-            val root = JSONObject(resBody)
-            val resultsObj = root.optJSONObject("results") ?: return emptyMap()
-            buildMap {
-                val keys = resultsObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val entry = resultsObj.optJSONObject(k) ?: continue
-                    put(
-                        k,
-                        ProviderHealthEntry(
-                            key = k,
-                            status = entry.optString("status", "offline"),
-                            latencyMs = entry.optLong("latency", 0L),
-                            detail = entry.optString("detail")
-                        )
-                    )
+    suspend fun checkProvidersHealth(providers: List<ProviderConfig>): Map<String, ProviderHealthEntry> = coroutineScope {
+        if (providers.isEmpty()) return@coroutineScope emptyMap()
+        val combined = mutableMapOf<String, ProviderHealthEntry>()
+        providers.chunked(55).map { chunk ->
+            async {
+                val arr = JSONArray()
+                chunk.forEach { p ->
+                    arr.put(JSONObject().apply {
+                        put("key", p.id)
+                        put("kind", when (p.kind) {
+                            ProviderKind.NUVIO -> "nuvio"
+                            ProviderKind.CLOUDSTREAM -> "cloudstream"
+                            ProviderKind.STREMIO, ProviderKind.LIVE -> "stremio"
+                        })
+                        put("url", resolveServerUrl(p.manifestUrl))
+                        put("name", p.name)
+                    })
+                }
+                val payload = JSONObject().put("targets", arr).toString()
+                val resBody = postJson("${baseUrl()}/api/providers/health", payload, 30) ?: return@async emptyMap()
+                try {
+                    val root = JSONObject(resBody)
+                    val resultsObj = root.optJSONObject("results") ?: return@async emptyMap()
+                    buildMap {
+                        val keys = resultsObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val entry = resultsObj.optJSONObject(k) ?: continue
+                            put(
+                                k,
+                                ProviderHealthEntry(
+                                    key = k,
+                                    status = entry.optString("status", "offline"),
+                                    latencyMs = entry.optLong("latency", 0L),
+                                    detail = entry.optString("detail")
+                                )
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                    emptyMap()
                 }
             }
-        } catch (_: Exception) {
-            emptyMap()
-        }
+        }.awaitAll().forEach { part -> combined.putAll(part) }
+        combined
     }
 
     suspend fun testServerHealth(candidateUrl: String): Pair<Boolean, Long> = withContext(Dispatchers.IO) {
