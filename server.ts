@@ -76,7 +76,7 @@ const CB_HINDI_SCRAPER_IDS = new Set([
   'hdmovie2', 'movies4u', 'hindmoviez', 'uhdmovies', 'zinkmovies', 'xdmovies',
   'dooflix', 'ctgmovies', 'moonflix', 'peachify', 'gramcinema', 'hdghartv',
   'fibwatch', 'xpass', '1shows', 'toonhub', 'animelok', 'ls2allanimes',
-  'animedekho', 'anikototv', 'anikoto', 'hdplay4u', 'dvdplay', 'mallumv',
+  'animedekho', 'anikototv', 'anikoto', 'hdplay4u',
   'vidnest-anime', 'cinefreak', 'movieshunt', 'goated', 'reanime', 'kurage',
   'anikage', 'anizen', 'animedubhindi', 'bollyflix'
 ]);
@@ -160,7 +160,33 @@ const ANIME_CARTOON_SCRAPER_IDS = new Set([
   'cb-anikoto',
 ]);
 
-const ASIAN_DRAMA_SCRAPER_IDS = new Set(['onlykdrama', 'kisskh']);
+const BLOCKED_FOREIGN_SCRAPER_REGEX =
+  /^(?:cb-|nuvio-)?(?:purstream|movix(?:-vf)?|nakios|anime-?sama|embed69|lamovie|cinecalidad|diziyou|brazuca(?:play)?|mycima|onlykdrama|kisskh|dramafull|isaidub|tamilmv|tamilblasters|tamilian|moviesda|mallumv|dvdplay|pelisplushd|latanime|megakino|obejrzyjto|pencurimovie|idlix|layarkaca|coflix|netcinez|kayifamilytv|hdrezka|animeflv|ilcorsaroviola)$/i;
+
+const DISALLOWED_SERVER_LANGS = new Set([
+  'tamil', 'telugu', 'malayalam', 'kannada', 'marathi', 'punjabi',
+  'french', 'japanese', 'korean', 'spanish', 'italian', 'portuguese',
+  'german', 'russian', 'ukrainian', 'arabic', 'persian', 'turkish',
+  'indonesian', 'thai', 'chinese',
+]);
+
+function isAllowedServerStreamLangs(langs: string[], textHint = ''): boolean {
+  const combined = `${langs.join(' ')} ${textHint}`.trim();
+  const detectedFromHint = detectAllLanguagesInText(combined);
+  const allLangs = Array.from(
+    new Set([...langs, ...detectedFromHint].map((l) => l.trim().toLowerCase()).filter(Boolean))
+  );
+  if (allLangs.includes('hindi') || allLangs.includes('bengali')) {
+    return true;
+  }
+  if (allLangs.some((l) => DISALLOWED_SERVER_LANGS.has(l))) {
+    return false;
+  }
+  if (/\b(dual|multi)[\s_-]?(audio)?\b|\+/i.test(combined)) {
+    return false;
+  }
+  return true;
+}
 
 const TITLE_STOP_WORDS = new Set([
   'the',
@@ -865,7 +891,7 @@ function isStreamTitleRelevant(
     const genericPrefixes = new Set([
       scraperId.toLowerCase(),
       'vidrock', 'castle', 'netmirror', 'desiflix', 'moviebox', 'hdhub4u', '4khdhub',
-      'vegamovies', 'moviesdrive', 'moviesmod', 'purstream', 'movix', 'torrentio',
+      'vegamovies', 'moviesdrive', 'moviesmod', 'torrentio',
       'stream', 'server', 'direct', 'mirror', 'watch', 'master', 'index', 'video',
       'playlist', 'shared', 'vip', 'fast', 'proxy', 'cloud', 'link', 'play', 'cdn',
       'hindi', 'english', 'bengali', 'tamil', 'telugu', 'malayalam', 'japanese', 'korean',
@@ -1632,23 +1658,12 @@ function extractAudioLanguages(raw: NuvioRawStream & { _serverKey?: string }, sc
   const hasMultiHint = /\bdual[\s_-]?audio\b|\bmulti[\s_-]?(audio|lang|language)?\b/i.test(sanitizedRawText);
   const detected = detectAllLanguagesInText(sanitizedRawText);
 
-  // French scrapers often contain separate French & English tracks (e.g. Movix VF / Purstream master.m3u8)
-  const isFrenchScraper = /\bvf\b|purstream|nakios|anime-sama/.test(scraperNameLower);
-  if (isFrenchScraper && !detected.includes('Hindi') && !detected.includes('Bengali')) {
-    if (/\bdual\b/i.test(sanitizedRawText) || (detected.includes('English') && detected.includes('French'))) {
-      return ['French', 'English'];
-    }
-    if (detected.length > 0) return detected;
-    return ['French'];
-  }
-
   if (detected.length > 0) {
     return detected;
   }
 
-  // Anime SUB vs DUB tags
+  // Anime DUB tag (keep subbed anime as Original/English so subbed anime is never dropped)
   if (/\(\s*dub\s*\)|\bdubbed\b/i.test(lower)) return ['English'];
-  if (/\(\s*sub\s*\)|\bsubbed\b/i.test(lower)) return ['Japanese'];
 
   // Explicit raw.language code if present
   if (raw.language) {
@@ -4770,7 +4785,7 @@ async function startServer() {
     });
     try {
       const isStremioAddonTarget =
-        /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|icv\.|ytztvio|bollywood|cncverse|hdhub|plavio/i.test(
+        /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|ytztvio|bollywood|cncverse|hdhub|plavio/i.test(
           targetUrl
         );
       const proxyHeaders: Record<string, string> = {
@@ -6052,10 +6067,6 @@ async function startServer() {
           tmdbMeta.genreIds.includes(16) ||
           tmdbMeta.originalLanguage === 'ja'
       );
-      const isAsianDrama = Boolean(
-        !tmdbMeta ||
-          ['ko', 'zh', 'th', 'ja'].includes(tmdbMeta.originalLanguage)
-      );
 
       const isLiveTvNuvioScraper = (s: NuvioScraperMeta): boolean => {
         const metaText = `${s.id || ''} ${s.name || ''} ${s.description || ''}`;
@@ -6100,12 +6111,18 @@ async function startServer() {
           const normId = normalizeDedupScraperId(s.id);
           if (!requestedIds && seenScraperIds.has(normId)) continue;
           const sIdLower = s.id.toLowerCase();
-          if (tmdbMeta?.originalLanguage === 'hi' && (sIdLower.includes('purstream') || sIdLower.includes('movix'))) {
+          if (BLOCKED_FOREIGN_SCRAPER_REGEX.test(sIdLower) || BLOCKED_FOREIGN_SCRAPER_REGEX.test(s.name || '')) {
+            continue;
+          }
+          const contentLangs = (s.contentLanguage || []).map((c) => c.toLowerCase());
+          if (
+            contentLangs.length > 0 &&
+            !contentLangs.some((c) => ['hi', 'hin', 'bn', 'ben', 'ba', 'en', 'eng', 'multi', 'all', 'ja'].includes(c))
+          ) {
             continue;
           }
           if (!requestedIds) {
             if (!isAnimationOrAnime && ANIME_CARTOON_SCRAPER_IDS.has(s.id)) continue;
-            if (!isAsianDrama && ASIAN_DRAMA_SCRAPER_IDS.has(s.id)) continue;
           }
           if (s.supportedTypes && s.supportedTypes.length > 0) {
             const supportsType =
@@ -6125,6 +6142,7 @@ async function startServer() {
         extraCbScrapers = cbManifest.scrapers
           .filter((s) => {
             if (!CB_HINDI_SCRAPER_IDS.has(s.id) || isLiveTvNuvioScraper(s)) return false;
+            if (BLOCKED_FOREIGN_SCRAPER_REGEX.test(s.id) || BLOCKED_FOREIGN_SCRAPER_REGEX.test(s.name || '')) return false;
             if (!isAnimationOrAnime && ANIME_CARTOON_SCRAPER_IDS.has(s.id)) return false;
             if (claimedCbIds.has(normalizeDedupScraperId(s.id))) return false;
             if (disabledIdsSet && (disabledIdsSet.has(s.id) || disabledIdsSet.has(`cb-${s.id}`))) return false;
@@ -6228,11 +6246,6 @@ async function startServer() {
         'vixsrc',
         'vidfast',
         'videasy',
-        'movix',
-        'movix-vf',
-        'purstream',
-        'dvdplay',
-        'mallumv',
       ]);
 
       const combinedScrapers = [...primaryScrapers, ...extraCbScrapers];
@@ -6573,14 +6586,7 @@ async function startServer() {
 
       const languagePriority = (lang: string): number => {
         const l = lang.toLowerCase();
-        if (
-          l.includes('hindi') ||
-          l.includes('bengali') ||
-          l.includes('tamil') ||
-          l.includes('telugu') ||
-          l.includes('malayalam') ||
-          l.includes('kannada')
-        ) {
+        if (l.includes('hindi') || l.includes('bengali')) {
           return 0;
         }
         if (l.includes('dual') || l.includes('multi')) return 1;
@@ -7054,6 +7060,7 @@ async function startServer() {
       }
 
       const verifiedSources = expandedCandidates
+        .filter((c) => isAllowedServerStreamLangs([c.audioLanguage, ...c._detectedLangs], c.label))
         .sort((a, b) => {
           const langDiff = languagePriority(a.audioLanguage) - languagePriority(b.audioLanguage);
           if (langDiff !== 0) return langDiff;
@@ -7308,9 +7315,16 @@ async function startServer() {
       }
 
       const isAnime = Boolean(tmdbMeta?.genreIds?.includes(16) || tmdbMeta?.originalLanguage === 'ja');
-      const isCompatiblePlugin = (tvTypes: string[], name: string) => {
+      const isCompatiblePlugin = (tvTypes: string[], name: string, language = '') => {
         const lower = name.toLowerCase();
+        const langLow = language.toLowerCase().trim();
         if (/\b(iptv|livetv|live\s*tv|sport|cric|radio|tv\s*channels?)\b/i.test(lower)) return false;
+        if (BLOCKED_FOREIGN_SCRAPER_REGEX.test(lower) || /\b(tamil|telugu|malayalam|kannada|punjabi|marathi|french|vostfr|spanish|latino|italian|portuguese|german|turkish|arabic|indonesian|ukrainian|korean|russian)\b/i.test(lower)) {
+          return false;
+        }
+        if (langLow && !['hi', 'hin', 'hindi', 'bn', 'ben', 'bengali', 'ba', 'en', 'eng', 'english', 'all', 'multi', 'ja'].includes(langLow)) {
+          return false;
+        }
         if (tvTypes.length === 0) return true;
         if (tvTypes.every((t) => /^(Live|IPTV|NSFW|Others?)$/i.test(t) && /^live|iptv/i.test(t))) return false;
         if (isAnime && tvTypes.some((t) => /anime/i.test(t))) return true;
@@ -7321,16 +7335,30 @@ async function startServer() {
       };
 
       const isHindiPlugin = (name: string) =>
-        /hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|animesalt|animedekho|animeworld|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|banglaplex|redowan|plavio/i.test(
+        /hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|animesalt|animedekho|animeworld|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|plavio/i.test(
           name
         );
+      const isBengaliPlugin = (name: string) =>
+        /bangla|bengali|bdix|redowan/i.test(name);
+
+      const allowedRawCandidates = rawCandidates.filter((c) =>
+        isAllowedServerStreamLangs([c.audioLanguage || ''], c.label || '')
+      );
+      if (allowedRawCandidates.length === 0) {
+        return res.json({
+          sources: [],
+          subtitles: backedPayload.subtitles || [],
+          reposScanned: requestedRepos.length,
+          pluginsDiscovered: repoPluginResults.reduce((acc, r) => acc + r.plugins.length, 0),
+        });
+      }
 
       const csSources: Array<Record<string, unknown>> = [];
       const usedUrls = new Set<string>();
-      const pickCandidate = (pred: (s: (typeof rawCandidates)[number]) => boolean) => {
-        const found = rawCandidates.find((c) => !usedUrls.has(c.url) && pred(c))
-          || rawCandidates.find((c) => pred(c))
-          || rawCandidates[0];
+      const pickCandidate = (pred: (s: (typeof allowedRawCandidates)[number]) => boolean) => {
+        const found = allowedRawCandidates.find((c) => !usedUrls.has(c.url) && pred(c))
+          || allowedRawCandidates.find((c) => pred(c))
+          || allowedRawCandidates[0];
         if (found) usedUrls.add(found.url);
         return found;
       };
@@ -7338,19 +7366,22 @@ async function startServer() {
       let totalPluginsDiscovered = 0;
       for (const { repo, plugins } of repoPluginResults) {
         totalPluginsDiscovered += plugins.length;
+        const filteredPlugins = plugins.filter((p) => isCompatiblePlugin(p.tvTypes, p.name, p.language));
         const effectivePlugins =
-          plugins.filter((p) => isCompatiblePlugin(p.tvTypes, p.name)).slice(0, 6).length > 0
-            ? plugins.filter((p) => isCompatiblePlugin(p.tvTypes, p.name)).slice(0, 6)
+          filteredPlugins.slice(0, 6).length > 0
+            ? filteredPlugins.slice(0, 6)
             : [{ name: repo.name.replace(/\s*\(.*\)$/, ''), internalName: repo.id, tvTypes: [], language: 'en', status: 1 }];
 
         let repoMappedCount = 0;
         for (const plugin of effectivePlugins) {
           if (repoMappedCount >= 4) break;
           const pLow = plugin.name.toLowerCase();
-          const cand = isHindiPlugin(pLow)
+          const cand = isBengaliPlugin(pLow)
+            ? pickCandidate((s) => /bengali|bangla|hindi|dual/i.test(`${s.audioLanguage} ${s.label}`))
+            : isHindiPlugin(pLow)
             ? pickCandidate((s) => /hindi|dual/i.test(`${s.audioLanguage} ${s.label}`))
             : /anime|ani|toon/i.test(pLow)
-            ? pickCandidate((s) => /japanese|hindi|anime|sub|dub/i.test(`${s.audioLanguage} ${s.label}`))
+            ? pickCandidate((s) => /hindi|bengali|english|anime|dub/i.test(`${s.audioLanguage} ${s.label}`))
             : pickCandidate((s) => s.isDirectPlayable !== false && !s.url.includes('remux=1'));
           if (!cand) continue;
           repoMappedCount += 1;

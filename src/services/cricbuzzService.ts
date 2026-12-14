@@ -2178,47 +2178,7 @@ export const cricbuzzService = {
       };
     }
 
-    const canCallRapidApi = Boolean(cfg.rapidApiKey) && Date.now() > rapidApiRateLimitedUntil;
-
-    const headers: Record<string, string> = {
-      'x-rapidapi-host': cfg.rapidApiHost,
-      'x-rapidapi-key': cfg.rapidApiKey,
-    };
-
-    const fetchEndpoint = async (
-      path: string,
-      endpointType: SportsEventStatus
-    ): Promise<{ items: SportsEvent[]; error?: string; status?: number }> => {
-      if (!canCallRapidApi) {
-        return { items: [] };
-      }
-      try {
-        const res = await fetch(`${cfg.baseUrl}${path}`, { headers });
-        if (!res.ok) {
-          return {
-            items: [],
-            status: res.status,
-            error: `Cricbuzz API ${path} returned HTTP ${res.status}`,
-          };
-        }
-        const json = (await res.json()) as CricbuzzResponse;
-        return { items: parseCricbuzzPayload(json, endpointType, verifiedChannels) };
-      } catch (err) {
-        return {
-          items: [],
-          error: err instanceof Error ? err.message : 'Network error calling Cricbuzz API',
-        };
-      }
-    };
-
-    const [liveRes, upcomingRes, recentRes, espnEvents, playfyLiveEvents] =
-      await Promise.all([
-        fetchEndpoint(cfg.routes.live, 'live'),
-        fetchEndpoint(cfg.routes.upcoming, 'upcoming'),
-        fetchEndpoint(cfg.routes.recent, 'recent'),
-        fetchEspnScoreboards(verifiedChannels, forceRefresh),
-        fetchPlayFyLiveEvents(forceRefresh),
-      ]);
+    const playfyLiveEvents = await fetchPlayFyLiveEvents(forceRefresh);
 
     const streamLiveEvents: SportsEvent[] = cricfyLiveEvents.map((ev) => ({
       ...ev,
@@ -2265,71 +2225,34 @@ export const cricbuzzService = {
       }
     }
 
-    const hitRateLimit = [liveRes.status, upcomingRes.status, recentRes.status].some(
-      (s) => s === 429
-    );
-    if (hitRateLimit) {
-      rapidApiRateLimitedUntil = Date.now() + 15 * 60_000;
-    }
-
     const priority: Record<SportsEventStatus, number> = {
       live: 0,
       upcoming: 1,
       recent: 2,
     };
 
-    // Deduplicate Cricbuzz items first (recent overrides stale live if present in both)
-    const dedupedCricbuzz = new Map<string, SportsEvent>();
-    for (const item of [...recentRes.items, ...upcomingRes.items, ...liveRes.items]) {
-      const existing = dedupedCricbuzz.get(item.id);
-      if (!existing || item.status === 'recent' || priority[item.status] < priority[existing.status]) {
-        dedupedCricbuzz.set(item.id, item);
+    const sortedEvents = streamLiveEvents.sort((a, b) => {
+      if (priority[a.status] !== priority[b.status]) {
+        return priority[a.status] - priority[b.status];
       }
-    }
+      if (a.status === 'upcoming') {
+        return a.startTimeMs - b.startTimeMs;
+      }
+      return b.startTimeMs - a.startTimeMs;
+    });
 
-    const cricbuzzEvents = Array.from(dedupedCricbuzz.values());
-    const combinedFixtures = [...cricbuzzEvents, ...espnEvents];
-
-    const isAuthFailure = [liveRes.status, upcomingRes.status, recentRes.status].some(
-      (s) => s === 401 || s === 403
-    );
-
-    if (combinedFixtures.length > 0) {
-      const combined = mergeCricfyAndFixtures(streamLiveEvents, combinedFixtures);
-      saveCachedFixtures(combined);
-      cachedSportsResult = {
-        timestamp: Date.now(),
-        channelCount: appLiveChannels.length,
-        events: combined,
-      };
-      return {
-        events: combined,
-        verifiedChannels,
-        apiConfigured: !isAuthFailure,
-        usingFallback: false,
-        authError: isAuthFailure,
-      };
-    }
-
-    const firstError = liveRes.error || upcomingRes.error || recentRes.error;
-    const fallback = getCachedOrPublicFixtures(verifiedChannels);
-    const combined = mergeCricfyAndFixtures(streamLiveEvents, fallback.events);
+    cachedSportsResult = {
+      timestamp: Date.now(),
+      channelCount: appLiveChannels.length,
+      events: sortedEvents,
+    };
 
     return {
-      events: combined,
+      events: sortedEvents,
       verifiedChannels,
-      error: !cfg.rapidApiKey
-        ? streamLiveEvents.length > 0
-          ? undefined
-          : fallback.fromCache
-          ? 'Cricbuzz RapidAPI key is not configured. Showing cached cricket fixtures.'
-          : 'Showing live match streams and verified sports channels.'
-        : isAuthFailure
-        ? 'Cricbuzz RapidAPI key was rejected (HTTP 401/403). Live match streams remain directly playable.'
-        : firstError || 'Unable to load live Cricbuzz fixtures right now. Showing live match streams & cached schedule.',
-      apiConfigured: Boolean(cfg.rapidApiKey) && !isAuthFailure,
-      usingFallback: streamLiveEvents.length === 0,
-      authError: isAuthFailure,
+      apiConfigured: true,
+      usingFallback: false,
+      authError: false,
     };
   },
 

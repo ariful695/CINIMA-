@@ -71,6 +71,8 @@ import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.PosterMediaCard
+import com.ariful.euthopiar.ui.components.ResilientTmdbImage
+import com.ariful.euthopiar.ui.components.ResilientUrlImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.elasticLogoRubber
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
@@ -99,7 +101,7 @@ fun MediaDetailsScreen(
     }
     var isLoadingDetails by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
     var showSplash by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
-    var logoImageFailed by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(false) }
+    val serverBase = remember(repository) { repository.baseUrl() }
 
     var selectedTab by remember(seedItem.id, seedItem.mediaType) {
         mutableStateOf(if (seedItem.mediaType == MediaType.TV) "episodes" else "info")
@@ -154,7 +156,23 @@ fun MediaDetailsScreen(
 
     val activeItem = details.item
     val saved = isInWatchlist(activeItem)
-    val backdropUrl = AvoRepository.tmdbImageUrl(activeItem.backdropPath ?: activeItem.posterPath, "w1280")
+    val logoCandidates = remember(details.logoUrl, activeItem.imdbId, serverBase) {
+        buildList {
+            val lUrl = details.logoUrl
+            if (!lUrl.isNullOrBlank()) {
+                if (AvoRepository.preferTmdbImageProxy) {
+                    AvoRepository.tmdbImageProxyUrl(serverBase, lUrl)?.let { add(it) }
+                    add(lUrl)
+                } else {
+                    add(lUrl)
+                    AvoRepository.tmdbImageProxyUrl(serverBase, lUrl)?.let { add(it) }
+                }
+            }
+            activeItem.imdbId?.takeIf { it.startsWith("tt") }?.let {
+                add("https://images.metahub.space/logo/medium/$it/img")
+            }
+        }.distinct()
+    }
 
     val primaryPlayTarget = remember(activeItem, resumeProgress, episodes, selectedSeason) {
         if (activeItem.mediaType == MediaType.TV) {
@@ -197,14 +215,27 @@ fun MediaDetailsScreen(
                         .height(410.dp)
                         .background(AvoColors.VoidBlack)
                 ) {
-                    if (backdropUrl != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(backdropUrl).crossfade(320).build(),
-                            contentDescription = activeItem.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    ResilientTmdbImage(
+                        primaryPath = activeItem.backdropPath,
+                        secondaryPath = activeItem.posterPath,
+                        size = "w1280",
+                        serverBaseUrl = serverBase,
+                        contentDescription = activeItem.title,
+                        contentScale = ContentScale.Crop,
+                        showShimmerWhileLoading = true,
+                        modifier = Modifier.fillMaxSize(),
+                        fallbackContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                                        )
+                                    )
+                            )
+                        }
+                    )
 
                     // Top Scrim
                     Box(
@@ -314,20 +345,27 @@ fun MediaDetailsScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         val detailLogoRubber = Modifier.elasticLogoRubber("${activeItem.mediaType.value}:${activeItem.id}")
-                        if (!details.logoUrl.isNullOrBlank() && !logoImageFailed) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(details.logoUrl)
-                                    .crossfade(true)
-                                    .build(),
+                        if (logoCandidates.isNotEmpty()) {
+                            ResilientUrlImage(
+                                urls = logoCandidates,
                                 contentDescription = activeItem.title,
                                 contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart,
-                                onError = { logoImageFailed = true },
                                 modifier = detailLogoRubber
                                     .height(74.dp)
                                     .widthIn(max = 260.dp)
-                                    .padding(bottom = 10.dp)
+                                    .padding(bottom = 10.dp),
+                                fallbackContent = {
+                                    Text(
+                                        text = activeItem.title,
+                                        color = Color.White,
+                                        fontSize = 28.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        lineHeight = 32.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             )
                         } else {
                             Text(
@@ -609,7 +647,6 @@ fun MediaDetailsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 items(details.cast.distinctBy { it.id }, key = { it.id }) { member ->
-                                    val profileUrl = AvoRepository.tmdbImageUrl(member.profilePath, "w185")
                                     Column(
                                         modifier = Modifier.width(88.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
@@ -622,16 +659,17 @@ fun MediaDetailsScreen(
                                                 .border(1.dp, AvoColors.GlassBorder, CircleShape),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (profileUrl != null) {
-                                                AsyncImage(
-                                                    model = ImageRequest.Builder(context).data(profileUrl).crossfade(true).build(),
-                                                    contentDescription = member.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                Icon(Icons.Rounded.Person, null, tint = AvoColors.TextSecondary, modifier = Modifier.size(28.dp))
-                                            }
+                                            ResilientTmdbImage(
+                                                primaryPath = member.profilePath,
+                                                size = "w185",
+                                                serverBaseUrl = serverBase,
+                                                contentDescription = member.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                                fallbackContent = {
+                                                    Icon(Icons.Rounded.Person, null, tint = AvoColors.TextSecondary, modifier = Modifier.size(28.dp))
+                                                }
+                                            )
                                         }
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(
@@ -724,18 +762,25 @@ fun MediaDetailsScreen(
                     .clickable { showSplash = false },
                 contentAlignment = Alignment.Center
             ) {
-                if (!details.logoUrl.isNullOrBlank() && !logoImageFailed) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(details.logoUrl)
-                            .crossfade(true)
-                            .build(),
+                if (logoCandidates.isNotEmpty()) {
+                    ResilientUrlImage(
+                        urls = logoCandidates,
                         contentDescription = activeItem.title,
                         contentScale = ContentScale.Fit,
-                        onError = { logoImageFailed = true },
                         modifier = Modifier
                             .height(92.dp)
-                            .widthIn(max = 260.dp)
+                            .widthIn(max = 260.dp),
+                        fallbackContent = {
+                            Text(
+                                text = activeItem.title,
+                                color = Color.White,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 28.dp)
+                            )
+                        }
                     )
                 } else {
                     Text(
@@ -759,8 +804,6 @@ private fun EpisodeCardRow(
     onPlay: () -> Unit
 ) {
     val accent = LocalAccentColor.current
-    val context = LocalContext.current
-    val stillUrl = AvoRepository.tmdbImageUrl(episode.stillPath, "w500")
     val tapMod = rememberSpringTapModifier(onClick = onPlay, scaleDown = 0.98f)
 
     Row(
@@ -783,16 +826,16 @@ private fun EpisodeCardRow(
                 .background(Color(0xFF0A0D16)),
             contentAlignment = Alignment.Center
         ) {
-            if (stillUrl != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(stillUrl).crossfade(true).build(),
-                    contentDescription = episode.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(Icons.Rounded.Tv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(22.dp))
-            }
+            ResilientTmdbImage(
+                primaryPath = episode.stillPath,
+                size = "w500",
+                contentDescription = episode.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                fallbackContent = {
+                    Icon(Icons.Rounded.Tv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(22.dp))
+                }
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)

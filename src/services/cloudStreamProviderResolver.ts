@@ -19,8 +19,8 @@ export const cloudStreamProviderResolver = {
 
     const repos = cloudStreamRepoService.getRepositories();
     const hindiRepoIds = new Set(['phisher', 'megix', 'cncverse', 'netmirror', 'redowan']);
-    const englishDefaultIds = new Set(['cspr', 'mega', 'dogior', 'cskarma']);
-    // Prioritize custom/user repos and Hindi/Indian repositories ahead of general English defaults
+    const englishDefaultIds = new Set(['cspr']);
+    // Prioritize custom/user repos and Hindi/Bengali/Indian repositories ahead of general English defaults
     const orderedRepos = [
       ...repos.filter((r) => !hindiRepoIds.has(r.id) && !englishDefaultIds.has(r.id)),
       ...repos.filter((r) => hindiRepoIds.has(r.id)),
@@ -110,16 +110,14 @@ export const cloudStreamProviderResolver = {
       return null;
     };
 
-    const isTamil = (s: StreamSource) =>
-      /\btamil\b/i.test(`${s.audioLanguage || ''} ${s.label}`);
-    const isTelugu = (s: StreamSource) =>
-      /\btelugu\b/i.test(`${s.audioLanguage || ''} ${s.label}`);
+    const isBengali = (s: StreamSource) =>
+      /\b(bengali|bangla|ben)\b|🇧🇩/i.test(`${s.audioLanguage || ''} ${s.label}`);
     const isHindi = (s: StreamSource) =>
       /\b(hindi|hin)\b|🇮🇳/i.test(`${s.audioLanguage || ''} ${s.label}`) ||
       /desiflix/i.test(s.providerName || '');
-    const isDualHindi = (s: StreamSource) =>
+    const isDualAllowed = (s: StreamSource) =>
       /dual|multi|\+/i.test(s.audioLanguage || '') &&
-      /\bhindi\b/i.test(`${s.audioLanguage || ''} ${s.label}`);
+      /\b(hindi|bengali|bangla)\b/i.test(`${s.audioLanguage || ''} ${s.label}`);
     const isAnime = (s: StreamSource) =>
       /anime|sub|dub|japanese|korean|chinese/i.test(
         `${s.audioLanguage || ''} ${s.label} ${s.providerName}`
@@ -206,13 +204,13 @@ export const cloudStreamProviderResolver = {
       lower.includes('zdkserials') ||
       lower.includes('microtv');
 
-    const hasHindiCandidates = allPlayable.some((s) => isHindi(s) || isDualHindi(s));
-    const preferHindi = params.originalLanguage === 'hi' || hasHindiCandidates;
+    const hasHindiCandidates = allPlayable.some((s) => isHindi(s) || isBengali(s) || isDualAllowed(s));
+    const preferHindi = params.originalLanguage === 'hi' || params.originalLanguage === 'bn' || hasHindiCandidates;
 
     const sortedPlugins = preferHindi
       ? [
-          ...downloadedPlugins.filter((p) => isHindiPluginName(p.toLowerCase())),
-          ...downloadedPlugins.filter((p) => !isHindiPluginName(p.toLowerCase())),
+          ...downloadedPlugins.filter((p) => isHindiPluginName(p.toLowerCase()) || /bangla|bengali|redowan|bdix/i.test(p)),
+          ...downloadedPlugins.filter((p) => !isHindiPluginName(p.toLowerCase()) && !/bangla|bengali|redowan|bdix/i.test(p)),
         ]
       : downloadedPlugins;
 
@@ -221,14 +219,16 @@ export const cloudStreamProviderResolver = {
       const lower = pluginName.toLowerCase();
       let matchedCandidate: StreamSource | null = null;
 
-      if (lower.includes('tamil')) {
-        matchedCandidate = pickCandidate(isTamil, allPlayable);
-      } else if (lower.includes('telugu')) {
-        matchedCandidate = pickCandidate(isTelugu, allPlayable);
+      if (lower.includes('bangla') || lower.includes('bengali') || lower.includes('bdix')) {
+        matchedCandidate =
+          pickCandidate(isBengali, allPlayable) ||
+          pickCandidate(isDualAllowed, allPlayable) ||
+          pickCandidate(isHindi, allPlayable);
       } else if (isHindiPluginName(lower)) {
         matchedCandidate =
           pickCandidate(isHindi, allPlayable) ||
-          pickCandidate(isDualHindi, allPlayable) ||
+          pickCandidate(isDualAllowed, allPlayable) ||
+          pickCandidate(isBengali, allPlayable) ||
           pickCandidate((s) => !isP2P(s)) ||
           pickCandidate((s) => isHls(s));
       } else if (

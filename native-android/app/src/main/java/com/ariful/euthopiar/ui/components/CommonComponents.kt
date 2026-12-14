@@ -65,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,9 +100,11 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.ariful.euthopiar.R
+import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.MediaType
@@ -605,6 +608,107 @@ fun CarouselRowHeader(
 }
 
 @Composable
+fun ResilientUrlImage(
+    urls: List<String>,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
+    shape: Shape? = null,
+    showShimmerWhileLoading: Boolean = false,
+    fallbackContent: (@Composable () -> Unit)? = null
+) {
+    val cleanUrls = remember(urls) { urls.map { it.trim() }.filter { it.isNotBlank() }.distinct() }
+    if (cleanUrls.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = alignment) {
+            fallbackContent?.invoke()
+        }
+        return
+    }
+    val context = LocalContext.current
+    var attemptIndex by remember(cleanUrls) { mutableIntStateOf(0) }
+    val activeUrl = cleanUrls.getOrNull(attemptIndex)
+
+    if (activeUrl == null) {
+        Box(modifier = modifier, contentAlignment = alignment) {
+            fallbackContent?.invoke()
+        }
+        return
+    }
+
+    var state by remember(activeUrl) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
+    val request = remember(activeUrl, context) {
+        ImageRequest.Builder(context)
+            .data(activeUrl)
+            .crossfade(220)
+            .build()
+    }
+
+    Box(modifier = modifier, contentAlignment = alignment) {
+        if (showShimmerWhileLoading &&
+            (state is AsyncImagePainter.State.Loading || state is AsyncImagePainter.State.Empty)
+        ) {
+            ShimmerBox(
+                modifier = Modifier.fillMaxSize(),
+                shape = shape ?: RoundedCornerShape(0.dp)
+            )
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            alignment = alignment,
+            onLoading = { state = it },
+            onSuccess = { state = it },
+            onError = { err ->
+                state = err
+                if (activeUrl.contains("image.tmdb.org", ignoreCase = true)) {
+                    AvoRepository.preferTmdbImageProxy = true
+                }
+                attemptIndex += 1
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+fun ResilientTmdbImage(
+    primaryPath: String?,
+    secondaryPath: String? = null,
+    size: String = "w500",
+    serverBaseUrl: String? = null,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
+    shape: Shape? = null,
+    showShimmerWhileLoading: Boolean = false,
+    fallbackContent: (@Composable () -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val base = serverBaseUrl ?: remember(context) { AppPreferences(context).getServerBaseUrl() }
+    val candidates = remember(primaryPath, secondaryPath, size, base, AvoRepository.preferTmdbImageProxy) {
+        AvoRepository.tmdbImageCandidates(
+            path = primaryPath,
+            secondaryPath = secondaryPath,
+            size = size,
+            serverBaseUrl = base
+        )
+    }
+    ResilientUrlImage(
+        urls = candidates,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        contentScale = contentScale,
+        alignment = alignment,
+        shape = shape,
+        showShimmerWhileLoading = showShimmerWhileLoading,
+        fallbackContent = fallbackContent
+    )
+}
+
+@Composable
 fun PosterMediaCard(
     item: MediaItem,
     isInWatchlist: Boolean,
@@ -613,17 +717,6 @@ fun PosterMediaCard(
     onToggleWatchlist: () -> Unit,
     width: Dp = 142.dp
 ) {
-    val accent = LocalAccentColor.current
-    val context = LocalContext.current
-    val posterUrl = AvoRepository.tmdbImageUrl(item.posterPath ?: item.backdropPath, "w500")
-    val posterPainter = posterUrl?.let { url ->
-        rememberAsyncImagePainter(
-            model = ImageRequest.Builder(context)
-                .data(url)
-                .crossfade(220)
-                .build()
-        )
-    }
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
 
     Box(
@@ -636,8 +729,16 @@ fun PosterMediaCard(
             .background(AvoColors.CardDark)
             .border(1.dp, AvoColors.GlassBorder, MaterialTheme.shapes.medium)
     ) {
-        when {
-            posterPainter == null -> {
+        ResilientTmdbImage(
+            primaryPath = item.posterPath,
+            secondaryPath = item.backdropPath,
+            size = "w500",
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            shape = MaterialTheme.shapes.medium,
+            showShimmerWhileLoading = true,
+            modifier = Modifier.fillMaxSize(),
+            fallbackContent = {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -659,44 +760,7 @@ fun PosterMediaCard(
                     )
                 }
             }
-            posterPainter.state is coil.compose.AsyncImagePainter.State.Loading ||
-                posterPainter.state is coil.compose.AsyncImagePainter.State.Empty -> {
-                ShimmerBox(
-                    modifier = Modifier.fillMaxSize(),
-                    shape = MaterialTheme.shapes.medium
-                )
-            }
-            posterPainter.state is coil.compose.AsyncImagePainter.State.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF192033), Color(0xFF0A0D16))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = item.title,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-            else -> {
-                Image(
-                    painter = posterPainter,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
+        )
 
         // Bottom subtle contrast gradient for badges
         Box(
@@ -725,8 +789,6 @@ fun LandscapeContinueCard(
     onRemove: () -> Unit
 ) {
     val accent = LocalAccentColor.current
-    val context = LocalContext.current
-    val imageUrl = AvoRepository.tmdbImageUrl(progress.backdropPath ?: progress.posterPath, "w780")
     val ratio = if (progress.durationSec > 0) {
         (progress.currentTimeSec.toFloat() / progress.durationSec.toFloat()).coerceIn(0.05f, 1f)
     } else 0.15f
@@ -745,17 +807,16 @@ fun LandscapeContinueCard(
                 .background(AvoColors.CardDark)
                 .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(16.dp))
         ) {
-            val backdropPainter = imageUrl?.let { url ->
-                rememberAsyncImagePainter(
-                    model = ImageRequest.Builder(context)
-                        .data(url)
-                        .crossfade(220)
-                        .build()
-                )
-            }
-            when {
-                backdropPainter == null ||
-                    backdropPainter.state is coil.compose.AsyncImagePainter.State.Error -> {
+            ResilientTmdbImage(
+                primaryPath = progress.backdropPath,
+                secondaryPath = progress.posterPath,
+                size = "w780",
+                contentDescription = progress.title,
+                contentScale = ContentScale.Crop,
+                shape = RoundedCornerShape(16.dp),
+                showShimmerWhileLoading = true,
+                modifier = Modifier.fillMaxSize(),
+                fallbackContent = {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -777,22 +838,7 @@ fun LandscapeContinueCard(
                         )
                     }
                 }
-                backdropPainter.state is coil.compose.AsyncImagePainter.State.Loading ||
-                    backdropPainter.state is coil.compose.AsyncImagePainter.State.Empty -> {
-                    ShimmerBox(
-                        modifier = Modifier.fillMaxSize(),
-                        shape = RoundedCornerShape(16.dp)
-                    )
-                }
-                else -> {
-                    Image(
-                        painter = backdropPainter,
-                        contentDescription = progress.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
+            )
 
             Box(
                 modifier = Modifier

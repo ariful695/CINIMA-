@@ -103,15 +103,22 @@ fun HomeScreen(
         genreItems = repository.getByGenre(selectedGenreId)
     }
 
-    val heroSlides = remember(trendingMovies, popularSeries, topRated) {
+    val heroSlides = remember(trendingToday, trendingMovies, popularSeries, topRated) {
         buildList {
-            val max = maxOf(trendingMovies.size, popularSeries.size)
-            for (i in 0 until max) {
-                if (popularSeries.getOrNull(i) != null) add(popularSeries[i])
-                if (size < 6 && trendingMovies.getOrNull(i) != null) add(trendingMovies[i])
-                if (size >= 6) break
+            val interleaved = buildList {
+                val max = maxOf(trendingToday.size, trendingMovies.size, popularSeries.size)
+                for (i in 0 until max) {
+                    trendingToday.getOrNull(i)?.let { add(it) }
+                    popularSeries.getOrNull(i)?.let { add(it) }
+                    trendingMovies.getOrNull(i)?.let { add(it) }
+                }
+                addAll(topRated)
             }
-            if (isEmpty()) addAll(topRated.take(6))
+            interleaved
+                .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+                .distinctBy { "${it.mediaType.value}:${it.id}" }
+                .take(6)
+                .forEach { add(it) }
         }
     }
 
@@ -325,6 +332,13 @@ fun AnimeScreen(
         genreItems = repository.getAnimeByGenre(selectedGenreId)
     }
 
+    val animeHeroSlides = remember(trendingAnime, topRatedAnime, airingAnime, animeMovies) {
+        (trendingAnime + topRatedAnime + airingAnime + animeMovies)
+            .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+            .distinctBy { "${it.mediaType.value}:${it.id}" }
+            .take(6)
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -336,7 +350,7 @@ fun AnimeScreen(
     ) {
         item(key = "animeHero") {
             HeroCarouselBanner(
-                slides = trendingAnime.take(6),
+                slides = animeHeroSlides,
                 repository = repository,
                 isInWatchlist = isInWatchlist,
                 onPlayClick = onQuickPlay,

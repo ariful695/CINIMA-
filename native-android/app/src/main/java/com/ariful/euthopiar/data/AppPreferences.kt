@@ -55,6 +55,29 @@ class AppPreferences(context: Context) {
                 .putBoolean("profiles_migrated", true)
                 .apply()
         }
+
+        if (!prefs.getBoolean("non_hindi_bn_eng_purged_v2", false)) {
+            val foreignRegex = Regex(
+                "saimuel|gowaru|mooncrown|kennethjys|abinanthankv|ilcorsaro|stremio-italia|mammamia|streamvix|cinehd|cuevana|animeflv|3rabi|indostream|extcloud|cloudx|italian|turkish|german|french|vietnamese|cakestwix|lawliet|latinobrid|spanish-streams|mico-leao|top-x|topx|mycima|diziyou|onlykdrama|kisskh|dramafull|isaidub|mallumv|animesama|vostfr|brazuca|arabcity|fenixflix|froststream",
+                RegexOption.IGNORE_CASE
+            )
+            val cleanedCustom = getCustomProviders().filterNot { p ->
+                foreignRegex.containsMatchIn("${p.id} ${p.name} ${p.manifestUrl} ${p.description}")
+            }
+            saveCustomProviders(cleanedCustom)
+            val validIds = (
+                DefaultProviders.NUVIO_REPOS.map { it.id } +
+                    DefaultProviders.CLOUDSTREAM_REPOS.map { it.id } +
+                    DefaultProviders.STREMIO_ADDONS.map { it.id } +
+                    cleanedCustom.map { it.id }
+                ).toSet()
+            val cleanedDisabled = getDisabledProviderIds().filter { validIds.contains(it) }.toSet()
+            prefs.edit()
+                .putStringSet("disabled_provider_ids", cleanedDisabled)
+                .putBoolean("non_hindi_eng_purged_v1", true)
+                .putBoolean("non_hindi_bn_eng_purged_v2", true)
+                .apply()
+        }
     }
 
     private fun saveProfilesInternal(profiles: List<AvoUserProfile>) {

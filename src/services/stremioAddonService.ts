@@ -8,7 +8,11 @@ import {
 import { STREMIO_ADDONS_NET_DIRECTORY } from '../data/nuvioAndStremioCatalog';
 import { storageService } from './storageService';
 import { tmdbService } from './tmdbService';
-import { isLiveTvProviderMetadata, isPlavioHdSource } from '../utils/streamFilters';
+import {
+  isAllowedStreamLanguage,
+  isLiveTvProviderMetadata,
+  isPlavioHdSource,
+} from '../utils/streamFilters';
 import { doesTextMatchTargetEpisode, extractEpisodeSignals } from '../utils/episodeMatcher';
 import {
   EpisodeMappingResult,
@@ -80,11 +84,6 @@ export const POPULAR_STREMIO_PRESETS: Array<{
     name: 'Bollywood Streams (Hindi P2P)',
     manifestUrl: 'https://bollywood-streams.onrender.com/manifest.json',
     description: 'Hindi, Punjabi & South Indian dubbed movie and series P2P streams',
-  },
-  {
-    name: 'IlCorsaroViola',
-    manifestUrl: 'https://icv.stremio-italia.eu/manifest.json',
-    description: 'Multi-resolution European & English P2P stream index',
   },
   {
     name: 'CNCVerse Bridge (Hindi & Multi)',
@@ -1121,17 +1120,21 @@ export const stremioAddonService = {
             return gbMatch ? parseFloat(gbMatch[1]) : null;
           };
 
-          const hasLighter = addonCollected.some((item) => {
+          const filteredByLang = addonCollected.filter((item) =>
+            isAllowedStreamLanguage(item.audioLanguage, item.label)
+          );
+
+          const hasLighter = filteredByLang.some((item) => {
             const gb = getItemGb(item);
             return gb === null || gb <= 8;
           });
-          const hasLighterHindi = addonCollected.some((item) => {
+          const hasLighterHindi = filteredByLang.some((item) => {
             if (!isHindiOrDual(item)) return false;
             const gb = getItemGb(item);
             return gb === null || gb <= 10;
           });
           const filtered = hasLighter
-            ? addonCollected.filter((item) => {
+            ? filteredByLang.filter((item) => {
                 const gb = getItemGb(item);
                 if (gb === null) return true;
                 if (isHindiOrDual(item)) {
@@ -1140,7 +1143,7 @@ export const stremioAddonService = {
                 }
                 return gb <= 8;
               })
-            : addonCollected;
+            : filteredByLang;
 
           const getSortTier = (item: StreamSource): number => {
             if (isPlavioHdSource(item)) return item.isVerified ? -2 : 0.5;

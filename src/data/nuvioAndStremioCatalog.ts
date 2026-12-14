@@ -216,20 +216,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ]
       },
       {
-        "id": "cb-einthusan",
-        "name": "Einthusan",
-        "description": "Premium South Indian & Hindi high quality cinema.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "hi",
-          "ta",
-          "te"
-        ]
-      },
-      {
         "id": "cb-animeworld",
         "name": "AnimeWorld",
         "description": "Hindi dubbed anime and animated features.",
@@ -609,171 +595,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
     ]
   },
   {
-    "id": "nuvio-abinanthankv-4",
-    "name": "Spidey",
-    "author": "Abinanthankv",
-    "description": "Tamil content manifest for Nuvio.",
-    "tags": [
-      "Hindi",
-      "Tamil"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "hi",
-      "ta",
-      "en"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/Abinanthankv/NuvioRepo/refs/heads/master/manifest.json",
-    "plugins": [
-      {
-        "id": "abinanthankv-0-tamilmv",
-        "name": "TamilMV",
-        "description": "TamilMV provider for Nuvio.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": "https://www.1tamilmv.band/uploads/monthly_2025_02/logo.png.bcc33561bc1d7345f7c6237a80238992.png"
-      },
-      {
-        "id": "abinanthankv-1-tamilblasters",
-        "name": "Tamilblasters",
-        "description": "Tamilblasters provider for Nuvio.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": "https://1tamilblasters.bz/uploads/monthly_2025_10/169356039_TBLwhitelogo.png.50e3c98229dab88b167074a68df15caf.png"
-      },
-      {
-        "id": "abinanthankv-2-tamilian",
-        "name": "Tamilian",
-        "description": "Tamilian provider for Nuvio.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-3-moviesda",
-        "name": "Moviesda",
-        "description": "Moviesda provider for Nuvio.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-4-movies4u",
-        "name": "Movies4u",
-        "description": "Movies4u provider for Nuvio.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "en",
-          "ta",
-          "hi"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-5-isaidub",
-        "name": "Isaidub",
-        "description": "Isaidub provider for Nuvio",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "ta",
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "abinanthankv-6-toonhub",
-        "name": "ToonHub",
-        "description": "ToonHub provider for Nuvio (Animes & Cartoons)",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "hi",
-          "en"
-        ],
-        "icon": "https://toonhub4u.co/wp-content/uploads/2024/02/Untitled.png"
-      },
-      {
-        "id": "abinanthankv-7-animelok",
-        "name": "Animelok",
-        "description": "Animelok provider for Nuvio (Anime in multiple languages)",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "hi",
-          "ta",
-          "te",
-          "ml",
-          "en",
-          "ja"
-        ],
-        "icon": "https://animelok.to/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Flogo.5c53cc50.png&w=384&q=75"
-      },
-      {
-        "id": "abinanthankv-8-xdmovies",
-        "name": "XDmovies",
-        "description": "XDmovies provider for Nuvio (Movies and TV Shows)",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "hi"
-        ],
-        "icon": "https://xdmovies.site/assets/logo1.png"
-      },
-      {
-        "id": "abinanthankv-9-dramafull",
-        "name": "DramaFull",
-        "description": "DramaFull provider for Nuvio. Specializes in Asian dramas.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "ko",
-          "zh",
-          "ja"
-        ],
-        "icon": "https://dramafull.cc/favicon.ico"
-      }
-    ]
-  },
-  {
     "id": "nuvio-michat88-3",
     "name": "Michat88",
     "author": "michat88",
@@ -788,25 +609,10 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
     ],
     "languages": [
       "hi",
-      "en",
-      "id"
+      "en"
     ],
     "manifestUrl": "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json",
     "plugins": [
-      {
-        "id": "michat88-0-kisskh",
-        "name": "Kisskh",
-        "description": "Asian Drama & Anime streaming",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "id"
-        ],
-        "icon": "https://kisskh.ovh/favicon.ico"
-      },
       {
         "id": "michat88-1-4khdhub",
         "name": "4khdhub",
@@ -902,32 +708,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "id": "michat88-8-hdrezka",
         "name": "Hdrezka",
         "description": "Auto-generated description for Hdrezka",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-9-idlix",
-        "name": "Idlix",
-        "description": "Auto-generated description for Idlix",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "michat88-10-mallumv",
-        "name": "Mallumv",
-        "description": "Auto-generated description for Mallumv",
         "types": [
           "movie",
           "tv"
@@ -1434,19 +1214,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "icon": "https://i.postimg.cc/wxD6rVKX/animeworld.png"
       },
       {
-        "id": "d3adlyrocket-7-animesama",
-        "name": "Anime-Sama",
-        "description": "Watch AnimeSama France",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://i.postimg.cc/tgYt2pYG/animesama.png"
-      },
-      {
         "id": "d3adlyrocket-8-allmovieland",
         "name": "AllMovieLand",
         "description": "AllMovieLand streaming provider with multi-language support",
@@ -1456,25 +1223,9 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ta",
-          "te"
+          "hi"
         ],
         "icon": "https://i.postimg.cc/hhWqkVQs/allmovieland.png"
-      },
-      {
-        "id": "d3adlyrocket-9-brazucaplay",
-        "name": "BrazucaPlay",
-        "description": "Brazuca Play - Movies & Series in English & Portuguese",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "pt"
-        ],
-        "icon": "https://i.postimg.cc/9F6zdnyb/brazucaplay.png"
       },
       {
         "id": "d3adlyrocket-10-castle",
@@ -1499,8 +1250,7 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ar"
+          "hi"
         ],
         "icon": "https://i.postimg.cc/XYjKhS3b/cinemacity.png"
       },
@@ -1532,20 +1282,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "icon": "https://i.postimg.cc/hGt3dV6Z/dhamermovies.png"
       },
       {
-        "id": "d3adlyrocket-14-diziyou",
-        "name": "DiziYou",
-        "description": "Movies & Series in English & Turkish",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "tr"
-        ],
-        "icon": "https://i.postimg.cc/K8nYLrL3/diziyou.png"
-      },
-      {
         "id": "d3adlyrocket-15-dooflix",
         "name": "DooFlix",
         "description": "Fast streaming provider with direct TMDB integration",
@@ -1554,24 +1290,9 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "tv"
         ],
         "languages": [
-          "en",
-          "es"
+          "en"
         ],
         "icon": "https://i.postimg.cc/59H1DmRk/dooflix.png"
-      },
-      {
-        "id": "d3adlyrocket-16-embed69",
-        "name": "Embed69",
-        "description": "Movies & Series in English & Spanish",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "es"
-        ],
-        "icon": "https://i.postimg.cc/SK9YMsHG/embed69.png"
       },
       {
         "id": "d3adlyrocket-17-flixindia",
@@ -1628,32 +1349,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "icon": "https://i.postimg.cc/bJnfnzHS/hdmovie2.png"
       },
       {
-        "id": "d3adlyrocket-21-isaidub",
-        "name": "Isaidub",
-        "description": "Tamil Dubbed Movies",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta"
-        ],
-        "icon": "https://i.postimg.cc/0jMv4cQH/isaidub.png"
-      },
-      {
-        "id": "d3adlyrocket-22-lamovie",
-        "name": "LA.Movie",
-        "description": "Streams in Eng/Lat/Spa from LaMovie",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "es"
-        ],
-        "icon": "https://i.postimg.cc/SsgH2gcK/lamovie.png"
-      },
-      {
         "id": "d3adlyrocket-23-moviebox",
         "name": "MovieBox",
         "description": "MovieBox - Hindi, Tamil, Telugu & English Movies/Series",
@@ -1663,9 +1358,7 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ta",
-          "te"
+          "hi"
         ],
         "icon": "https://i.postimg.cc/TPwkfqHh/moviebox.png"
       },
@@ -1679,9 +1372,7 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ta",
-          "te"
+          "hi"
         ],
         "icon": "https://i.postimg.cc/qqkLSyhN/movieblast.png"
       },
@@ -1721,38 +1412,9 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ta"
+          "hi"
         ],
         "icon": "https://i.postimg.cc/J0QG1QhQ/movies4u.jpg"
-      },
-      {
-        "id": "d3adlyrocket-28-movixvf",
-        "name": "Movix VF",
-        "description": "Movies and TV series in English & French",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "fr"
-        ],
-        "icon": "https://i.postimg.cc/XYrPQm87/movix.png"
-      },
-      {
-        "id": "d3adlyrocket-29-nakios",
-        "name": "Nakios",
-        "description": "Mainly French, Some English & 4K Quality",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "fr",
-          "en"
-        ],
-        "icon": "https://i.postimg.cc/nLwY1pJB/nakios.png"
       },
       {
         "id": "d3adlyrocket-30-netmirror",
@@ -1766,20 +1428,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "en"
         ],
         "icon": "https://i.postimg.cc/L64M3bYV/netmirror.png"
-      },
-      {
-        "id": "d3adlyrocket-31-purstream",
-        "name": "Purstream",
-        "description": "Films and series in French (VF/VOSTFR/MULTI)",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "fr"
-        ],
-        "icon": "https://i.postimg.cc/7L5shxmC/purstream.png"
       },
       {
         "id": "d3adlyrocket-32-rgshows",
@@ -1884,51 +1532,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "en"
         ],
         "icon": "https://i.postimg.cc/tJP8zc5K/vixsrc.png"
-      },
-      {
-        "id": "d3adlyrocket-40-onlykdrama",
-        "name": "OnlyKDrama",
-        "description": "Asian Drama",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "ko"
-        ],
-        "icon": "https://i.postimg.cc/dtX84Gqc/onlykdrama.jpg"
-      },
-      {
-        "id": "d3adlyrocket-41-kisskh",
-        "name": "Kisskh",
-        "description": "Asian Drama & Anime streaming",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "ko",
-          "ch",
-          "ja",
-          "th"
-        ],
-        "icon": "https://i.postimg.cc/2yLnTzPP/kisskh.jpg"
-      },
-      {
-        "id": "d3adlyrocket-42-dramafull",
-        "name": "DramaFull",
-        "description": "Specializes in Asian dramas",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "ko",
-          "zh",
-          "ja"
-        ],
-        "icon": "https://dramafull.cc/favicon.ico"
       },
       {
         "id": "d3adlyrocket-43-xdmovies",
@@ -2095,9 +1698,7 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hin",
-          "tam",
-          "tel"
+          "hin"
         ],
         "icon": "https://moviebox.ph/favicon.ico"
       },
@@ -2123,8 +1724,6 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "tv"
         ],
         "languages": [
-          "mal",
-          "tam",
           "hin"
         ],
         "icon": "https://www.google.com/s2/favicons?domain=dvdplay.com&sz=128"
@@ -2152,30 +1751,9 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "de",
-          "it",
-          "fr",
-          "hi",
-          "es",
-          "pt"
+          "hi"
         ],
         "icon": "https://www.videasy.net/logo.png"
-      },
-      {
-        "id": "yoruix-13-mallumv",
-        "name": "MalluMV",
-        "description": "MalluMV direct links for South Indian movies",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "ta",
-          "te",
-          "hi",
-          "ml",
-          "kn"
-        ],
-        "icon": "https://mallumv.life/favicon.ico"
       },
       {
         "id": "yoruix-14-vidlink",
@@ -2240,12 +1818,7 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ta",
-          "te",
-          "id",
-          "pl",
-          "ar"
+          "hi"
         ],
         "icon": "https://www.google.com/s2/favicons?domain=cinema-city.pl&sz=128"
       },
@@ -2259,11 +1832,7 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ta",
-          "te",
-          "ml",
-          "kn"
+          "hi"
         ],
         "icon": "https://static.hbayy.com/simple-blog-13/prod/_nuxt/big-logo.DESZ4mBj.png"
       },
@@ -2304,9 +1873,7 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         ],
         "languages": [
           "en",
-          "hi",
-          "ta",
-          "te"
+          "hi"
         ],
         "icon": "https://www.google.com/s2/favicons?domain=allmovieland.cc&sz=128"
       },
@@ -2333,547 +1900,10 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
           "tv"
         ],
         "languages": [
-          "te",
           "hi",
           "en"
         ],
         "icon": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/movieblast.png"
-      },
-      {
-        "id": "yoruix-25-mycima",
-        "name": "MyCima",
-        "description": "Arabic streaming provider",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "ar"
-        ],
-        "icon": "https://www.google.com/s2/favicons?domain=wecima.show&sz=128"
-      }
-    ]
-  },
-  {
-    "id": "nuvio-saimuelbr-6",
-    "name": "Saimuelbr",
-    "author": "saimuelbr",
-    "description": "Portuguese (BR) content manifest.",
-    "tags": [
-      "Portuguese (BR)"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "pt"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/saimuelbr/saimuel-nuvio-repo/refs/heads/main/manifest.json",
-    "plugins": [
-      {
-        "id": "saimuelbr-0-fembed",
-        "name": "Fembed",
-        "description": "Fembed API - Filmes, Séries e Animes em Português.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "pt"
-        ],
-        "icon": "https://fembed.sx/assets/favicon.png"
-      },
-      {
-        "id": "saimuelbr-1-fshd",
-        "name": "FSHD",
-        "description": "FSHD - Séries em 1080p (Português).",
-        "types": [
-          "tv"
-        ],
-        "languages": [
-          "pt"
-        ],
-        "icon": "https://fshd.link/favicon.ico"
-      }
-    ]
-  },
-  {
-    "id": "nuvio-gowaru-8",
-    "name": "Gowaru",
-    "author": "Gowaru",
-    "description": "French content manifest for anime and movies.",
-    "tags": [
-      "French"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "fr"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/Gowaru/gowaru-nuvio-providers/refs/heads/main/manifest.json",
-    "plugins": [
-      {
-        "id": "gowaru-0-animesama",
-        "name": "Anime-Sama",
-        "description": "Un des plus gros catalogues français, très actif, sorties du jour.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://raw.githubusercontent.com/Anime-Sama/IMG/img/autres/logo.png"
-      },
-      {
-        "id": "gowaru-1-voiranime",
-        "name": "VoirAnime",
-        "description": "Un des plus gros catalogues français d'animes.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://lh3.googleusercontent.com/728eE_dzDC7HWN9Cs2eGkQg4Vlk1CqCJj3T8aAQs50srttRUl6pVmmD0O4t1Zxn4fdiVpPzcoPAzNS2EuUre29Dulw=s60"
-      },
-      {
-        "id": "gowaru-2-vostfree",
-        "name": "Vostfree",
-        "description": "Animes VF et VOSTFR en streaming et téléchargement.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://vostfree.ws/templates/Animix/images/logo.png"
-      },
-      {
-        "id": "gowaru-3-franime",
-        "name": "FRAnime",
-        "description": "Regarder des animes VF et VOSTFR gratuitement sur FRAnime.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://franime.fr/logo.png"
-      },
-      {
-        "id": "gowaru-4-frenchanime",
-        "name": "French-Anime",
-        "description": "Animes VF et VOSTFR en streaming gratuit sur French Anime.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://french-anime.com/templates/franime/images/favicon3.png"
-      },
-      {
-        "id": "gowaru-5-animevostfr",
-        "name": "AnimeVOSTFR",
-        "description": "Animes VF et VOSTFR en streaming gratuit on AnimeVOSTFR.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://animevostfr.org/wp-content/uploads/luffy-icon.jpg"
-      },
-      {
-        "id": "gowaru-6-animesultra",
-        "name": "AnimesUltra",
-        "description": "Animes en streaming VOSTFR et VF.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://animesultra.org/templates/animeultra/images/favicon.ico"
-      },
-      {
-        "id": "gowaru-7-jetanimes",
-        "name": "JetAnimes",
-        "description": "Regarder vos animes en streaming sur JetAnimes.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://vww.jetanimes.com/wp-content/uploads/2018/12/android-chrome-192x192.png"
-      },
-      {
-        "id": "gowaru-8-sekai",
-        "name": "Sekai",
-        "description": "Fournisseur spécialisé sur les gros animes. Streams directs très rapides sans iFrames.",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "fr"
-        ],
-        "icon": "https://sekai.one/favicon.ico"
-      }
-    ]
-  },
-  {
-    "id": "nuvio-mooncrown04-9",
-    "name": "MoonCrown",
-    "author": "mooncrown04",
-    "description": "Turkish content manifest for Nuvio.",
-    "tags": [
-      "Turkish"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "tr"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/mooncrown04/nuviotr/refs/heads/main/manifest.json",
-    "plugins": [
-      {
-        "id": "mooncrown04-0-moonvidmodyfilmdizi",
-        "name": "MoonVidmodyFilmDizi",
-        "description": "En yeni filmleri güvenli ve hızlı şekilde sunar.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "tr",
-          "en"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-1-mooncrownfilmm3u",
-        "name": "MoOnCrOwNFilmM3U",
-        "description": "PowerBoard, Zerk ve Lundeor kaynaklarından en yeni filmler.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-2-mooncrowndizim3u",
-        "name": "MoOnCrOwNDiziM3U",
-        "description": "PowerBoard, Zerk kaynaklarından en yeni diziler.",
-        "types": [
-          "tv"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-3-m3u",
-        "name": "M3u",
-        "description": "M3u Film, Dizi İzleme",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-4-mooncrownm3u",
-        "name": "MoOnCrOwN M3U",
-        "description": "Otomatik M3U Katalog ve Yayın Eklentisi",
-        "types": [
-          "tv",
-          "movie"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": "https://play-lh.googleusercontent.com/brwGNmr7IjA_MKk_TTPs0va10hdKE_bD_a1lnKoiMuCayW98EHpRv55edA6aEoJlmwfX=w240-h480"
-      },
-      {
-        "id": "mooncrown04-5-netmirror",
-        "name": "NetMirror",
-        "description": "Streaming links from netmirror (No iOS support).",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://net22.cc/favicon.ico"
-      },
-      {
-        "id": "mooncrown04-6-sinemacx",
-        "name": "SinemaCx",
-        "description": "Film, Dizi İzleme Uygulaması",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-7-diziyou",
-        "name": "DiziYou",
-        "description": "En kaliteli Türkçe dublaj ve altyazılı yabancı dizi izleme sitesidir.",
-        "types": [
-          "tv"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-8-fullhdfilmizlesene",
-        "name": "FullHdFilmizlesene",
-        "description": "Türkçe film, dizi ve anime - 5000+ HD içerik archive.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-9-sinewix",
-        "name": "SineWix",
-        "description": "Türkçe film, dizi ve anime - 5000+ HD içerik archive.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": "https://play-lh.googleusercontent.com/brwGNmr7IjA_MKk_TTPs0va10hdKE_bD_a1lnKoiMuCayW98EHpRv55edA6aEoJlmwfX=w240-h480"
-      },
-      {
-        "id": "mooncrown04-10-rec",
-        "name": "Rec",
-        "description": "En yeni dizileri güvenli ve hızlı şekilde sunar.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": "https://rectvapp.com.tr/wp-content/uploads/2024/08/cropped-cropped-Screenshot_2023-08-31_at_11.02.55_PM-removebg-preview-32x32.webp"
-      },
-      {
-        "id": "mooncrown04-11-jetfilmizle",
-        "name": "JetFilmizle",
-        "description": "Türkçe dublaj full HD filmler. Pixeldrain mp4 stream sağlar.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": "https://jetfilmizle.net/public/icons/apple-touch-icon.png"
-      },
-      {
-        "id": "mooncrown04-12-sezonlukdizi",
-        "name": "SezonlukDizi",
-        "description": "Türkçe dublaj ve altyazılı diziler.",
-        "types": [
-          "tv"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-13-webteizle",
-        "name": "WebteIzle",
-        "description": "Türkçe dublaj ve altyazılı filmler. VidMoly/Sibnet stream sağlar.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": "https://webteizle3.xyz/images/logo.png"
-      },
-      {
-        "id": "mooncrown04-14-filmmodu",
-        "name": "FilmModu",
-        "description": "Türkçe dublaj ve altyazılı full HD filmler.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": "https://filmmodu.rip/wp-content/uploads/2023/07/logo.png"
-      },
-      {
-        "id": "mooncrown04-15-altiyuzaltmisaltifilm",
-        "name": "AltiYuzAltmisAltiFilm",
-        "description": "Türkçe Dublaj ve Altyazılı Film izle",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "tr"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "mooncrown04-16-cinemacity",
-        "name": "CinemaCity",
-        "description": "Multi Language Provider",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en",
-          "hi",
-          "ar",
-          "tr"
-        ],
-        "icon": "https://i.postimg.cc/XYjKhS3b/cinemacity.png"
-      },
-      {
-        "id": "mooncrown04-17-vidlink",
-        "name": "Vidlink",
-        "description": "Vidlink streaming with encrypted TMDB ID",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "en"
-        ],
-        "icon": "https://vidlink.pro/favicon.ico"
-      }
-    ]
-  },
-  {
-    "id": "nuvio-kennethjys-10",
-    "name": "KennethJYS",
-    "author": "KennethJYS",
-    "description": "Latino content manifest from KennethJYS.",
-    "tags": [
-      "Latino"
-    ],
-    "types": [
-      "movie",
-      "tv"
-    ],
-    "languages": [
-      "es"
-    ],
-    "manifestUrl": "https://raw.githubusercontent.com/KennethJYS/Nuvio-Providers-Latino/refs/heads/main/manifest.json",
-    "plugins": [
-      {
-        "id": "kennethjys-0-lamovie",
-        "name": "LaMovie",
-        "description": "Streams en Latino/Español desde LaMovie. Vimeos, GoodStream, etc.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "es"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "kennethjys-1-cinecalidad",
-        "name": "CineCalidad",
-        "description": "Películas en Latino desde CineCalidad.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "es"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "kennethjys-2-embed69",
-        "name": "Embed69",
-        "description": "Streams en Latino/Español/Subtitulado desde Embed69.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "es"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "kennethjys-3-zoowomaniacos",
-        "name": "Zoowomaniacos",
-        "description": "Películas de culto, cine de autor y difíciles de encontrar.",
-        "types": [
-          "movie"
-        ],
-        "languages": [
-          "es"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "kennethjys-4-xupalace",
-        "name": "Xupalace",
-        "description": "Streams en Latino desde Xupalace.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "es"
-        ],
-        "icon": ""
-      },
-      {
-        "id": "kennethjys-5-seriesmetro",
-        "name": "SeriesMetro",
-        "description": "Streams en Latino desde SeriesMetro.",
-        "types": [
-          "movie",
-          "tv"
-        ],
-        "languages": [
-          "es"
-        ],
-        "icon": ""
       }
     ]
   }
@@ -3070,15 +2100,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Anime"
   },
   {
-    "id": "stremionet-animeflv",
-    "slug": "animeflv",
-    "name": "AnimES",
-    "manifestUrl": "https://pigamer37.alwaysdata.net/manifest.json",
-    "description": "Add AnimeAV1, Henaojara, TioAnime, Latanime & Apotoxin Fansub functionallity to Stremio, including catalogs, streams and metadata, even showing upcoming episodes in the calendar! Not affiliated with AnimeAV1, Henaojara, ",
-    "logo": "https://raw.githubusercontent.com/Pigamer37/animeflv-stremio-addon/refs/heads/main/views/AnimES.png",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-animestream",
     "slug": "animestream",
     "name": "AnimeStream",
@@ -3097,24 +2118,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Anime"
   },
   {
-    "id": "stremionet-arabcity",
-    "slug": "arabcity",
-    "name": "ArabCity",
-    "manifestUrl": "https://arabcity.fly.dev/manifest.json",
-    "description": "استمتع بمكتبة ضخمة من الأفلام والمسلسلات العربية",
-    "logo": "https://h.top4top.io/p_3660e08ap1.jpg",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-asian-tv",
-    "slug": "asian-tv",
-    "name": "Asian",
-    "manifestUrl": "https://k-drama-kq1pjckm.on-forge.com/manifest.json",
-    "description": "Discover Asian TV shows and movies. Catalog-only addon - use with your streaming addons (Torrentio, etc.)",
-    "logo": "https://k-drama-kq1pjckm.on-forge.com/logo.png",
-    "category": "Catalogs"
-  },
-  {
     "id": "stremionet-streamio-auto-subs",
     "slug": "streamio-auto-subs",
     "name": "Auto",
@@ -3122,15 +2125,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Stremio Subtitles Addon: AI translation of any movie or series into 30+ languages, timing untouched, no ads in subtitles. Works on Stremio, Kodi and Nuvio.",
     "logo": "https://auto-subs.com/assets/logo.png?v=2",
     "category": "Subtitles"
-  },
-  {
-    "id": "stremionet-betor-v3-oficial",
-    "slug": "betor-v3-oficial",
-    "name": "BeTor v3 Oficial",
-    "manifestUrl": "https://stremio-betor.onrender.com/manifest.json",
-    "description": "Busca de torrents brasileiros do BeTor",
-    "logo": "",
-    "category": "Streams"
   },
   {
     "id": "stremionet-bingecat-ai-search-catalog-manager",
@@ -3142,39 +2136,12 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-brazuca-torrents",
-    "slug": "brazuca-torrents",
-    "name": "Brazuca Torrents",
-    "manifestUrl": "https://94c8cb9f702d-brazuca-torrents.baby-beamup.club/manifest.json",
-    "description": "Fornece streams de filmes e series dublados de provedores de torrent. Suporta atualmente ApacheTorrent(+), BaixaFilmesTorrentHD(+), EraiRaws(+), HDRTorrent(+), NyaaSi(+), RedeTorrent(+), VacaTorrent(+). (This addon was m",
-    "logo": "https://i.imgur.com/KVpfrAk.png",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-canales-deportivos",
-    "slug": "canales-deportivos",
-    "name": "Canales Deportivos",
-    "manifestUrl": "https://139c618fc3f4-canales-deportivos.baby-beamup.club/manifest.json",
-    "description": "Canales deportivos en vivo (actualizado julio 2026)",
-    "logo": "https://upload.wikimedia.org/wikipedia/commons/2/2f/ESPN_wordmark.svg",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-cartoon-network",
     "slug": "cartoon-network",
     "name": "Cartoon Network",
     "manifestUrl": "https://e1fc7808b5de-stremio-cartoon-network.baby-beamup.club/manifest.json",
     "description": "The Cartoon Network Stremio Addon lets you stream a wide range of Cartoon Network shows directly within Stremio. It’s a community-made, unofficial addon.",
     "logo": "https://raw.githubusercontent.com/johnchrisdc/stremio-cartoon-network/refs/heads/main/potato-inc.png",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-cinetorrent",
-    "slug": "cinetorrent",
-    "name": "CineTorrent",
-    "manifestUrl": "https://150203dd784e-cinetorrent-addon.baby-beamup.club/manifest.json",
-    "description": "Find Multi Language Torrent Streams for Movies and TV Shows supports (Brazilian Portuguese and English) - (TV Shows Support Comming Soon)",
-    "logo": "https://i.ibb.co/RDtR0q0/Logo.jpg",
     "category": "Streams"
   },
   {
@@ -3223,15 +2190,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-fenixflix",
-    "slug": "fenixflix",
-    "name": "FenixFlix",
-    "manifestUrl": "https://fenixflix.fenixhub.online/manifest.json",
-    "description": "Addon de filmes, séries, novelas, doramas e animes dublados e legendados em português (PT-BR), com conteúdos em qualidade HD e 4K",
-    "logo": "https://files.catbox.moe/mtoh35.png",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-filtorrent",
     "slug": "filtorrent",
     "name": "Filtorrent",
@@ -3248,15 +2206,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Movies, series, anime, live TV, sports, 4K/REMUX sources, media libraries, and built-in subtitles in one Stremio addon.",
     "logo": "https://flixnest.app/flix-streams/static/icon.png",
     "category": "Subtitles"
-  },
-  {
-    "id": "stremionet-froststream",
-    "slug": "froststream",
-    "name": "FrostStream",
-    "manifestUrl": "https://froststream.cloutteam.com/manifest.json",
-    "description": "Filmes e séries com reprodução rapida, multiplas fontes para assistir, e sobretudo sem travamentos e com ótima qualidade. Aproveite sem interrupções.",
-    "logo": "https://i.imgur.com/yuG0ZIU.jpeg",
-    "category": "Streams"
   },
   {
     "id": "stremionet-gtsubs",
@@ -3292,15 +2241,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "manifestUrl": "https://hyper.stravo.site/local/manifest.json",
     "description": "Provides fast streams for movies and tv-series",
     "logo": "https://cdn.stravo.site/5/img/logo.png",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-ilcorsaroviola",
-    "slug": "ilcorsaroviola",
-    "name": "IlCorsaroViola",
-    "manifestUrl": "https://icv.stremio-italia.eu/manifest.json",
-    "description": "Streaming da UIndex, CorsaroNero DB local, Knaben e Jackettio con o senza Real-Debrid, Torbox e Alldebrid.",
-    "logo": "https://i.imgur.com/kZK4KKS.png",
     "category": "Streams"
   },
   {
@@ -3340,30 +2280,12 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-k-dramas-binged",
-    "slug": "k-dramas-binged",
-    "name": "K",
-    "manifestUrl": "https://83e20802dcf1-kdramacrush.baby-beamup.club/manifest.json",
-    "description": "Get daily-updated catalog of the latest Korean Dramas and Japanese Dramas with curated user lists. All 4 Catalogs: K-dramas - Latest, Trending Kdramas - This Week, MyDramaList - Top KDramas All Time, Japanese Drama - Lat",
-    "logo": "https://i.ibb.co/vxC9rTBZ/242-EB494-F0-D4-400-A-9931-C303251-F0-DAC.png",
-    "category": "Catalogs"
-  },
-  {
     "id": "stremionet-knightcrawler-elfhosted",
     "slug": "knightcrawler-elfhosted",
     "name": "KnightCrawler",
     "manifestUrl": "https://knightcrawler.elfhosted.com/manifest.json",
     "description": "KnightCrawler Community: torrent streams provided by popular trackers and DMM hashes",
     "logo": "https://elfhosted.com/images/logo.svg",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-latinobrid",
-    "slug": "latinobrid",
-    "name": "Latinobrid",
-    "manifestUrl": "https://latinobrid.stremx.net/manifest.json",
-    "description": "Tus películas y series en español latino, en la mejor calidad!",
-    "logo": "https://latinobrid.stremx.net/logo.png",
     "category": "Streams"
   },
   {
@@ -3403,24 +2325,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-mico-leao-dublado",
-    "slug": "mico-leao-dublado",
-    "name": "Mico",
-    "manifestUrl": "https://27a5b2bfe3c0-stremio-brazilian-addon.baby-beamup.club/manifest.json",
-    "description": "Assista a FILMES dublados em português de GRAÇA! HD e FULLHD!",
-    "logo": "https://i.ibb.co/YyPbHVT/icon.png",
-    "category": "Streams"
-  },
-  {
-    "id": "stremionet-mist",
-    "slug": "mist",
-    "name": "Mist",
-    "manifestUrl": "https://mist-sage.vercel.app/manifest.json",
-    "description": "HTTP Addon for chinese content",
-    "logo": "https://mist-sage.vercel.app/assets/icon.png",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-more-like-this",
     "slug": "more-like-this",
     "name": "More Like This",
@@ -3428,15 +2332,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Shows recommendations from various sources",
     "logo": "https://i.imgur.com/DHKJ7dT.png",
     "category": "Catalogs"
-  },
-  {
-    "id": "stremionet-muvibox",
-    "slug": "muvibox",
-    "name": "Muvibox",
-    "manifestUrl": "https://muvibox.znzcloud.my.id/manifest.json",
-    "description": "Movies, Series, Anime streams and substitles from Netflix, Disney+, Prime Video, Apple TV+, Paramount+, HBO Max, Crunchyroll, Vidio, etc. PRO version available on https://muvipro.inulpc.web.id/configure",
-    "logo": "https://cdn-icons-png.flaticon.com/512/2809/2809590.png",
-    "category": "Anime"
   },
   {
     "id": "stremionet-mytrakt-sync-elfhosted",
@@ -3618,15 +2513,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Streams"
   },
   {
-    "id": "stremionet-spanish-streams",
-    "slug": "spanish-streams",
-    "name": "Spanish Streams",
-    "manifestUrl": "https://965d83ef8484-stremio-latino.baby-beamup.club/manifest.json",
-    "description": "Películas y series con audio en español (latino, castellano o genérico). Catálogos y streams solo con fuentes que tengan audio en español.",
-    "logo": "https://965d83ef8484-stremio-latino.baby-beamup.club/logo.png",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-star-wars-universe",
     "slug": "star-wars-universe",
     "name": "Star Wars Universe",
@@ -3679,15 +2565,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Streaming Catalog Plus organizes general movies and series by platform (Netflix, Disney+, Prime Video, HBO Max, SkyShowtime and Crunchyroll), excluding kids content and adding initial-letter subcategories, region, langua",
     "logo": "https://scplus.duckdns.org/assets/scplus-stremio-neon-nova-5111.png",
     "category": "Catalogs"
-  },
-  {
-    "id": "stremionet-streamvix-elfhosted",
-    "slug": "streamvix-elfhosted",
-    "name": "StreamViX",
-    "manifestUrl": "https://streamvix.hayd.uk/%7B%22tmdbApiKey%22%3A%22%22%2C%22mediaFlowProxyUrl%22%3A%22%22%2C%22mediaFlowProxyPassword%22%3A%22%22%2C%22animeunityEnabled%22%3A%22on%22%2C%22animesaturnEnabled%22%3A%22on%22%2C%22animeworldEnabled%22%3A%22on%22%7D/manifest.json",
-    "description": "StreamViX addon con Vixsrc, Guardaserie, Altadefinizione, AnimeUnity, AnimeSaturn, AnimeWorld, Eurostreaming, TV ed Eventi Live",
-    "logo": "https://i.imgur.com/sPamibn.png",
-    "category": "Streams"
   },
   {
     "id": "stremionet-streamx",
@@ -3861,15 +2738,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Catalogs"
   },
   {
-    "id": "stremionet-top-x",
-    "slug": "top-x",
-    "name": "TOP X",
-    "manifestUrl": "https://topx.stremio-italia.eu/manifest.json",
-    "description": "Classifiche Top X con cover numerate HD per Nuvio & Stremio",
-    "logo": "https://topx.stremio-italia.eu/icons/topx-badge.png",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-torrent-catalogs",
     "slug": "torrent-catalogs",
     "name": "Torrent Catalogs",
@@ -3924,15 +2792,6 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Catalogs"
   },
   {
-    "id": "stremionet-yastream",
-    "slug": "yastream",
-    "name": "yastream",
-    "manifestUrl": "https://yastream.tamthai.de/manifest.json",
-    "description": "Yet Another Stream. Stream asian dramas, series and movies directly with multiple providers. Support catalogs with country selection. Powered by TMDB and TVDB for metadata",
-    "logo": "https://yastream.tamthai.de/img/yas.png",
-    "category": "Streams"
-  },
-  {
     "id": "stremionet-youtubio-elfhosted",
     "slug": "youtubio-elfhosted",
     "name": "YouTubio",
@@ -3958,14 +2817,5 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "description": "Global music charts, trending tracks, direct Audius MP3 & 320kbps audio streams with optional Last.fm scrobble sync.",
     "logo": "https://raw.githubusercontent.com/Thsandorh/Flix-music/main/icon.png",
     "category": "Music"
-  },
-  {
-    "id": "stremionet-yukistreams",
-    "slug": "yukistreams",
-    "name": "Yukistreams",
-    "manifestUrl": "https://stremio.yukistreams.xyz/manifest.json",
-    "description": "Asian streaming gateway for Stremio — anime and Asian drama (Korean / Japanese / Chinese / Hong Kong primary, with Thai / Filipino sources alongside), plus international movies and series. Anime catalogs include genre/ye",
-    "logo": "https://stremio.yukistreams.xyz/assets/yukistreams-thumbnail.png",
-    "category": "Anime"
   }
 ];

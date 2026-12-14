@@ -359,12 +359,14 @@ class NativePlayerActivity : AppCompatActivity() {
         setupDoubleTapSeekGestures()
         root.addView(playerView)
 
-        loadingIndicator = ProgressBar(this).apply {
+        loadingIndicator = ProgressBar(this, null, android.R.attr.progressBarStyleLarge).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER
             )
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#E50914"))
             visibility = View.VISIBLE
         }
         root.addView(loadingIndicator)

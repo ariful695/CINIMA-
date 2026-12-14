@@ -171,36 +171,6 @@ function inferPluginLanguage(
   if (tags.includes('bengali') || name.includes('bengali') || name.includes('bangla')) {
     return 'Bengali';
   }
-  if (tags.includes('tamil') || name.includes('tamil')) {
-    return 'Tamil';
-  }
-  if (tags.includes('telugu') || name.includes('telugu')) {
-    return 'Telugu';
-  }
-  if (tags.includes('arabic') || tags.includes('3rabi')) {
-    return 'Arabic';
-  }
-  if (tags.includes('french')) {
-    return 'French';
-  }
-  if (tags.includes('german')) {
-    return 'German';
-  }
-  if (tags.includes('italian')) {
-    return 'Italian';
-  }
-  if (tags.includes('turkish')) {
-    return 'Turkish';
-  }
-  if (tags.includes('indonesian') || tags.includes('indos')) {
-    return 'Indonesian';
-  }
-  if (tags.includes('vietnamese')) {
-    return 'Vietnamese';
-  }
-  if (name.includes('anime')) {
-    return 'Japanese';
-  }
   if (tags.includes('english')) {
     return 'English';
   }
@@ -405,13 +375,30 @@ export function getInitialDefaultRepositories(): CloudStreamRepository[] {
 export const cloudStreamRepoService = {
   getRepositories(): CloudStreamRepository[] {
     const hindiMigrationKey = 'kinostream_cs_hindi_migrated_v5';
-    const deadRepoIds = new Set(['extcloud', 'sarapcanagii', 'king', 'cuxplug', 'turkish']);
+    const langCleanupMigrationKey = 'kinostream_cs_hindi_bn_eng_only_v1';
+    const deadRepoIds = new Set([
+      'extcloud', 'sarapcanagii', 'king', 'cuxplug', 'turkish',
+      'mega', '3rabi', 'indostream', 'cloudx', 'dogior', 'diegon',
+      'cskarma', 'cakestwix', 'lawlietrepo', 'italianprovider', 'saimuel',
+      'arabcity', 'french', 'german', 'vietnamese',
+    ]);
     const deadRepoUrlSnippets = [
       'duro92/extcloud',
       'sarapcanagii/pitipitii',
       'kinglucius/cs-extensions',
       'ycngmn/cuxplug',
       'kraptor123/cs-kraptor',
+      'kraptor123/cs-karma',
+      'self-similarity/megarepo',
+      'abodabodd/re-3arabi',
+      'tekuma25/indostream',
+      'asm0d3usx/cloudx',
+      'dogior/dogiorshadenough',
+      'diegon7771/italiainstreaming',
+      'cakestwix/cloudstream-extensions-uk',
+      'lawlietbr/lietrepo',
+      'gian-fr/italianprovider',
+      'saimuelbr/saimuelrepo',
     ];
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
@@ -437,21 +424,28 @@ export const cloudStreamRepoService = {
                 changed = true;
                 nextRepo = { ...nextRepo, url: dirMatch.directInstall };
               }
-              const nextProviders = (nextRepo.providers || []).map((prov) => {
-                const inferred = inferPluginLanguage(prov.name, dirMatch?.tags);
-                if (inferred === 'Hindi') {
-                  if (prov.lang !== 'Hindi' || !prov.downloaded) {
-                    changed = true;
-                    return { ...prov, lang: 'Hindi', downloaded: true };
+              const allowedNames = dirMatch ? new Set(dirMatch.plugins.map((p) => p.name.toLowerCase())) : null;
+              const nextProviders = (nextRepo.providers || [])
+                .filter((prov) => !allowedNames || allowedNames.has(prov.name.toLowerCase()))
+                .map((prov) => {
+                  const inferred = inferPluginLanguage(prov.name, dirMatch?.tags);
+                  if (inferred === 'Hindi' || inferred === 'Bengali') {
+                    if (prov.lang !== inferred || !prov.downloaded) {
+                      changed = true;
+                      return { ...prov, lang: inferred, downloaded: true };
+                    }
                   }
-                }
-                return prov;
-              });
+                  return prov;
+                });
+              if (nextProviders.length !== (nextRepo.providers || []).length) {
+                changed = true;
+              }
               return { ...nextRepo, providers: nextProviders };
             });
 
-          if (localStorage.getItem(hindiMigrationKey) !== '1') {
+          if (localStorage.getItem(hindiMigrationKey) !== '1' || localStorage.getItem(langCleanupMigrationKey) !== '1') {
             localStorage.setItem(hindiMigrationKey, '1');
+            localStorage.setItem(langCleanupMigrationKey, '1');
             localStorage.setItem('kinostream_cs_hindi_migrated_v3', '1');
             localStorage.setItem('kinostream_cs_hindi_migrated_v4', '1');
             const existingIds = new Set(migratedRaw.map((r) => r.id.toLowerCase()));
@@ -463,19 +457,13 @@ export const cloudStreamRepoService = {
                 changed = true;
               }
             }
-            // Trim non-Hindi default repos unless user has custom entries so default list stays Hindi & Dual-Audio focused
-            const nonHindiDefaultIds = new Set(['cspr', 'mega', 'dogior', 'cskarma']);
-            const trimmed = migratedRaw.filter((r) => !nonHindiDefaultIds.has(r.id.toLowerCase()));
-            if (trimmed.length !== migratedRaw.length && trimmed.length > 0) {
-              migratedRaw = trimmed;
-              changed = true;
-            }
             const hindiPriorityRank: Record<string, number> = {
               phisher: 0,
               megix: 1,
               cncverse: 2,
               netmirror: 3,
               redowan: 4,
+              cspr: 5,
             };
             const reordered = [...migratedRaw].sort((a, b) => {
               const ra = hindiPriorityRank[a.id.toLowerCase()] ?? 10;
@@ -499,6 +487,7 @@ export const cloudStreamRepoService = {
     } catch {}
     localStorage.setItem('kinostream_cs_hindi_migrated_v3', '1');
     localStorage.setItem(hindiMigrationKey, '1');
+    localStorage.setItem(langCleanupMigrationKey, '1');
     const defaults = getInitialDefaultRepositories();
     this.saveRepositories(defaults);
     return defaults;

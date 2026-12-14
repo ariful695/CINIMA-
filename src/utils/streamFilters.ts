@@ -40,6 +40,60 @@ export function extractLanguageTags(audioLanguage?: string): string[] {
   return tags;
 }
 
+const DISALLOWED_STREAM_LANGS = new Set([
+  'tamil',
+  'telugu',
+  'malayalam',
+  'kannada',
+  'marathi',
+  'punjabi',
+  'french',
+  'japanese',
+  'korean',
+  'spanish',
+  'italian',
+  'portuguese',
+  'german',
+  'russian',
+  'ukrainian',
+  'arabic',
+  'turkish',
+  'indonesian',
+  'thai',
+  'chinese',
+]);
+
+/**
+ * Allows Hindi, Bengali, Dual/Multi containing Hindi or Bengali, pure English,
+ * or untagged Original streams from allowed Hindi/Bengali/English providers.
+ * Rejects other-language streams and Dual/Multi streams without Hindi or Bengali.
+ */
+export function isAllowedStreamLanguage(audioLanguage?: string, label?: string): boolean {
+  const combined = `${audioLanguage || ''} ${label || ''}`.trim();
+  const tags = extractLanguageTags(audioLanguage).map((t) => t.toLowerCase());
+  const labelTags = label ? extractLanguageTags(label).map((t) => t.toLowerCase()) : [];
+  const allTags = Array.from(new Set([...tags, ...labelTags]));
+
+  const hasHindi = allTags.includes('hindi');
+  const hasBengali = allTags.includes('bengali');
+  if (hasHindi || hasBengali) {
+    return true;
+  }
+
+  const hasDisallowed = allTags.some((t) => DISALLOWED_STREAM_LANGS.has(t));
+  if (hasDisallowed) {
+    return false;
+  }
+
+  // Dual / Multi audio MUST include Hindi or Bengali
+  if (/\b(dual|multi)[\s_-]?(audio)?\b|\+/i.test(combined)) {
+    return false;
+  }
+
+  // Pure English or untagged Original without disallowed markers
+  return true;
+}
+
 export function getCanonicalProviderName(source: StreamSource): string {
   if (source.extensionName?.trim()) {
     return source.extensionName.trim();
@@ -301,12 +355,6 @@ export function getAvailableLanguages(sources: StreamSource[]): Array<{ lang: st
   const counts: Record<string, number> = {
     Hindi: 0,
     Bengali: 0,
-    Tamil: 0,
-    Telugu: 0,
-    Malayalam: 0,
-    Kannada: 0,
-    Punjabi: 0,
-    Marathi: 0,
     English: 0,
   };
   for (const s of sources) {
@@ -317,18 +365,6 @@ export function getAvailableLanguages(sources: StreamSource[]): Array<{ lang: st
         counts['Hindi'] += 1;
       } else if (lower.includes('bengali') || lower.includes('bangla')) {
         counts['Bengali'] += 1;
-      } else if (lower.includes('tamil')) {
-        counts['Tamil'] += 1;
-      } else if (lower.includes('telugu')) {
-        counts['Telugu'] += 1;
-      } else if (lower.includes('malayalam')) {
-        counts['Malayalam'] += 1;
-      } else if (lower.includes('kannada')) {
-        counts['Kannada'] += 1;
-      } else if (lower.includes('punjabi')) {
-        counts['Punjabi'] += 1;
-      } else if (lower.includes('marathi')) {
-        counts['Marathi'] += 1;
       } else if (lower.includes('english') || lower.includes('eng')) {
         counts['English'] += 1;
       }
@@ -337,12 +373,6 @@ export function getAvailableLanguages(sources: StreamSource[]): Array<{ lang: st
   return [
     { lang: 'Hindi', count: counts['Hindi'] },
     { lang: 'Bengali', count: counts['Bengali'] },
-    { lang: 'Tamil', count: counts['Tamil'] },
-    { lang: 'Telugu', count: counts['Telugu'] },
-    { lang: 'Malayalam', count: counts['Malayalam'] },
-    { lang: 'Kannada', count: counts['Kannada'] },
-    { lang: 'Punjabi', count: counts['Punjabi'] },
-    { lang: 'Marathi', count: counts['Marathi'] },
     { lang: 'English', count: counts['English'] },
   ].filter((item) => item.count > 0);
 }

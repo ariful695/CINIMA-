@@ -62,6 +62,12 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     companion object {
+        @Volatile
+        var preferTmdbImageProxy: Boolean = false
+
+        @Volatile
+        var tmdbApiDirectBlocked: Boolean = false
+
         fun tmdbImageUrl(path: String?, size: String = "w500"): String? {
             val clean = path?.trim().orEmpty()
             if (clean.isBlank()) return null
@@ -72,6 +78,58 @@ class AvoRepository(private val prefs: AppPreferences) {
             } else {
                 "https://image.tmdb.org/t/p/$effectiveSize/$clean"
             }
+        }
+
+        fun tmdbImageProxyUrl(serverBaseUrl: String, directUrl: String): String? {
+            val base = serverBaseUrl.trim().trimEnd('/')
+            if (base.isBlank() || directUrl.isBlank()) return null
+            if (directUrl.contains("/api/proxy", ignoreCase = true)) return directUrl
+            return "$base/api/proxy?url=${encode(directUrl)}"
+        }
+
+        fun tmdbImageCandidates(
+            path: String?,
+            secondaryPath: String? = null,
+            size: String = "w500",
+            serverBaseUrl: String? = null
+        ): List<String> {
+            val candidates = linkedSetOf<String>()
+            fun addForPath(rawPath: String?, reqSize: String) {
+                val direct = tmdbImageUrl(rawPath, reqSize) ?: return
+                val proxied = serverBaseUrl?.let { tmdbImageProxyUrl(it, direct) }
+                if (preferTmdbImageProxy && proxied != null) {
+                    candidates.add(proxied)
+                    candidates.add(direct)
+                } else {
+                    candidates.add(direct)
+                    if (proxied != null) candidates.add(proxied)
+                }
+            }
+            addForPath(path, size)
+            addForPath(secondaryPath, size)
+            if (size != "w500" && size != "original") {
+                addForPath(path, "w500")
+                addForPath(secondaryPath, "w500")
+            }
+            return candidates.toList()
+        }
+
+        fun isAllowedStreamLanguage(source: StreamSource): Boolean {
+            val combined = "${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()}"
+            val hasHindi = Regex("\\bhindi\\b|\\bhin\\b|\\bbollywood\\b|desiflix|hindmovie", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+            val hasBengali = Regex("\\bbengali\\b|\\bbangla\\b|\\bbn\\b|\\bbdix\\b|banglaplex|redowan", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+            if (hasHindi || hasBengali) return true
+
+            val hasDisallowedLang = Regex(
+                "\\b(tamil|telugu|malayalam|kannada|punjabi|marathi|gujarati|bhojpuri|odia|assamese|korean|french|vostfr|truefrench|spanish|castellano|latino|italian|portuguese|german|deutsch|russian|ukrainian|arabic|turkish|indonesian|thai|vietnamese|polish|dutch|swedish|japanese|chinese|mandarin|cantonese)\\b",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(combined)
+            if (hasDisallowedLang) return false
+
+            val hasDualOrMulti = Regex("\\bdual\\b|\\bmulti\\b|\\+", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+            if (hasDualOrMulti) return false
+
+            return true
         }
 
         private fun encode(v: String): String =
@@ -86,7 +144,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 .header("User-Agent", "AVOPLAY-Android/1.2 (Linux; Android)")
                 .build()
             val customClient = if (timeoutReadSec != 28L) {
-                client.newBuilder().readTimeout(timeoutReadSec, TimeUnit.SECONDS).build()
+                client.newBuilder()
+                    .connectTimeout(minOf(timeoutReadSec, 12L), TimeUnit.SECONDS)
+                    .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
+                    .build()
             } else {
                 client
             }
@@ -110,7 +171,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                     .header("User-Agent", "AVOPLAY-Android/1.2 (Linux; Android)")
                     .build()
                 val customClient = if (timeoutReadSec != 28L) {
-                    client.newBuilder().readTimeout(timeoutReadSec, TimeUnit.SECONDS).build()
+                    client.newBuilder()
+                        .connectTimeout(minOf(timeoutReadSec, 12L), TimeUnit.SECONDS)
+                        .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
+                        .build()
                 } else {
                     client
                 }
@@ -128,19 +192,33 @@ class AvoRepository(private val prefs: AppPreferences) {
         val queryParts = params.entries.joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }
         val suffix = if (queryParts.isNotBlank()) "&$queryParts" else ""
 
-        // 1. Direct TMDB API first (fast & independent of backend cold start)
         val directUrl = "https://api.themoviedb.org/3$cleanEndpoint?api_key=${BuildConfig.TMDB_API_KEY}&language=en-US$suffix"
-        getText(directUrl, 10)?.let { body ->
+        val proxyUrl = "${baseUrl()}/api/tmdb$cleanEndpoint?language=en-US$suffix"
+
+        if (!tmdbApiDirectBlocked) {
+            // 1. Direct TMDB API first with short 4s timeout so ISP blocks fail fast
+            getText(directUrl, 4)?.let { body ->
+                try {
+                    return JSONObject(body)
+                } catch (_: Exception) {
+                }
+            }
+            tmdbApiDirectBlocked = true
+            preferTmdbImageProxy = true
+        }
+
+        // 2. Fallback via server /api/tmdb proxy (if ISP blocks api.themoviedb.org)
+        getText(proxyUrl, 16)?.let { body ->
             try {
                 return JSONObject(body)
             } catch (_: Exception) {
             }
         }
 
-        // 2. Fallback via server /api/tmdb proxy (if ISP blocks api.themoviedb.org)
-        val proxyUrl = "${baseUrl()}/api/tmdb$cleanEndpoint?language=en-US$suffix"
-        getText(proxyUrl, 16)?.let { body ->
+        // 3. Final direct retry in case server backend is sleeping
+        getText(directUrl, 8)?.let { body ->
             try {
+                tmdbApiDirectBlocked = false
                 return JSONObject(body)
             } catch (_: Exception) {
             }
@@ -584,23 +662,36 @@ class AvoRepository(private val prefs: AppPreferences) {
         val primary = text.trim()
         val tags = mutableListOf<String>()
         if (Regex("\\bhindi\\b|\\bhin\\b|\\bbollywood\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Hindi")
+        if (Regex("\\bbengali\\b|\\bbangla\\b|\\bben\\b|\\bbn\\b|\\bbdix\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Bengali")
         if (Regex("\\benglish\\b|\\beng\\b|🇬🇧|🇺🇸", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("English")
         if (Regex("\\btamil\\b|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Tamil")
         if (Regex("\\btelugu\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Telugu")
         if (Regex("\\bmalayalam\\b|\\bmal\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Malayalam")
         if (Regex("\\bkannada\\b|\\bkan\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Kannada")
-        if (Regex("\\bbengali\\b|\\bbangla\\b|\\bben\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Bengali")
-        if (Regex("\\bjapanese\\b|\\bjpn\\b|\\bsub\\b|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Japanese")
+        if (Regex("\\bpunjabi\\b|\\bmarathi\\b|\\bgujarati\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Regional")
+        if (Regex("\\bjapanese\\b|\\bjpn\\b|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Japanese")
         if (Regex("\\bkorean\\b|\\bkor\\b|🇰🇷", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Korean")
+        if (Regex("\\bfrench\\b|\\bvostfr\\b|\\btruefrench\\b|🇫🇷", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("French")
+        if (Regex("\\bspanish\\b|\\bcastellano\\b|\\blatino\\b|🇪🇸", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Spanish")
+        if (Regex("\\bitalian\\b|\\bita\\b|🇮🇹", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Italian")
+        if (Regex("\\bportuguese\\b|\\bpt-br\\b|🇧🇷|🇵🇹", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Portuguese")
+        if (Regex("\\bgerman\\b|\\bdeutsch\\b|🇩🇪", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("German")
+        if (Regex("\\brussian\\b|\\bukrainian\\b|🇷🇺|🇺🇦", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Russian")
+        if (Regex("\\barabic\\b|\\bturkish\\b|\\bindonesian\\b|\\bthai\\b|\\bchinese\\b|\\bmandarin\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Foreign")
         val hasDualOrMultiHint = Regex("\\bdual\\s*audio\\b|\\bmulti\\s*audio\\b|\\bdual\\b|\\bmulti\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)
         if (tags.size >= 2) return tags.take(2).joinToString(" / ")
         if (tags.size == 1) {
             if (hasDualOrMultiHint && tags.first() == "Hindi") return "Dual Audio (Hindi)"
+            if (hasDualOrMultiHint && tags.first() == "Bengali") return "Dual Audio (Bengali)"
             return tags.first()
         }
         val dedicatedHindiSource = Regex("desiflix|bollywood|hindi-nuvio|hindmovie", RegexOption.IGNORE_CASE).containsMatchIn(providerName)
         if (dedicatedHindiSource) {
             return if (hasDualOrMultiHint) "Dual Audio (Hindi)" else "Hindi"
+        }
+        val dedicatedBengaliSource = Regex("banglaplex|redowan|bdix", RegexOption.IGNORE_CASE).containsMatchIn(providerName)
+        if (dedicatedBengaliSource) {
+            return if (hasDualOrMultiHint) "Dual Audio (Bengali)" else "Bengali"
         }
         if (hasDualOrMultiHint) {
             return "Dual Audio"
@@ -1069,15 +1160,24 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val hindiRegex = Regex(
-            "hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|animesalt|animedekho|animeworld|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|banglaplex|redowan|plavio",
+            "hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|animesalt|animedekho|animeworld|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|plavio",
             RegexOption.IGNORE_CASE
         )
+        val bengaliRegex = Regex("bangla|bengali|bdix|redowan", RegexOption.IGNORE_CASE)
+        val foreignPluginRegex = Regex(
+            "tamil|telugu|malayalam|kannada|punjabi|marathi|french|vostfr|spanish|latino|italian|portuguese|german|turkish|arabic|indonesian|ukrainian|korean|russian|tamilblasters|tamilmv|isaidub|mallumv|dvdplay|kisskh",
+            RegexOption.IGNORE_CASE
+        )
+        val allowedPluginLangs = setOf("", "en", "hi", "bn", "ba", "all", "multi")
 
         val out = mutableListOf<StreamSource>()
         for ((repo, plugins) in reposWithPlugins) {
             val compatible = plugins.filter { p ->
                 val low = p.name.lowercase()
+                val langLow = p.language.lowercase().trim()
                 if (Regex("\\b(iptv|livetv|live\\s*tv|sport|cric|radio|tv\\s*channels?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+                    false
+                } else if (foreignPluginRegex.containsMatchIn(low) || (langLow.isNotBlank() && langLow !in allowedPluginLangs)) {
                     false
                 } else if (p.tvTypes.isEmpty()) {
                     true
@@ -1088,17 +1188,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                 } else {
                     p.tvTypes.any { Regex("movie|tvseries|asian|drama|anime|cartoon", RegexOption.IGNORE_CASE).containsMatchIn(it) }
                 }
-            }.ifEmpty { plugins }
+            }
+            if (compatible.isEmpty()) continue
 
             var addedForRepo = 0
             for (plugin in compatible.take(5)) {
                 if (addedForRepo >= 3) break
                 val pLow = plugin.name.lowercase()
                 val match = when {
+                    bengaliRegex.containsMatchIn(pLow) ->
+                        pickCandidate { Regex("bengali|bangla|hindi|dual", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
                     hindiRegex.containsMatchIn(pLow) ->
                         pickCandidate { Regex("hindi|dual", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
                     pLow.contains("anime") || pLow.contains("ani") || pLow.contains("toon") ->
-                        pickCandidate { Regex("japanese|hindi|anime|sub|dub", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
+                        pickCandidate { Regex("hindi|bengali|english|anime|dub", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
                     else ->
                         pickCandidate { it.isDirectPlayable && !it.url.contains("remux=1", true) }
                 } ?: continue
@@ -1128,8 +1231,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val allNuvio = (DefaultProviders.NUVIO_REPOS + customProviders.filter { it.kind == ProviderKind.NUVIO })
             .filter { !disabledIds.contains(it.id) }
-        val hindiPriorityUrls = allNuvio.take(5).map { it.manifestUrl }
-        val generalUrls = allNuvio.drop(5).map { it.manifestUrl }
+        val hindiPriorityUrls = allNuvio.take(4).map { it.manifestUrl }
+        val generalUrls = allNuvio.drop(4).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
 
         val enabledCloudStream = (DefaultProviders.CLOUDSTREAM_REPOS + customProviders.filter { it.kind == ProviderKind.CLOUDSTREAM })
@@ -1153,10 +1256,11 @@ class AvoRepository(private val prefs: AppPreferences) {
         val accumulatedSubs = mutableListOf<SubtitleTrack>()
 
         suspend fun emitBatch(newSources: List<StreamSource>, newSubs: List<SubtitleTrack>) {
-            if (newSources.isEmpty() && newSubs.isEmpty()) return
+            val allowedSources = newSources.filter { isAllowedStreamLanguage(it) }
+            if (allowedSources.isEmpty() && newSubs.isEmpty()) return
             val snapshot = mutex.withLock {
                 val existingKeys = accumulatedSources.map { "${it.id}::${it.url}::${it.audioLanguage}" }.toSet()
-                newSources.forEach { src ->
+                allowedSources.forEach { src ->
                     if (!existingKeys.contains("${src.id}::${src.url}::${src.audioLanguage}")) {
                         accumulatedSources.add(src)
                     }
@@ -1602,7 +1706,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                         for (i in 0 until arr.length()) {
                             val obj = arr.optJSONObject(i) ?: continue
                             val title = obj.optString("title").trim()
-                            val logoUrl = resolveServerUrl(obj.optString("logo"))
+                            val logoUrl = resolveServerUrl(
+                                obj.optString("image").ifBlank { obj.optString("logo") }
+                            )
                             if (title.isNotBlank()) {
                                 catTitles.add(title)
                                 if (logoUrl.isNotBlank()) {
@@ -1850,147 +1956,6 @@ class AvoRepository(private val prefs: AppPreferences) {
         return if (k1 <= k2) "$k1-vs-$k2" else "$k2-vs-$k1"
     }
 
-    private suspend fun fetchEspnScoreboardEvents(
-        channels: List<LiveChannel>
-    ): List<LiveEventItem> = coroutineScope {
-        // Strictly separate dedicated "A vs B" match channels from general sports TV channels
-        val matchTitledChannels = channels.mapNotNull { ch ->
-            if (isHighlightOrPromo("${ch.name} ${ch.group}")) return@mapNotNull null
-            val pair = extractTeamPair(ch.name) ?: return@mapNotNull null
-            Triple(ch, pair.first, pair.second)
-        }
-
-        val generalSportsBroadcasters = channels.filter { ch ->
-            !isMatchTitledChannel(ch.name) &&
-                !isHighlightOrPromo("${ch.name} ${ch.group}") &&
-                Regex("star sports|willow|ten sports|sony ten|sonyliv|t sports|ptv sports|geo super|sky sports|tnt sports|bein|espn|tsn|fancode|a sports|astro cricket|super sport|dazn", RegexOption.IGNORE_CASE)
-                    .containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}")
-        }
-
-        val cricketBroadcasters = generalSportsBroadcasters.filter { ch ->
-            Regex("cricket|willow|star sports|t sports|ptv|geo super|ten sports|sony|crichd|astro cricket|a sports|fancode|sky sports", RegexOption.IGNORE_CASE)
-                .containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}")
-        }
-        val footballBroadcasters = generalSportsBroadcasters.filter { ch ->
-            Regex("football|soccer|sky sports|tnt|bein|espn|tsn|sony|dazn|arena|fancode|star sports", RegexOption.IGNORE_CASE)
-                .containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}")
-        }
-
-        val endpoints = listOf(
-            "Football" to "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard",
-            "Cricket" to "https://site.api.espn.com/apis/site/v2/sports/cricket/8032/scoreboard",
-            "Cricket" to "https://site.api.espn.com/apis/site/v2/sports/cricket/8048/scoreboard"
-        )
-
-        endpoints.map { (sport, url) ->
-            async {
-                val body = getText("${baseUrl()}/api/proxy?url=${encode(url)}", 9)
-                    ?: getText(url, 8)
-                    ?: return@async emptyList<LiveEventItem>()
-                try {
-                    val json = JSONObject(body)
-                    val leagueName = json.optJSONArray("leagues")?.optJSONObject(0)?.optString("shortName")
-                        ?.ifBlank { json.optJSONArray("leagues")?.optJSONObject(0)?.optString("name") }
-                        ?: sport
-                    val evArr = json.optJSONArray("events") ?: return@async emptyList()
-                    buildList {
-                        for (i in 0 until minOf(18, evArr.length())) {
-                            val ev = evArr.optJSONObject(i) ?: continue
-                            val id = ev.optString("id").ifBlank { "$sport-$i" }
-                            val comp = ev.optJSONArray("competitions")?.optJSONObject(0)
-                            val competitors = comp?.optJSONArray("competitors")
-                            val team1Obj = competitors?.optJSONObject(0)
-                            val team2Obj = competitors?.optJSONObject(1)
-                            val teamA = team1Obj?.optJSONObject("team")?.optString("shortDisplayName")
-                                ?.ifBlank { team1Obj.optJSONObject("team")?.optString("displayName") }
-                                .orEmpty()
-                            val teamB = team2Obj?.optJSONObject("team")?.optString("shortDisplayName")
-                                ?.ifBlank { team2Obj.optJSONObject("team")?.optString("displayName") }
-                                .orEmpty()
-                            val flagA = team1Obj?.optJSONObject("team")?.optString("logo")?.takeIf { it.isNotBlank() }
-                                ?: resolveCountryFlagUrl(teamA)
-                            val flagB = team2Obj?.optJSONObject("team")?.optString("logo")?.takeIf { it.isNotBlank() }
-                                ?: resolveCountryFlagUrl(teamB)
-                            val scoreA = team1Obj?.optString("score").orEmpty()
-                            val scoreB = team2Obj?.optString("score").orEmpty()
-                            val statusObj = ev.optJSONObject("status")
-                            val state = statusObj?.optJSONObject("type")?.optString("state").orEmpty()
-                            val statusDetail = statusObj?.optJSONObject("type")?.optString("shortDetail")
-                                ?.ifBlank { statusObj.optJSONObject("type")?.optString("description") }
-                                .orEmpty()
-                            val startMs = parseIsoUtcMs(ev.optString("date")) ?: 0L
-                            val normalizedStatus = when {
-                                state.equals("in", ignoreCase = true) -> "live"
-                                state.equals("post", ignoreCase = true) -> "recent"
-                                else -> "upcoming"
-                            }
-                            val isLiveState = normalizedStatus == "live"
-                            if (normalizedStatus == "recent" && size >= 6) continue
-
-                            val matchTitle = if (teamA.isNotBlank() && teamB.isNotBlank()) {
-                                "$teamA vs $teamB"
-                            } else {
-                                ev.optString("shortName").ifBlank { ev.optString("name") }
-                            }
-                            val scoreLine = if (scoreA.isNotBlank() && scoreB.isNotBlank()) {
-                                "$teamA $scoreA - $scoreB $teamB"
-                            } else ""
-
-                            // Only attach a match channel if BOTH teams match this exact fixture
-                            val exactMatchChannels = if (teamA.isNotBlank() && teamB.isNotBlank()) {
-                                matchTitledChannels
-                                    .filter { (_, cA, cB) -> teamsMatch(teamA, teamB, cA, cB) }
-                                    .map { it.first }
-                            } else emptyList()
-
-                            val isDedicated = exactMatchChannels.isNotEmpty()
-                            val broadcasters = if (sport == "Cricket") cricketBroadcasters else footballBroadcasters
-                            val attached = if (isDedicated) {
-                                exactMatchChannels.take(10)
-                            } else {
-                                // Never attach another match's channel — only general sport broadcasters
-                                broadcasters.take(10)
-                            }
-
-                            val firstCh = attached.firstOrNull()
-                            add(
-                                LiveEventItem(
-                                    id = "espn-$sport-$id",
-                                    title = matchTitle,
-                                    category = sport,
-                                    imageUrl = firstCh?.logo ?: flagA,
-                                    teamA = teamA,
-                                    teamB = teamB,
-                                    teamAFlag = flagA,
-                                    teamBFlag = flagB,
-                                    statusText = statusDetail.ifBlank {
-                                        when (normalizedStatus) {
-                                            "live" -> "LIVE"
-                                            "recent" -> "ENDED"
-                                            else -> "UPCOMING"
-                                        }
-                                    },
-                                    status = normalizedStatus,
-                                    matchType = sport,
-                                    startTimeMs = startMs,
-                                    channelId = if (isDedicated) firstCh?.id else null,
-                                    streamUrl = if (isDedicated) firstCh?.streamUrl else null,
-                                    league = leagueName,
-                                    score = scoreLine,
-                                    isLive = isLiveState,
-                                    channels = attached,
-                                    hasDedicatedStream = isDedicated
-                                )
-                            )
-                        }
-                    }
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
-        }.awaitAll().flatten()
-    }
-
     suspend fun getLiveEvents(channels: List<LiveChannel> = emptyList()): List<LiveEventItem> = coroutineScope {
         val nowMs = System.currentTimeMillis()
 
@@ -2079,9 +2044,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                             continue
                         }
 
-                        // NEVER attach random generic catalog channels to PlayFy events!
-                        // If inline servers aren't populated yet, keep channelId="event:$id" so tapping Watch
-                        // resolves /api/playfy/stream/tv/event:<id>.json specifically for THIS match.
                         add(
                             LiveEventItem(
                                 id = if (id.isNotBlank()) "playfy-$id" else "playfy-ev-$i",
@@ -2159,12 +2121,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         }
 
-        val espnJob = async { fetchEspnScoreboardEvents(channels) }
-
         val playfyEvents = playfyJob.await()
-        val espnEvents = espnJob.await()
 
-        // Merge PlayFy + CricFy match events first, deduplicating by exact team-pair match and combining their feeds
+        // Merge ONLY PlayFy + CricFy match events, deduplicating by exact team-pair match and combining their feeds
         val mergedEvents = mutableListOf<LiveEventItem>()
         for (ev in (playfyEvents + matchChannelsFromCatalog)) {
             val existingIdx = mergedEvents.indexOfFirst { cur ->
@@ -2189,41 +2148,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                 )
             } else {
                 mergedEvents.add(ev)
-            }
-        }
-
-        // Enrich merged events with ESPN live scores, flags, start/end times, and authoritative match status
-        for (fix in espnEvents) {
-            val existingIdx = mergedEvents.indexOfFirst { cur ->
-                if (cur.teamA.isNotBlank() && cur.teamB.isNotBlank() && fix.teamA.isNotBlank() && fix.teamB.isNotBlank()) {
-                    teamsMatch(cur.teamA, cur.teamB, fix.teamA, fix.teamB)
-                } else {
-                    cur.title.equals(fix.title, ignoreCase = true)
-                }
-            }
-            if (existingIdx >= 0) {
-                val cur = mergedEvents[existingIdx]
-                val updatedStatus = when {
-                    fix.status == "recent" -> "recent"
-                    fix.status == "upcoming" && !cur.id.startsWith("ch-match-") -> "upcoming"
-                    else -> cur.status
-                }
-                val mergedDedicated = if (fix.hasDedicatedStream) {
-                    (cur.channels + fix.channels).distinctBy { "${it.id}|${it.streamUrl}" }
-                } else cur.channels
-                mergedEvents[existingIdx] = cur.copy(
-                    status = updatedStatus,
-                    statusText = if (fix.statusText.isNotBlank()) fix.statusText else cur.statusText,
-                    score = fix.score.ifBlank { cur.score },
-                    startTimeMs = if (fix.startTimeMs > 0L) fix.startTimeMs else cur.startTimeMs,
-                    endTimeMs = fix.endTimeMs ?: cur.endTimeMs,
-                    teamAFlag = fix.teamAFlag ?: cur.teamAFlag,
-                    teamBFlag = fix.teamBFlag ?: cur.teamBFlag,
-                    isLive = updatedStatus == "live",
-                    channels = mergedDedicated
-                )
-            } else if (fix.hasDedicatedStream || fix.status != "recent") {
-                mergedEvents.add(fix)
             }
         }
 

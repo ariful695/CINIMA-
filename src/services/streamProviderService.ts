@@ -14,6 +14,7 @@ import { tmdbService } from './tmdbService';
 import { cloudStreamProviderResolver } from './cloudStreamProviderResolver';
 import {
   getCanonicalStreamTargetUrl,
+  isAllowedStreamLanguage,
   isLiveTvProviderMetadata,
   isPlavioHdSource,
 } from '../utils/streamFilters';
@@ -414,6 +415,7 @@ function mergeResults(
   for (const list of lists) {
     for (const s of list) {
       if (!s.url || !matchesEpisodeFilter(s, params, mapping)) continue;
+      if (!isAllowedStreamLanguage(s.audioLanguage, s.label)) continue;
       if (
         isLiveTvProviderMetadata({
           id: s.id,

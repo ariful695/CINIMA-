@@ -115,30 +115,43 @@ fun HeroCarouselBanner(
             .height(470.dp)
             .background(AvoColors.VoidBlack)
     ) {
+        val serverBase = remember(repository) { repository.baseUrl() }
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val slide = slides[page]
-            val artUrl = AvoRepository.tmdbImageUrl(slide.posterPath ?: slide.backdropPath, "w780")
             val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
             Box(modifier = Modifier.fillMaxSize()) {
-                if (artUrl != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context).data(artUrl).crossfade(320).build(),
-                        contentDescription = slide.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val absOff = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
-                                val sc = 1f + absOff * 0.04f
-                                scaleX = sc
-                                scaleY = sc
-                                alpha = (1f - absOff * 0.35f).coerceIn(0.4f, 1f)
-                            }
-                    )
-                }
+                ResilientTmdbImage(
+                    primaryPath = slide.posterPath,
+                    secondaryPath = slide.backdropPath,
+                    size = "w780",
+                    serverBaseUrl = serverBase,
+                    contentDescription = slide.title,
+                    contentScale = ContentScale.Crop,
+                    showShimmerWhileLoading = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val absOff = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
+                            val sc = 1f + absOff * 0.04f
+                            scaleX = sc
+                            scaleY = sc
+                            alpha = (1f - absOff * 0.35f).coerceIn(0.4f, 1f)
+                        },
+                    fallbackContent = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                                    )
+                                )
+                        )
+                    }
+                )
             }
         }
 
@@ -200,20 +213,43 @@ fun HeroCarouselBanner(
                 )
 
                 Column {
-                    if (!logoUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(logoUrl)
-                                .decoderFactory(SvgDecoder.Factory())
-                                .crossfade(true)
-                                .build(),
+                    val logoCandidates = remember(logoUrl, item.imdbId, serverBase) {
+                        buildList {
+                            if (!logoUrl.isNullOrBlank()) {
+                                if (AvoRepository.preferTmdbImageProxy) {
+                                    AvoRepository.tmdbImageProxyUrl(serverBase, logoUrl)?.let { add(it) }
+                                    add(logoUrl)
+                                } else {
+                                    add(logoUrl)
+                                    AvoRepository.tmdbImageProxyUrl(serverBase, logoUrl)?.let { add(it) }
+                                }
+                            }
+                            item.imdbId?.takeIf { it.startsWith("tt") }?.let {
+                                add("https://images.metahub.space/logo/medium/$it/img")
+                            }
+                        }.distinct()
+                    }
+                    if (logoCandidates.isNotEmpty()) {
+                        ResilientUrlImage(
+                            urls = logoCandidates,
                             contentDescription = item.title,
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.CenterStart,
                             modifier = logoRubberModifier
                                 .height(74.dp)
                                 .widthIn(max = 246.dp)
-                                .padding(bottom = 10.dp)
+                                .padding(bottom = 10.dp),
+                            fallbackContent = {
+                                Text(
+                                    text = item.title,
+                                    color = Color.White,
+                                    fontSize = 28.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    lineHeight = 32.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         )
                     } else {
                         Text(

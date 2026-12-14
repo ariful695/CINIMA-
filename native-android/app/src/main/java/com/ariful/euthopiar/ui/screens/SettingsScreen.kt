@@ -364,7 +364,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Translate, null, tint = AvoColors.Emerald, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Activate All Hindi, CloudStream & Anime Providers",
+                            text = "Activate All Hindi, Bengali, English & Anime Providers",
                             color = AvoColors.Emerald,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
@@ -414,7 +414,7 @@ fun SettingsScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         if (customNameInput.isEmpty()) {
-                            Text("Name (e.g. Hindi Addon / CNCVerse)", color = AvoColors.TextMuted, fontSize = 12.5.sp)
+                            Text("Name (e.g. Hindi / Bengali / English Addon)", color = AvoColors.TextMuted, fontSize = 12.5.sp)
                         }
                         BasicTextField(
                             value = customNameInput,
@@ -482,7 +482,7 @@ fun SettingsScreen(
                         "Nuvio" to DefaultProviders.NUVIO_REPOS.size,
                         "CloudStream" to DefaultProviders.CLOUDSTREAM_REPOS.size,
                         "Stremio" to DefaultProviders.STREMIO_ADDONS.size,
-                        "Hindi & Regional" to allProviders.count { it.category.equals("Hindi & Regional", true) },
+                        "Hindi & Bengali" to allProviders.count { it.category.equals("Hindi & Regional", true) || it.category.equals("Hindi & Bengali", true) },
                         "Anime" to allProviders.count { it.category.equals("Anime", true) },
                         "Live TV" to allProviders.count { it.category.contains("Live", true) || it.kind == ProviderKind.LIVE }
                     )
@@ -510,7 +510,7 @@ fun SettingsScreen(
                             decorationBox = { inner ->
                                 if (providerSearch.isEmpty()) {
                                     Text(
-                                        "Filter ${allProviders.size} repos & addons (e.g. Vega, Torrentio, CNCVerse)...",
+                                        "Filter ${allProviders.size} repos & addons (e.g. BanglaPlex, Vega, Torrentio)...",
                                         color = AvoColors.TextMuted,
                                         fontSize = 12.5.sp
                                     )
@@ -558,7 +558,7 @@ fun SettingsScreen(
                     "Nuvio" -> p.kind == ProviderKind.NUVIO
                     "CloudStream" -> p.kind == ProviderKind.CLOUDSTREAM
                     "Stremio" -> p.kind == ProviderKind.STREMIO
-                    "Hindi & Regional" -> p.category.equals("Hindi & Regional", true)
+                    "Hindi & Bengali" -> p.category.equals("Hindi & Regional", true) || p.category.equals("Hindi & Bengali", true)
                     "Anime" -> p.category.equals("Anime", true)
                     "Live TV" -> p.category.contains("Live", true) || p.kind == ProviderKind.LIVE
                     else -> true
@@ -641,7 +641,7 @@ fun SettingsScreen(
             if (filteredCloudStream.isNotEmpty()) {
                 item(key = "cloudstreamGroupLabel") {
                     Text(
-                        text = "CloudStream Hindi & Anime Repos (${filteredCloudStream.size})",
+                        text = "CloudStream Hindi, Bengali & Anime Repos (${filteredCloudStream.size})",
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,

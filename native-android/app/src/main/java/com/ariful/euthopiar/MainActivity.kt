@@ -107,6 +107,12 @@ import com.ariful.euthopiar.update.UpdateManager
 import com.ariful.euthopiar.update.UpdatePhase
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import coil.Coil
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.SvgDecoder
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
 
@@ -134,6 +140,24 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+
+        Coil.setImageLoader(
+            ImageLoaderFactory {
+                ImageLoader.Builder(applicationContext)
+                    .components {
+                        add(SvgDecoder.Factory())
+                    }
+                    .okHttpClient {
+                        OkHttpClient.Builder()
+                            .connectTimeout(10, TimeUnit.SECONDS)
+                            .readTimeout(15, TimeUnit.SECONDS)
+                            .followRedirects(true)
+                            .build()
+                    }
+                    .crossfade(true)
+                    .build()
+            }
+        )
 
         prefs = AppPreferences(this)
         repository = AvoRepository(prefs)

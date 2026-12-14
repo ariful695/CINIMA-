@@ -98,7 +98,6 @@ function mapManifestToPlugins(scrapers: NuvioScraperInfo[]): NuvioDirectoryRepo[
 function getDefaultInstalledRepos(): InstalledNuvioRepo[] {
   const cbProviders = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-cb-providers');
   const hindiNuvio = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-hindi-d3adlyrocket');
-  const spidey = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-abinanthankv-4');
   const michat = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-michat88-3');
   const d3adly = NUVIO_PLUGIN_REPOS.find((r) => r.manifestUrl === DEFAULT_NUVIO_REPO_URL) || NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-d3adlyrocket-1');
   const phisher = NUVIO_PLUGIN_REPOS.find((r) => r.id === 'nuvio-phisher98-2');
@@ -106,7 +105,6 @@ function getDefaultInstalledRepos(): InstalledNuvioRepo[] {
   const defaults: InstalledNuvioRepo[] = [];
   if (cbProviders) defaults.push(toInstalledRepo(cbProviders, true));
   if (hindiNuvio) defaults.push(toInstalledRepo(hindiNuvio, true));
-  if (spidey) defaults.push(toInstalledRepo(spidey, true));
   if (michat) defaults.push(toInstalledRepo(michat, true));
   if (d3adly) defaults.push(toInstalledRepo(d3adly, true));
   if (phisher) defaults.push(toInstalledRepo(phisher, true));
@@ -153,10 +151,12 @@ export const nuvioService = {
         if (Array.isArray(parsed) && parsed.length > 0) {
           let changed = false;
           const byId = new Map(NUVIO_PLUGIN_REPOS.map((d) => [d.id, d]));
+          const foreignRepoRegex =
+            /nvmindl\/nuvio-providers|realbestia1\/nuvio-providers-it|abinanthankv|saimuelbr|gowaru|mooncrown04|kennethjys|ilcorsaro|italian|turkish|french|latino|portuguese|3rabi|indostream/i;
           let migrated = parsed
             .filter((r) => {
-              const u = (r?.manifestUrl || '').toLowerCase();
-              if (u.includes('nvmindl/nuvio-providers') || u.includes('realbestia1/nuvio-providers-it')) {
+              const hay = `${r?.id || ''} ${r?.name || ''} ${r?.author || ''} ${r?.manifestUrl || ''}`;
+              if (foreignRepoRegex.test(hay)) {
                 changed = true;
                 return false;
               }
@@ -170,9 +170,9 @@ export const nuvioService = {
                   changed = true;
                   nextRepo = { ...nextRepo, manifestUrl: dirMatch.manifestUrl };
                 }
-                if ((!nextRepo.plugins || nextRepo.plugins.length === 0) && dirMatch.plugins.length > 0) {
+                if (nextRepo.plugins.length !== dirMatch.plugins.length) {
                   changed = true;
-                  nextRepo = { ...nextRepo, plugins: dirMatch.plugins };
+                  nextRepo = { ...nextRepo, plugins: dirMatch.plugins, languages: dirMatch.languages };
                 }
                 return nextRepo;
               }
@@ -194,8 +194,10 @@ export const nuvioService = {
               return r;
             });
 
-          if (localStorage.getItem(hindiMigrationKey) !== '1') {
+          const langOnlyMigrationKey = 'kinostream_nuvio_hindi_bn_eng_only_v1';
+          if (localStorage.getItem(hindiMigrationKey) !== '1' || localStorage.getItem(langOnlyMigrationKey) !== '1') {
             localStorage.setItem(hindiMigrationKey, '1');
+            localStorage.setItem(langOnlyMigrationKey, '1');
             localStorage.setItem('kinostream_nuvio_hindi_migrated_v3', '1');
             localStorage.setItem('kinostream_nuvio_hindi_migrated_v4', '1');
             const existingIds = new Set(migrated.map((m) => m.id));
@@ -204,7 +206,6 @@ export const nuvioService = {
               'nuvio-yoruix-0',
               'nuvio-phisher98-2',
               'nuvio-michat88-3',
-              'nuvio-abinanthankv-4',
               'nuvio-d3adlyrocket-1',
               'nuvio-hindi-d3adlyrocket',
               'nuvio-cb-providers',
@@ -230,6 +231,7 @@ export const nuvioService = {
     localStorage.setItem('kinostream_nuvio_hindi_migrated_v3', '1');
     localStorage.setItem('kinostream_nuvio_hindi_migrated_v4', '1');
     localStorage.setItem('kinostream_nuvio_hindi_migrated_v5', '1');
+    localStorage.setItem('kinostream_nuvio_hindi_bn_eng_only_v1', '1');
     const defaults = getDefaultInstalledRepos();
     this.saveInstalledRepos(defaults);
     return defaults;
@@ -525,17 +527,16 @@ export const nuvioService = {
       const repoPriority = (url: string): number => {
         if (/cb-providers/i.test(url)) return 1;
         if (/hindi-nuvio/i.test(url)) return 2;
-        if (/abinanthankv/i.test(url)) return 3;
-        if (/michat88/i.test(url)) return 4;
-        if (/all-in-one-nuvio/i.test(url)) return 5;
-        if (/phisher98/i.test(url)) return 6;
-        if (/yoruix/i.test(url)) return 7;
+        if (/michat88/i.test(url)) return 3;
+        if (/all-in-one-nuvio/i.test(url)) return 4;
+        if (/phisher98/i.test(url)) return 5;
+        if (/yoruix/i.test(url)) return 6;
         return 0; // User-added custom repos run first
       };
       const prioritizedUrls = [...manifestUrls].sort((a, b) => repoPriority(a) - repoPriority(b));
 
       const isHindiPriorityRepo = (u: string) =>
-        repoPriority(u) <= 4;
+        repoPriority(u) <= 3;
 
       const hindiFastGroup = prioritizedUrls.filter(isHindiPriorityRepo);
       const generalFastGroup = prioritizedUrls.filter((u) => !isHindiPriorityRepo(u));

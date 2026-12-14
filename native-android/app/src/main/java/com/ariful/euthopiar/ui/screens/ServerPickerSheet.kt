@@ -54,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -68,7 +67,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaType
@@ -77,74 +75,88 @@ import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
+import com.ariful.euthopiar.ui.components.ResilientTmdbImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
-import com.ariful.euthopiar.ui.components.gpuStaggeredEntrance
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
 
 
-/** Benchmarks direct HTTP sources cleanly via PlayerPlaybackNetworking; leaves P2P swarm links neutral. */
+private class ProbeTiming {
+    @Volatile var connectStartedNs: Long = 0L
+    @Volatile var connectMs: Long = -1L
+}
+
+private val sharedProbeClient: OkHttpClient by lazy {
+    PlayerPlaybackNetworking.probeHttpClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .eventListenerFactory { call ->
+            val timing = call.request().tag(ProbeTiming::class.java)
+            object : EventListener() {
+                override fun connectStart(call: okhttp3.Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                    timing?.connectStartedNs = System.nanoTime()
+                }
+
+                override fun connectEnd(
+                    call: okhttp3.Call,
+                    inetSocketAddress: InetSocketAddress,
+                    proxy: Proxy,
+                    protocol: okhttp3.Protocol?
+                ) {
+                    val started = timing?.connectStartedNs ?: 0L
+                    if (started > 0L) {
+                        timing?.connectMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+                    }
+                }
+            }
+        }
+        .build()
+}
+
+/** Benchmarks top direct HTTP sources using a single shared OkHttpClient; leaves P2P & overflow neutral. */
 private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<StreamSource> = coroutineScope {
-    val gate = Semaphore(5)
-    sources.map { source ->
+    val probeIndices = sources.mapIndexedNotNull { idx, source ->
+        val clean = source.url.trim()
+        val isP2P = source.isP2P ||
+            clean.contains("/api/torrent/stream", true) ||
+            clean.contains("infoHash=", true)
+        if (!isP2P && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
+    }.take(14).toSet()
+
+    val gate = Semaphore(4)
+    sources.mapIndexed { idx, source ->
         async {
+            if (!probeIndices.contains(idx)) {
+                return@async source
+            }
             gate.withPermit {
                 withContext(Dispatchers.IO) {
                     val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(
                         source.url,
                         source.headers
                     )
-                    val isP2P = source.isP2P ||
-                        cleanUrl.contains("/api/torrent/stream", true) ||
-                        cleanUrl.contains("infoHash=", true)
-                    if (isP2P) {
-                        // P2P swarm URLs prebuffer on play launch; do not fail them with an HTTP range test
-                        return@withContext source.copy(isReachable = null)
-                    }
-                    if (!cleanUrl.startsWith("https://", true) && !cleanUrl.startsWith("http://", true)) {
-                        return@withContext source.copy(isReachable = false, connectMs = null, responseMs = null)
-                    }
                     try {
                         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+                        val timing = ProbeTiming()
                         val requestBuilder = Request.Builder()
                             .url(cleanUrl)
                             .get()
-                            .header("Range", "bytes=0-131071")
+                            .header("Range", "bytes=0-65535")
+                            .tag(ProbeTiming::class.java, timing)
                         safeHeaders.forEach { (key, value) -> requestBuilder.header(key, value) }
 
-                        val connectStartedAt = AtomicLong(0L)
-                        val measuredConnectMs = AtomicLong(-1L)
-                        val probeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-                            .eventListenerFactory {
-                                object : EventListener() {
-                                    override fun connectStart(call: okhttp3.Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
-                                        connectStartedAt.set(System.nanoTime())
-                                    }
-
-                                    override fun connectEnd(
-                                        call: okhttp3.Call,
-                                        inetSocketAddress: InetSocketAddress,
-                                        proxy: Proxy,
-                                        protocol: okhttp3.Protocol?
-                                    ) {
-                                        val connectedAt = connectStartedAt.get()
-                                        if (connectedAt > 0L) {
-                                            measuredConnectMs.set(((System.nanoTime() - connectedAt) / 1_000_000L).coerceAtLeast(1L))
-                                        }
-                                    }
-                                }
-                            }
-                            .build()
                         val startedAt = System.nanoTime()
-                        probeClient.newCall(requestBuilder.build()).execute().use { response ->
+                        sharedProbeClient.newCall(requestBuilder.build()).execute().use { response ->
                             val headerTimeMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
-                            val connectMs = measuredConnectMs.get().takeIf { it >= 0L }
+                            val connectMs = timing.connectMs.takeIf { it >= 0L }
                             if (response.code in listOf(405, 416, 501)) {
-                                // Server rejects byte-range probing; confirm via HEAD instead
-                                val headReq = Request.Builder().url(cleanUrl).head()
+                                val headReq = Request.Builder()
+                                    .url(cleanUrl)
+                                    .head()
+                                    .tag(ProbeTiming::class.java, timing)
                                 safeHeaders.forEach { (key, value) -> headReq.header(key, value) }
-                                probeClient.newCall(headReq.build()).execute().use { headRes ->
+                                sharedProbeClient.newCall(headReq.build()).execute().use { headRes ->
                                     return@withContext source.copy(
                                         pingMs = headerTimeMs,
                                         connectMs = connectMs,
@@ -165,8 +177,8 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                             val readStartedAt = System.nanoTime()
                             response.body?.byteStream()?.use { input ->
                                 val buffer = ByteArray(16 * 1024)
-                                while (bytesRead < 128L * 1024L) {
-                                    val remaining = (128L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
+                                while (bytesRead < 64L * 1024L) {
+                                    val remaining = (64L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
                                     val count = input.read(buffer, 0, remaining)
                                     if (count <= 0) break
                                     bytesRead += count
@@ -199,17 +211,8 @@ private fun websiteLanguageTags(raw: String): Set<String> {
     val value = raw.lowercase()
     val rules = linkedMapOf(
         "Hindi" to "\\b(hindi|hin|bolly|bollywood|hindustani)\\b|\\[hin(?:di)?\\]|\\(hin(?:di)?\\)|hin[\\s._+-]+eng|eng[\\s._+-]+hin|🇮🇳",
-        "Bengali" to "\\b(bengali|bangla|ben)\\b", "Tamil" to "\\b(tamil|tam)\\b",
-        "Telugu" to "\\b(telugu|tel)\\b", "Malayalam" to "\\b(malayalam|mal)\\b",
-        "Kannada" to "\\b(kannada|kan)\\b", "Marathi" to "\\b(marathi|mar)\\b",
-        "Punjabi" to "\\b(punjabi|pan)\\b", "English" to "\\b(english|eng)\\b",
-        "French" to "\\b(french|français|francais|vostfr)\\b", "Japanese" to "\\b(japanese|jpn)\\b",
-        "Korean" to "\\b(korean|kor)\\b", "Spanish" to "\\b(spanish|spa|esp)\\b",
-        "Italian" to "\\b(italian|ita)\\b", "Portuguese" to "\\b(portuguese|por)\\b",
-        "German" to "\\b(german|deu|ger)\\b", "Russian" to "\\b(russian|rus)\\b",
-        "Arabic" to "\\b(arabic|ara)\\b", "Turkish" to "\\b(turkish|tur)\\b",
-        "Indonesian" to "\\b(indonesian|indo)\\b", "Thai" to "\\bthai\\b",
-        "Chinese" to "\\b(chinese|mandarin|cantonese)\\b"
+        "Bengali" to "\\b(bengali|bangla|ben|bdix)\\b",
+        "English" to "\\b(english|eng)\\b"
     )
     return rules.filterValues { Regex(it, RegexOption.IGNORE_CASE).containsMatchIn(value) }.keys
         .ifEmpty { setOf(raw.trim().ifBlank { "Original" }) }
@@ -313,8 +316,9 @@ fun ServerPickerSheet(
         var prewarmedTop = false
         try {
             repository.resolveStreamsProgressive(target).collect { batch ->
-                if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                    val sorted = sortSourcesLikeWebsite(batch.sources, target.item.title, selectedLanguage, preferredQuality)
+                val filteredBatch = batch.sources.filter { AvoRepository.isAllowedStreamLanguage(it) }
+                if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
+                    val sorted = sortSourcesLikeWebsite(filteredBatch, target.item.title, selectedLanguage, preferredQuality)
                     sources = sorted
                     subtitles = batch.subtitles
                     isFastLoading = false
@@ -343,11 +347,16 @@ fun ServerPickerSheet(
 
     val languageCounts = remember(sources) {
         val counts = linkedMapOf<String, Int>()
-        val tags = listOf("Hindi", "Bengali", "Tamil", "Telugu", "Malayalam", "Kannada", "Punjabi", "Marathi", "English", "French", "Japanese", "Korean", "Spanish", "Italian", "Portuguese", "German", "Russian", "Arabic", "Turkish", "Indonesian", "Thai", "Chinese", "Dual Audio")
+        val tags = listOf("Hindi", "Bengali", "English", "Dual Audio")
         tags.forEach { tag ->
             val count = sources.count { source ->
-                if (tag == "Dual Audio") source.audioLanguage.contains("dual", true) || source.audioLanguage.contains("/", true) || source.label.contains("dual audio", true)
-                else websiteLanguageTags(source.audioLanguage + " " + source.label).contains(tag)
+                if (tag == "Dual Audio") {
+                    (source.audioLanguage.contains("dual", true) || source.audioLanguage.contains("/", true) || source.label.contains("dual", true)) &&
+                        (websiteLanguageTags(source.audioLanguage + " " + source.label).contains("Hindi") ||
+                            websiteLanguageTags(source.audioLanguage + " " + source.label).contains("Bengali"))
+                } else {
+                    websiteLanguageTags(source.audioLanguage + " " + source.label).contains(tag)
+                }
             }
             if (count > 0) counts[tag] = count
         }
@@ -357,7 +366,9 @@ fun ServerPickerSheet(
         sources.filter { src ->
             val langOk = when (selectedLanguage) {
                 "All" -> true
-                "Dual Audio" -> src.audioLanguage.contains("dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("dual audio", true)
+                "Dual Audio" -> (src.audioLanguage.contains("dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("dual", true)) &&
+                    (websiteLanguageTags(src.audioLanguage + " " + src.label).contains("Hindi") ||
+                        websiteLanguageTags(src.audioLanguage + " " + src.label).contains("Bengali"))
                 else -> websiteLanguageTags(src.audioLanguage + " " + src.label).contains(selectedLanguage)
             }
             val type = websiteSourceType(src)
@@ -397,7 +408,7 @@ fun ServerPickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val posterUrl = AvoRepository.tmdbImageUrl(target.item.posterPath, "w185")
+                val serverBase = remember(repository) { repository.baseUrl() }
                 Box(
                     modifier = Modifier
                         .width(50.dp)
@@ -406,14 +417,15 @@ fun ServerPickerSheet(
                         .background(Color(0xFF151B2B))
                         .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp))
                 ) {
-                    if (!posterUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(posterUrl).crossfade(true).build(),
-                            contentDescription = target.item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    ResilientTmdbImage(
+                        primaryPath = target.item.posterPath,
+                        secondaryPath = target.item.backdropPath,
+                        size = "w185",
+                        serverBaseUrl = serverBase,
+                        contentDescription = target.item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -493,6 +505,7 @@ fun ServerPickerSheet(
                     }
                     items(languageCounts.entries.toList(), key = { "lang-${it.key}" }) { (lang, count) ->
                         val active = selectedLanguage == lang
+                        val displayLabel = if (lang == "Dual Audio") "Dual (Hi+/Bn+)" else lang
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -501,7 +514,7 @@ fun ServerPickerSheet(
                                 .clickable { selectedLanguage = lang }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("$lang ($count)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("$displayLabel ($count)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -606,7 +619,7 @@ fun ServerPickerSheet(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Check Settings -> Providers to ensure Hindi & P2P providers are enabled.",
+                                text = "Check Settings -> Providers to ensure Hindi, Bengali & English providers are enabled.",
                                 color = AvoColors.TextSecondary,
                                 fontSize = 12.sp
                             )
@@ -659,7 +672,6 @@ private fun ServerSourceCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .gpuStaggeredEntrance(index)
             .then(tapMod)
             .clip(RoundedCornerShape(15.dp))
             .background(AvoColors.TileDark)

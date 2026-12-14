@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,11 +52,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsBasketball
@@ -63,6 +68,8 @@ import androidx.compose.material.icons.rounded.SportsCricket
 import androidx.compose.material.icons.rounded.SportsMma
 import androidx.compose.material.icons.rounded.SportsMotorsports
 import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -72,6 +79,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,11 +105,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.LiveChannel
 import com.ariful.euthopiar.data.LiveEventItem
+import com.ariful.euthopiar.ui.components.ResilientUrlImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
@@ -112,8 +119,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val LIVE_PAGE_SIZE = 36
+
 private enum class OrbStyle {
-    SPORTS, NEWS, KIDS, INFOTAINMENT,
+    SPORTS, CRICKET, FOOTBALL, NEWS, KIDS, INFOTAINMENT, ENTERTAINMENT, MOVIES, MUSIC,
     FLAG_BANGLA, FLAG_INDIA, FLAG_USA, FLAG_SPAIN, FLAG_UK, FLAG_PAKISTAN,
     SONYLIV, VZY, FANCODE, SONY_IN, ZEE5_IND, JIO_TV_IN, JIO_TV_PLUS,
     TATAPLAY, VOOT_IN, TOFFEE, ZEE5_HD, AKASH_GO, PISHOW, WORLD_TV,
@@ -123,42 +132,45 @@ private enum class OrbStyle {
 private data class LiveHubTile(
     val id: String,
     val label: String,
-    val matchRegex: Regex,
+    val icon: ImageVector,
     val orbStyle: OrbStyle,
-    val badgeColor: Color = Color(0xFF1D4ED8),
+    val glowColor: Color,
+    val count: Int = 0,
     val customLogoUrl: String? = null
 )
 
-private val CURATED_CATEGORIES_TILES = listOf(
-    LiveHubTile("Sports", "Sports", Regex("sport|cricket|football|soccer|fancode|espn|sky|tnt|star|willow|t sports", RegexOption.IGNORE_CASE), OrbStyle.SPORTS),
-    LiveHubTile("News", "News", Regex("news|cnn|bbc|al jazeera|sky news|ndtv|somoy|jamuna|ekattor", RegexOption.IGNORE_CASE), OrbStyle.NEWS),
-    LiveHubTile("Kids", "Kids", Regex("kids|cartoon|nick|disney|pogo|hungama|sonic|discovery kids|boomerang", RegexOption.IGNORE_CASE), OrbStyle.KIDS),
-    LiveHubTile("Infotainment", "Infotainment", Regex("info|discovery|nat geo|history|animal|tlc|science|documentary", RegexOption.IGNORE_CASE), OrbStyle.INFOTAINMENT),
-    LiveHubTile("Bangla", "Bangla", Regex("bangla|bd|tsports|t sports|gtv|somoy|atn|channel i|ntv|maasranga|independent|ekattor|jamuna", RegexOption.IGNORE_CASE), OrbStyle.FLAG_BANGLA),
-    LiveHubTile("India", "India", Regex("india|hindi|bollywood|colors|star plus|sony|zee|dd |aaj tak|abp", RegexOption.IGNORE_CASE), OrbStyle.FLAG_INDIA),
-    LiveHubTile("United States", "United States", Regex("usa|united states|\\bus\\b|espn|fox|cbs|nbc|abc|hbo|tnt|tbs|amc", RegexOption.IGNORE_CASE), OrbStyle.FLAG_USA),
-    LiveHubTile("Spain", "Spain", Regex("spain|espa|la liga|movistar|dazn es|rtve", RegexOption.IGNORE_CASE), OrbStyle.FLAG_SPAIN),
-    LiveHubTile("UK", "UK", Regex("\\buk\\b|united kingdom|british|bbc|itv|sky sports|tnt sports|channel 4", RegexOption.IGNORE_CASE), OrbStyle.FLAG_UK),
-    LiveHubTile("Pakistan", "Pakistan", Regex("pakistan|pak|ptv|geo|ary|ten sports|hum|a sports", RegexOption.IGNORE_CASE), OrbStyle.FLAG_PAKISTAN),
-    LiveHubTile("Favorites", "Favorites", Regex(".*", RegexOption.IGNORE_CASE), OrbStyle.FAVORITES),
-    LiveHubTile("All", "All TV", Regex(".*", RegexOption.IGNORE_CASE), OrbStyle.ALL)
+private data class GroupedChannelEntry(
+    val key: String,
+    val displayName: String,
+    val primary: LiveChannel,
+    val feeds: List<LiveChannel>
 )
 
-private val CURATED_NETWORK_TILES = listOf(
-    LiveHubTile("SONYLIV", "SONYLIV", Regex("sonyliv|sony liv|sony\\s*ten", RegexOption.IGNORE_CASE), OrbStyle.SONYLIV),
-    LiveHubTile("VZY", "VZY", Regex("\\bvzy\\b", RegexOption.IGNORE_CASE), OrbStyle.VZY),
-    LiveHubTile("FANCODE", "FANCODE", Regex("fancode", RegexOption.IGNORE_CASE), OrbStyle.FANCODE),
-    LiveHubTile("SONY (IN)", "SONY (IN)", Regex("sony", RegexOption.IGNORE_CASE), OrbStyle.SONY_IN),
-    LiveHubTile("ZEE5 (IND)", "ZEE5 (IND)", Regex("zee5|zee", RegexOption.IGNORE_CASE), OrbStyle.ZEE5_IND),
-    LiveHubTile("JIO TV (IN)", "JIO TV (IN)", Regex("jio\\s*tv(?!\\+)|jiocinema|jio", RegexOption.IGNORE_CASE), OrbStyle.JIO_TV_IN),
-    LiveHubTile("JIO TV+", "JIO TV+", Regex("jio\\s*tv\\+|jiotv\\+", RegexOption.IGNORE_CASE), OrbStyle.JIO_TV_PLUS),
-    LiveHubTile("TATAPLAY", "TATAPLAY", Regex("tataplay|tata\\s*play|tata\\s*sky", RegexOption.IGNORE_CASE), OrbStyle.TATAPLAY),
-    LiveHubTile("VOOT (IN)", "VOOT (IN)", Regex("voot|colors", RegexOption.IGNORE_CASE), OrbStyle.VOOT_IN),
-    LiveHubTile("TOFFEE", "TOFFEE", Regex("toffee", RegexOption.IGNORE_CASE), OrbStyle.TOFFEE),
-    LiveHubTile("ZEE5 HD", "ZEE5 HD", Regex("zee5\\s*hd|zee", RegexOption.IGNORE_CASE), OrbStyle.ZEE5_HD),
-    LiveHubTile("Akash Go", "Akash Go", Regex("akash|bangla", RegexOption.IGNORE_CASE), OrbStyle.AKASH_GO),
-    LiveHubTile("PISHOW", "PISHOW", Regex("pishow|pi\\s*show", RegexOption.IGNORE_CASE), OrbStyle.PISHOW),
-    LiveHubTile("WORLD TV", "WORLD TV", Regex("world\\s*tv|international|global", RegexOption.IGNORE_CASE), OrbStyle.WORLD_TV)
+private data class CuratedCategorySpec(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val orbStyle: OrbStyle,
+    val glowColor: Color
+)
+
+private val CURATED_CATEGORIES_SPEC = listOf(
+    CuratedCategorySpec("All", "All Live", Icons.Rounded.Tv, OrbStyle.ALL, Color(0xFF3B82F6)),
+    CuratedCategorySpec("Sports", "Sports", Icons.Rounded.Whatshot, OrbStyle.SPORTS, Color(0xFFE50914)),
+    CuratedCategorySpec("Cricket", "Cricket", Icons.Rounded.SportsCricket, OrbStyle.CRICKET, Color(0xFF10B981)),
+    CuratedCategorySpec("Football", "Football", Icons.Rounded.SportsSoccer, OrbStyle.FOOTBALL, Color(0xFF38BDF8)),
+    CuratedCategorySpec("News", "News", Icons.Rounded.Newspaper, OrbStyle.NEWS, Color(0xFF06B6D4)),
+    CuratedCategorySpec("Kids", "Kids", Icons.Rounded.ChildCare, OrbStyle.KIDS, Color(0xFF14B8A6)),
+    CuratedCategorySpec("Infotainment", "Infotainment", Icons.Rounded.Lightbulb, OrbStyle.INFOTAINMENT, Color(0xFF6366F1)),
+    CuratedCategorySpec("Entertainment", "Entertainment", Icons.Rounded.LiveTv, OrbStyle.ENTERTAINMENT, Color(0xFFA855F7)),
+    CuratedCategorySpec("Movies", "Movies", Icons.Rounded.Movie, OrbStyle.MOVIES, Color(0xFF8B5CF6)),
+    CuratedCategorySpec("Music", "Music", Icons.Rounded.MusicNote, OrbStyle.MUSIC, Color(0xFFEC4899)),
+    CuratedCategorySpec("Bangla", "Bangla", Icons.Rounded.Public, OrbStyle.FLAG_BANGLA, Color(0xFF006A4E)),
+    CuratedCategorySpec("India", "India", Icons.Rounded.Public, OrbStyle.FLAG_INDIA, Color(0xFFF97316)),
+    CuratedCategorySpec("Pakistan", "Pakistan", Icons.Rounded.Public, OrbStyle.FLAG_PAKISTAN, Color(0xFF16A34A)),
+    CuratedCategorySpec("UK", "UK", Icons.Rounded.Public, OrbStyle.FLAG_UK, Color(0xFF2563EB)),
+    CuratedCategorySpec("USA", "United States", Icons.Rounded.Public, OrbStyle.FLAG_USA, Color(0xFF3B82F6)),
+    CuratedCategorySpec("Favorites", "Favorites", Icons.Rounded.Favorite, OrbStyle.FAVORITES, Color(0xFFEF4444))
 )
 
 private data class EventSportFilter(
@@ -177,6 +189,207 @@ private val EVENT_SPORT_FILTERS = listOf(
     EventSportFilter("Sports", "All Sports", Icons.Rounded.Public)
 )
 
+private fun sanitizeSourceDisplayName(raw: String?, fallback: String = "Live Broadcast"): String {
+    val clean = raw?.trim().orEmpty()
+    if (clean.isBlank()) return fallback
+    return clean
+        .replace(Regex("\\b(stremio|addon|iptv|m3u8?)\\b", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .ifBlank { fallback }
+}
+
+private fun cleanChannelBaseName(rawName: String): String {
+    return rawName
+        .replace(Regex("\\[[^\\]]*\\]"), " ")
+        .replace(
+            Regex(
+                "\\((?:[^)]*\\b(?:1080p|720p|480p|360p|4k|uhd|fhd|hd|sd|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live|not\\s*24/7|geo-?blocked|opt|hls|dash)\\b[^)]*)\\)",
+                RegexOption.IGNORE_CASE
+            ),
+            " "
+        )
+        .replace(
+            Regex(
+                "\\b(4k|uhd|fhd|hd|sd|1080p|720p|480p|360p|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live)\\b",
+                RegexOption.IGNORE_CASE
+            ),
+            " "
+        )
+        .replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
+private fun scoreLiveSourceName(nameOrId: String): Int {
+    val s = nameOrId.lowercase()
+    return when {
+        s.contains("prime x") -> 15
+        s.contains("fancode") -> 120
+        s.contains("sonyliv") || s.contains("crichd") -> 115
+        s.contains("akash go") -> 114
+        s.contains("ayna") || s.contains("sony bd") -> 112
+        s.contains("zee5 hd") -> 110
+        s.contains("waves ott") || s.contains("pluto tv") || s.contains("samsung") || s.contains("tubi tv") -> 108
+        s.contains("tapmad") || s.contains("prime live") -> 105
+        s.contains("bangla") || s.contains("india 2") || s.contains("pakistan") || s.contains("united states") -> 96
+        s.contains("sky sports") || s.contains("free sports") -> 88
+        s.contains("jiohotstar") || s.contains("jio cinema") || s.contains("jiotv+") -> 85
+        s.contains("india tv") || s == "india" || s == "uk" -> 84
+        s.contains("toffee") || s.contains("voot bd") -> 78
+        s.contains("sun direct") || s.contains("dish tv") || s.contains("dangal") || s.contains("sun nxt") -> 75
+        s.contains("sofast") || s.contains("distro") || s.contains("pishow") -> 70
+        s.contains("world tv") -> 60
+        else -> 50
+    }
+}
+
+private fun getNormalizedSourceKey(ch: LiveChannel): String =
+    ch.playlistName.ifBlank { "Live Source" }.trim().lowercase()
+
+private fun scoreLiveFeedPriority(ch: LiveChannel): Int {
+    var score = 0
+    val isLazy = ch.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
+    if (!isLazy) score += 200
+    score += scoreLiveSourceName(ch.playlistName)
+    val nameLower = ch.name.lowercase()
+    if (nameLower.contains("geo-blocked") || nameLower.contains("[geo")) score -= 120
+    if (nameLower.contains("not 24/7")) score -= 40
+    if (!ch.streamUrl.contains("remux=1", ignoreCase = true)) score += 30
+    return score
+}
+
+private fun channelMatchesCategory(ch: LiveChannel, category: String, favoriteIds: Set<String>): Boolean {
+    if (category == "All") return true
+    if (category == "Favorites") return favoriteIds.contains(ch.id)
+    val g = ch.group.lowercase()
+    val n = ch.name.lowercase()
+    val p = ch.playlistName.lowercase()
+    val c = category.lowercase()
+    if (g == c) return true
+    val hay = "$g $n $p"
+
+    val isCricketMatch = Regex(
+        "\\b(cricket|t20|t10|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|il\\s*t20|international league|sa20|bpl|lpl|mlc|wpl|vitality blast|super smash|caribbean premier league|pakistan super league|bangladesh premier league|lanka premier league|major league cricket|abu dhabi t10|ashes|ranji|hundred|willow|cric|pcb|bcci|icc|asia cup|world cup|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\\s*sport\\s*cricket|scorchers|hurricanes|warriorz|giants|vipers|mi emirates|knight riders|super kings|sunrisers|royals|capitals)\\b",
+        RegexOption.IGNORE_CASE
+    ).containsMatchIn(hay)
+
+    val isFootballMatch = Regex(
+        "\\b(football|soccer|futebol|premiere|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|scottish|celtic|rangers|juventus|inter milan|ac milan|napoli|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester united|tottenham|newcastle|aston villa|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|barcelona|sportv|tnt ?sports?|sky sports (?:premier|football)|bein sports|copa)\\b",
+        RegexOption.IGNORE_CASE
+    ).containsMatchIn(hay)
+
+    return when (c) {
+        "cricket" -> isCricketMatch && !isFootballMatch
+        "football" -> isFootballMatch && !isCricketMatch
+        "sports" -> isCricketMatch || isFootballMatch || Regex(
+            "\\b(sport|sports|esportes?|ten|sony|star|espn|fox sports|bein|f1|racing|wwe|ufc|nba|nfl|mlb|nhl|golf|tennis|dazn|tnt sports|sky sports|eurosport|red bull|fancode|crichd|tapmad|t sports)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "news" -> Regex(
+            "\\b(news|not[ií]cias?|cnn|bbc|al jazeera|sky news|ndtv|aaj tak|republic|wion|bloomberg|cnbc|msnbc|abp|zee news|france 24|dw|fox news|euronews|reuters|somoy|jamuna|ekattor|dd news|sansad)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "infotainment" -> Regex(
+            "\\b(discovery|nat geo|national geographic|history|animal planet|tlc|science|travel|bbc earth|sony bbc|infotainment|docu|knowledge|investigat|wildlife|planet)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "entertainment" -> Regex(
+            "\\b(entertain|variedades?|abertos?|drama|comedy|lifestyle|general|geral|series|tv|colors|zeetv|zee tv|sony|sab|star plus|star jalsha|zee bangla|mtv|bravo|tlc|amc|usa network|fx|tnt|tbs|cbs|nbc|abc|fox|dangal)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "movies" -> Regex(
+            "\\b(movie|movies|cinema|film|films|filmes?|hbo|star gold|set max|zee cinema|pictures|thriller|action|showtime|cinemax|starz|tcm|paramount|sony max|b4u movies|jio cinema)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "music" -> Regex(
+            "\\b(music|mtv|9xm|vh1|b4u music|mastiii|zing|gaan|songs|hits|radio|fm|audio|beats|concert)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "kids" -> Regex(
+            "\\b(kid|kids|infantil|crian[cç]as?|cartoon|desenhos?|anim|disney|nick|nickelodeon|pogo|cn|cartoon network|hungama|sonic|baby|pbs kids|boomerang|chutti)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "bangla" -> Regex(
+            "\\b(bangla|bengali|kolkata|dhaka|bd|toffee|ayna|jagobd|bdix|voot bd|sony bd|zee bangla|star jalsha|colors bangla|somoy|jamuna|ekattor|independent|channel i|ntv|rtv|atn|gtv|maasranga|boishakhi|t sports|tsports|banglavision|desh tv|deepto)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "india" -> Regex(
+            "\\b(india|hindi|desi|star|zee|sony|colors|sab|aaj tak|ndtv|republic|dd |doordarshan|waves|jio|sun|dangal|watcho|tata|fancode ind|sonyliv|voot|b4u|shemaroo|9xm)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "pakistan" -> Regex(
+            "\\b(pakistan|pak|ptv|geo|ary|hum|samaa|express|tapmad|a sports|dunya|bol|92 news|abb takk|urdu)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "uk" -> Regex(
+            "\\b(uk|united kingdom|british|bbc|itv|channel 4|channel 5|sky|e4|dave|bt sport|tnt sports|talksport|gb news)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        "usa" -> Regex(
+            "\\b(usa|united states|us|american|nbc|cbs|abc|fox|espn|cnn|msnbc|cnbc|hbo|showtime|amc|tnt|tbs|fx|usa network|pluto|samsung tv|distro)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(hay)
+        else -> g.contains(c)
+    }
+}
+
+private fun resolveNetworkOrbStyle(name: String): Pair<OrbStyle, Color> {
+    val low = name.lowercase()
+    return when {
+        low.contains("sonyliv") || low.contains("sony liv") -> OrbStyle.SONYLIV to Color(0xFF9333EA)
+        low.contains("fancode") -> OrbStyle.FANCODE to Color(0xFFEA580C)
+        low.contains("vzy") -> OrbStyle.VZY to Color(0xFFFACC15)
+        low.contains("jio") && low.contains("+") -> OrbStyle.JIO_TV_PLUS to Color(0xFFDC2626)
+        low.contains("jio") -> OrbStyle.JIO_TV_IN to Color(0xFFDC2626)
+        low.contains("tataplay") || low.contains("tata") -> OrbStyle.TATAPLAY to Color(0xFFEC4899)
+        low.contains("voot") -> OrbStyle.VOOT_IN to Color(0xFF7C3AED)
+        low.contains("toffee") -> OrbStyle.TOFFEE to Color(0xFFDB2777)
+        low.contains("zee5 hd") -> OrbStyle.ZEE5_HD to Color(0xFFEC4899)
+        low.contains("zee") -> OrbStyle.ZEE5_IND to Color(0xFFEC4899)
+        low.contains("akash") -> OrbStyle.AKASH_GO to Color(0xFF0284C7)
+        low.contains("pishow") -> OrbStyle.PISHOW to Color(0xFFEA580C)
+        low.contains("sony") -> OrbStyle.SONY_IN to Color(0xFFDC2626)
+        low.contains("bangla") -> OrbStyle.FLAG_BANGLA to Color(0xFF006A4E)
+        low.contains("india") -> OrbStyle.FLAG_INDIA to Color(0xFFF97316)
+        low.contains("pakistan") -> OrbStyle.FLAG_PAKISTAN to Color(0xFF16A34A)
+        low.contains("uk") -> OrbStyle.FLAG_UK to Color(0xFF2563EB)
+        low.contains("usa") || low.contains("united states") -> OrbStyle.FLAG_USA to Color(0xFF3B82F6)
+        low.contains("world") -> OrbStyle.WORLD_TV to Color(0xFF0284C7)
+        else -> OrbStyle.GENERIC to Color(0xFF3B82F6)
+    }
+}
+
+private fun resolvePreviewAccent(group: String, name: String): Pair<Color, Color> {
+    val hay = "$group $name".lowercase()
+    return when {
+        Regex("\\b(cricket|ipl|psl|willow|cric)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+            Color(0x3D10B981) to Color(0x29F59E0B)
+        Regex("\\b(football|soccer|epl|ucl|liga|serie|bundesliga)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+            Color(0x423B82F6) to Color(0x2610B981)
+        Regex("\\b(sport|racing|f1|ufc|nba|nfl|espn|ten)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+            Color(0x3DE50914) to Color(0x24F97316)
+        Regex("\\b(news|cnn|bbc|bloomberg|cnbc|ndtv)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+            Color(0x3806B6D4) to Color(0x243B82F6)
+        Regex("\\b(movie|cinema|film|hbo)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+            Color(0x3D8B5CF6) to Color(0x24E50914)
+        Regex("\\b(kid|cartoon|disney|nick)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+            Color(0x3D14B8A6) to Color(0x24FACC15)
+        else -> Color(0x333B82F6) to Color(0x1F94A3B8)
+    }
+}
+
+private fun buildLogoCandidates(rawUrl: String?, serverBase: String): List<String> {
+    val clean = rawUrl?.trim().orEmpty()
+    if (clean.isBlank()) return emptyList()
+    val lower = clean.lowercase()
+    if (lower in setOf("null", "undefined", "none", "n/a", "false", "-")) return emptyList()
+    return buildList {
+        add(clean)
+        AvoRepository.tmdbImageProxyUrl(serverBase, clean)?.let { add(it) }
+    }.distinct()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveTvScreen(
@@ -189,6 +402,7 @@ fun LiveTvScreen(
     val accent = LocalAccentColor.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val serverBase = remember(repository) { repository.baseUrl() }
 
     var channels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
     var events by remember { mutableStateOf<List<LiveEventItem>>(emptyList()) }
@@ -197,7 +411,11 @@ fun LiveTvScreen(
     var refreshing by remember { mutableStateOf(false) }
 
     var activeTab by remember { mutableStateOf("events") } // "events" | "channels"
-    var selectedCategoryTile by remember { mutableStateOf<LiveHubTile?>(null) }
+    var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+    var selectedNetworkId by remember { mutableStateOf<String?>(null) }
+    var favoritesOnly by remember { mutableStateOf(false) }
+    var visibleCount by remember { mutableIntStateOf(LIVE_PAGE_SIZE) }
+
     var selectedSportFilter by remember { mutableStateOf("All") }
     var selectedStatusFilter by remember { mutableStateOf("All") } // "All" | "live" | "upcoming" | "recent"
     var showSearch by remember { mutableStateOf(false) }
@@ -207,16 +425,18 @@ fun LiveTvScreen(
     var resolvingEventId by remember { mutableStateOf<String?>(null) }
     var pickerTitle by remember { mutableStateOf("") }
     var pickerSubtitle by remember { mutableStateOf("") }
-    var pickerIsBroadcasterFallback by remember { mutableStateOf(false) }
     var pickerFeeds by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
 
-    // 1-second live clock for ticking elapsed timers & countdowns on match cards
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(1_000L)
             nowMs = System.currentTimeMillis()
         }
+    }
+
+    LaunchedEffect(selectedCategoryId, selectedNetworkId, searchQuery, favoritesOnly) {
+        visibleCount = LIVE_PAGE_SIZE
     }
 
     fun loadAll(isManualRefresh: Boolean = false) {
@@ -259,7 +479,6 @@ fun LiveTvScreen(
                     else -> {
                         pickerTitle = displayTitle
                         pickerSubtitle = "Select broadcast feed (${streams.size} available)"
-                        pickerIsBroadcasterFallback = false
                         pickerFeeds = streams.map { s -> s.copy(logo = ch.logo ?: s.logo) }
                     }
                 }
@@ -269,29 +488,37 @@ fun LiveTvScreen(
         }
     }
 
+    fun handlePlayGroup(entry: GroupedChannelEntry) {
+        val allFeeds = (listOf(entry.primary) + entry.feeds.filter { it.id != entry.primary.id })
+        val directFeeds = allFeeds.filter {
+            it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
+        }
+        if (directFeeds.isNotEmpty()) {
+            val primary = directFeeds.first()
+            val backupUrls = (directFeeds.flatMap { listOf(it.streamUrl) + it.fallbackUrls })
+                .filter { it.isNotBlank() && it != primary.streamUrl }
+                .distinct()
+                .take(10)
+            onPlayLiveChannel(
+                primary.copy(
+                    name = entry.displayName,
+                    fallbackUrls = backupUrls
+                )
+            )
+            return
+        }
+        if (allFeeds.size > 1) {
+            pickerTitle = entry.displayName
+            pickerSubtitle = "Select broadcast feed (${allFeeds.size} available)"
+            pickerFeeds = allFeeds
+        } else {
+            openChannelPlayback(entry.primary, overrideTitle = entry.displayName)
+        }
+    }
+
     fun openEventPlayback(ev: LiveEventItem) {
         if (resolvingEventId != null || resolvingChannelId != null) return
 
-        // Non-dedicated fallback (ESPN fixture with general sport broadcasters only):
-        // Never auto-play a random broadcaster silently — open the channel chooser clearly labeled.
-        if (!ev.hasDedicatedStream) {
-            if (ev.channels.isNotEmpty()) {
-                pickerTitle = ev.title
-                pickerSubtitle = "No direct match feed · Choose a live ${ev.category} broadcaster"
-                pickerIsBroadcasterFallback = true
-                pickerFeeds = ev.channels
-            } else {
-                val msg = if (ev.status == "upcoming" && ev.startTimeMs > nowMs) {
-                    "Starts in ${formatDurationShort(ev.startTimeMs - nowMs)} · Broadcast streams open near kick-off."
-                } else {
-                    "No broadcast feeds found for ${ev.title}."
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-
-        // Dedicated PlayFy event requiring lazy stream resolution (/api/playfy/stream/tv/event:<id>.json)
         val hasDirectPlayableInList = ev.channels.any {
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
@@ -309,7 +536,6 @@ fun LiveTvScreen(
                     streams.size > 1 -> {
                         pickerTitle = ev.title
                         pickerSubtitle = "Verified match feeds (${streams.size} servers)"
-                        pickerIsBroadcasterFallback = false
                         pickerFeeds = streams
                     }
                     ev.channels.isNotEmpty() -> {
@@ -318,7 +544,6 @@ fun LiveTvScreen(
                         } else {
                             pickerTitle = ev.title
                             pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
-                            pickerIsBroadcasterFallback = false
                             pickerFeeds = ev.channels
                         }
                     }
@@ -326,7 +551,7 @@ fun LiveTvScreen(
                         val msg = if (ev.status == "upcoming") {
                             "Match hasn't started yet · Broadcast streams open near kick-off."
                         } else {
-                            "Broadcast feeds unavailable right now. Try Sports channels."
+                            "Broadcast feeds unavailable right now."
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
@@ -338,7 +563,6 @@ fun LiveTvScreen(
         if (ev.channels.size > 1) {
             pickerTitle = ev.title
             pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
-            pickerIsBroadcasterFallback = false
             pickerFeeds = ev.channels
             return
         }
@@ -359,14 +583,13 @@ fun LiveTvScreen(
                     streams.size > 1 -> {
                         pickerTitle = ev.title
                         pickerSubtitle = "Select match broadcast feed (${streams.size} available)"
-                        pickerIsBroadcasterFallback = false
                         pickerFeeds = streams
                     }
                     else -> {
                         val msg = if (ev.status == "upcoming") {
                             "Match hasn't started yet · Broadcast streams open near kick-off."
                         } else {
-                            "Broadcast feeds unavailable right now. Check Sports channels."
+                            "Broadcast feeds unavailable right now."
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
@@ -396,76 +619,124 @@ fun LiveTvScreen(
         ).show()
     }
 
-    // Build merged category & network tiles dynamically attaching PlayFy logo URLs
-    val categoryTiles = remember(categoryLogos) {
-        CURATED_CATEGORIES_TILES.map { tile ->
-            val apiLogo = categoryLogos[tile.id]
-                ?: categoryLogos[tile.id.lowercase()]
-                ?: categoryLogos[tile.label]
-                ?: categoryLogos[tile.label.lowercase()]
-            tile.copy(customLogoUrl = apiLogo)
-        }
+    fun resolveTileLogoUrl(id: String, label: String): String? {
+        val k = id.trim().lowercase()
+        val l = label.trim().lowercase()
+        if (k == "all" || k == "favorites") return null
+        return categoryLogos[k] ?: categoryLogos[l]
     }
 
-    val networkTiles = remember(categoryLogos, channels) {
-        val dynamicNames = channels
-            .flatMap { listOf(it.group.trim(), it.playlistName.trim()) }
-            .filter { it.isNotBlank() && it.length <= 22 && !it.equals("PlayFy Live", true) && !it.equals("CricFy Sports", true) }
-            .distinctBy { it.lowercase() }
-
-        val curatedWithLogos = CURATED_NETWORK_TILES.map { tile ->
-            val apiLogo = categoryLogos[tile.id]
-                ?: categoryLogos[tile.id.lowercase()]
-                ?: categoryLogos.entries.firstOrNull { (k, _) ->
-                    tile.matchRegex.containsMatchIn(k)
-                }?.value
-            tile.copy(customLogoUrl = apiLogo)
-        }
-
-        val extraTiles = dynamicNames.filter { name ->
-            CURATED_CATEGORIES_TILES.none { it.label.equals(name, true) || it.id.equals(name, true) } &&
-                CURATED_NETWORK_TILES.none { it.label.equals(name, true) || it.id.equals(name, true) }
-        }.take(12).map { extra ->
-            val apiLogo = categoryLogos[extra] ?: categoryLogos[extra.lowercase()]
+    // Build dynamic Categories matching webapp LiveTvScreen.tsx
+    val categoryTiles = remember(channels, categoryLogos, favoriteChannelIds) {
+        CURATED_CATEGORIES_SPEC.map { spec ->
+            val count = if (spec.id == "All") channels.size
+            else channels.count { channelMatchesCategory(it, spec.id, favoriteChannelIds) }
             LiveHubTile(
-                id = extra,
-                label = extra,
-                matchRegex = Regex(Regex.escape(extra), RegexOption.IGNORE_CASE),
-                orbStyle = OrbStyle.GENERIC,
-                badgeColor = Color(0xFF334155),
-                customLogoUrl = apiLogo
+                id = spec.id,
+                label = spec.label,
+                icon = spec.icon,
+                orbStyle = spec.orbStyle,
+                glowColor = spec.glowColor,
+                count = count,
+                customLogoUrl = resolveTileLogoUrl(spec.id, spec.label)
             )
+        }.filter { tile ->
+            tile.id == "All" || tile.id == "Favorites" || channels.isEmpty() || tile.count > 0
         }
-        curatedWithLogos + extraTiles
     }
 
-    // Filtered channels for search or tile drilldown
-    val visibleChannels = remember(channels, selectedCategoryTile, searchQuery, favoriteChannelIds) {
-        val q = searchQuery.trim()
-        val base = when {
-            q.isNotBlank() -> channels
-            selectedCategoryTile == null -> emptyList()
-            selectedCategoryTile!!.id == "Favorites" -> channels.filter { favoriteChannelIds.contains(it.id) }
-            selectedCategoryTile!!.id == "All" -> channels
-            else -> {
-                val tile = selectedCategoryTile!!
-                channels.filter { ch ->
-                    ch.group.equals(tile.id, true) ||
-                        ch.playlistName.equals(tile.id, true) ||
-                        tile.matchRegex.containsMatchIn("${ch.name} ${ch.group} ${ch.playlistName}")
-                }
+    // Build Broadcast Networks dynamically from loaded PlayFy/CricFy channels
+    val networkTiles = remember(channels, categoryLogos) {
+        val map = linkedMapOf<String, Pair<String, Int>>()
+        for (ch in channels) {
+            val key = getNormalizedSourceKey(ch)
+            val display = sanitizeSourceDisplayName(ch.playlistName)
+            val existing = map[key]
+            if (existing == null) {
+                map[key] = display to 1
+            } else {
+                map[key] = existing.first to (existing.second + 1)
             }
         }
-        val raw = if (q.isBlank()) base
-        else base.filter {
-            it.name.contains(q, ignoreCase = true) ||
-                it.group.contains(q, ignoreCase = true) ||
-                it.playlistName.contains(q, ignoreCase = true)
-        }
-        raw.distinctBy { "${it.id}|${it.streamUrl}" }
+        map.entries
+            .sortedByDescending { scoreLiveSourceName(it.value.first) }
+            .map { (key, info) ->
+                val (display, count) = info
+                val (orb, glow) = resolveNetworkOrbStyle(display)
+                LiveHubTile(
+                    id = key,
+                    label = display,
+                    icon = Icons.Rounded.Tv,
+                    orbStyle = orb,
+                    glowColor = glow,
+                    count = count,
+                    customLogoUrl = resolveTileLogoUrl(key, display)
+                )
+            }
     }
 
-    // Events matching sport tab + search
+    // Grouped channels for TV Channels drilldown / search
+    val groupedChannels = remember(channels, selectedCategoryId, selectedNetworkId, searchQuery, favoritesOnly, favoriteChannelIds) {
+        val q = searchQuery.trim().lowercase()
+        val terms = if (q.isNotBlank()) q.split(Regex("\\s+")).filter { it.isNotBlank() } else emptyList()
+
+        val filtered = channels.filter { ch ->
+            if (favoritesOnly && !favoriteChannelIds.contains(ch.id)) return@filter false
+            if (selectedNetworkId != null && getNormalizedSourceKey(ch) != selectedNetworkId) return@filter false
+            val matchesCat = if (terms.isNotEmpty() || selectedCategoryId == null) {
+                true
+            } else {
+                channelMatchesCategory(ch, selectedCategoryId!!, favoriteChannelIds)
+            }
+            if (!matchesCat) return@filter false
+            if (terms.isEmpty()) return@filter true
+            val searchable = "${ch.name} ${ch.group} ${ch.playlistName}".lowercase()
+            terms.all { searchable.contains(it) }
+        }
+
+        val groupMap = linkedMapOf<String, MutableList<LiveChannel>>()
+        for (ch in filtered) {
+            val cleanName = cleanChannelBaseName(ch.name).ifBlank { ch.name.trim() }
+            val key = cleanName.lowercase()
+            val list = groupMap.getOrPut(key) { mutableListOf() }
+            if (list.none { it.streamUrl.trim() == ch.streamUrl.trim() }) {
+                list.add(ch)
+            }
+        }
+
+        groupMap.entries.map { (key, feeds) ->
+            val sorted = feeds.sortedByDescending { scoreLiveFeedPriority(it) }
+            val primary = sorted.first()
+            GroupedChannelEntry(
+                key = key,
+                displayName = cleanChannelBaseName(primary.name).ifBlank { primary.name.trim() },
+                primary = primary,
+                feeds = sorted
+            )
+        }.sortedWith(
+            compareByDescending<GroupedChannelEntry> { entry ->
+                val nameLow = entry.primary.name.lowercase()
+                when {
+                    nameLow.contains("geo-blocked") || nameLow.contains("[geo") -> -1
+                    scoreLiveSourceName(entry.primary.playlistName) >= 90 -> 2
+                    else -> 1
+                }
+            }.thenByDescending { scoreLiveFeedPriority(it.primary) }
+        )
+    }
+
+    val pagedGroups = remember(groupedChannels, visibleCount) {
+        groupedChannels.take(visibleCount)
+    }
+
+    val spotlightEntry = remember(groupedChannels, favoriteChannelIds) {
+        groupedChannels.firstOrNull {
+            channelMatchesCategory(it.primary, "Cricket", favoriteChannelIds) ||
+                channelMatchesCategory(it.primary, "Football", favoriteChannelIds)
+        } ?: groupedChannels.firstOrNull()
+    }
+
+    // PlayFy + CricFy Events filtered by sport & search
     val sportFilteredEvents = remember(events, selectedSportFilter, searchQuery) {
         val q = searchQuery.trim()
         events.filter { ev ->
@@ -486,16 +757,6 @@ fun LiveTvScreen(
     val upcomingCount = remember(sportFilteredEvents) { sportFilteredEvents.count { it.status == "upcoming" } }
     val recentCount = remember(sportFilteredEvents) { sportFilteredEvents.count { it.status == "recent" } }
 
-    val guideByChannel = remember(events, channels) {
-        channels.mapNotNull { channel ->
-            val programmes = events.filter { event ->
-                event.channels.any { it.id == channel.id } ||
-                    event.channelId.equals(channel.id, ignoreCase = true)
-            }.sortedBy { it.startTimeMs }
-            if (programmes.isEmpty()) null else channel to programmes
-        }.sortedBy { it.first.name.lowercase() }
-    }
-
     val displayedEvents = remember(sportFilteredEvents, selectedStatusFilter) {
         if (selectedStatusFilter == "All") sportFilteredEvents
         else sportFilteredEvents.filter { it.status == selectedStatusFilter }
@@ -508,20 +769,31 @@ fun LiveTvScreen(
         label = "pulseAlpha"
     )
 
+    val activeHeaderTile = remember(selectedCategoryId, selectedNetworkId, categoryTiles, networkTiles, favoritesOnly) {
+        when {
+            favoritesOnly || selectedCategoryId == "Favorites" ->
+                categoryTiles.firstOrNull { it.id == "Favorites" }
+            selectedNetworkId != null ->
+                networkTiles.firstOrNull { it.id == selectedNetworkId }
+            selectedCategoryId != null ->
+                categoryTiles.firstOrNull { it.id == selectedCategoryId }
+            else -> null
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF06080F))
     ) {
-        // Subtle ambient crimson/indigo top broadcast glow
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(210.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0x30FF0E3A),
+                            Color(0x2AE50914),
                             accent.copy(alpha = 0.08f),
                             Color.Transparent
                         )
@@ -534,7 +806,7 @@ fun LiveTvScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Top Header
+            // Compact Webapp-Matched Top Header: "Live TV" + Favorites / Search / Refresh
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -546,571 +818,851 @@ fun LiveTvScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        text = "Live TV",
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    if (activeTab == "channels" && groupedChannels.isNotEmpty()) {
+                        Text(
+                            text = "${groupedChannels.size} ch",
+                            color = AvoColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFFF0E3A).copy(alpha = 0.28f), accent.copy(alpha = 0.16f))
-                                )
+                            .clip(CircleShape)
+                            .background(if (favoritesOnly) Color(0xFFE50914) else Color(0xFF101524))
+                            .border(
+                                1.dp,
+                                if (favoritesOnly) Color(0xFFE50914) else Color.White.copy(alpha = 0.14f),
+                                CircleShape
                             )
-                            .border(1.dp, Color(0xFFFF2E55).copy(alpha = 0.50f), RoundedCornerShape(12.dp)),
+                            .clickable {
+                                val next = !favoritesOnly
+                                favoritesOnly = next
+                                if (next) {
+                                    activeTab = "channels"
+                                    selectedCategoryId = "Favorites"
+                                    selectedNetworkId = null
+                                } else if (selectedCategoryId == "Favorites") {
+                                    selectedCategoryId = "All"
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.LiveTv, "Live TV", tint = Color(0xFFFF4D6D), modifier = Modifier.size(20.dp))
-                    }
-                    Column {
-                        Text(
-                            text = when (activeTab) { "events" -> "Live Sports & Events"; "guide" -> "Live TV Guide"; else -> "Live TV Channels" },
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold
+                        Icon(
+                            imageVector = if (favoritesOnly) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Favorites",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (showSearch) Color.White.copy(alpha = 0.22f) else Color(0xFF101524))
+                            .border(
+                                1.dp,
+                                if (showSearch) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.14f),
+                                CircleShape
+                            )
+                            .clickable {
+                                showSearch = !showSearch
+                                if (!showSearch) searchQuery = ""
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = "Search",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF101524))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .clickable { if (!refreshing) loadAll(true) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (refreshing) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        } else {
+                            Icon(Icons.Rounded.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // 2-Tab Mode Switcher matching Webapp: Live Events | TV Channels
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF0E1422))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    Triple("events", "Live Events", Icons.Rounded.Radio),
+                    Triple("channels", "TV Channels", Icons.Rounded.Tv)
+                ).forEach { (key, label, icon) ->
+                    val selected = activeTab == key
+                    val pillBrush = when {
+                        selected && key == "events" -> Brush.horizontalGradient(listOf(Color(0xFF3B82F6), Color(0xFF06B6D4)))
+                        selected && key == "channels" -> Brush.horizontalGradient(listOf(Color(0xFFE50914), Color(0xFFE11D48)))
+                        else -> SolidColor(Color.Transparent)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(pillBrush)
+                            .clickable {
+                                activeTab = key
+                                if (key == "events") {
+                                    selectedCategoryId = null
+                                    selectedNetworkId = null
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (selected) Color.White else Color(0xFF94A3B8),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else Color(0xFFCBD5E1),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Expandable Search Bar
+            AnimatedVisibility(visible = showSearch) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF101523))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = Color(0xFFCBD5E1), modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = if (activeTab == "events") {
+                                    "Search match, team, or tournament..."
+                                } else {
+                                    "Search channels, Cricket, Football, News..."
+                                },
+                                color = Color.White.copy(alpha = 0.42f),
+                                fontSize = 13.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            cursorBrush = SolidColor(Color(0xFF3B82F6)),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            "Clear",
+                            tint = AvoColors.TextMuted,
+                            modifier = Modifier.size(16.dp).clickable { searchQuery = "" }
+                        )
+                    }
+                }
+            }
+
+            if (activeTab == "events") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(EVENT_SPORT_FILTERS, key = { it.id }) { sf ->
+                        val selected = selectedSportFilter == sf.id
                         Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) Color(0xFF1E293B) else Color(0xFF0C101B))
+                                .border(
+                                    1.dp,
+                                    if (selected) Color(0xFFFF2E55).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable { selectedSportFilter = sf.id }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (!loading && liveCount > 0) {
-                                Box(
+                            Icon(
+                                sf.icon,
+                                contentDescription = sf.label,
+                                tint = if (selected) Color(0xFFFF4D6D) else AvoColors.TextMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = sf.label,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val statusItems = listOf(
+                        Triple("All", "All (${sportFilteredEvents.size})", Color(0xFF38BDF8)),
+                        Triple("live", "Live ($liveCount)", Color(0xFFEF4444)),
+                        Triple("upcoming", "Upcoming ($upcomingCount)", Color(0xFF3B82F6)),
+                        Triple("recent", "Recent ($recentCount)", Color(0xFF10B981))
+                    )
+                    items(statusItems, key = { it.first }) { (key, label, dotCol) ->
+                        val selected = selectedStatusFilter == key
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) Color(0xFF151C2C) else Color(0xFF0A0E18))
+                                .border(
+                                    1.dp,
+                                    if (selected) dotCol.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable { selectedStatusFilter = key }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            when (key) {
+                                "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) Color.White else AvoColors.TextMuted, modifier = Modifier.size(14.dp))
+                                "live" -> Box(
                                     modifier = Modifier
-                                        .size(7.dp)
+                                        .size(9.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFFF2E55).copy(alpha = liveBadgePulse))
+                                        .background(dotCol.copy(alpha = liveBadgePulse))
+                                )
+                                "upcoming" -> Icon(Icons.Rounded.Event, null, tint = dotCol, modifier = Modifier.size(14.dp))
+                                else -> Icon(Icons.Rounded.Assignment, null, tint = dotCol, modifier = Modifier.size(14.dp))
+                            }
+                            Text(
+                                text = label,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.80f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                label = "liveTvBody",
+                modifier = Modifier.weight(1f)
+            ) { mode ->
+                if (loading && channels.isEmpty() && events.isEmpty() && mode == "events") {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 165.dp)
+                    ) {
+                        items(5) {
+                            ShimmerBox(modifier = Modifier.fillMaxWidth().height(162.dp), shape = RoundedCornerShape(18.dp))
+                        }
+                    }
+                } else if (mode == "events") {
+                    if (displayedEvents.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(40.dp))
+                                Text(
+                                    text = "No matches in this filter",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Try All Matches or switch to TV Channels.",
+                                    color = AvoColors.TextMuted,
+                                    fontSize = 12.5.sp,
+                                    textAlign = TextAlign.Center
                                 )
                             }
-                            Text(
-                                text = if (loading) "Syncing live streams & schedules..."
-                                else if (activeTab == "guide") "${guideByChannel.size} channels with scheduled events" else "$liveCount live now · ${events.size} events · ${channels.size} channels",
-                                color = AvoColors.TextMuted,
-                                fontSize = 11.sp
-                            )
                         }
-                    }
-                }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (showSearch) accent else Color(0xFF101524))
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
-                        .clickable {
-                            showSearch = !showSearch
-                            if (!showSearch) searchQuery = ""
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                        "Search",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF101524))
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
-                        .clickable { if (!refreshing) loadAll(true) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (refreshing) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                     } else {
-                        Icon(Icons.Rounded.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-
-        // Expandable Search Bar
-        AnimatedVisibility(visible = showSearch) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0E1322))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Search, null, tint = AvoColors.TextMuted, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = when (activeTab) { "events" -> "Search match, team or tournament..."; "guide" -> "Search channel or programme..."; else -> "Search channel, network or country..." },
-                            color = Color.White.copy(alpha = 0.42f),
-                            fontSize = 13.sp
-                        )
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                        cursorBrush = SolidColor(Color(0xFFFF2E55)),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (searchQuery.isNotEmpty()) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        "Clear",
-                        tint = AvoColors.TextMuted,
-                        modifier = Modifier.size(16.dp).clickable { searchQuery = "" }
-                    )
-                }
-            }
-        }
-
-        // Primary Mode Switcher Pill: Live Events | TV Channels
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-                .height(42.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF0E1320))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            listOf(
-                "events" to "Live Events",
-                "guide" to "Guide",
-                "channels" to "TV Channels"
-            ).forEach { (key, label) ->
-                val selected = activeTab == key
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (selected) Brush.horizontalGradient(
-                                listOf(Color(0xFFFF0E3A), Color(0xFFD90429))
-                            ) else SolidColor(Color.Transparent)
-                        )
-                        .clickable {
-                            activeTab = key
-                            if (key == "events") selectedCategoryTile = null
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = if (selected) Color.White else AvoColors.TextMuted,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        if (activeTab == "events") {
-            // Sport / Match Type horizontal tabs
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(EVENT_SPORT_FILTERS, key = { it.id }) { sf ->
-                    val selected = selectedSportFilter == sf.id
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) Color(0xFF1E293B) else Color(0xFF0C101B))
-                            .border(
-                                1.dp,
-                                if (selected) Color(0xFFFF2E55).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { selectedSportFilter = sf.id }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            sf.icon,
-                            contentDescription = sf.label,
-                            tint = if (selected) Color(0xFFFF4D6D) else AvoColors.TextMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = sf.label,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-
-            // Status Filter Pills matching Screenshot 2: All (N), Live (N), Upcoming (N), Recent (N)
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val statusItems = listOf(
-                    Triple("All", "All (${sportFilteredEvents.size})", Color(0xFF38BDF8)),
-                    Triple("live", "Live ($liveCount)", Color(0xFFEF4444)),
-                    Triple("upcoming", "Upcoming ($upcomingCount)", Color(0xFF3B82F6)),
-                    Triple("recent", "Recent ($recentCount)", Color(0xFF10B981))
-                )
-                items(statusItems, key = { it.first }) { (key, label, dotCol) ->
-                    val selected = selectedStatusFilter == key
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) Color(0xFF151C2C) else Color(0xFF0A0E18))
-                            .border(
-                                1.dp,
-                                if (selected) dotCol.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { selectedStatusFilter = key }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        when (key) {
-                            "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) Color.White else AvoColors.TextMuted, modifier = Modifier.size(14.dp))
-                            "live" -> Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(dotCol.copy(alpha = liveBadgePulse))
-                            )
-                            "upcoming" -> Icon(Icons.Rounded.Event, null, tint = dotCol, modifier = Modifier.size(14.dp))
-                            else -> Icon(Icons.Rounded.Assignment, null, tint = dotCol, modifier = Modifier.size(14.dp))
-                        }
-                        Text(
-                            text = label,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.80f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
-
-        // Main Body
-        AnimatedContent(
-            targetState = activeTab,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
-            label = "liveTvBody",
-            modifier = Modifier.weight(1f)
-        ) { mode ->
-            if (loading && channels.isEmpty() && events.isEmpty()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 165.dp)
-                ) {
-                    items(5) {
-                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(162.dp), shape = RoundedCornerShape(18.dp))
-                    }
-                }
-            } else if (mode == "events") {
-                if (displayedEvents.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(24.dp)
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(40.dp))
-                            Text(
-                                text = "No matches in this filter",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Try All Matches or browse Live Sports channels.",
-                                color = AvoColors.TextMuted,
-                                fontSize = 12.5.sp,
-                                textAlign = TextAlign.Center
-                            )
+                            itemsIndexed(displayedEvents, key = { idx, ev -> "${idx}-${ev.id}" }) { _, ev ->
+                                LiveEventMatchCard(
+                                    event = ev,
+                                    nowMs = nowMs,
+                                    liveAlpha = liveBadgePulse,
+                                    resolving = resolvingEventId == ev.id,
+                                    serverBase = serverBase,
+                                    onWatch = { openEventPlayback(ev) }
+                                )
+                            }
                         }
                     }
                 } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        itemsIndexed(displayedEvents, key = { idx, ev -> "${idx}-${ev.id}" }) { _, ev ->
-                            LiveEventMatchCard(
-                                event = ev,
-                                nowMs = nowMs,
-                                liveAlpha = liveBadgePulse,
-                                resolving = resolvingEventId == ev.id,
-                                onWatch = { openEventPlayback(ev) }
-                            )
-                        }
-                    }
-                }
-            } else if (mode == "guide") {
-                if (guideByChannel.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            modifier = Modifier.padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                    // TV Channels Tab — exact parity with Webapp LiveTvScreen.tsx (Hub + Drilldown)
+                    val showChannelDrilldown = selectedCategoryId != null ||
+                        selectedNetworkId != null ||
+                        searchQuery.isNotBlank() ||
+                        favoritesOnly
+
+                    if (!showChannelDrilldown) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 165.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Rounded.Event, null, tint = AvoColors.TextMuted, modifier = Modifier.size(42.dp))
-                            Text("No channel EPG data available", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                "The connected TV provider has not supplied channel programme schedules. Live match schedules remain available in Live Events.",
-                                color = AvoColors.TextMuted,
-                                fontSize = 12.5.sp,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 165.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(guideByChannel, key = { "epg-${it.first.id}" }) { (channel, programmes) ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF0E1422))
-                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context).data(channel.logo).crossfade(true).build(),
-                                        contentDescription = channel.name,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp))
-                                    )
+                            item(key = "catHubHeader") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(channel.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${programmes.size} scheduled event(s)", color = AvoColors.TextMuted, fontSize = 11.sp)
+                                        Text(
+                                            text = "Categories",
+                                            color = Color.White,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Browse curated channels by genre, sports, and entertainment",
+                                            color = AvoColors.TextMuted,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Text("GUIDE", color = Color(0xFFC4B5FD), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                                programmes.forEach { programme ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0xFF151D2C))
-                                            .clickable { openEventPlayback(programme) }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(formatClockTime(programme.startTimeMs), color = Color(0xFFC4B5FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            Text(programme.endTimeMs?.let { formatClockTime(it) } ?: programme.status.uppercase(), color = AvoColors.TextMuted, fontSize = 9.sp)
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(programme.title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(programme.league.ifBlank { programme.category }, color = AvoColors.TextMuted, fontSize = 10.5.sp, maxLines = 1)
-                                        }
-                                        if (programme.status == "live") {
-                                            Text("LIVE", color = Color(0xFFFF526F), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                                        } else {
-                                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                // TV Channels Mode: Either Drilldown Channel List OR Screenshot 1 4-Column Orb Hub!
-                val showChannelList = selectedCategoryTile != null || searchQuery.isNotBlank()
-                if (!showChannelList) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 165.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        item {
-                            Text(
-                                text = "Categories",
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-                            )
-                        }
-                        val catRows = categoryTiles.chunked(4)
-                        items(catRows.size) { rowIdx ->
-                            val rowItems = catRows[rowIdx]
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowItems.forEach { tile ->
-                                    LiveOrbGridTile(
-                                        tile = tile,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { selectedCategoryTile = tile }
-                                    )
-                                }
-                                repeat((4 - rowItems.size).coerceAtLeast(0)) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-
-                        item {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Broadcast Networks",
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-                            )
-                        }
-                        val netRows = networkTiles.chunked(4)
-                        items(netRows.size) { rowIdx ->
-                            val rowItems = netRows[rowIdx]
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowItems.forEach { tile ->
-                                    LiveOrbGridTile(
-                                        tile = tile,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { selectedCategoryTile = tile }
-                                    )
-                                }
-                                repeat((4 - rowItems.size).coerceAtLeast(0)) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (selectedCategoryTile != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF111726))
-                                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                                        .clickable { selectedCategoryTile = null }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                    Text("Categories", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    LiveCategoryOrb(tile = selectedCategoryTile!!, sizeDp = 24)
-                                    Text(
-                                        text = "${selectedCategoryTile!!.label} (${visibleChannels.size})",
-                                        color = Color.White,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-
-                            // Quick horizontal orb switcher
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items((categoryTiles + networkTiles).distinctBy { it.id }, key = { "qs-${it.id}" }) { t ->
-                                    val isCur = selectedCategoryTile?.id == t.id
-                                    Row(
+                                    Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .background(if (isCur) Color(0xFF1F2937) else Color(0xFF0C101B))
-                                            .border(
-                                                1.dp,
-                                                if (isCur) Color(0xFFFF2E55) else Color.White.copy(alpha = 0.08f),
-                                                RoundedCornerShape(50)
-                                            )
-                                            .clickable { selectedCategoryTile = t }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            .background(Color.White.copy(alpha = 0.06f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
-                                        LiveCategoryOrb(tile = t, sizeDp = 18)
-                                        Text(t.label, color = if (isCur) Color.White else AvoColors.TextMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "${categoryTiles.size} collections",
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                            }
+
+                            val catRows = categoryTiles.chunked(3)
+                            items(catRows.size, key = { "catrow-$it" }) { rowIdx ->
+                                val rowItems = catRows[rowIdx]
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowItems.forEach { tile ->
+                                        LiveHubGlassTile(
+                                            tile = tile,
+                                            isActive = selectedNetworkId == null && selectedCategoryId == tile.id && !favoritesOnly,
+                                            showCount = channels.isNotEmpty(),
+                                            serverBase = serverBase,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                selectedNetworkId = null
+                                                selectedCategoryId = tile.id
+                                                favoritesOnly = tile.id == "Favorites"
+                                            }
+                                        )
+                                    }
+                                    repeat((3 - rowItems.size).coerceAtLeast(0)) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+
+                            item(key = "netHubHeader") {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Broadcast Networks",
+                                            color = Color.White,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Direct sports and live TV channel groups",
+                                            color = AvoColors.TextMuted,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.06f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                networkTiles.isNotEmpty() -> "${networkTiles.size} live ${if (networkTiles.size == 1) "source" else "sources"}"
+                                                loading -> "Loading..."
+                                                else -> "0 sources"
+                                            },
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (loading && networkTiles.isEmpty()) {
+                                items(3, key = { "netskel-$it" }) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        repeat(3) {
+                                            ShimmerBox(
+                                                modifier = Modifier.weight(1f).height(114.dp),
+                                                shape = RoundedCornerShape(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val netRows = networkTiles.chunked(3)
+                                items(netRows.size, key = { "netrow-$it" }) { rowIdx ->
+                                    val rowItems = netRows[rowIdx]
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowItems.forEach { tile ->
+                                            LiveHubGlassTile(
+                                                tile = tile,
+                                                isActive = selectedNetworkId == tile.id,
+                                                showCount = true,
+                                                serverBase = serverBase,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    selectedCategoryId = "All"
+                                                    favoritesOnly = false
+                                                    selectedNetworkId = tile.id
+                                                }
+                                            )
+                                        }
+                                        repeat((3 - rowItems.size).coerceAtLeast(0)) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
                         }
+                    } else {
+                        // Inside TV Channels Drilldown — matching LiveTvScreen.tsx lines 1019-1572
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (searchQuery.isBlank() && activeHeaderTile != null) {
+                                item(key = "activeCategoryBar") {
+                                    val subtitle = when {
+                                        selectedNetworkId != null -> "Broadcast Network"
+                                        selectedCategoryId == "All" -> "All Live Channels"
+                                        else -> "Category"
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color(0xFF0E1422))
+                                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .background(Color.White.copy(alpha = 0.07f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
+                                                    .clickable {
+                                                        selectedCategoryId = null
+                                                        selectedNetworkId = null
+                                                        favoritesOnly = false
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                                Text("Categories", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
 
-                        if (visibleChannels.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(24.dp)
-                                ) {
-                                    Text("No channels found", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = "Tap Refresh above or try another category.",
-                                        color = AvoColors.TextMuted,
-                                        fontSize = 12.sp
-                                    )
+                                            LiveCategoryOrb(tile = activeHeaderTile, sizeDp = 34, serverBase = serverBase)
+
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = activeHeaderTile.label,
+                                                    color = Color.White,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "$subtitle · ${groupedChannels.size} channels",
+                                                    color = AvoColors.TextMuted,
+                                                    fontSize = 11.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        // Quick Horizontal Category Switcher matching webapp
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            items(categoryTiles, key = { "catpill-${it.id}" }) { cat ->
+                                                val isSel = selectedNetworkId == null && selectedCategoryId == cat.id
+                                                Row(
+                                                    modifier = Modifier
+                                                        .height(38.dp)
+                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .background(if (isSel) Color(0xFFE50914) else Color.White.copy(alpha = 0.05f))
+                                                        .border(
+                                                            1.dp,
+                                                            if (isSel) Color(0xFFE50914) else Color.White.copy(alpha = 0.10f),
+                                                            RoundedCornerShape(11.dp)
+                                                        )
+                                                        .clickable {
+                                                            selectedNetworkId = null
+                                                            selectedCategoryId = cat.id
+                                                            favoritesOnly = cat.id == "Favorites"
+                                                        }
+                                                        .padding(horizontal = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = cat.icon,
+                                                        contentDescription = null,
+                                                        tint = if (isSel) Color.White else AvoColors.TextMuted,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = cat.label,
+                                                        color = if (isSel) Color.White else Color(0xFFCBD5E1),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        } else {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
-                                verticalArrangement = Arrangement.spacedBy(9.dp)
+
+                            // Featured Broadcast Spotlight Banner (when viewing All Live without search/network/favorites)
+                            if (spotlightEntry != null &&
+                                selectedCategoryId == "All" &&
+                                selectedNetworkId == null &&
+                                searchQuery.isBlank() &&
+                                !favoritesOnly
                             ) {
-                                itemsIndexed(visibleChannels, key = { idx, ch -> "${idx}-${ch.id}-${ch.group}" }) { _, ch ->
-                                    LiveChannelCard(
-                                        channel = ch,
-                                        isFav = favoriteChannelIds.contains(ch.id),
-                                        resolving = resolvingChannelId == ch.id,
-                                        onToggleFav = { onToggleFavoriteChannel(ch.id) },
-                                        onPlay = { openChannelPlayback(ch) }
-                                    )
+                                item(key = "spotlightBanner") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0x30E50914), Color(0x223B82F6), Color(0xEB0D121E))
+                                                )
+                                            )
+                                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(modifier = Modifier.width(116.dp)) {
+                                                ChannelPreviewThumbnail(
+                                                    channel = spotlightEntry.primary,
+                                                    serverBase = serverBase,
+                                                    compact = true
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(
+                                                    text = "FEATURED BROADCAST · LIVE NOW",
+                                                    color = Color(0xFFFB7185),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.7.sp
+                                                )
+                                                Text(
+                                                    text = spotlightEntry.displayName,
+                                                    color = Color.White,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val backupNote = if (spotlightEntry.feeds.size > 1) {
+                                                    " · ${spotlightEntry.feeds.size} Backup Feeds"
+                                                } else ""
+                                                Text(
+                                                    text = "${spotlightEntry.primary.group.ifBlank { "Live TV" }} · ${sanitizeSourceDisplayName(spotlightEntry.primary.playlistName)}$backupNote",
+                                                    color = Color(0xFFCBD5E1),
+                                                    fontSize = 11.5.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .background(Color(0xFFE50914))
+                                                    .clickable { handlePlayGroup(spotlightEntry) },
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text("Watch Live", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
+                                                    .clickable {
+                                                        selectedNetworkId = null
+                                                        selectedCategoryId = "Cricket"
+                                                    }
+                                                    .padding(horizontal = 14.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("Cricket", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
+                                                    .clickable {
+                                                        selectedNetworkId = null
+                                                        selectedCategoryId = "Football"
+                                                    }
+                                                    .padding(horizontal = 14.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("Football", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (loading && channels.isEmpty()) {
+                                items(4, key = { "chskel-$it" }) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        repeat(2) {
+                                            ShimmerBox(
+                                                modifier = Modifier.weight(1f).height(166.dp),
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (pagedGroups.isEmpty()) {
+                                item(key = "emptyChannelsState") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Color(0xFF0E1422))
+                                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                                            .padding(28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Tv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(34.dp))
+                                        Text(
+                                            text = if (favoritesOnly) "No favorite channels yet." else "No channels found here.",
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        favoritesOnly = false
+                                                        selectedCategoryId = null
+                                                        selectedNetworkId = null
+                                                        searchQuery = ""
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                                            ) {
+                                                Text("Back to Categories", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color(0xFFE50914))
+                                                    .clickable {
+                                                        favoritesOnly = false
+                                                        selectedNetworkId = null
+                                                        selectedCategoryId = "All"
+                                                        searchQuery = ""
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                                            ) {
+                                                Text("View All Channels", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                val cardRows = pagedGroups.chunked(2)
+                                items(cardRows.size, key = { "chgrid-$it" }) { rowIdx ->
+                                    val pair = cardRows[rowIdx]
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        pair.forEach { entry ->
+                                            val isFav = entry.feeds.any { favoriteChannelIds.contains(it.id) }
+                                            LiveChannelGridCard(
+                                                entry = entry,
+                                                isFav = isFav,
+                                                resolving = resolvingChannelId == entry.primary.id,
+                                                serverBase = serverBase,
+                                                modifier = Modifier.weight(1f),
+                                                onToggleFav = { onToggleFavoriteChannel(entry.primary.id) },
+                                                onPlay = { handlePlayGroup(entry) }
+                                            )
+                                        }
+                                        if (pair.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+
+                                if (pagedGroups.size < groupedChannels.size) {
+                                    item(key = "loadMoreChannels") {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color(0xFF0E1422))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                                    .clickable { visibleCount += LIVE_PAGE_SIZE }
+                                                    .padding(horizontal = 24.dp, vertical = 11.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Load More (${groupedChannels.size - pagedGroups.size})",
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
         }
     }
 
@@ -1138,9 +1690,8 @@ fun LiveTvScreen(
                 )
                 Text(
                     text = pickerSubtitle.ifBlank { "Select broadcast feed (${pickerFeeds.size} available)" },
-                    color = if (pickerIsBroadcasterFallback) Color(0xFFFBBF24) else AvoColors.TextMuted,
-                    fontSize = 12.sp,
-                    fontWeight = if (pickerIsBroadcasterFallback) FontWeight.SemiBold else FontWeight.Normal
+                    color = AvoColors.TextMuted,
+                    fontSize = 12.sp
                 )
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 380.dp),
@@ -1159,13 +1710,8 @@ fun LiveTvScreen(
                                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                                 .clickable(enabled = resolvingChannelId == null) {
                                     val chosen = feed
-                                    val titleForPlayer = if (pickerIsBroadcasterFallback) {
-                                        "${chosen.name} · $pickerTitle"
-                                    } else {
-                                        pickerTitle
-                                    }
                                     pickerFeeds = emptyList()
-                                    openChannelPlayback(chosen, overrideTitle = titleForPlayer)
+                                    openChannelPlayback(chosen, overrideTitle = pickerTitle)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1206,17 +1752,300 @@ fun LiveTvScreen(
 }
 
 @Composable
+private fun LiveHubGlassTile(
+    tile: LiveHubTile,
+    isActive: Boolean,
+    showCount: Boolean,
+    serverBase: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val (tapMod, pressed) = rememberLiveTapState(onClick = onClick, pressedScale = 0.94f)
+    Column(
+        modifier = modifier
+            .then(tapMod)
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                if (pressed || isActive) {
+                    Brush.verticalGradient(listOf(tile.glowColor.copy(alpha = 0.24f), Color(0xFF0E1422)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xFF101625), Color(0xFF0A0F1A)))
+                }
+            )
+            .border(
+                1.dp,
+                if (isActive) tile.glowColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.11f),
+                RoundedCornerShape(22.dp)
+            )
+            .padding(horizontal = 8.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        LiveCategoryOrb(tile = tile, sizeDp = 54, serverBase = serverBase)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = tile.label,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (showCount) {
+                Text(
+                    text = "${tile.count} ch",
+                    color = AvoColors.TextMuted,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelPreviewThumbnail(
+    channel: LiveChannel,
+    serverBase: String,
+    compact: Boolean = false
+) {
+    val (glowPrimary, glowSecondary) = remember(channel.group, channel.name) {
+        resolvePreviewAccent(channel.group, channel.name)
+    }
+    val logoCandidates = remember(channel.logo, serverBase) {
+        buildLogoCandidates(channel.logo, serverBase)
+    }
+    val initials = remember(channel.name) {
+        channel.name.trim().split(Regex("\\s+")).take(2)
+            .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+            .joinToString("")
+            .ifBlank { "TV" }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF060911))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowPrimary, Color.Transparent),
+                    center = Offset(size.width * 0.8f, size.height * 0.2f),
+                    radius = size.maxDimension * 0.8f
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowSecondary, Color.Transparent),
+                    center = Offset(size.width * 0.18f, size.height * 0.85f),
+                    radius = size.maxDimension * 0.7f
+                )
+            )
+            val step = 22.dp.toPx()
+            var x = step
+            while (x < size.width) {
+                drawLine(Color.White.copy(alpha = 0.04f), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                x += step
+            }
+            var y = step
+            while (y < size.height) {
+                drawLine(Color.White.copy(alpha = 0.04f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                y += step
+            }
+        }
+
+        if (logoCandidates.isNotEmpty()) {
+            ResilientUrlImage(
+                urls = logoCandidates,
+                contentDescription = channel.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(if (compact) 8.dp else 14.dp),
+                fallbackContent = {
+                    ChannelInitialsFallback(initials = initials, group = channel.group, compact = compact)
+                }
+            )
+        } else {
+            ChannelInitialsFallback(initials = initials, group = channel.group, compact = compact)
+        }
+    }
+}
+
+@Composable
+private fun ChannelInitialsFallback(initials: String, group: String, compact: Boolean) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (compact) 36.dp else 44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initials,
+                color = Color.White,
+                fontSize = if (compact) 12.sp else 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        if (!compact) {
+            Text(
+                text = group.ifBlank { "Live TV" }.uppercase(),
+                color = Color(0xFF94A3B8),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveChannelGridCard(
+    entry: GroupedChannelEntry,
+    isFav: Boolean,
+    resolving: Boolean,
+    serverBase: String,
+    modifier: Modifier = Modifier,
+    onToggleFav: () -> Unit,
+    onPlay: () -> Unit
+) {
+    val channel = entry.primary
+    val (tapMod, pressed) = rememberLiveTapState(onClick = onPlay, pressedScale = 0.97f)
+    Column(
+        modifier = modifier
+            .then(tapMod)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (pressed) Color(0xFF161F34) else Color(0xD90F1524))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ChannelPreviewThumbnail(channel = channel, serverBase = serverBase)
+
+            // Favorite overlay button
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(if (isFav) Color(0xFFE50914) else Color.Black.copy(alpha = 0.72f))
+                    .border(
+                        1.dp,
+                        if (isFav) Color(0xFFE50914) else Color.White.copy(alpha = 0.20f),
+                        CircleShape
+                    )
+                    .clickable { onToggleFav() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = "Favorite",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+
+            if (resolving) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE50914)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = entry.displayName,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${channel.group.ifBlank { "Live TV" }} · ${sanitizeSourceDisplayName(channel.playlistName)}",
+                color = AvoColors.TextMuted,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.07f))
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10B981))
+                )
+                Text(
+                    text = "Ready",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            if (entry.feeds.size > 1) {
+                Text(
+                    text = "${entry.feeds.size} feeds",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LiveEventMatchCard(
     event: LiveEventItem,
     nowMs: Long,
     liveAlpha: Float,
     resolving: Boolean,
+    serverBase: String,
     onWatch: () -> Unit
 ) {
     val (tapMod, pressed) = rememberLiveTapState(onClick = onWatch, pressedScale = 0.985f)
     val isTeamMatch = event.teamA.isNotBlank() && event.teamB.isNotBlank()
 
-    // Format live elapsed / remaining / upcoming countdown dynamically on 1-sec ticker
     val statusTimerText = remember(event.id, event.status, event.startTimeMs, event.endTimeMs, event.statusText, nowMs) {
         when (event.status) {
             "live" -> {
@@ -1260,7 +2089,6 @@ private fun LiveEventMatchCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top Status & MatchType Header Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1310,7 +2138,6 @@ private fun LiveEventMatchCard(
             }
         }
 
-        // Middle Matchup or Centered Single Event Entity
         if (isTeamMatch) {
             Row(
                 modifier = Modifier
@@ -1319,7 +2146,6 @@ private fun LiveEventMatchCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Team A: Circular Flag + Name
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1328,7 +2154,8 @@ private fun LiveEventMatchCard(
                     TeamCircularEmblem(
                         imageUrl = event.teamAFlag ?: event.imageUrl,
                         fallbackLabel = event.teamA,
-                        sizeDp = 42
+                        sizeDp = 42,
+                        serverBase = serverBase
                     )
                     Text(
                         text = event.teamA,
@@ -1340,7 +2167,6 @@ private fun LiveEventMatchCard(
                     )
                 }
 
-                // VS / Score / League Center
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -1370,7 +2196,6 @@ private fun LiveEventMatchCard(
                     }
                 }
 
-                // Team B: Name + Circular Flag
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1389,7 +2214,8 @@ private fun LiveEventMatchCard(
                     TeamCircularEmblem(
                         imageUrl = event.teamBFlag,
                         fallbackLabel = event.teamB,
-                        sizeDp = 42
+                        sizeDp = 42,
+                        serverBase = serverBase
                     )
                 }
             }
@@ -1405,6 +2231,7 @@ private fun LiveEventMatchCard(
                     imageUrl = event.imageUrl ?: event.teamAFlag,
                     fallbackLabel = event.title,
                     sizeDp = 46,
+                    serverBase = serverBase,
                     darkRing = true
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -1430,17 +2257,8 @@ private fun LiveEventMatchCard(
             }
         }
 
-        // Full-Width Crimson-Rose CTA Button matching Screenshot 2
-        val ctaBrush = if (event.hasDedicatedStream || event.channels.isEmpty()) {
-            Brush.horizontalGradient(listOf(Color(0xFFFF0E3A), Color(0xFFD90429)))
-        } else {
-            Brush.horizontalGradient(listOf(Color(0xFF9F1239), Color(0xFF881337)))
-        }
-        val ctaLabel = when {
-            !event.hasDedicatedStream && event.channels.isNotEmpty() -> "Browse Sports Channels"
-            isTeamMatch -> "Watch Match"
-            else -> "Watch Event"
-        }
+        val ctaBrush = Brush.horizontalGradient(listOf(Color(0xFFFF0E3A), Color(0xFFD90429)))
+        val ctaLabel = if (isTeamMatch) "Watch Match" else "Watch Event"
 
         Row(
             modifier = Modifier
@@ -1476,13 +2294,14 @@ private fun TeamCircularEmblem(
     imageUrl: String?,
     fallbackLabel: String,
     sizeDp: Int,
+    serverBase: String,
     darkRing: Boolean = false
 ) {
-    val context = LocalContext.current
     val initials = remember(fallbackLabel) {
         fallbackLabel.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")
             .ifBlank { "TV" }
     }
+    val urls = remember(imageUrl, serverBase) { buildLogoCandidates(imageUrl, serverBase) }
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
@@ -1491,59 +2310,35 @@ private fun TeamCircularEmblem(
             .border(1.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initials,
-            color = if (darkRing) Color.White else Color(0xFF0F172A),
-            fontSize = (sizeDp / 3).sp,
-            fontWeight = FontWeight.ExtraBold
-        )
-        if (!imageUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context).data(imageUrl).crossfade(true).build(),
+        if (urls.isNotEmpty()) {
+            ResilientUrlImage(
+                urls = urls,
                 contentDescription = fallbackLabel,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                fallbackContent = {
+                    Text(
+                        text = initials,
+                        color = if (darkRing) Color.White else Color(0xFF0F172A),
+                        fontSize = (sizeDp / 3).sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            )
+        } else {
+            Text(
+                text = initials,
+                color = if (darkRing) Color.White else Color(0xFF0F172A),
+                fontSize = (sizeDp / 3).sp,
+                fontWeight = FontWeight.ExtraBold
             )
         }
     }
 }
 
 @Composable
-private fun LiveOrbGridTile(
-    tile: LiveHubTile,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val (tapMod, pressed) = rememberLiveTapState(onClick = onClick, pressedScale = 0.94f)
-    Column(
-        modifier = modifier
-            .then(tapMod)
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (pressed) SolidColor(Color(0xFF151C2F))
-                else Brush.verticalGradient(listOf(Color(0xFF0E1320), Color(0xFF090D16)))
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(14.dp))
-            .padding(vertical = 10.dp, horizontal = 3.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        LiveCategoryOrb(tile = tile, sizeDp = 52)
-        Text(
-            text = tile.label,
-            color = Color.White.copy(alpha = 0.94f),
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
-    val context = LocalContext.current
+private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int, serverBase: String) {
+    val logoUrls = remember(tile.customLogoUrl, serverBase) { buildLogoCandidates(tile.customLogoUrl, serverBase) }
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
@@ -1552,7 +2347,6 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
             .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        // Authentic custom vector / flag / branded orbs matching Screenshot 1
         when (tile.orbStyle) {
             OrbStyle.FLAG_BANGLA -> Canvas(modifier = Modifier.fillMaxSize()) {
                 drawRect(Color(0xFF006A4E))
@@ -1619,37 +2413,58 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
                 drawCircle(Color.White, radius = size.minDimension * 0.055f, center = Offset(size.width * 0.72f, size.height * 0.38f))
             }
             OrbStyle.SPORTS -> Box(
-                modifier = Modifier.fillMaxSize().background(Color.White),
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFE50914), Color(0xFFB91C1C)))),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.SportsSoccer, null, tint = Color(0xFF1E3A8A), modifier = Modifier.size((sizeDp * 0.42f).dp))
-                    Text("SPORTS", color = Color(0xFF0F172A), fontSize = (sizeDp * 0.15f).sp, fontWeight = FontWeight.ExtraBold)
-                }
+                Icon(Icons.Rounded.Whatshot, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.52f).dp))
+            }
+            OrbStyle.CRICKET -> Box(
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF047857)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.SportsCricket, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+            }
+            OrbStyle.FOOTBALL -> Box(
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.SportsSoccer, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
             }
             OrbStyle.NEWS -> Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xFFFACC15)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.Newspaper, null, tint = Color(0xFF111827), modifier = Modifier.size((sizeDp * 0.44f).dp))
-                    Text("NEWS", color = Color(0xFF111827), fontSize = (sizeDp * 0.15f).sp, fontWeight = FontWeight.Black)
-                }
+                Icon(Icons.Rounded.Newspaper, null, tint = Color(0xFF111827), modifier = Modifier.size((sizeDp * 0.50f).dp))
             }
             OrbStyle.KIDS -> Box(
-                modifier = Modifier.fillMaxSize().background(Color.White),
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF14B8A6), Color(0xFF7C3AED)))),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.ChildCare, null, tint = Color(0xFF7C3AED), modifier = Modifier.size((sizeDp * 0.42f).dp))
-                    Text("Kids", color = Color(0xFF16A34A), fontSize = (sizeDp * 0.20f).sp, fontWeight = FontWeight.ExtraBold)
-                }
+                Icon(Icons.Rounded.ChildCare, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
             }
             OrbStyle.INFOTAINMENT -> Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xFF38BDF8)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Lightbulb, null, tint = Color(0xFFFEF08A), modifier = Modifier.size((sizeDp * 0.56f).dp))
+                Icon(Icons.Rounded.Info, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+            }
+            OrbStyle.ENTERTAINMENT -> Box(
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFA855F7), Color(0xFFEC4899)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.LiveTv, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+            }
+            OrbStyle.MOVIES -> Box(
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFF4F46E5)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Movie, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+            }
+            OrbStyle.MUSIC -> Box(
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFEC4899), Color(0xFFDB2777)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
             }
             OrbStyle.SONYLIV -> Box(
                 modifier = Modifier.fillMaxSize().background(
@@ -1672,10 +2487,7 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
                 modifier = Modifier.fillMaxSize().background(Color(0xFFEA580C)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("FANCODE", color = Color.White, fontSize = (sizeDp * 0.13f).sp, fontWeight = FontWeight.Bold)
-                    Text("FC", color = Color.White, fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
-                }
+                Text("FC", color = Color.White, fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
             }
             OrbStyle.SONY_IN -> Box(
                 modifier = Modifier.fillMaxSize().background(
@@ -1683,10 +2495,7 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
                 ),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("SONY", color = Color.White, fontSize = (sizeDp * 0.21f).sp, fontWeight = FontWeight.ExtraBold)
-                    Text("CHANNEL", color = Color.White.copy(alpha = 0.85f), fontSize = (sizeDp * 0.11f).sp, fontWeight = FontWeight.Bold)
-                }
+                Text("SONY", color = Color.White, fontSize = (sizeDp * 0.21f).sp, fontWeight = FontWeight.ExtraBold)
             }
             OrbStyle.ZEE5_IND -> Box(
                 modifier = Modifier.fillMaxSize().background(Color.White).border(3.dp, Color(0xFFEC4899), CircleShape),
@@ -1698,16 +2507,13 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
                 modifier = Modifier.fillMaxSize().background(Color(0xFFDC2626)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.38f).dp))
-                    Text("JioTV", color = Color.White, fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.Bold)
-                }
+                Text("JioTV", color = Color.White, fontSize = (sizeDp * 0.20f).sp, fontWeight = FontWeight.Bold)
             }
             OrbStyle.JIO_TV_PLUS -> Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xFF090A0F)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Jio tv+", color = Color.White, fontSize = (sizeDp * 0.19f).sp, fontWeight = FontWeight.ExtraBold)
+                Text("Jio+", color = Color.White, fontSize = (sizeDp * 0.22f).sp, fontWeight = FontWeight.ExtraBold)
             }
             OrbStyle.TATAPLAY -> Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xFF090A0F)),
@@ -1725,7 +2531,7 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
                 modifier = Modifier.fillMaxSize().background(Color.White),
                 contentAlignment = Alignment.Center
             ) {
-                Text("TOFFEE", color = Color(0xFFDB2777), fontSize = (sizeDp * 0.18f).sp, fontWeight = FontWeight.Black)
+                Text("TOFFEE", color = Color(0xFFDB2777), fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.Black)
             }
             OrbStyle.ZEE5_HD -> Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xFF1F1D2B)),
@@ -1761,146 +2567,28 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int) {
             ) {
                 Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size((sizeDp * 0.52f).dp))
             }
-            OrbStyle.ALL, OrbStyle.GENERIC -> Box(
-                modifier = Modifier.fillMaxSize().background(tile.badgeColor),
+            OrbStyle.ALL -> Box(
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF1D4ED8)))),
                 contentAlignment = Alignment.Center
             ) {
-                val init = tile.label.take(3).uppercase()
-                Text(init, color = Color.White, fontSize = (sizeDp * 0.24f).sp, fontWeight = FontWeight.ExtraBold)
+                Icon(Icons.Rounded.Tv, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+            }
+            OrbStyle.GENERIC -> Box(
+                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))),
+                contentAlignment = Alignment.Center
+            ) {
+                val init = tile.label.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
+                Text(init, color = Color.White, fontSize = (sizeDp * 0.26f).sp, fontWeight = FontWeight.ExtraBold)
             }
         }
 
-        // Overlay PlayFy API category image when available
-        if (!tile.customLogoUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context).data(tile.customLogoUrl).crossfade(true).build(),
+        if (logoUrls.isNotEmpty()) {
+            ResilientUrlImage(
+                urls = logoUrls,
                 contentDescription = tile.label,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().clip(CircleShape)
             )
-        }
-    }
-}
-
-@Composable
-private fun LiveChannelCard(
-    channel: LiveChannel,
-    isFav: Boolean,
-    resolving: Boolean,
-    onToggleFav: () -> Unit,
-    onPlay: () -> Unit
-) {
-    val context = LocalContext.current
-    val (tapMod, pressed) = rememberLiveTapState(onClick = onPlay, pressedScale = 0.985f)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(tapMod)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        if (pressed) Color(0xFF202A40) else Color(0xFF151D2E),
-                        Color(0xFF0B101B)
-                    )
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-            .padding(horizontal = 13.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(Color(0xFF1B263A))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(15.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(22.dp))
-            if (!channel.logo.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(channel.logo).crossfade(true).build(),
-                    contentDescription = channel.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(5.dp).clip(RoundedCornerShape(10.dp))
-                )
-            }
-        }
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = channel.name,
-                color = Color.White,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFFFF315B).copy(alpha = 0.15f))
-                        .border(1.dp, Color(0xFFFF5274).copy(alpha = 0.22f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = channel.group.ifBlank { "Live TV" },
-                        color = Color(0xFFFF8AA2),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-                if (channel.fallbackUrls.isNotEmpty()) {
-                    Text(
-                        text = "${channel.fallbackUrls.size + 1} feeds",
-                        color = Color(0xFF8DE084),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF1A2334))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                .clickable { onToggleFav() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = "Favorite",
-                tint = if (isFav) Color(0xFFFF2E55) else AvoColors.TextMuted,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(
-                    Brush.linearGradient(listOf(Color(0xFFFF5274), Color(0xFFDC1747)))
-                )
-                .clickable(enabled = !resolving) { onPlay() },
-            contentAlignment = Alignment.Center
-        ) {
-            if (resolving) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-            } else {
-                Icon(Icons.Rounded.PlayArrow, "Watch", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
         }
     }
 }

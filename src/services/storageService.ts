@@ -32,7 +32,6 @@ export const DEFAULT_PROVIDER_TOGGLES: ProviderToggles = {
   torrentclaw: true,
   ytztvio: true,
   bollywood: true,
-  icv: true,
   hdhub: true,
   cncverse: true,
   notorrent: true,
@@ -186,20 +185,11 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
   },
   {
     id: 'stremio-peerflix',
-    name: 'Peerflix',
+    name: 'Peerflix (English & Dual)',
     manifestUrl: 'https://peerflix.mov/manifest.json',
     baseUrl: 'https://peerflix.mov',
     enabled: true,
-    description: 'Fast multi-language P2P community streams for movies & series',
-    version: '1.0.0',
-  },
-  {
-    id: 'stremio-icv',
-    name: 'IlCorsaroViola',
-    manifestUrl: 'https://icv.stremio-italia.eu/manifest.json',
-    baseUrl: 'https://icv.stremio-italia.eu',
-    enabled: true,
-    description: 'Multi-resolution European & English P2P stream index',
+    description: 'Fast English & multi-language P2P community streams for movies & series',
     version: '1.0.0',
   },
 ];
@@ -751,6 +741,20 @@ export const storageService = {
         }
       }
 
+      const langCleanupMigrationV1 = 'kinostream_stremio_hindi_bn_eng_only_v1';
+      if (localStorage.getItem(langCleanupMigrationV1) !== '1') {
+        localStorage.setItem(langCleanupMigrationV1, '1');
+        const foreignAddonRegex =
+          /stremio-icv|ilcorsaroviola|stremio-italia|streamvix|latinobrid|mico-leao|spanish-streams|topx\.stremio|top-x|arabcity|brazuca-torrents|canales-deportivos|cinetorrent|fenixflix|froststream|animeflv|betor-v3|mist-sage|muvibox/i;
+        const cleanedLang = nextList.filter(
+          (addon) => !foreignAddonRegex.test(`${addon.id || ''} ${addon.name || ''} ${addon.manifestUrl || ''} ${addon.description || ''}`)
+        );
+        if (cleanedLang.length !== nextList.length) {
+          nextList = cleanedLang;
+          changed = true;
+        }
+      }
+
       if (changed) {
         this.saveStremioAddons(nextList);
       }
@@ -768,6 +772,7 @@ export const storageService = {
     localStorage.setItem(liveTvPlayfyMigrationKey, '1');
     localStorage.setItem('kinostream_hindi_first_stremio_v6', '1');
     localStorage.setItem('kinostream_hindi_first_stremio_v7', '1');
+    localStorage.setItem('kinostream_stremio_hindi_bn_eng_only_v1', '1');
     return window.__KINO_API_CONFIG__?.defaultStremioAddons || DEFAULT_STREMIO_ADDONS;
   },
 
