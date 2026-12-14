@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.292",
-  "latestVersionCode": 292,
+  "latestVersion": "1.2.293",
+  "latestVersionCode": 293,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.292-292/AVOPLAY.apk",
-  "sha256": "11dd5351b994b5db331f45db9cbe9ba782a8c9435f5a7519841db7c0bab61c1c",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.293-293/AVOPLAY.apk",
+  "sha256": "bbbae30e16bfcd948c015aac2510afa6ad97a70ab10b8415c9109a56d453f730",
   "fileSizeBytes": 20737159,
-  "releaseNotes": "• Match loading screen to reference video\n• Fix Compose loading animation canvas calls\n• Add Android loading screen CI workflow",
+  "releaseNotes": "• feat(music): add multi-provider word-synced lyrics support\n• Match loading screen to reference video\n• Fix Compose loading animation canvas calls",
   "forceUpdate": false,
-  "updatedAt": "2026-12-13T17:40:53.391Z"
+  "updatedAt": "2026-12-14T12:52:42.240Z"
 }
