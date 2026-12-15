@@ -166,6 +166,12 @@ data class ServerPickerTarget(
     val initialTimeSec: Long = 0L
 )
 
+data class LiveDrmConfig(
+    val type: String = "clearKey",
+    val clearKeys: Map<String, String> = emptyMap(),
+    val licenseUrl: String? = null
+)
+
 data class LiveChannel(
     val id: String,
     val name: String,
@@ -174,7 +180,12 @@ data class LiveChannel(
     val streamUrl: String,
     val headers: Map<String, String> = emptyMap(),
     val playlistName: String = "PlayFy Live",
-    val fallbackUrls: List<String> = emptyList()
+    val fallbackUrls: List<String> = emptyList(),
+    val format: String = "",
+    val drm: LiveDrmConfig? = null,
+    val fallbackHeaders: List<Map<String, String>> = emptyList(),
+    val fallbackFormats: List<String> = emptyList(),
+    val fallbackDrms: List<LiveDrmConfig?> = emptyList()
 )
 
 data class LiveEventItem(
@@ -200,15 +211,27 @@ data class LiveEventItem(
     val hasDedicatedStream: Boolean = true
 )
 
+data class LyricWord(
+    val text: String,
+    val timeMs: Long,
+    val endTimeMs: Long? = null
+)
+
 data class SyncedLyricLine(
     val timeMs: Long,
-    val text: String
+    val text: String,
+    val endTimeMs: Long? = null,
+    val words: List<LyricWord> = emptyList(),
+    val singer: String? = null,
+    val isBackground: Boolean = false
 )
 
 data class MusicLyricsData(
     val synced: Boolean = false,
     val lines: List<SyncedLyricLine> = emptyList(),
-    val plainLyrics: String? = null
+    val plainLyrics: String? = null,
+    val hasWordSync: Boolean = false,
+    val provider: String = ""
 )
 
 data class MusicTrack(

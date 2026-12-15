@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -82,6 +83,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -1181,3 +1183,88 @@ fun GenreChipsRow(
         }
     }
 }
+
+/**
+ * Material 3 Expressive morphing shape loader: smoothly cycles between
+ * a rounded superellipse, 4-lobe clover, 6-scallop flower, and 8-petal burst.
+ */
+@Composable
+fun Material3ExpressiveLoader(
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    color: Color = LocalAccentColor.current,
+    containerColor: Color = Color.Transparent
+) {
+    val transition = rememberInfiniteTransition(label = "m3ExpressiveLoader")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "m3MorphPhase"
+    )
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "m3MorphRotation"
+    )
+    val morphPath = remember { Path() }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (containerColor != Color.Transparent) {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(containerColor)
+                        .padding((size * 0.22f))
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w / 2f
+            val cy = h / 2f
+            val rBase = minOf(w, h) * 0.42f
+
+            // Morph weights across 4 M3 shapes cleanly without abrupt jumps
+            val t4 = 0.5f - 0.5f * cos(phase * 2.0 * PI).toFloat()
+            val t8 = 0.5f - 0.5f * cos((phase * 2.0 * PI) + PI * 0.65).toFloat()
+            val squircleWeight = (1f - t4) * 0.12f
+
+            morphPath.reset()
+            val steps = 72
+            for (i in 0..steps) {
+                val theta = (i.toDouble() / steps.toDouble()) * (2.0 * PI)
+                val cosT = cos(theta)
+                val sinT = sin(theta)
+                val cos4 = cos(4.0 * theta)
+                val cos8 = cos(8.0 * theta)
+                val squircle = squircleWeight * (cos4.toFloat())
+                val clover4 = (t4 * 0.22f) * (cos4.toFloat())
+                val scallop8 = (t8 * 0.14f) * (cos8.toFloat())
+                val r = rBase * (1f + clover4 + scallop8 - squircle)
+                val px = cx + (r * cosT.toFloat())
+                val py = cy + (r * sinT.toFloat())
+                if (i == 0) morphPath.moveTo(px, py) else morphPath.lineTo(px, py)
+            }
+            morphPath.close()
+
+            rotate(degrees = rotation, pivot = Offset(cx, cy)) {
+                drawPath(path = morphPath, color = color)
+            }
+        }
+    }
+}
+

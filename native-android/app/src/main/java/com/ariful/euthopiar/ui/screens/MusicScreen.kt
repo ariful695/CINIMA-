@@ -116,12 +116,12 @@ import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -193,6 +193,7 @@ import com.ariful.euthopiar.music.search.MusicSearchEngine
 import com.ariful.euthopiar.music.search.TopSearchResult
 import com.ariful.euthopiar.music.search.UnifiedSearchResults
 import com.ariful.euthopiar.ui.components.EqualizerBars
+import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
@@ -2413,10 +2414,10 @@ fun MusicMiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
-            .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = palette.seedColor.copy(alpha = 0.25f))
-            .clip(RoundedCornerShape(32.dp))
+            .shadow(16.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = palette.seedColor.copy(alpha = 0.25f))
+            .clip(RoundedCornerShape(28.dp))
             .background(palette.miniPlayerContainer)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(32.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
             .pointerInput(track.id) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -2445,197 +2446,119 @@ fun MusicMiniPlayerBar(
                 )
             }
             .clickable { onOpenSheet() }
-            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Circular Artwork wrapped in Metrolist Expressive Geometry Wave Progress Ring
-            Box(
-                modifier = Modifier.size(52.dp),
-                contentAlignment = Alignment.Center
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 2.8.dp.toPx()
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val baseRadius = (min(size.width, size.height) / 2f) - 3.8.dp.toPx()
-                    val maxWaveAmp = 2.0.dp.toPx() * waveAmpFactor
-                    val waveCount = 7.5f
-                    val twoPi = 2f * PI.toFloat()
-                    val startRad = (-PI / 2.0).toFloat()
-                    val sweepRad = displayProgress.coerceIn(0f, 1f) * twoPi
-
-                    // Inactive remaining track with Material 3 Expressive endpoint gap
-                    if (displayProgress <= 0.008f) {
-                        drawCircle(
-                            color = palette.inactiveTrack.copy(alpha = 0.52f),
-                            radius = baseRadius,
-                            center = Offset(cx, cy),
-                            style = Stroke(width = strokePx)
-                        )
-                    } else if (displayProgress < 0.965f) {
-                        val gapDeg = 8f
-                        val startDeg = -90f + displayProgress * 360f + gapDeg
-                        val remDeg = (360f - displayProgress * 360f - gapDeg * 2f).coerceAtLeast(0f)
-                        if (remDeg > 3f) {
-                            val arcTopLeft = Offset(cx - baseRadius, cy - baseRadius)
-                            val arcSize = Size(baseRadius * 2f, baseRadius * 2f)
-                            drawArc(
-                                color = palette.inactiveTrack.copy(alpha = 0.52f),
-                                startAngle = startDeg,
-                                sweepAngle = remDeg,
-                                useCenter = false,
-                                topLeft = arcTopLeft,
-                                size = arcSize,
-                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-
-                    // Active sinusoidal dual-harmonic geometry wave arc
-                    if (sweepRad > 0.015f) {
-                        wavyPath.reset()
-                        val steps = max(20, ceil((sweepRad * 180f / PI.toFloat()) / 2.0f).toInt())
-                        val taperRad = min(0.22f, sweepRad * 0.28f)
-                        for (i in 0..steps) {
-                            val t = i.toFloat() / steps.toFloat()
-                            val localAngle = t * sweepRad
-                            val theta = startRad + localAngle
-                            val edgeDist = min(localAngle, sweepRad - localAngle)
-                            val linearTaper = if (taperRad > 0.001f) min(1f, edgeDist / taperRad) else 1f
-                            val smoothTaper = linearTaper * linearTaper * (3f - 2f * linearTaper)
-                            val rawSin = sin(waveCount * localAngle - wavePhase) + 0.28f * sin(waveCount * 2f * localAngle - wavePhase * 1.4f)
-                            val r = baseRadius + (maxWaveAmp * 0.82f) * smoothTaper * rawSin
-                            val px = cx + r * cos(theta)
-                            val py = cy + r * sin(theta)
-                            if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
-                        }
-                        drawPath(
-                            path = wavyPath,
-                            color = palette.accentContainer,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-
-                        // Glowing bead at wave tip
-                        val tipTheta = startRad + sweepRad
-                        val tipX = cx + baseRadius * cos(tipTheta)
-                        val tipY = cy + baseRadius * sin(tipTheta)
-                        drawCircle(
-                            color = palette.accentContainer.copy(alpha = 0.35f),
-                            radius = 4.2.dp.toPx(),
-                            center = Offset(tipX, tipY)
-                        )
-                        drawCircle(
-                            color = palette.accentContainer,
-                            radius = 2.2.dp.toPx(),
-                            center = Offset(tipX, tipY)
-                        )
-                    }
-
-                    // Accent origin indicator dot at 12 o'clock matching Metrolist mini player
-                    drawCircle(
-                        color = palette.accentContainer,
-                        radius = 2.4.dp.toPx(),
-                        center = Offset(cx, cy - baseRadius)
-                    )
-                }
                 AsyncImage(
                     model = ImageRequest.Builder(context).data(com.ariful.euthopiar.data.ArtworkUrlUtils.upgradeYtmArtworkUrl(track.coverUrl)).crossfade(true).build(),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(palette.gradientMid)
                 )
-            }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Text(
-                    text = track.title,
-                    color = palette.miniPlayerText,
-                    fontSize = 14.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    modifier = Modifier.basicMarquee()
-                )
-                Text(
-                    text = track.artist.ifBlank { "Music" },
-                    color = palette.miniPlayerSubText,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Metrolist Prev | Accent Play/Pause | Next cluster
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(palette.tonalContainer.copy(alpha = 0.85f))
-                        .clickable { controller.playPrevious() },
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous",
-                        tint = palette.onTonalContent,
-                        modifier = Modifier.size(19.dp)
+                    Text(
+                        text = track.title,
+                        color = palette.miniPlayerText,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.basicMarquee()
+                    )
+                    Text(
+                        text = track.artist.ifBlank { "Music" },
+                        color = palette.miniPlayerSubText,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(playBtnCorner))
-                        .background(palette.accentContainer)
-                        .clickable { controller.togglePlayPause() },
-                    contentAlignment = Alignment.Center
+                // Metrolist Prev | Accent Play/Pause | Next cluster
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (controller.isBuffering) {
-                        CircularProgressIndicator(
-                            color = palette.onAccentContent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    } else {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(palette.tonalContainer.copy(alpha = 0.85f))
+                            .clickable { controller.playPrevious() },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = palette.onAccentContent,
-                            modifier = Modifier.size(22.dp)
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous",
+                            tint = palette.onTonalContent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(playBtnCorner))
+                            .background(palette.accentContainer)
+                            .clickable { controller.togglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (controller.isBuffering) {
+                            Material3ExpressiveLoader(
+                                size = 20.dp,
+                                color = palette.onAccentContent
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = palette.onAccentContent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(palette.tonalContainer.copy(alpha = 0.85f))
+                            .clickable { controller.playNext() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Next",
+                            tint = palette.onTonalContent,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
-
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(palette.tonalContainer.copy(alpha = 0.85f))
-                        .clickable { controller.playNext() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        tint = palette.onTonalContent,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
             }
+
+            // Material 3 LinearProgressIndicator docked directly at bottom edge
+            LinearProgressIndicator(
+                progress = { displayProgress.coerceIn(0f, 1f) },
+                color = palette.accentContainer,
+                trackColor = palette.inactiveTrack.copy(alpha = 0.35f),
+                strokeCap = StrokeCap.Round,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.5.dp)
+            )
         }
     }
 }
@@ -2739,24 +2662,27 @@ fun MusicNowPlayingSheet(
     val lyricsLines = lyricsData?.lines.orEmpty()
     val lyricsListState = rememberLazyListState()
 
-    var displayLyricPosMs by remember(track.id) { mutableLongStateOf(0L) }
-    LaunchedEffect(
-        track.id,
-        controller.currentPosMs,
-        controller.lyricsSyncOffsetMs,
-        controller.isPlaying,
-        activeModalView,
-        lyricsLines.size
-    ) {
-        val basePosMs = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
-        displayLyricPosMs = basePosMs
+    var displayLyricPosMs by remember(track.id) {
+        mutableLongStateOf((controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L))
+    }
+    LaunchedEffect(track.id, controller.isPlaying, activeModalView, lyricsLines.size) {
         if (activeModalView == "lyrics" && lyricsLines.isNotEmpty() && controller.isPlaying) {
-            val anchorNanos = withFrameNanos { it }
             while (true) {
-                val frameNanos = withFrameNanos { it }
-                val deltaMs = ((frameNanos - anchorNanos) / 1_000_000L).coerceIn(0L, 220L)
-                displayLyricPosMs = basePosMs + deltaMs
+                withFrameNanos {
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val delta = (nowElapsed - controller.playbackSnapshotElapsedMs).coerceAtLeast(0L)
+                    val continuousPos = controller.playbackSnapshotPosMs + (delta * controller.playbackSpeed).toLong()
+                    displayLyricPosMs = (continuousPos + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
+                }
             }
+        } else {
+            displayLyricPosMs = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
+        }
+    }
+
+    LaunchedEffect(controller.currentPosMs, controller.lyricsSyncOffsetMs, controller.isPlaying) {
+        if (!controller.isPlaying) {
+            displayLyricPosMs = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
         }
     }
 
@@ -3189,10 +3115,9 @@ fun MusicNowPlayingSheet(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                CircularProgressIndicator(
-                                                    color = palette.accentContainer,
-                                                    strokeWidth = 2.8.dp,
-                                                    modifier = Modifier.size(30.dp)
+                                                Material3ExpressiveLoader(
+                                                    size = 32.dp,
+                                                    color = palette.accentContainer
                                                 )
                                                 Text(
                                                     text = "Loading synced lyrics…",
@@ -3258,34 +3183,85 @@ fun MusicNowPlayingSheet(
                                                             label = "mlLyricBlur"
                                                         )
 
-                                                        val annotatedLine = if (isActive && line.text.isNotEmpty()) {
-                                                            val nextTimeMs = lyricsLines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 4200L)
-                                                            val spanMs = (nextTimeMs - line.timeMs).coerceIn(700L, 12_000L)
-                                                            val prog = ((effectiveLyricPosMs - line.timeMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)
-                                                            val exactCursor = (line.text.length * prog).coerceIn(0f, line.text.length.toFloat())
-                                                            val solidEnd = exactCursor.toInt().coerceIn(0, line.text.length)
-                                                            val featherEnd = (solidEnd + 3).coerceAtMost(line.text.length)
-                                                            buildAnnotatedString {
-                                                                if (solidEnd > 0) {
-                                                                    withStyle(SpanStyle(color = Color.White)) {
-                                                                        append(line.text.substring(0, solidEnd))
+                                                         val annotatedLine = remember(line, isActive, effectiveLyricPosMs) {
+                                                            if (!isActive) {
+                                                                AnnotatedString(line.text)
+                                                            } else if (line.words.isNotEmpty()) {
+                                                                buildAnnotatedString {
+                                                                    line.words.forEachIndexed { wIdx, word ->
+                                                                        if (wIdx > 0) append(" ")
+                                                                        val wStart = word.timeMs
+                                                                        val wEnd = word.endTimeMs ?: (line.words.getOrNull(wIdx + 1)?.timeMs ?: (wStart + 380L))
+                                                                        when {
+                                                                            effectiveLyricPosMs >= wEnd -> {
+                                                                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+                                                                                    append(word.text)
+                                                                                }
+                                                                            }
+                                                                            effectiveLyricPosMs >= wStart -> {
+                                                                                val wordDuration = (wEnd - wStart).coerceAtLeast(80L)
+                                                                                val wordProg = ((effectiveLyricPosMs - wStart).toFloat() / wordDuration.toFloat()).coerceIn(0f, 1f)
+                                                                                val cut = (word.text.length * wordProg).roundToInt().coerceIn(0, word.text.length)
+                                                                                if (cut > 0) {
+                                                                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                                                                                        append(word.text.substring(0, cut))
+                                                                                    }
+                                                                                }
+                                                                                if (cut < word.text.length) {
+                                                                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.52f), fontWeight = FontWeight.SemiBold)) {
+                                                                                        append(word.text.substring(cut))
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                            else -> {
+                                                                                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.38f))) {
+                                                                                    append(word.text)
+                                                                                }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
-                                                                for (ci in solidEnd until featherEnd) {
-                                                                    val step = (ci - solidEnd + 1) / 4f
-                                                                    val featherAlpha = (1f - step * 0.58f).coerceIn(0.40f, 1f)
-                                                                    withStyle(SpanStyle(color = Color.White.copy(alpha = featherAlpha))) {
-                                                                        append(line.text[ci])
+                                                            } else if (line.text.isNotEmpty()) {
+                                                                val words = line.text.split(" ").filter { it.isNotEmpty() }
+                                                                val nextTimeMs = line.endTimeMs ?: lyricsLines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 3800L)
+                                                                val lineSpan = (nextTimeMs - line.timeMs).coerceIn(600L, 10_000L)
+                                                                val wordSpan = (lineSpan / words.size.coerceAtLeast(1)).coerceAtLeast(100L)
+                                                                buildAnnotatedString {
+                                                                    words.forEachIndexed { wIdx, w ->
+                                                                        if (wIdx > 0) append(" ")
+                                                                        val wStart = line.timeMs + (wIdx * wordSpan)
+                                                                        val wEnd = wStart + wordSpan
+                                                                        when {
+                                                                            effectiveLyricPosMs >= wEnd -> {
+                                                                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+                                                                                    append(w)
+                                                                                }
+                                                                            }
+                                                                            effectiveLyricPosMs >= wStart -> {
+                                                                                val prog = ((effectiveLyricPosMs - wStart).toFloat() / wordSpan.toFloat()).coerceIn(0f, 1f)
+                                                                                val cut = (w.length * prog).roundToInt().coerceIn(0, w.length)
+                                                                                if (cut > 0) {
+                                                                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+                                                                                        append(w.substring(0, cut))
+                                                                                    }
+                                                                                }
+                                                                                if (cut < w.length) {
+                                                                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.50f))) {
+                                                                                        append(w.substring(cut))
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                            else -> {
+                                                                                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.38f))) {
+                                                                                    append(w)
+                                                                                }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
-                                                                if (featherEnd < line.text.length) {
-                                                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.40f))) {
-                                                                        append(line.text.substring(featherEnd))
-                                                                    }
-                                                                }
+                                                            } else {
+                                                                AnnotatedString(line.text)
                                                             }
-                                                        } else {
-                                                            AnnotatedString(line.text)
                                                         }
 
                                                         Box(
@@ -3796,10 +3772,9 @@ fun MusicNowPlayingSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             if (controller.isBuffering) {
-                                CircularProgressIndicator(
-                                    color = palette.onAccentContent,
-                                    strokeWidth = 2.6.dp,
-                                    modifier = Modifier.size(24.dp)
+                                Material3ExpressiveLoader(
+                                    size = 24.dp,
+                                    color = palette.onAccentContent
                                 )
                             } else {
                                 AnimatedContent(
@@ -4694,7 +4669,7 @@ private fun Material3MusicSearchScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CircularProgressIndicator(color = accentBg, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                            Material3ExpressiveLoader(size = 28.dp, color = accentBg)
                         }
                     }
                 } else if (!hasResults) {

@@ -70,7 +70,6 @@ import androidx.compose.material.icons.rounded.SportsMotorsports
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Whatshot
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -108,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.LiveChannel
 import com.ariful.euthopiar.data.LiveEventItem
+import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.components.ResilientUrlImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
@@ -384,9 +384,16 @@ private fun buildLogoCandidates(rawUrl: String?, serverBase: String): List<Strin
     if (clean.isBlank()) return emptyList()
     val lower = clean.lowercase()
     if (lower in setOf("null", "undefined", "none", "n/a", "false", "-")) return emptyList()
+    val proxied = AvoRepository.tmdbImageProxyUrl(serverBase, clean)
     return buildList {
-        add(clean)
-        AvoRepository.tmdbImageProxyUrl(serverBase, clean)?.let { add(it) }
+        if (clean.startsWith("http://", ignoreCase = true) && !proxied.isNullOrBlank()) {
+            // Cleartext HTTP images fail on Android 9+ unless proxied over HTTPS first
+            add(proxied)
+            add(clean)
+        } else {
+            add(clean)
+            if (!proxied.isNullOrBlank()) add(proxied)
+        }
     }.distinct()
 }
 
@@ -495,14 +502,56 @@ fun LiveTvScreen(
         }
         if (directFeeds.isNotEmpty()) {
             val primary = directFeeds.first()
-            val backupUrls = (directFeeds.flatMap { listOf(it.streamUrl) + it.fallbackUrls })
-                .filter { it.isNotBlank() && it != primary.streamUrl }
-                .distinct()
-                .take(10)
+            val backupUrls = mutableListOf<String>()
+            val backupHeaders = mutableListOf<Map<String, String>>()
+            val backupFormats = mutableListOf<String>()
+            val backupDrms = mutableListOf<com.ariful.euthopiar.data.LiveDrmConfig?>()
+            val seen = hashSetOf(primary.streamUrl)
+
+            fun pushMirror(
+                url: String,
+                hdrs: Map<String, String>,
+                fmt: String,
+                drmCfg: com.ariful.euthopiar.data.LiveDrmConfig?
+            ) {
+                if (backupUrls.size >= 10) return
+                if (url.isBlank() || url.startsWith("stremio-lazy://", ignoreCase = true) || !seen.add(url)) return
+                backupUrls.add(url)
+                backupHeaders.add(hdrs)
+                backupFormats.add(fmt)
+                backupDrms.add(drmCfg)
+            }
+
+            // Preserve primary feed's own variants (direct + proxy + remux) FIRST
+            primary.fallbackUrls.forEachIndexed { idx, fUrl ->
+                pushMirror(
+                    fUrl,
+                    primary.fallbackHeaders.getOrNull(idx) ?: primary.headers,
+                    primary.fallbackFormats.getOrNull(idx) ?: primary.format,
+                    primary.fallbackDrms.getOrNull(idx) ?: primary.drm
+                )
+            }
+
+            // Then append other mirrors of the same channel preserving their own headers, format & ClearKey DRM
+            directFeeds.drop(1).forEach { feed ->
+                pushMirror(feed.streamUrl, feed.headers, feed.format, feed.drm)
+                feed.fallbackUrls.forEachIndexed { idx, fUrl ->
+                    pushMirror(
+                        fUrl,
+                        feed.fallbackHeaders.getOrNull(idx) ?: feed.headers,
+                        feed.fallbackFormats.getOrNull(idx) ?: feed.format,
+                        feed.fallbackDrms.getOrNull(idx) ?: feed.drm
+                    )
+                }
+            }
+
             onPlayLiveChannel(
                 primary.copy(
                     name = entry.displayName,
-                    fallbackUrls = backupUrls
+                    fallbackUrls = backupUrls,
+                    fallbackHeaders = backupHeaders,
+                    fallbackFormats = backupFormats,
+                    fallbackDrms = backupDrms
                 )
             )
             return
@@ -619,11 +668,41 @@ fun LiveTvScreen(
         ).show()
     }
 
-    fun resolveTileLogoUrl(id: String, label: String): String? {
+    fun resolveTileLogoUrl(id: String, label: String, networkKey: String? = null): String? {
         val k = id.trim().lowercase()
         val l = label.trim().lowercase()
         if (k == "all" || k == "favorites") return null
-        return categoryLogos[k] ?: categoryLogos[l]
+        val alnumId = k.replace(Regex("[^a-z0-9]+"), "")
+        val alnumLabel = l.replace(Regex("[^a-z0-9]+"), "")
+        val aliasCandidates = buildList {
+            add(id.trim())
+            add(k)
+            add(l)
+            if (alnumId.isNotBlank()) add(alnumId)
+            if (alnumLabel.isNotBlank()) add(alnumLabel)
+            when (k) {
+                "usa", "united states" -> { add("usa"); add("us"); add("unitedstates") }
+                "uk" -> { add("uk"); add("unitedkingdom"); add("british") }
+                "bangla" -> { add("bangla"); add("bangladesh"); add("bd") }
+                "india" -> { add("india"); add("indiatv"); add("hindi") }
+                "pakistan" -> { add("pakistan"); add("pak") }
+            }
+        }
+        for (key in aliasCandidates) {
+            categoryLogos[key]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        categoryLogos.entries.firstOrNull { (catKey, url) ->
+            url.isNotBlank() && alnumLabel.isNotBlank() &&
+                (catKey.lowercase().replace(Regex("[^a-z0-9]+"), "") == alnumLabel ||
+                    catKey.lowercase().replace(Regex("[^a-z0-9]+"), "").contains(alnumId))
+        }?.value?.let { return it }
+
+        if (!networkKey.isNullOrBlank()) {
+            channels.firstOrNull { ch ->
+                getNormalizedSourceKey(ch) == networkKey && !ch.logo.isNullOrBlank()
+            }?.logo?.let { return it }
+        }
+        return null
     }
 
     // Build dynamic Categories matching webapp LiveTvScreen.tsx
@@ -670,7 +749,7 @@ fun LiveTvScreen(
                     orbStyle = orb,
                     glowColor = glow,
                     count = count,
-                    customLogoUrl = resolveTileLogoUrl(key, display)
+                    customLogoUrl = resolveTileLogoUrl(key, display, networkKey = key)
                 )
             }
     }
@@ -900,7 +979,7 @@ fun LiveTvScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         if (refreshing) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            Material3ExpressiveLoader(size = 18.dp, color = Color.White)
                         } else {
                             Icon(Icons.Rounded.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
@@ -1172,19 +1251,11 @@ fun LiveTvScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "Categories",
                                             color = Color.White,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Browse curated channels by genre, sports, and entertainment",
-                                            color = AvoColors.TextMuted,
-                                            fontSize = 11.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Box(
@@ -1238,21 +1309,13 @@ fun LiveTvScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Broadcast Networks",
-                                            color = Color.White,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Direct sports and live TV channel groups",
-                                            color = AvoColors.TextMuted,
-                                            fontSize = 11.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    Text(
+                                        text = "Broadcast Networks",
+                                        color = Color.White,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
@@ -1726,7 +1789,7 @@ fun LiveTvScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isResolvingThis) {
-                                    CircularProgressIndicator(color = Color(0xFFFF2E55), strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    Material3ExpressiveLoader(size = 18.dp, color = Color(0xFFFF2E55))
                                 } else {
                                     Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(20.dp))
                                 }
@@ -1970,7 +2033,7 @@ private fun LiveChannelGridCard(
                         .background(Color(0xFFE50914)),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                    Material3ExpressiveLoader(size = 16.dp, color = Color.White)
                 }
             }
         }
@@ -2272,7 +2335,7 @@ private fun LiveEventMatchCard(
             horizontalArrangement = Arrangement.Center
         ) {
             if (resolving) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                Material3ExpressiveLoader(size = 20.dp, color = Color.White)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Loading Streams...", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
             } else {
@@ -2586,8 +2649,11 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int, serverBase: String) 
             ResilientUrlImage(
                 urls = logoUrls,
                 contentDescription = tile.label,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .padding(3.dp)
             )
         }
     }

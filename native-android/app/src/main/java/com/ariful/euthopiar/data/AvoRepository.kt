@@ -591,7 +591,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             clean.contains(".avi", ignoreCase = true) ||
             clean.contains("pixeldrain", ignoreCase = true) ||
             clean.contains("googleusercontent.com", ignoreCase = true)
-        if (!needsRemux && headers.isEmpty()) {
+        // Native ExoPlayer/OkHttp sends custom headers directly without CORS.
+        // Only proxy on server when server-side remuxing is required; NativePlayerActivity falls back to relay if direct fails.
+        if (!needsRemux) {
             return clean
         }
         return buildString {
@@ -736,45 +738,50 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
-    private suspend fun resolveImdbId(item: MediaItem): String? {
-        item.imdbId?.takeIf { it.startsWith("tt") }?.let { return it }
+    private suspend fun resolveImdbId(item: MediaItem): String? = coroutineScope {
+        item.imdbId?.takeIf { it.startsWith("tt") }?.let { return@coroutineScope it }
         val cacheKey = "${item.mediaType.value}:${item.id}"
-        imdbCache[cacheKey]?.let { return it }
+        imdbCache[cacheKey]?.let { return@coroutineScope it }
 
-        val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
-        val tmdbImdb = extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
-        if (tmdbImdb != null) {
-            imdbCache[cacheKey] = tmdbImdb
-            return tmdbImdb
+        val tmdbJob = async {
+            val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
+            extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
         }
-
-        val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
-        val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
-        getText(srvUrl, 8)?.let { body ->
-            try {
-                val found = JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
-                if (found != null) {
-                    imdbCache[cacheKey] = found
-                    return found
-                }
-            } catch (_: Exception) {
+        val srvJob = async {
+            val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
+            val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
+            getText(srvUrl, 5)?.let { body ->
+                runCatching {
+                    JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
+                }.getOrNull()
             }
+        }
+        val tmdbHit = tmdbJob.await()
+        if (tmdbHit != null) {
+            srvJob.cancel()
+            imdbCache[cacheKey] = tmdbHit
+            return@coroutineScope tmdbHit
+        }
+        val srvHit = srvJob.await()
+        if (srvHit != null) {
+            imdbCache[cacheKey] = srvHit
+            return@coroutineScope srvHit
         }
 
         val cineType = if (item.mediaType == MediaType.TV) "series" else "movie"
-        getText("https://v3-cinemeta.strem.io/catalog/$cineType/top/search=${encode(item.title)}.json", 8)?.let { body ->
+        getText("https://v3-cinemeta.strem.io/catalog/$cineType/top/search=${encode(item.title)}.json", 6)?.let { body ->
             try {
                 val metas = JSONObject(body).optJSONArray("metas")
                 val candidate = metas?.optJSONObject(0)
                 val id = candidate?.optString("imdb_id")?.ifBlank { candidate.optString("id") }
                 if (!id.isNullOrBlank() && id.startsWith("tt")) {
                     imdbCache[cacheKey] = id
-                    return id
+                    return@coroutineScope id
                 }
             } catch (_: Exception) {
             }
         }
-        return null
+        null
     }
 
     private fun parseNuvioResponse(rawBody: String?): StreamResolutionResult {
@@ -882,21 +889,24 @@ class AvoRepository(private val prefs: AppPreferences) {
         val querySuffix = if (parts.size > 1 && parts[1].isNotBlank()) "?${parts[1]}" else ""
 
         var body: String? = null
-        for (seg in idCandidates) {
-            val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
-            val candidateBody = getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 12)
-                ?: getText(endpointUrl, 8)
-            if (!candidateBody.isNullOrBlank()) {
-                try {
-                    val arr = JSONObject(candidateBody).optJSONArray("streams")
-                    if (arr != null && arr.length() > 0) {
-                        body = candidateBody
-                        break
+        val directFirst = coroutineScope {
+            idCandidates.take(3).map { seg ->
+                async {
+                    val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
+                    val candidateBody = getText(endpointUrl, 6)
+                        ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 8)
+                    if (!candidateBody.isNullOrBlank()) {
+                        try {
+                            val arr = JSONObject(candidateBody).optJSONArray("streams")
+                            if (arr != null && arr.length() > 0) return@async candidateBody
+                        } catch (_: Exception) {
+                        }
                     }
-                } catch (_: Exception) {
+                    null
                 }
-            }
+            }.awaitAll().firstOrNull { !it.isNullOrBlank() }
         }
+        body = directFirst
         if (body.isNullOrBlank()) return emptyList()
 
         return try {
@@ -1295,7 +1305,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1A: Hindi-priority Nuvio fast-lane
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    val res = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 18))
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 10))
                     emitBatch(res.sources, res.subtitles)
                 }
             }
@@ -1306,7 +1316,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val claimed = if (hindiPriorityUrls.isNotEmpty()) {
                         "&claimedRepos=${encode(hindiPriorityUrls.joinToString(","))}"
                     } else ""
-                    val res = parseNuvioResponse(getText(buildNuvioUrl(generalUrls, "&lane=fast$claimed"), 18))
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(generalUrls, "&lane=fast$claimed"), 10))
                     emitBatch(res.sources, res.subtitles)
                 }
             }
@@ -1332,13 +1342,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                         if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
                         append("&repos=${encode(reposJson)}")
                     }
-                    val backendCs = parseNuvioResponse(getText(csUrl, 22))
+                    val backendCs = parseNuvioResponse(getText(csUrl, 12))
                     if (backendCs.sources.isNotEmpty()) {
                         emitBatch(backendCs.sources, backendCs.subtitles)
                     } else if (csPluginsJob != null) {
                         val reposWithPlugins = csPluginsJob.await()
-                        // Wait briefly for initial Nuvio/Stremio waves if still populating
-                        if (accumulatedSources.isEmpty()) kotlinx.coroutines.delay(2500L)
                         val baseSnapshot = mutex.withLock { accumulatedSources.toList() }
                         val mapped = mapCloudStreamReposToCandidates(reposWithPlugins, baseSnapshot, item.mediaType, isAnimeMedia)
                         if (mapped.isNotEmpty()) {
@@ -1351,12 +1359,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 2: Deep / Multi-hop Nuvio scrapers across all enabled repos
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
-                    val res = parseNuvioResponse(getText(buildNuvioUrl(allNuvioUrls, "&excludeFast=1"), 26))
+                    val res = parseNuvioResponse(getText(buildNuvioUrl(allNuvioUrls, "&excludeFast=1"), 13))
                     emitBatch(res.sources, res.subtitles)
                 }
             }
 
-            // Wave 3: All Stream-Capable Stremio Addons (Direct HTTPS, Hindi, Anime & P2P Torrents) with bounded Semaphore(10)
+            // Wave 3: All Stream-Capable Stremio Addons (Direct HTTPS, Hindi, Bengali, English & Anime) with bounded Semaphore(12)
             val priorityAddonOrder = listOf(
                 "stremio-plaviohd", "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
                 "stremio-raghav-sources", "stremio-showbox", "stremio-hianime", "stremio-torrentio",
@@ -1379,7 +1387,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val resolvedImdb = resolveImdbId(item)
                     val epMapping = resolveEpisodeMapping(item, resolvedImdb, season, episode)
                     val finalImdb = epMapping.imdbId ?: resolvedImdb
-                    val stremioGate = Semaphore(10)
+                    val stremioGate = Semaphore(12)
                     enabledStremio.map { addon ->
                         async {
                             stremioGate.withPermit {
@@ -1524,7 +1532,117 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
-    private fun isUnplayableLiveUrl(rawUrl: String, title: String = "", group: String = ""): Boolean {
+    private data class LiveFeedVariant(
+        val url: String,
+        val headers: Map<String, String> = emptyMap(),
+        val format: String = "",
+        val drm: LiveDrmConfig? = null
+    )
+
+    private fun parseLiveDrmConfig(streamObj: JSONObject?, rawUrl: String = ""): LiveDrmConfig? {
+        val drmObj = streamObj?.optJSONObject("behaviorHints")?.optJSONObject("drm")
+            ?: streamObj?.optJSONObject("drm")
+        val clearKeys = linkedMapOf<String, String>()
+
+        fun ingestPair(rawKid: String?, rawKey: String?) {
+            val kid = rawKid?.trim()?.removePrefix("0x")?.removePrefix("0X").orEmpty()
+            val key = rawKey?.trim()?.removePrefix("0x")?.removePrefix("0X").orEmpty()
+            if (kid.isNotBlank() && key.isNotBlank()) {
+                clearKeys[kid] = key
+            }
+        }
+
+        if (drmObj != null) {
+            when (val ckRaw = drmObj.opt("clearKeys")) {
+                is JSONObject -> {
+                    val keys = ckRaw.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        ingestPair(k, ckRaw.optString(k))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until ckRaw.length()) {
+                        when (val entry = ckRaw.opt(i)) {
+                            is String -> {
+                                val idx = if (entry.contains(':')) entry.indexOf(':') else entry.indexOf('=')
+                                if (idx > 0) ingestPair(entry.substring(0, idx), entry.substring(idx + 1))
+                            }
+                            is JSONObject -> {
+                                val kid = entry.optString("keyId").ifBlank { entry.optString("kid") }.ifBlank { entry.optString("id") }
+                                val key = entry.optString("key").ifBlank { entry.optString("k") }.ifBlank { entry.optString("value") }
+                                ingestPair(kid, key)
+                            }
+                        }
+                    }
+                }
+                is String -> {
+                    ckRaw.split(Regex("[,;&]")).forEach { part ->
+                        val idx = if (part.contains(':')) part.indexOf(':') else part.indexOf('=')
+                        if (idx > 0) ingestPair(part.substring(0, idx), part.substring(idx + 1))
+                    }
+                }
+            }
+        }
+
+        if (clearKeys.isEmpty() && rawUrl.startsWith("http", ignoreCase = true)) {
+            runCatching {
+                val uri = Uri.parse(rawUrl.substringBefore("|").trim())
+                val ckParam = uri.getQueryParameter("clearkey") ?: uri.getQueryParameter("ck")
+                val kidParam = uri.getQueryParameter("key_id") ?: uri.getQueryParameter("kid")
+                val keyParam = uri.getQueryParameter("key") ?: uri.getQueryParameter("k")
+                if (!ckParam.isNullOrBlank() && (ckParam.contains(':') || ckParam.contains('='))) {
+                    val idx = if (ckParam.contains(':')) ckParam.indexOf(':') else ckParam.indexOf('=')
+                    ingestPair(ckParam.substring(0, idx), ckParam.substring(idx + 1))
+                } else if (!kidParam.isNullOrBlank() && !keyParam.isNullOrBlank()) {
+                    ingestPair(kidParam, keyParam)
+                }
+            }
+        }
+
+        val rawType = drmObj?.optString("type").orEmpty().trim()
+        val rawLic = drmObj?.optString("licenseUrl").orEmpty().trim()
+        val licenseUrl = if (rawLic.isNotBlank() &&
+            !Regex("/license[^/?#]*\\?(?:[^&#=]+=?)$", RegexOption.IGNORE_CASE).containsMatchIn(rawLic) &&
+            !Regex("[?&](?:id|key|kid|token)=?$", RegexOption.IGNORE_CASE).containsMatchIn(rawLic)
+        ) {
+            resolveServerUrl(rawLic)
+        } else null
+
+        val hasClearKeys = clearKeys.isNotEmpty()
+        val isHardwareDrmWithoutClearKey = Regex("\\b(widevine|playready|fairplay|nagra|verimatrix)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(rawType) && !hasClearKeys
+        if (isHardwareDrmWithoutClearKey) return null
+        if (!hasClearKeys && licenseUrl.isNullOrBlank() && rawType.isBlank()) return null
+
+        return LiveDrmConfig(
+            type = if (hasClearKeys) "clearKey" else rawType.ifBlank { "clearKey" },
+            clearKeys = clearKeys,
+            licenseUrl = licenseUrl
+        )
+    }
+
+    private fun detectLiveStreamFormat(rawUrl: String, drm: LiveDrmConfig? = null): String {
+        val cleanPath = rawUrl.substringBefore("?").substringBefore("|").lowercase()
+        if (cleanPath.endsWith(".mpd") || Regex("\\.mpd(\\b|\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
+            return "dash"
+        }
+        if (cleanPath.endsWith(".m3u8") || Regex("\\.m3u8(\\b|\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
+            return "hls"
+        }
+        if (drm != null && !cleanPath.endsWith(".m3u8")) {
+            return "dash"
+        }
+        return ""
+    }
+
+    private fun isUnplayableLiveUrl(
+        rawUrl: String,
+        title: String = "",
+        group: String = "",
+        drm: LiveDrmConfig? = null,
+        streamObj: JSONObject? = null
+    ): Boolean {
         val u = rawUrl.trim()
         if (u.isBlank()) return true
         if (u.startsWith("stremio-lazy://", ignoreCase = true)) return false
@@ -1533,7 +1651,14 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (low.contains("video.twimg.com/amplify_video/2068980653379764224")) return true
         if (low.endsWith("/no-link") || low.contains("no-link.m3u8")) return true
         if (low.endsWith("/configure") || low.contains("/configure?")) return true
-        if (Regex("\\[drm\\]|widevine|playready|offline|not\\s*available", RegexOption.IGNORE_CASE).containsMatchIn("$title $group")) {
+        val hasUsableDrm = drm != null && (drm.clearKeys.isNotEmpty() || !drm.licenseUrl.isNullOrBlank())
+        val rawDrmType = streamObj?.optJSONObject("behaviorHints")?.optJSONObject("drm")?.optString("type")
+            ?: streamObj?.optJSONObject("drm")?.optString("type")
+            ?: ""
+        if (Regex("widevine|playready|fairplay", RegexOption.IGNORE_CASE).containsMatchIn("$title $group $rawDrmType") && !hasUsableDrm) {
+            return true
+        }
+        if (Regex("\\[drm\\]|offline|not\\s*available", RegexOption.IGNORE_CASE).containsMatchIn("$title $group") && !hasUsableDrm) {
             return true
         }
         return false
@@ -1592,33 +1717,58 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    private fun buildLiveFeedVariants(
+        rawUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        notWebReady: Boolean = false,
+        drm: LiveDrmConfig? = null
+    ): List<LiveFeedVariant> {
+        val resolved = resolveServerUrl(rawUrl)
+        if (resolved.isBlank()) return emptyList()
+        if (resolved.startsWith("stremio-lazy://", true)) {
+            return listOf(LiveFeedVariant(url = resolved, headers = headers, format = "", drm = drm))
+        }
+        val formatHint = detectLiveStreamFormat(resolved, drm)
+        val hasDrm = drm != null
+        val out = mutableListOf<LiveFeedVariant>()
+        val seenUrls = hashSetOf<String>()
+
+        fun addVariant(url: String, hdrs: Map<String, String>, fmt: String, d: LiveDrmConfig?) {
+            if (url.isNotBlank() && seenUrls.add(url)) {
+                out.add(LiveFeedVariant(url = url, headers = hdrs, format = fmt, drm = d))
+            }
+        }
+
+        val proxyDirect = buildLiveProxyUrl(resolved, headers, forceRemux = false)
+        val proxyRemux = if (!hasDrm) buildLiveProxyUrl(resolved, headers, forceRemux = true) else ""
+
+        if (notWebReady && !hasDrm) {
+            if (proxyRemux.isNotBlank()) addVariant(proxyRemux, emptyMap(), "mp4", null)
+            addVariant(resolved, headers, formatHint, null)
+            if (proxyDirect.isNotBlank()) addVariant(proxyDirect, emptyMap(), formatHint, null)
+        } else {
+            // Direct first on Android (native OkHttp sends custom Referer/UA/Cookie/Origin without Render datacenter blocks)
+            addVariant(resolved, headers, formatHint, drm)
+            // Proxy fallback if the user's ISP blocks direct CDN or needs HLS rewrite
+            if (proxyDirect.isNotBlank()) addVariant(proxyDirect, emptyMap(), formatHint, drm)
+            if (!hasDrm && proxyRemux.isNotBlank()) addVariant(proxyRemux, emptyMap(), "mp4", null)
+        }
+        return out
+    }
+
     private fun buildLiveStreamFeedUrls(
         rawUrl: String,
         headers: Map<String, String> = emptyMap(),
         notWebReady: Boolean = false
-    ): List<String> {
-        val resolved = resolveServerUrl(rawUrl)
-        if (resolved.isBlank()) return emptyList()
-        if (resolved.startsWith("stremio-lazy://", true)) return listOf(resolved)
-        val urls = linkedSetOf<String>()
-        val primary = buildLiveProxyUrl(resolved, headers, forceRemux = notWebReady)
-        if (primary.isNotBlank()) urls.add(primary)
-        if (!notWebReady) {
-            val remuxed = buildLiveProxyUrl(resolved, headers, forceRemux = true)
-            if (remuxed.isNotBlank()) urls.add(remuxed)
-        }
-        if (headers.isEmpty() && resolved.startsWith("https://", true) && !notWebReady) {
-            urls.add(resolved)
-        }
-        return urls.toList()
-    }
+    ): List<String> = buildLiveFeedVariants(rawUrl, headers, notWebReady, null).map { it.url }
 
     private fun normalizePlayableLiveUrl(
         rawUrl: String,
         headers: Map<String, String>,
         notWebReady: Boolean = false
     ): String {
-        return buildLiveProxyUrl(rawUrl, headers, forceRemux = notWebReady)
+        return buildLiveFeedVariants(rawUrl, headers, notWebReady, null).firstOrNull()?.url
+            ?: resolveServerUrl(rawUrl)
     }
 
     private fun parseStremioLiveMetas(
@@ -1638,40 +1788,48 @@ class AvoRepository(private val prefs: AppPreferences) {
                     .takeIf { it.isNotBlank() }
 
                 val streams = m.optJSONArray("streams")
-                val validFeedUrls = linkedSetOf<String>()
-                var primaryHeaders = emptyMap<String, String>()
+                val variants = mutableListOf<LiveFeedVariant>()
+                val seenVariantUrls = hashSetOf<String>()
                 var playlistTitle = addonName
                 if (streams != null) {
                     for (sIdx in 0 until streams.length()) {
                         val st = streams.optJSONObject(sIdx) ?: continue
                         val rawUrl = st.optString("url").trim()
                         val stTitle = st.optString("title").ifBlank { st.optString("name") }
-                        if (isUnplayableLiveUrl(rawUrl, "$name $stTitle", group)) continue
+                        val drmCfg = parseLiveDrmConfig(st, rawUrl)
+                        if (isUnplayableLiveUrl(rawUrl, "$name $stTitle", group, drmCfg, st)) continue
                         val hdrs = parseBehaviorHeaders(st)
                         val remux = isRemuxNeededForLive(rawUrl, st)
-                        val feedVariants = buildLiveStreamFeedUrls(rawUrl, hdrs, remux)
+                        val feedVariants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
                         if (feedVariants.isNotEmpty()) {
-                            if (validFeedUrls.isEmpty()) {
-                                primaryHeaders = hdrs
+                            if (variants.isEmpty()) {
                                 playlistTitle = st.optString("name").ifBlank { addonName }
                             }
-                            validFeedUrls.addAll(feedVariants)
+                            feedVariants.forEach { v ->
+                                if (seenVariantUrls.add(v.url)) variants.add(v)
+                            }
                         }
                     }
                 }
 
-                if (validFeedUrls.isNotEmpty()) {
-                    val allList = validFeedUrls.toList()
+                if (variants.isNotEmpty()) {
+                    val primary = variants.first()
+                    val fallbacks = variants.drop(1).take(10)
                     add(
                         LiveChannel(
                             id = id,
                             name = name,
                             group = group,
                             logo = logo,
-                            streamUrl = allList.first(),
-                            headers = primaryHeaders,
+                            streamUrl = primary.url,
+                            headers = primary.headers,
                             playlistName = playlistTitle,
-                            fallbackUrls = allList.drop(1).take(10)
+                            fallbackUrls = fallbacks.map { it.url },
+                            format = primary.format,
+                            drm = primary.drm,
+                            fallbackHeaders = fallbacks.map { it.headers },
+                            fallbackFormats = fallbacks.map { it.format },
+                            fallbackDrms = fallbacks.map { it.drm }
                         )
                     )
                 } else {
@@ -1706,14 +1864,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                         for (i in 0 until arr.length()) {
                             val obj = arr.optJSONObject(i) ?: continue
                             val title = obj.optString("title").trim()
-                            val logoUrl = resolveServerUrl(
-                                obj.optString("image").ifBlank { obj.optString("logo") }
-                            )
+                            val rawLogo = obj.optString("image").ifBlank { obj.optString("logo") }.trim()
+                            val logoUrl = if (rawLogo.isBlank() || rawLogo == "null") "" else resolveServerUrl(rawLogo)
                             if (title.isNotBlank()) {
                                 catTitles.add(title)
                                 if (logoUrl.isNotBlank()) {
                                     playfyCategoryLogos[title] = logoUrl
                                     playfyCategoryLogos[title.lowercase()] = logoUrl
+                                    val alnumKey = title.lowercase().replace(Regex("[^a-z0-9]+"), "")
+                                    if (alnumKey.isNotBlank()) {
+                                        playfyCategoryLogos[alnumKey] = logoUrl
+                                    }
                                 }
                             }
                         }
@@ -1760,8 +1921,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             val disabledIds = prefs.getDisabledProviderIds()
             if (disabledIds.contains("stremio-cricfy")) return@async emptyList<LiveChannel>()
             val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
-            val manifestBody = getText("${baseUrl()}/api/proxy?url=${encode("$cricfyBase/manifest.json")}", 10)
-                ?: getText("$cricfyBase/manifest.json", 8)
+            val manifestBody = getText("$cricfyBase/manifest.json", 8)
+                ?: getText("${baseUrl()}/api/proxy?url=${encode("$cricfyBase/manifest.json")}", 10)
                 ?: return@async emptyList()
             val catalogTasks = mutableListOf<Pair<String, String>>() // url to displayName
             try {
@@ -1804,7 +1965,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             catalogTasks.distinctBy { it.first }.chunked(8).flatMap { batch ->
                 batch.map { (catUrl, label) ->
                     async {
-                        val body = getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 12)
+                        val body = getText(catUrl, 9)
+                            ?: getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 11)
                             ?: return@async emptyList<LiveChannel>()
                         try {
                             val metas = JSONObject(body).optJSONArray("metas")
@@ -1820,7 +1982,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         allChannels.addAll(cricfyJob.await())
         allChannels.addAll(playfyJob.await())
 
-        // Group same-name + same-group mirrors so backup stream feeds stay attached to fallbackUrls
+        // Group same-name + same-group mirrors so backup stream feeds preserve their own headers, format & ClearKey DRM
         allChannels
             .groupBy { it.name.lowercase().trim() to it.group.lowercase().trim() }
             .values
@@ -1828,19 +1990,42 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val playableCopies = copies.filter { !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
                 val primary = playableCopies.firstOrNull() ?: copies.first()
                 val bestLogo = copies.firstNotNullOfOrNull { it.logo } ?: primary.logo
-                val mergedPlayableUrls = linkedSetOf<String>()
+                val mergedVariants = mutableListOf<LiveFeedVariant>()
+                val seenUrls = hashSetOf<String>()
                 playableCopies.forEach { cp ->
-                    if (cp.streamUrl.isNotBlank()) mergedPlayableUrls.add(cp.streamUrl)
-                    cp.fallbackUrls.filter { !it.startsWith("stremio-lazy://", ignoreCase = true) }
-                        .forEach { mergedPlayableUrls.add(it) }
+                    if (cp.streamUrl.isNotBlank() && seenUrls.add(cp.streamUrl)) {
+                        mergedVariants.add(LiveFeedVariant(cp.streamUrl, cp.headers, cp.format, cp.drm))
+                    }
+                    cp.fallbackUrls.forEachIndexed { idx, fUrl ->
+                        if (fUrl.isNotBlank() && !fUrl.startsWith("stremio-lazy://", true) && seenUrls.add(fUrl)) {
+                            mergedVariants.add(
+                                LiveFeedVariant(
+                                    url = fUrl,
+                                    headers = cp.fallbackHeaders.getOrNull(idx).orEmpty(),
+                                    format = cp.fallbackFormats.getOrNull(idx).orEmpty(),
+                                    drm = cp.fallbackDrms.getOrNull(idx)
+                                )
+                            )
+                        }
+                    }
                 }
-                val finalPrimaryUrl = mergedPlayableUrls.firstOrNull() ?: primary.streamUrl
-                val finalFallbacks = mergedPlayableUrls.filter { it != finalPrimaryUrl }.take(10)
-                primary.copy(
-                    logo = bestLogo,
-                    streamUrl = finalPrimaryUrl,
-                    fallbackUrls = finalFallbacks
-                )
+                if (mergedVariants.isNotEmpty()) {
+                    val firstVar = mergedVariants.first()
+                    val rest = mergedVariants.drop(1).take(10)
+                    primary.copy(
+                        logo = bestLogo,
+                        streamUrl = firstVar.url,
+                        headers = firstVar.headers,
+                        format = firstVar.format,
+                        drm = firstVar.drm,
+                        fallbackUrls = rest.map { it.url },
+                        fallbackHeaders = rest.map { it.headers },
+                        fallbackFormats = rest.map { it.format },
+                        fallbackDrms = rest.map { it.drm }
+                    )
+                } else {
+                    primary.copy(logo = bestLogo)
+                }
             }
     }
 
@@ -2012,21 +2197,29 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 val srv = srvArr.optJSONObject(sIdx) ?: continue
                                 val rawUrl = srv.optString("url").trim()
                                 val srvName = srv.optString("name").ifBlank { srv.optString("title") }.ifBlank { "Stream ${sIdx + 1}" }
-                                if (isUnplayableLiveUrl(rawUrl, "$rawTitle $srvName", cat)) continue
+                                val drmCfg = parseLiveDrmConfig(srv, rawUrl)
+                                if (isUnplayableLiveUrl(rawUrl, "$rawTitle $srvName", cat, drmCfg, srv)) continue
                                 val hdrs = parseBehaviorHeaders(srv)
                                 val remux = isRemuxNeededForLive(rawUrl, srv)
-                                val feeds = buildLiveStreamFeedUrls(rawUrl, hdrs, remux)
-                                if (feeds.isNotEmpty()) {
+                                val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
+                                if (variants.isNotEmpty()) {
+                                    val firstVar = variants.first()
+                                    val rest = variants.drop(1)
                                     inlineChannels.add(
                                         LiveChannel(
                                             id = "ev-$id-$sIdx",
                                             name = srvName,
                                             group = cat,
                                             logo = bannerImg ?: flagA,
-                                            streamUrl = feeds.first(),
-                                            headers = hdrs,
+                                            streamUrl = firstVar.url,
+                                            headers = firstVar.headers,
                                             playlistName = "PlayFy Event",
-                                            fallbackUrls = feeds.drop(1)
+                                            fallbackUrls = rest.map { it.url },
+                                            format = firstVar.format,
+                                            drm = firstVar.drm,
+                                            fallbackHeaders = rest.map { it.headers },
+                                            fallbackFormats = rest.map { it.format },
+                                            fallbackDrms = rest.map { it.drm }
                                         )
                                     )
                                 }
@@ -2197,20 +2390,28 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val st = streams.optJSONObject(i) ?: continue
                         val rawUrl = st.optString("url").trim()
                         val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Server ${i + 1}" }
-                        if (isUnplayableLiveUrl(rawUrl, stName)) continue
+                        val drmCfg = parseLiveDrmConfig(st, rawUrl)
+                        if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
                         val hdrs = parseBehaviorHeaders(st)
                         val remux = isRemuxNeededForLive(rawUrl, st)
-                        val feedVariants = buildLiveStreamFeedUrls(rawUrl, hdrs, remux)
-                        if (feedVariants.isNotEmpty()) {
+                        val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
+                        if (variants.isNotEmpty()) {
+                            val firstVar = variants.first()
+                            val rest = variants.drop(1)
                             add(
                                 LiveChannel(
                                     id = "$metaId-$i",
                                     name = stName,
                                     group = st.optString("name").ifBlank { "Live Feed" },
-                                    streamUrl = feedVariants.first(),
-                                    headers = hdrs,
+                                    streamUrl = firstVar.url,
+                                    headers = firstVar.headers,
                                     playlistName = st.optString("name").ifBlank { "CricFy" },
-                                    fallbackUrls = feedVariants.drop(1)
+                                    fallbackUrls = rest.map { it.url },
+                                    format = firstVar.format,
+                                    drm = firstVar.drm,
+                                    fallbackHeaders = rest.map { it.headers },
+                                    fallbackFormats = rest.map { it.format },
+                                    fallbackDrms = rest.map { it.drm }
                                 )
                             )
                         }
@@ -2238,20 +2439,28 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val st = streams.optJSONObject(i) ?: continue
                         val rawUrl = st.optString("url").trim()
                         val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Live Feed ${i + 1}" }
-                        if (isUnplayableLiveUrl(rawUrl, stName)) continue
+                        val drmCfg = parseLiveDrmConfig(st, rawUrl)
+                        if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
                         val hdrs = parseBehaviorHeaders(st)
                         val remux = isRemuxNeededForLive(rawUrl, st)
-                        val feedVariants = buildLiveStreamFeedUrls(rawUrl, hdrs, remux)
-                        if (feedVariants.isNotEmpty()) {
+                        val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
+                        if (variants.isNotEmpty()) {
+                            val firstVar = variants.first()
+                            val rest = variants.drop(1)
                             add(
                                 LiveChannel(
                                     id = "$metaId-$i",
                                     name = stName,
                                     group = st.optString("name").ifBlank { "PlayFy Live" },
-                                    streamUrl = feedVariants.first(),
-                                    headers = hdrs,
+                                    streamUrl = firstVar.url,
+                                    headers = firstVar.headers,
                                     playlistName = st.optString("name").ifBlank { "PlayFy Live" },
-                                    fallbackUrls = feedVariants.drop(1)
+                                    fallbackUrls = rest.map { it.url },
+                                    format = firstVar.format,
+                                    drm = firstVar.drm,
+                                    fallbackHeaders = rest.map { it.headers },
+                                    fallbackFormats = rest.map { it.format },
+                                    fallbackDrms = rest.map { it.drm }
                                 )
                             )
                         }
@@ -2776,15 +2985,52 @@ class AvoRepository(private val prefs: AppPreferences) {
         return try {
             val json = JSONObject(body)
             val syncedFlag = json.optBoolean("synced", false)
+            val hasWordSyncFlag = json.optBoolean("hasWordSync", false)
+            val providerName = json.optString("provider", "")
+            var detectedWordSync = hasWordSyncFlag
             val parsedLines = buildList {
                 val arr = json.optJSONArray("lines")
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val tSec = obj.optDouble("time", 0.0)
+                        val tMs = (tSec * 1000.0).toLong().coerceAtLeast(0L)
+                        val endSec = if (obj.has("endTime") && !obj.isNull("endTime")) obj.optDouble("endTime", -1.0) else -1.0
+                        val endMs = if (endSec > tSec) (endSec * 1000.0).toLong() else null
                         val text = obj.optString("text").trim()
+                        val singer = obj.optString("singer").takeIf { it.isNotBlank() && it != "null" }
+                        val isBg = obj.optBoolean("isBackground", false)
+                        val wordsList = buildList {
+                            val wArr = obj.optJSONArray("words")
+                            if (wArr != null) {
+                                for (wIdx in 0 until wArr.length()) {
+                                    val wObj = wArr.optJSONObject(wIdx) ?: continue
+                                    val wText = wObj.optString("text").trim()
+                                    if (wText.isBlank()) continue
+                                    val wtSec = wObj.optDouble("time", tSec)
+                                    val wEndSec = if (wObj.has("endTime") && !wObj.isNull("endTime")) wObj.optDouble("endTime", -1.0) else -1.0
+                                    add(
+                                        LyricWord(
+                                            text = wText,
+                                            timeMs = (wtSec * 1000.0).toLong().coerceAtLeast(0L),
+                                            endTimeMs = if (wEndSec > wtSec) (wEndSec * 1000.0).toLong() else null
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        if (wordsList.isNotEmpty()) detectedWordSync = true
                         if (text.isNotBlank()) {
-                            add(SyncedLyricLine(timeMs = (tSec * 1000.0).toLong().coerceAtLeast(0L), text = text))
+                            add(
+                                SyncedLyricLine(
+                                    timeMs = tMs,
+                                    text = text,
+                                    endTimeMs = endMs,
+                                    words = wordsList,
+                                    singer = singer,
+                                    isBackground = isBg
+                                )
+                            )
                         }
                     }
                 }
@@ -2793,7 +3039,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             MusicLyricsData(
                 synced = syncedFlag && parsedLines.isNotEmpty(),
                 lines = parsedLines,
-                plainLyrics = plain
+                plainLyrics = plain,
+                hasWordSync = detectedWordSync,
+                provider = providerName
             )
         } catch (_: Exception) {
             MusicLyricsData()

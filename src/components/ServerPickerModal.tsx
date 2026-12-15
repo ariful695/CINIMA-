@@ -4,7 +4,6 @@ import {
   Film,
   Filter,
   Languages,
-  Loader2,
   Play,
   RotateCcw,
   Search,
@@ -21,6 +20,7 @@ import { bengaliSerialService } from '../services/bengaliSerialService';
 import { streamProviderService } from '../services/streamProviderService';
 import { useAppState } from '../state/AppContext';
 import { StreamSource, SubtitleTrack, THEME_ACCENTS } from '../types/media';
+import { Material3Loader } from './Material3Loader';
 import { MediaPosterImage } from './MediaPosterImage';
 
 import {
@@ -439,12 +439,12 @@ export const ServerPickerModal: React.FC = React.memo(() => {
             </div>
             {loading ? (
               <span className="text-xs text-emerald-400 flex items-center gap-2 font-medium bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                <Material3Loader size={16} color="#34D399" />
                 Loading audio tracks...
               </span>
             ) : isSearchingMore ? (
               <span className="text-xs text-emerald-300 flex items-center gap-2 font-medium bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                <Material3Loader size={16} color="#34D399" />
                 Finding streams ({filteredFullSources.length} ready)...
               </span>
             ) : fullMovieSources.length > 0 ? (

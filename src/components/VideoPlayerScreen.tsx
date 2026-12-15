@@ -45,6 +45,7 @@ import { getTmdbImageUrl, tmdbService } from '../services/tmdbService';
 import { storageService } from '../services/storageService';
 import { resolveApiUrl } from '../utils/apiBase';
 import { nativeAndroidBridge } from '../services/nativeAndroidBridge';
+import { Material3Loader } from './Material3Loader';
 import { useAppState } from '../state/AppContext';
 import {
   LiveChannel,
@@ -4700,9 +4701,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         !streamError &&
         (!isActiveP2PTorrent || p2pAttachUrl === activeSource?.url) && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-20">
-            <div className="ui-pop h-16 w-16 rounded-full bg-black/75 border border-white/15 flex items-center justify-center shadow-2xl">
-              <Loader2 className="h-7 w-7 animate-spin" style={{ color: accent.hex }} />
-            </div>
+            <Material3Loader size={48} color={accent.hex} showContainer />
           </div>
         )}
 
@@ -5880,8 +5879,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5 touch-auto">
         {sources.length === 0 && isResolvingStreams ? (
-          <div className="p-6 rounded-2xl bg-black/40 border border-white/10 text-center space-y-3">
-            <Loader2 className="h-6 w-6 animate-spin text-slate-300 mx-auto" />
+          <div className="p-6 rounded-2xl bg-black/40 border border-white/10 text-center space-y-3 flex flex-col items-center">
+            <Material3Loader size={36} color={accent.hex} />
             <p className="text-xs text-slate-300">
               Searching live video streams...
             </p>

@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -75,6 +74,7 @@ import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
+import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.components.ResilientTmdbImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
@@ -122,7 +122,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
             clean.contains("/api/torrent/stream", true) ||
             clean.contains("infoHash=", true)
         if (!isP2P && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
-    }.take(14).toSet()
+    }.take(8).toSet()
 
     val gate = Semaphore(4)
     sources.mapIndexed { idx, source ->
@@ -550,16 +550,15 @@ fun ServerPickerSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isFastLoading || isFullScanning || isBenchmarking) {
-                        CircularProgressIndicator(
-                            color = accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(14.dp)
+                        Material3ExpressiveLoader(
+                            size = 18.dp,
+                            color = accent
                         )
                         Text(
                             text = when {
-                                sources.isEmpty() -> "Searching enabled providers..."
-                                isBenchmarking -> "Testing all servers: ping & link speed..."
-                                else -> "Scanning extra & P2P providers..."
+                                sources.isEmpty() -> "Finding Hindi, Bengali & English streams..."
+                                isBenchmarking -> "Checking top server speeds..."
+                                else -> "Adding remaining providers..."
                             },
                             color = AvoColors.TextSecondary,
                             fontSize = 11.5.sp
@@ -598,7 +597,24 @@ fun ServerPickerSheet(
                 contentPadding = PaddingValues(bottom = 12.dp)
             ) {
                 if (isFastLoading && sources.isEmpty()) {
-                    items(4) {
+                    item(key = "m3FastLoader") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Material3ExpressiveLoader(size = 42.dp, color = accent)
+                            Text(
+                                text = "Finding fastest streams...",
+                                color = AvoColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    items(3) {
                         ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp))
                     }
                 } else if (filteredSources.isEmpty() && !isFullScanning) {

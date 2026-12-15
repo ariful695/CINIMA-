@@ -4879,13 +4879,18 @@ async function startServer() {
     }
 
     const customHeaders = decodeHeadersParam(hParam);
+    const qReferer = typeof req.query.referer === 'string' ? req.query.referer.trim() : '';
+    const qOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
+    const qUa = typeof req.query.ua === 'string' ? req.query.ua.trim() : '';
     const headerMap = new Map<string, { name: string; value: string }>();
     const setHeaderInsensitive = (name: string, value: string) => {
       headerMap.set(name.toLowerCase(), { name, value });
     };
-    setHeaderInsensitive('User-Agent', DEFAULT_UA);
+    setHeaderInsensitive('User-Agent', qUa || DEFAULT_UA);
     setHeaderInsensitive('Accept', '*/*');
     setHeaderInsensitive('Accept-Language', 'en-US,en;q=0.9');
+    if (qReferer) setHeaderInsensitive('Referer', qReferer);
+    if (qOrigin) setHeaderInsensitive('Origin', qOrigin);
     for (const [k, v] of Object.entries(customHeaders)) {
       if (k && typeof v === 'string' && v.trim()) {
         setHeaderInsensitive(k.trim(), v.trim());

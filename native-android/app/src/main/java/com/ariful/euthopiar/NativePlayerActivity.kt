@@ -1,39 +1,131 @@
 package com.ariful.euthopiar
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
-import android.graphics.Color
+import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Rational
-import android.view.GestureDetector
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
-import android.view.animation.OvershootInterpolator
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageButton
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -43,10 +135,16 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
@@ -55,145 +153,85 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.LiveDrmConfig
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.player.DisguisedHlsDataSource
 import com.ariful.euthopiar.player.MasqueradedMimeDataSource
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
+import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
+import com.ariful.euthopiar.ui.theme.AvoColors
+import com.ariful.euthopiar.ui.theme.AvoPlayTheme
+import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import kotlinx.coroutines.delay
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.PI
-import kotlin.math.cos
+import kotlin.math.abs
+
+private data class TrackOptionUi(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val selected: Boolean,
+    val rawGroup: Tracks.Group
+)
+
+private data class ServerOptionUi(
+    val mirrorIndex: Int, // -1 for primary, 0+ for fallbackUrls
+    val title: String,
+    val url: String,
+    val format: String,
+    val hasDrm: Boolean,
+    val isActive: Boolean
+)
 
 @OptIn(UnstableApi::class)
 class NativePlayerActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
-    private lateinit var loadingIndicator: ProgressBar
-    private lateinit var topBar: FrameLayout
-    private lateinit var titleView: TextView
-    private lateinit var speedBtn: TextView
-    private lateinit var aspectBtn: TextView
-    private lateinit var errorOverlay: FrameLayout
-    private lateinit var errorText: TextView
-    private lateinit var skipIntroButton: TextView
-
-    // Euthopiar-inspired Failover Pill & Buffer Telemetry HUD
-    private lateinit var failoverPill: LinearLayout
-    private lateinit var failoverPillText: TextView
-    private lateinit var bufferStatsBadge: TextView
-    private var failoverDismissRunnable: Runnable? = null
-
-    // Euthopiar 3-chevron double-tap seek indicator views
-    private lateinit var seekLeftContainer: LinearLayout
-    private lateinit var seekRightContainer: LinearLayout
-    private lateinit var seekLeftText: TextView
-    private lateinit var seekRightText: TextView
-    private val seekLeftChevrons = mutableListOf<TextView>()
-    private val seekRightChevrons = mutableListOf<TextView>()
-    private var seekChevronAnimator: ValueAnimator? = null
-    private var accumulatedSeekSec = 0
-    private var lastSeekDirection = 0
-
-    private var skipIntroDismissed = false
-    private val uiHandler = Handler(Looper.getMainLooper())
-
-    private val skipIntroTicker = object : Runnable {
-        override fun run() {
-            if (::skipIntroButton.isInitialized) {
-                val position = player?.currentPosition ?: 0L
-                val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
-                skipIntroButton.visibility =
-                    if (prefs.getSettingBoolean("auto_skip_intro", false) && isEpisode && !skipIntroDismissed && !isInPictureInPictureMode && position in 30_000L..180_000L) {
-                        View.VISIBLE
-                    } else {
-                        View.GONE
-                    }
-            }
-            if (!isFinishing && !isDestroyed) uiHandler.postDelayed(this, 1_000L)
-        }
-    }
-
-    private val bufferTelemetryTicker = object : Runnable {
-        override fun run() {
-            if (!isFinishing && !isDestroyed && ::bufferStatsBadge.isInitialized) {
-                val active = player
-                if (active != null && (active.playbackState == Player.STATE_BUFFERING || loadingIndicator.visibility == View.VISIBLE)) {
-                    val bufferedSec = ((active.bufferedPosition - active.currentPosition).coerceAtLeast(0L) / 1000.0)
-                    val kbps = StreamingPlaybackCacheManager.currentThroughputKbps
-                    val speedStr = if (kbps >= 1024L) {
-                        String.format(java.util.Locale.US, "%.1f MB/s", kbps / 1024.0)
-                    } else if (kbps > 0L) {
-                        "$kbps KB/s"
-                    } else {
-                        "Connecting"
-                    }
-                    val providerLabel = currentActiveProviderLabel()
-                    bufferStatsBadge.text = buildString {
-                        if (providerLabel.isNotBlank()) {
-                            append(providerLabel)
-                            append(" · ")
-                        }
-                        append(speedStr)
-                        if (bufferedSec > 0.1) {
-                            append(String.format(java.util.Locale.US, " · Buffer %.1fs", bufferedSec))
-                        }
-                    }
-                    if (bufferStatsBadge.visibility != View.VISIBLE && prebufferOverlay.visibility != View.VISIBLE && !isInPictureInPictureMode) {
-                        bufferStatsBadge.alpha = 0f
-                        bufferStatsBadge.visibility = View.VISIBLE
-                        bufferStatsBadge.animate().alpha(1f).setDuration(200L).start()
-                    }
-                } else if (bufferStatsBadge.visibility == View.VISIBLE) {
-                    bufferStatsBadge.animate().alpha(0f).setDuration(220L).withEndAction {
-                        if (!isFinishing && !isDestroyed) bufferStatsBadge.visibility = View.GONE
-                    }.start()
-                }
-                uiHandler.postDelayed(this, 500L)
-            }
-        }
-    }
-
-    // P2P Swarm Prebuffer HUD
-    private lateinit var prebufferOverlay: FrameLayout
-    private lateinit var prebufferStatusText: TextView
-    private lateinit var prebufferStatsText: TextView
-    private lateinit var prebufferProgressBar: ProgressBar
-
     private lateinit var prefs: AppPreferences
+
+    private val uiHandler = Handler(Looper.getMainLooper())
     private val prebufferExecutor = Executors.newSingleThreadExecutor()
+    private val streamProbeExecutor = Executors.newFixedThreadPool(4)
     private var prebufferCancelFlag: AtomicBoolean? = null
 
     private var streamUrl: String = ""
     private var streamTitle: String = "AVOPLAY Player"
     private var streamFormatHint: String = ""
+    private var primaryFormatHint: String = ""
     private var primaryProviderName: String = ""
     private var respectUserSelection: Boolean = true
+    private var isLive: Boolean = false
+    private var startPosMs: Long = 0L
+    private var activeServerStartedAt: Long = 0L
+
+    private var fallbackUrls: List<String> = emptyList()
     private var fallbackFormatHints: List<String> = emptyList()
     private var fallbackProviderNames: List<String> = emptyList()
-    private var isLive: Boolean = false
-    private var fallbackUrls: List<String> = emptyList()
-    private var currentFallbackIdx: Int = -1
     private var fallbackHeaderBundles: ArrayList<Bundle> = arrayListOf()
+    private var primaryHeaders: MutableMap<String, String> = mutableMapOf()
+    private var primaryDrm: LiveDrmConfig? = null
+    private var fallbackDrms: List<LiveDrmConfig?> = emptyList()
+    private var currentFallbackIdx: Int = -1
 
     private var okHttpSourceFactory: OkHttpDataSource.Factory? = null
     private var disguisedHlsFactory: DisguisedHlsDataSource.Factory? = null
-    private var directMediaSourceFactory: DefaultMediaSourceFactory? = null
-    private var cachedMediaSourceFactory: DefaultMediaSourceFactory? = null
+    private var cachedDataSourceFactory: DataSource.Factory? = null
+    private var sharedExtractorsFactory: DefaultExtractorsFactory? = null
 
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
     private var subtitleConfigs: List<MediaItem.SubtitleConfiguration> = emptyList()
-    private var startPosMs: Long = 0L
-    private var activeServerStartedAt: Long = 0L
 
     // Per-server self-healing recovery flags
     private var mimeSniffRetried: Boolean = false
@@ -203,11 +241,76 @@ class NativePlayerActivity : AppCompatActivity() {
     private var activePlaybackUrlOverride: String? = null
 
     private val streamHealthPrefs by lazy { getSharedPreferences("avoplay_stream_health", MODE_PRIVATE) }
-    private val streamProbeExecutor = Executors.newFixedThreadPool(4)
+
+    // Subtitle appearance state
     private var subtitleScale = 1.0f
-    private var subtitleForeground = Color.WHITE
-    private var subtitleBackground = Color.TRANSPARENT
+    private var subtitleForeground = AndroidColor.WHITE
+    private var subtitleBackground = AndroidColor.TRANSPARENT
     private var subtitleBottomPadding = 0.08f
+
+    // Progress metadata for Continue Watching
+    private var mediaId: Int = 0
+    private var mediaTypeRaw: String = "movie"
+    private var mediaTitle: String = ""
+    private var posterPath: String? = null
+    private var backdropPath: String? = null
+    private var seasonNumber: Int = 0
+    private var episodeNumber: Int = 0
+    private var episodeTitle: String? = null
+
+    private val resizeModes = listOf(
+        AspectRatioFrameLayout.RESIZE_MODE_FIT to "FIT",
+        AspectRatioFrameLayout.RESIZE_MODE_FILL to "FILL",
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "ZOOM"
+    )
+
+    // Reactive Compose HUD State
+    private var uiIsPlaying by mutableStateOf(false)
+    private var uiIsBuffering by mutableStateOf(true)
+    private var uiIsEnded by mutableStateOf(false)
+    private var uiCurrentPosMs by mutableLongStateOf(0L)
+    private var uiDurationMs by mutableLongStateOf(0L)
+    private var uiBufferedPosMs by mutableLongStateOf(0L)
+    private var uiThroughputKbps by mutableLongStateOf(0L)
+    private var uiControlsVisible by mutableStateOf(true)
+    private var uiLocked by mutableStateOf(false)
+    private var uiUnlockHintVisible by mutableStateOf(false)
+    private var uiPipMode by mutableStateOf(false)
+    private var uiSpeed by mutableFloatStateOf(1.0f)
+    private var uiResizeIdx by mutableIntStateOf(0)
+    private var uiErrorMsg by mutableStateOf<String?>(null)
+    private var uiFailoverMsg by mutableStateOf<String?>(null)
+    private var uiShowSkipIntro by mutableStateOf(false)
+    private var skipIntroDismissed = false
+
+    private var uiP2pVisible by mutableStateOf(false)
+    private var uiP2pProgress by mutableFloatStateOf(0.08f)
+    private var uiP2pStatus by mutableStateOf("Connecting to BitTorrent swarm & peers...")
+    private var uiP2pStats by mutableStateOf("Peers: 0 · Seeds: 0 · Speed: 0 KB/s")
+
+    private var uiCurrentFallbackIdx by mutableIntStateOf(-1)
+    private var uiActiveProvider by mutableStateOf("")
+    private var uiHasDrmActive by mutableStateOf(false)
+    private var uiHasSubtitles by mutableStateOf(false)
+
+    // Seek animation state
+    private var uiSeekDirection by mutableIntStateOf(0) // -1 back, +1 fwd, 0 hidden
+    private var uiSeekAccumSec by mutableIntStateOf(0)
+    private var uiSeekSeq by mutableIntStateOf(0)
+    private var lastSeekDirection = 0
+
+    // Brightness / Volume gesture HUD
+    private var uiGestureType by mutableStateOf<String?>(null) // "brightness" | "volume"
+    private var uiGestureValue by mutableFloatStateOf(0.5f)
+    private var uiGestureSeq by mutableIntStateOf(0)
+
+    // Bottom Sheet control: null | "servers" | "speed" | "quality" | "audio" | "subtitles" | "subtitleStyle"
+    private var uiActiveSheet by mutableStateOf<String?>(null)
+    private var uiSubtitleScaleState by mutableFloatStateOf(1.0f)
+    private var uiSubtitleColorState by mutableIntStateOf(AndroidColor.WHITE)
+    private var uiSubtitleBgDarkState by mutableStateOf(false)
+
+    private var failoverDismissRunnable: Runnable? = null
 
     private val bufferingTimeout = Runnable {
         val active = player ?: return@Runnable
@@ -216,7 +319,29 @@ class NativePlayerActivity : AppCompatActivity() {
             if (currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)) {
                 advanceToNextFallbackOrError("This server did not start playback within 32 seconds")
             } else {
-                showPlaybackError("Playback timed out. Check your connection or choose another server.")
+                showPlaybackError("Playback timed out. Check your connection or switch servers.")
+            }
+        }
+    }
+
+    private val telemetryTicker = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                val active = player
+                if (active != null) {
+                    uiCurrentPosMs = active.currentPosition.coerceAtLeast(0L)
+                    uiDurationMs = active.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                    uiBufferedPosMs = active.bufferedPosition.coerceAtLeast(0L)
+                    uiIsPlaying = active.isPlaying
+                    uiThroughputKbps = StreamingPlaybackCacheManager.currentThroughputKbps
+                    val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
+                    uiShowSkipIntro = prefs.getSettingBoolean("auto_skip_intro", false) &&
+                        isEpisode &&
+                        !skipIntroDismissed &&
+                        !uiPipMode &&
+                        uiCurrentPosMs in 30_000L..180_000L
+                }
+                uiHandler.postDelayed(this, 350L)
             }
         }
     }
@@ -230,31 +355,12 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    // Progress metadata for Continue Watching
-    private var mediaId: Int = 0
-    private var mediaTypeRaw: String = "movie"
-    private var mediaTitle: String = ""
-    private var posterPath: String? = null
-    private var backdropPath: String? = null
-    private var seasonNumber: Int = 0
-    private var episodeNumber: Int = 0
-    private var episodeTitle: String? = null
-
-    private val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
-    private var speedIdx = 0
-
-    private val resizeModes = listOf(
-        AspectRatioFrameLayout.RESIZE_MODE_FIT to "FIT",
-        AspectRatioFrameLayout.RESIZE_MODE_FILL to "FILL",
-        AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "ZOOM"
-    )
-    private var resizeIdx = 0
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         prefs = AppPreferences(this)
         subtitleScale = (prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32) / 18f)
+        uiSubtitleScaleState = subtitleScale
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -265,6 +371,7 @@ class NativePlayerActivity : AppCompatActivity() {
         streamUrl = intent.getStringExtra("EXTRA_URL") ?: intent.dataString.orEmpty()
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
         streamFormatHint = intent.getStringExtra("EXTRA_FORMAT").orEmpty()
+        primaryFormatHint = streamFormatHint
         primaryProviderName = intent.getStringExtra("EXTRA_PROVIDER_NAME").orEmpty()
         respectUserSelection = intent.getBooleanExtra("EXTRA_RESPECT_USER_SELECTION", true)
         fallbackFormatHints = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
@@ -277,6 +384,16 @@ class NativePlayerActivity : AppCompatActivity() {
             fallbackHeaderBundles = intent.getParcelableArrayListExtra<Bundle>("EXTRA_FALLBACK_HEADER_BUNDLES") ?: arrayListOf()
         }
 
+        // Parse primary & fallback ClearKey DRM configurations
+        primaryDrm = parseDrmFromIntent(
+            type = intent.getStringExtra("EXTRA_DRM_TYPE"),
+            licenseUrl = intent.getStringExtra("EXTRA_DRM_LICENSE_URL"),
+            ckBundle = intent.getBundleExtra("EXTRA_DRM_CLEAR_KEYS")
+        )
+        fallbackDrms = (intent.getStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS") ?: emptyList()).map { jsonRaw ->
+            parseDrmJson(jsonRaw)
+        }
+
         mediaId = intent.getIntExtra("EXTRA_MEDIA_ID", 0)
         mediaTypeRaw = intent.getStringExtra("EXTRA_MEDIA_TYPE") ?: "movie"
         mediaTitle = intent.getStringExtra("EXTRA_MEDIA_TITLE") ?: streamTitle
@@ -286,7 +403,6 @@ class NativePlayerActivity : AppCompatActivity() {
         episodeNumber = intent.getIntExtra("EXTRA_EPISODE_NUM", 0)
         episodeTitle = intent.getStringExtra("EXTRA_EPISODE_TITLE")
 
-        // Restore the last saved position when the caller did not provide an explicit seek.
         if (startPosMs <= 0L && mediaId > 0 && !isLive) {
             val progressKey = if (MediaType.from(mediaTypeRaw) == MediaType.TV) {
                 "tv:$mediaId:s${seasonNumber.coerceAtLeast(1)}e${episodeNumber.coerceAtLeast(1)}"
@@ -300,7 +416,10 @@ class NativePlayerActivity : AppCompatActivity() {
 
         intent.getBundleExtra("EXTRA_HEADERS")?.let { bundle ->
             for (key in bundle.keySet()) {
-                bundle.getString(key)?.let { customHeaders[key] = it }
+                bundle.getString(key)?.let {
+                    customHeaders[key] = it
+                    primaryHeaders[key] = it
+                }
             }
         }
 
@@ -321,594 +440,1516 @@ class NativePlayerActivity : AppCompatActivity() {
                 .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
                 .build()
         }
+        uiHasSubtitles = subtitleConfigs.isNotEmpty()
+        refreshUiMirrorInfo()
 
         buildLayout()
         initPlayer()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (uiActiveSheet != null) {
+                    uiActiveSheet = null
+                    return
+                }
+                if (uiLocked) {
+                    uiUnlockHintVisible = true
+                    return
+                }
                 saveCurrentProgress()
                 finish()
             }
         })
     }
 
-    private fun makePillBg(fillHex: String = "#990D1220", strokeHex: String = "#33FFFFFF"): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 36f
-            setColor(Color.parseColor(fillHex))
-            setStroke(2, Color.parseColor(strokeHex))
+    private fun parseDrmFromIntent(type: String?, licenseUrl: String?, ckBundle: Bundle?): LiveDrmConfig? {
+        val clearKeys = mutableMapOf<String, String>()
+        if (ckBundle != null) {
+            for (k in ckBundle.keySet()) {
+                val v = ckBundle.getString(k)?.trim().orEmpty()
+                if (k.isNotBlank() && v.isNotBlank()) clearKeys[k.trim()] = v
+            }
+        }
+        val cleanLic = licenseUrl?.trim()?.takeIf { it.isNotBlank() }
+        if (clearKeys.isEmpty() && cleanLic == null) return null
+        return LiveDrmConfig(
+            type = type?.trim()?.ifBlank { "clearKey" } ?: "clearKey",
+            clearKeys = clearKeys,
+            licenseUrl = cleanLic
+        )
+    }
+
+    private fun parseDrmJson(raw: String?): LiveDrmConfig? {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isBlank()) return null
+        return try {
+            val obj = JSONObject(clean)
+            val clearKeys = mutableMapOf<String, String>()
+            obj.optJSONObject("clearKeys")?.let { ck ->
+                val it = ck.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val v = ck.optString(k).trim()
+                    if (k.isNotBlank() && v.isNotBlank()) clearKeys[k.trim()] = v
+                }
+            }
+            val lic = obj.optString("licenseUrl").trim().takeIf { it.isNotBlank() }
+            if (clearKeys.isEmpty() && lic == null) null
+            else LiveDrmConfig(
+                type = obj.optString("type").ifBlank { "clearKey" },
+                clearKeys = clearKeys,
+                licenseUrl = lic
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun activeDrmConfig(): LiveDrmConfig? {
+        return if (currentFallbackIdx in fallbackDrms.indices) {
+            fallbackDrms[currentFallbackIdx] ?: primaryDrm
+        } else {
+            primaryDrm
+        }
+    }
+
+    private fun refreshUiMirrorInfo() {
+        uiCurrentFallbackIdx = currentFallbackIdx
+        uiActiveProvider = currentActiveProviderLabel()
+        uiHasDrmActive = activeDrmConfig() != null
+    }
+
+    private fun hexOrB64ToBase64Url(input: String): String {
+        val clean = input.trim()
+        if (clean.matches(Regex("^[0-9a-fA-F]{32}$"))) {
+            val bytes = ByteArray(16)
+            for (i in 0 until 16) {
+                bytes[i] = clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        }
+        return clean
+            .replace("+", "-")
+            .replace("/", "_")
+            .trimEnd('=')
+    }
+
+    private fun buildClearKeyDrmManager(drm: LiveDrmConfig): DefaultDrmSessionManager? {
+        if (drm.clearKeys.isEmpty()) return null
+        val keysArray = JSONArray()
+        drm.clearKeys.forEach { (kidRaw, keyRaw) ->
+            val kidB64 = hexOrB64ToBase64Url(kidRaw)
+            val keyB64 = hexOrB64ToBase64Url(keyRaw)
+            if (kidB64.isNotBlank() && keyB64.isNotBlank()) {
+                keysArray.put(
+                    JSONObject().apply {
+                        put("kty", "oct")
+                        put("k", keyB64)
+                        put("kid", kidB64)
+                    }
+                )
+            }
+        }
+        if (keysArray.length() == 0) return null
+        val jsonPayload = JSONObject().apply {
+            put("keys", keysArray)
+            put("type", "temporary")
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        return try {
+            DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .setMultiSession(true)
+                .build(LocalMediaDrmCallback(jsonPayload))
+        } catch (_: Exception) {
+            null
         }
     }
 
     private fun buildLayout() {
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(AndroidColor.BLACK)
         }
 
         playerView = PlayerView(this).apply {
-            useController = true
+            useController = false
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            setShowSubtitleButton(subtitleConfigs.isNotEmpty())
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        setupDoubleTapSeekGestures()
         root.addView(playerView)
 
-        loadingIndicator = ProgressBar(this, null, android.R.attr.progressBarStyleLarge).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-            isIndeterminate = true
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#E50914"))
-            visibility = View.VISIBLE
-        }
-        root.addView(loadingIndicator)
-
-        // Live throughput & buffer seconds pill below center spinner
-        bufferStatsBadge = TextView(this).apply {
-            text = "Connecting..."
-            setTextColor(Color.parseColor("#E2E8F0"))
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            background = makePillBg("#CC0B101B", "#4460A5FA")
-            setPadding(28, 10, 28, 10)
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            ).apply {
-                topMargin = 104
-            }
-        }
-        root.addView(bufferStatsBadge)
-
-        // Euthopiar animated Failover Pill at top center
-        failoverPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = makePillBg("#E6111827", "#66F59E0B")
-            setPadding(30, 14, 30, 14)
-            visibility = View.GONE
-            elevation = 16f
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                topMargin = 44
-            }
-        }
-        val failoverDot = View(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#F59E0B"))
-            }
-            layoutParams = LinearLayout.LayoutParams(16, 16).apply { rightMargin = 16 }
-        }
-        failoverPillText = TextView(this).apply {
-            text = "Switching server..."
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
-            typeface = Typeface.DEFAULT_BOLD
-            maxLines = 1
-        }
-        failoverPill.addView(failoverDot)
-        failoverPill.addView(failoverPillText)
-        root.addView(failoverPill)
-
-        // Euthopiar 3-chevron double-tap seek overlays
-        seekLeftContainer = buildSeekChevronOverlay(isForward = false).also { (container, label, chevrons) ->
-            seekLeftText = label
-            seekLeftChevrons.addAll(chevrons)
-            root.addView(container)
-        }.first
-        seekRightContainer = buildSeekChevronOverlay(isForward = true).also { (container, label, chevrons) ->
-            seekRightText = label
-            seekRightChevrons.addAll(chevrons)
-            root.addView(container)
-        }.first
-
-        // P2P Prebuffer Overlay
-        prebufferOverlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#EA080B13"))
-            visibility = View.GONE
+        val composeOverlay = ComposeView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-        }
-        val prebufferCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 32f
-                setColor(Color.parseColor("#FF141827"))
-                setStroke(2, Color.parseColor("#558B5CF6"))
-            }
-            setPadding(44, 36, 44, 36)
-            layoutParams = FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.72f).toInt().coerceAtMost(960),
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        }
-        val prebufferBadge = TextView(this).apply {
-            text = "P2P SWARM PREBUFFERING"
-            setTextColor(Color.parseColor("#C4B5FD"))
-            textSize = 11f
-            setPadding(0, 0, 0, 12)
-        }
-        prebufferCard.addView(prebufferBadge)
-
-        prebufferStatusText = TextView(this).apply {
-            text = "Connecting to BitTorrent swarm & peers..."
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 16)
-        }
-        prebufferCard.addView(prebufferStatusText)
-
-        prebufferProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 8
-            isIndeterminate = false
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                22
-            ).apply {
-                bottomMargin = 16
-            }
-        }
-        prebufferCard.addView(prebufferProgressBar)
-
-        prebufferStatsText = TextView(this).apply {
-            text = "Peers: 0 · Seeds: 0 · Speed: 0 KB/s"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 24)
-        }
-        prebufferCard.addView(prebufferStatsText)
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        val playNowBtn = Button(this).apply {
-            text = "Play Now"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#7C3AED"))
-            setPadding(36, 12, 36, 12)
-            setOnClickListener {
-                prebufferCancelFlag?.set(true)
-                prebufferOverlay.visibility = View.GONE
-                val targetUrl = currentActiveUrl()
-                if (targetUrl.isNotBlank()) startPlaybackUrl(targetUrl)
-            }
-        }
-        btnRow.addView(playNowBtn)
-
-        val btnSpacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(24, 1)
-        }
-        btnRow.addView(btnSpacer)
-
-        val skipServerBtn = Button(this).apply {
-            text = "Next Server"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#334155"))
-            setPadding(32, 12, 32, 12)
-            setOnClickListener {
-                advanceToNextFallbackOrError("Skipped server.")
-            }
-        }
-        btnRow.addView(skipServerBtn)
-        prebufferCard.addView(btnRow)
-        prebufferOverlay.addView(prebufferCard)
-        root.addView(prebufferOverlay)
-
-        topBar = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
-            )
-            setPadding(32, 40, 32, 16)
-        }
-
-        val backBtn = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_revert)
-            setColorFilter(Color.WHITE)
-            background = makePillBg()
-            setOnClickListener {
-                saveCurrentProgress()
-                finish()
-            }
-            layoutParams = FrameLayout.LayoutParams(92, 92, Gravity.START or Gravity.CENTER_VERTICAL)
-        }
-        topBar.addView(backBtn)
-
-        titleView = TextView(this).apply {
-            text = streamTitle
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            setSingleLine(true)
-            setPadding(120, 0, 230, 0)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        }
-        topBar.addView(titleView)
-
-        val rightControls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.END or Gravity.CENTER_VERTICAL
-            )
-        }
-
-        speedBtn = TextView(this).apply {
-            text = "1.0x"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            background = makePillBg()
-            setPadding(24, 12, 24, 12)
-            visibility = if (isLive) View.GONE else View.VISIBLE
-            setOnClickListener {
-                speedIdx = (speedIdx + 1) % speeds.size
-                val nextSpeed = speeds[speedIdx]
-                player?.setPlaybackParameters(PlaybackParameters(nextSpeed))
-                text = "${nextSpeed}x"
-            }
-        }
-        rightControls.addView(speedBtn)
-
-        val qualityBtn = TextView(this).apply {
-            text = "QUALITY"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            background = makePillBg()
-            setPadding(18, 12, 18, 12)
-            visibility = if (isLive) View.GONE else View.VISIBLE
-            setOnClickListener { showTrackSelection(C.TRACK_TYPE_VIDEO, "Available video qualities") }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = 10 }
-        }
-        rightControls.addView(qualityBtn)
-
-        val audioBtn = TextView(this).apply {
-            text = "AUDIO"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            background = makePillBg()
-            setPadding(18, 12, 18, 12)
-            visibility = if (isLive) View.GONE else View.VISIBLE
-            setOnClickListener { showAudioLanguageOptions() }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = 10 }
-        }
-        rightControls.addView(audioBtn)
-
-        val subtitleBtn = TextView(this).apply {
-            text = "SUBS"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            background = makePillBg()
-            setPadding(18, 12, 18, 12)
-            visibility = if (isLive) View.GONE else View.VISIBLE
-            setOnClickListener { showTrackSelection(C.TRACK_TYPE_TEXT, "Subtitles") }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = 10 }
-        }
-        rightControls.addView(subtitleBtn)
-
-        val subtitleStyleBtn = TextView(this).apply {
-            text = "STYLE"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            background = makePillBg()
-            setPadding(18, 12, 18, 12)
-            visibility = if (isLive) View.GONE else View.VISIBLE
-            setOnClickListener { showSubtitleSettings() }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = 10 }
-        }
-        rightControls.addView(subtitleStyleBtn)
-
-        val spacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(16, 1)
-        }
-        rightControls.addView(spacer)
-
-        aspectBtn = TextView(this).apply {
-            text = "FIT"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            background = makePillBg()
-            setPadding(24, 12, 24, 12)
-            setOnClickListener {
-                resizeIdx = (resizeIdx + 1) % resizeModes.size
-                val (mode, label) = resizeModes[resizeIdx]
-                playerView.resizeMode = mode
-                text = label
-            }
-        }
-        rightControls.addView(aspectBtn)
-
-        val downloadBtn = TextView(this).apply {
-            text = "↓"
-            setTextColor(Color.WHITE)
-            textSize = 19f
-            background = makePillBg()
-            setPadding(22, 10, 22, 10)
-            visibility = if (isLive) View.GONE else View.VISIBLE
-            setOnClickListener { enqueueCurrentDownload() }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = 16 }
-        }
-        rightControls.addView(downloadBtn)
-
-        topBar.addView(rightControls)
-        root.addView(topBar)
-
-        playerView.setControllerVisibilityListener(
-            PlayerView.ControllerVisibilityListener { visibility ->
-                if (visibility == View.VISIBLE) {
-                    topBar.visibility = View.VISIBLE
-                    topBar.animate().alpha(1f).translationY(0f).setDuration(180L)
-                        .setInterpolator(DecelerateInterpolator(2f)).start()
-                } else {
-                    topBar.animate().alpha(0f).translationY(-18f).setDuration(150L)
-                        .withEndAction { if (topBar.alpha < 0.05f) topBar.visibility = View.GONE }.start()
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                AvoPlayTheme(
+                    accent = prefs.getThemeAccent(),
+                    style = prefs.getThemeStyle()
+                ) {
+                    Material3PlayerOverlay()
                 }
             }
-        )
-
-        errorOverlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#E607090E"))
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
         }
-
-        val errorContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        }
-
-        errorText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FFB4AB"))
-            textSize = 14f
-            gravity = Gravity.CENTER
-            text = "Playback Error"
-            setPadding(32, 0, 32, 32)
-        }
-        errorContent.addView(errorText)
-
-        val retryBtn = Button(this).apply {
-            text = "Retry Stream"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#E50914"))
-            setPadding(48, 16, 48, 16)
-            setOnClickListener {
-                errorOverlay.visibility = View.GONE
-                loadingIndicator.visibility = View.VISIBLE
-                currentFallbackIdx = -1
-                resetPerServerRecoveryFlags()
-                beginLoadUrl(streamUrl)
-            }
-        }
-        errorContent.addView(retryBtn)
-        errorOverlay.addView(errorContent)
-        root.addView(errorOverlay)
-
-        skipIntroButton = TextView(this).apply {
-            text = "SKIP INTRO  ›"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            background = makePillBg("#E66D45D9", "#88C4B5FD")
-            setPadding(30, 18, 30, 18)
-            visibility = View.GONE
-            elevation = 18f
-            setOnClickListener {
-                val exo = player ?: return@setOnClickListener
-                val requestedTarget = exo.currentPosition + 85_000L
-                val target = if (exo.duration > 0L) requestedTarget.coerceAtMost(exo.duration) else requestedTarget
-                exo.seekTo(target)
-                skipIntroDismissed = true
-                visibility = View.GONE
-            }
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END
-            ).apply {
-                rightMargin = 36
-                bottomMargin = 150
-            }
-        }
-        root.addView(skipIntroButton)
-
+        root.addView(composeOverlay)
         setContentView(root)
     }
 
-    private fun buildSeekChevronOverlay(isForward: Boolean): Triple<LinearLayout, TextView, List<TextView>> {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = makePillBg("#CC0B101B", "#44FFFFFF")
-            setPadding(34, 22, 34, 22)
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL or if (isForward) Gravity.END else Gravity.START
-            ).apply {
-                if (isForward) rightMargin = 84 else leftMargin = 84
+    @Composable
+    private fun Material3PlayerOverlay() {
+        val accent = LocalAccentColor.current
+        if (uiPipMode) return
+
+        // Auto-hide HUD after 4 seconds of active playback
+        LaunchedEffect(uiControlsVisible, uiIsPlaying, uiIsBuffering, uiActiveSheet, uiLocked) {
+            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && uiActiveSheet == null && !uiLocked && uiErrorMsg == null && !uiP2pVisible) {
+                delay(4_200L)
+                uiControlsVisible = false
             }
         }
-        val chevronsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        val chevrons = List(3) {
-            TextView(this).apply {
-                text = if (isForward) "›" else "‹"
-                setTextColor(Color.WHITE)
-                textSize = 24f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(6, 0, 6, 0)
+
+        // Auto-dismiss gesture HUD (brightness / volume)
+        LaunchedEffect(uiGestureSeq) {
+            if (uiGestureType != null) {
+                delay(1_200L)
+                uiGestureType = null
             }
         }
-        chevrons.forEach { chevronsRow.addView(it) }
-        val label = TextView(this).apply {
-            text = if (isForward) "+10s" else "-10s"
-            setTextColor(Color.parseColor("#E2E8F0"))
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 4, 0, 0)
+
+        // Auto-dismiss double-tap seek pill
+        LaunchedEffect(uiSeekSeq) {
+            if (uiSeekDirection != 0) {
+                delay(850L)
+                uiSeekDirection = 0
+                uiSeekAccumSec = 0
+                lastSeekDirection = 0
+            }
         }
-        container.addView(chevronsRow)
-        container.addView(label)
-        return Triple(container, label, chevrons)
+
+        // Auto-dismiss lock hint pill
+        LaunchedEffect(uiUnlockHintVisible) {
+            if (uiUnlockHintVisible) {
+                delay(2_400L)
+                uiUnlockHintVisible = false
+            }
+        }
+
+        val stepSeconds = remember { prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(uiLocked, isLive) {
+                    detectTapGestures(
+                        onTap = {
+                            if (uiLocked) {
+                                uiUnlockHintVisible = !uiUnlockHintVisible
+                            } else {
+                                uiControlsVisible = !uiControlsVisible
+                            }
+                        },
+                        onDoubleTap = { offset ->
+                            if (uiLocked) {
+                                uiUnlockHintVisible = true
+                                return@detectTapGestures
+                            }
+                            if (isLive) {
+                                uiControlsVisible = !uiControlsVisible
+                                return@detectTapGestures
+                            }
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            val isForward = offset.x >= width * 0.5f
+                            performSeekDelta(isForward, stepSeconds)
+                        }
+                    )
+                }
+                .pointerInput(uiLocked) {
+                    var dragAccum = 0f
+                    var isLeftSide = true
+                    var startVal = 0.5f
+                    detectVerticalDragGestures(
+                        onDragStart = { startOffset ->
+                            if (uiLocked) return@detectVerticalDragGestures
+                            dragAccum = 0f
+                            isLeftSide = startOffset.x < size.width * 0.5f
+                            startVal = if (isLeftSide) {
+                                val cur = window.attributes.screenBrightness
+                                if (cur < 0f) 0.5f else cur.coerceIn(0.03f, 1f)
+                            } else {
+                                val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                                val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxV.toFloat()
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            if (uiLocked) return@detectVerticalDragGestures
+                            change.consume()
+                            dragAccum -= dragAmount
+                            val h = size.height.toFloat().coerceAtLeast(400f)
+                            val next = (startVal + (dragAccum / (h * 0.65f))).coerceIn(0f, 1f)
+                            if (isLeftSide) {
+                                val b = next.coerceIn(0.03f, 1f)
+                                val lp = window.attributes
+                                lp.screenBrightness = b
+                                window.attributes = lp
+                                uiGestureType = "brightness"
+                                uiGestureValue = b
+                            } else {
+                                val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                                val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                val targetVol = kotlin.math.round(next * maxV).toInt().coerceIn(0, maxV)
+                                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                uiGestureType = "volume"
+                                uiGestureValue = targetVol.toFloat() / maxV.toFloat()
+                            }
+                            uiGestureSeq++
+                        }
+                    )
+                }
+        ) {
+            // Subtle top + bottom scrims when controls visible
+            AnimatedVisibility(
+                visible = uiControlsVisible && !uiLocked && !uiP2pVisible && uiErrorMsg == null,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.72f),
+                                0.25f to Color.Transparent,
+                                0.72f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.86f)
+                            )
+                        )
+                )
+            }
+
+            // Center Material 3 Expressive Buffering Loader + Buffer Stats Pill
+            if (uiIsBuffering && !uiP2pVisible && uiErrorMsg == null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Material3ExpressiveLoader(
+                        size = 48.dp,
+                        color = accent,
+                        containerColor = Color(0xCC0D121F)
+                    )
+                    Surface(
+                        color = Color(0xCC0D121F),
+                        shape = RoundedCornerShape(50),
+                        tonalElevation = 4.dp,
+                        modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                    ) {
+                        val bufSec = ((uiBufferedPosMs - uiCurrentPosMs).coerceAtLeast(0L) / 1000.0)
+                        val speedLabel = when {
+                            uiThroughputKbps >= 1024L -> String.format(Locale.US, "%.1f MB/s", uiThroughputKbps / 1024.0)
+                            uiThroughputKbps > 0L -> "$uiThroughputKbps KB/s"
+                            else -> "Connecting"
+                        }
+                        val statusStr = buildString {
+                            if (uiActiveProvider.isNotBlank()) {
+                                append(uiActiveProvider)
+                                append(" · ")
+                            }
+                            append(speedLabel)
+                            if (bufSec > 0.1) {
+                                append(String.format(Locale.US, " · %.1fs", bufSec))
+                            }
+                        }
+                        Text(
+                            text = statusStr,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // Top Failover Notification Pill
+            AnimatedVisibility(
+                visible = !uiFailoverMsg.isNullOrBlank(),
+                enter = slideInVertically { -it } + fadeIn(tween(200)),
+                exit = slideOutVertically { -it } + fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 18.dp, start = 16.dp, end = 16.dp)
+            ) {
+                Surface(
+                    color = Color(0xEB111827),
+                    shape = RoundedCornerShape(50),
+                    tonalElevation = 6.dp,
+                    modifier = Modifier.border(1.dp, Color(0x66F59E0B), RoundedCornerShape(50))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFF59E0B))
+                        )
+                        Text(
+                            text = uiFailoverMsg.orEmpty(),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Double-Tap Seek Material 3 Overlay
+            AnimatedVisibility(
+                visible = uiSeekDirection != 0 && !uiLocked,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(if (uiSeekDirection > 0) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = 42.dp)
+            ) {
+                val forward = uiSeekDirection > 0
+                Surface(
+                    color = Color(0xD90E1422),
+                    shape = RoundedCornerShape(24.dp),
+                    tonalElevation = 6.dp,
+                    modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Text(
+                            text = if (forward) "+${uiSeekAccumSec}s" else "-${uiSeekAccumSec}s",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // Brightness / Volume Vertical Material 3 HUD
+            AnimatedVisibility(
+                visible = uiGestureType != null && !uiLocked,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = 20.dp)
+            ) {
+                Surface(
+                    color = Color(0xDE0E1422),
+                    shape = RoundedCornerShape(20.dp),
+                    tonalElevation = 6.dp,
+                    modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(20.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (uiGestureType == "brightness") Icons.Rounded.BrightnessHigh else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        LinearProgressIndicator(
+                            progress = { uiGestureValue.coerceIn(0f, 1f) },
+                            color = accent,
+                            trackColor = Color.White.copy(alpha = 0.20f),
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .width(110.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                        Text(
+                            text = "${(uiGestureValue * 100).toInt()}%",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+
+            // Top & Bottom Material 3 Player Controls
+            AnimatedVisibility(
+                visible = uiControlsVisible && !uiLocked && !uiP2pVisible && uiErrorMsg == null,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(160)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .displayCutoutPadding()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    // TOP BAR
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                saveCurrentProgress()
+                                finish()
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color(0x99111827),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
+                        }
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = streamTitle,
+                                color = Color.White,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isLive) {
+                                    LivePulsingBadge()
+                                }
+                                if (uiActiveProvider.isNotBlank()) {
+                                    Text(
+                                        text = uiActiveProvider,
+                                        color = Color(0xFFCBD5E1),
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (uiHasDrmActive) {
+                                    Surface(
+                                        color = Color(0x3310B981),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "DRM",
+                                            color = AvoColors.Emerald,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Aspect mode toggle pill
+                        M3GlassChip(
+                            icon = Icons.Rounded.AspectRatio,
+                            label = resizeModes[uiResizeIdx].second,
+                            onClick = {
+                                uiResizeIdx = (uiResizeIdx + 1) % resizeModes.size
+                                playerView.resizeMode = resizeModes[uiResizeIdx].first
+                            }
+                        )
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            FilledTonalIconButton(
+                                onClick = { enterPipSafe() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Color(0x99111827),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "Picture in Picture", modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        FilledTonalIconButton(
+                            onClick = {
+                                uiLocked = true
+                                uiUnlockHintVisible = true
+                                uiControlsVisible = false
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color(0x99111827),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = "Lock Controls", modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    // CENTER TRANSPORT CLUSTER (when not occluded by initial buffer spinner)
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(26.dp)
+                    ) {
+                        if (!isLive) {
+                            FilledTonalIconButton(
+                                onClick = { performSeekDelta(false, stepSeconds) },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Color(0xA6111827),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Icon(Icons.Rounded.Replay10, contentDescription = "Rewind", modifier = Modifier.size(26.dp))
+                            }
+                        }
+
+                        if (!uiIsBuffering) {
+                            val playCorner by animateDpAsState(
+                                targetValue = if (uiIsPlaying) 20.dp else 34.dp,
+                                animationSpec = spring(dampingRatio = 0.62f, stiffness = 380f),
+                                label = "m3PlayMorph"
+                            )
+                            Surface(
+                                color = accent,
+                                contentColor = Color.White,
+                                shape = RoundedCornerShape(playCorner),
+                                tonalElevation = 8.dp,
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(RoundedCornerShape(playCorner))
+                                    .clickable {
+                                        val exo = player ?: return@clickable
+                                        if (uiIsEnded) {
+                                            exo.seekTo(0L)
+                                            exo.playWhenReady = true
+                                            uiIsEnded = false
+                                        } else if (exo.isPlaying) {
+                                            exo.pause()
+                                        } else {
+                                            exo.play()
+                                        }
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (uiIsPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (uiIsPlaying) "Pause" else "Play",
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isLive) {
+                            FilledTonalIconButton(
+                                onClick = { performSeekDelta(true, stepSeconds) },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Color(0xA6111827),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Icon(Icons.Rounded.Forward10, contentDescription = "Forward", modifier = Modifier.size(26.dp))
+                            }
+                        }
+                    }
+
+                    // BOTTOM M3 SCRUBBER & ACTION STRIP
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isLive) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    LivePulsingBadge()
+                                    Text(
+                                        text = "LIVE BROADCAST",
+                                        color = Color(0xFFE2E8F0),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.7.sp
+                                    )
+                                }
+                                Surface(
+                                    color = Color(0x88111827),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { player?.seekToDefaultPosition() }
+                                ) {
+                                    Text(
+                                        text = "Sync Live Edge",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            var isDragging by remember { mutableStateOf(false) }
+                            var dragFraction by remember { mutableFloatStateOf(0f) }
+                            val duration = uiDurationMs.coerceAtLeast(1L)
+                            val liveFraction = (uiCurrentPosMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                            val sliderVal = if (isDragging) dragFraction else liveFraction
+                            val displayTimeMs = if (isDragging) (dragFraction * duration).toLong() else uiCurrentPosMs
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = formatPlayerTime(displayTimeMs),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Slider(
+                                    value = sliderVal,
+                                    onValueChange = { f ->
+                                        isDragging = true
+                                        dragFraction = f
+                                    },
+                                    onValueChangeFinished = {
+                                        val targetMs = (dragFraction * duration).toLong().coerceIn(0L, duration)
+                                        player?.seekTo(targetMs)
+                                        uiCurrentPosMs = targetMs
+                                        isDragging = false
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = accent,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = formatPlayerTime(uiDurationMs),
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+
+                        // Action chips row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (fallbackUrls.isNotEmpty()) {
+                                val totalMirrors = fallbackUrls.size + 1
+                                val activeNum = (uiCurrentFallbackIdx + 2).coerceIn(1, totalMirrors)
+                                M3GlassChip(
+                                    icon = Icons.Rounded.Dns,
+                                    label = "Server $activeNum/$totalMirrors",
+                                    accentBorder = accent,
+                                    onClick = { uiActiveSheet = "servers" }
+                                )
+                            }
+                            if (!isLive) {
+                                M3GlassChip(
+                                    icon = Icons.Rounded.Speed,
+                                    label = "${uiSpeed}x",
+                                    onClick = { uiActiveSheet = "speed" }
+                                )
+                            }
+                            M3GlassChip(
+                                icon = Icons.Rounded.HighQuality,
+                                label = "Quality",
+                                onClick = { uiActiveSheet = "quality" }
+                            )
+                            M3GlassChip(
+                                icon = Icons.Rounded.Audiotrack,
+                                label = "Audio",
+                                onClick = { uiActiveSheet = "audio" }
+                            )
+                            if (!isLive) {
+                                M3GlassChip(
+                                    icon = Icons.Rounded.Subtitles,
+                                    label = if (uiHasSubtitles) "Subtitles" else "CC",
+                                    onClick = { uiActiveSheet = "subtitles" }
+                                )
+                                M3GlassChip(
+                                    icon = Icons.Rounded.Tune,
+                                    label = "Caption Style",
+                                    onClick = { uiActiveSheet = "subtitleStyle" }
+                                )
+                                M3GlassChip(
+                                    icon = Icons.Rounded.Download,
+                                    label = "Download",
+                                    onClick = { enqueueCurrentDownload() }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Locked screen floating M3 unlock pill
+            AnimatedVisibility(
+                visible = uiLocked && uiUnlockHintVisible,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 28.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        uiLocked = false
+                        uiUnlockHintVisible = false
+                        uiControlsVisible = true
+                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color(0xE6111827),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Unlock Controls", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Skip Intro Material 3 Pill
+            AnimatedVisibility(
+                visible = uiShowSkipIntro && !uiLocked && !uiP2pVisible && uiErrorMsg == null,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(160)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 112.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        val exo = player ?: return@FilledTonalButton
+                        val req = exo.currentPosition + 85_000L
+                        val target = if (exo.duration > 0L) req.coerceAtMost(exo.duration) else req
+                        exo.seekTo(target)
+                        skipIntroDismissed = true
+                        uiShowSkipIntro = false
+                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = accent,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Skip Intro", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // P2P Swarm Prebuffer Material 3 Card
+            if (uiP2pVisible) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xEB070A12)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = Color(0xFF131826),
+                        shape = RoundedCornerShape(28.dp),
+                        tonalElevation = 8.dp,
+                        modifier = Modifier
+                            .widthIn(max = 420.dp)
+                            .fillMaxWidth(0.86f)
+                            .border(1.dp, Color(0x558B5CF6), RoundedCornerShape(28.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Material3ExpressiveLoader(size = 40.dp, color = Color(0xFFA78BFA))
+                            Text(
+                                text = uiP2pStatus,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            LinearProgressIndicator(
+                                progress = { uiP2pProgress.coerceIn(0f, 1f) },
+                                color = Color(0xFF8B5CF6),
+                                trackColor = Color.White.copy(alpha = 0.14f),
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(50))
+                            )
+                            Text(
+                                text = uiP2pStats,
+                                color = Color(0xFF94A3B8),
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        prebufferCancelFlag?.set(true)
+                                        uiP2pVisible = false
+                                        val targetUrl = currentActiveUrl()
+                                        if (targetUrl.isNotBlank()) startPlaybackUrl(targetUrl)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Play Now", fontWeight = FontWeight.Bold)
+                                }
+                                if (currentFallbackIdx + 1 < fallbackUrls.size) {
+                                    FilledTonalButton(
+                                        onClick = { advanceToNextFallbackOrError("Skipped server.") },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Next Server", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Playback Error Material 3 Card
+            if (!uiErrorMsg.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xEB07090E)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = Color(0xFF131826),
+                        shape = RoundedCornerShape(28.dp),
+                        tonalElevation = 8.dp,
+                        modifier = Modifier
+                            .widthIn(max = 420.dp)
+                            .fillMaxWidth(0.86f)
+                            .border(1.dp, Color(0x44EF4444), RoundedCornerShape(28.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Text(
+                                text = uiErrorMsg.orEmpty(),
+                                color = Color(0xFFFECACA),
+                                fontSize = 13.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        uiErrorMsg = null
+                                        uiIsBuffering = true
+                                        switchToMirror(-1)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry", fontWeight = FontWeight.Bold)
+                                }
+                                if (fallbackUrls.isNotEmpty()) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            uiErrorMsg = null
+                                            uiActiveSheet = "servers"
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Dns, null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Servers", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Material 3 Settings / Track / Server Switcher ModalBottomSheet
+            if (uiActiveSheet != null) {
+                PlayerOptionsBottomSheet(
+                    sheetType = uiActiveSheet!!,
+                    accent = accent,
+                    onDismiss = { uiActiveSheet = null }
+                )
+            }
+        }
     }
 
-    private fun setupDoubleTapSeekGestures() {
-        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (isLive || player == null || isInPictureInPictureMode) return false
-                val width = playerView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-                val isForward = e.x >= width * 0.5f
-                val stepSec = prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)
-                triggerAnimatedSeek(isForward, stepSec)
-                return true
+    @Composable
+    private fun LivePulsingBadge() {
+        val alpha by rememberInfiniteTransition(label = "liveBadge").animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing), RepeatMode.Reverse),
+            label = "liveDot"
+        )
+        Surface(
+            color = Color(0xFFE50914),
+            shape = RoundedCornerShape(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .alpha(alpha)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
+                Text(
+                    text = "LIVE",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.6.sp
+                )
             }
-        })
-        playerView.setOnTouchListener { _, event ->
-            detector.onTouchEvent(event)
-            false
         }
     }
 
-    private fun triggerAnimatedSeek(isForward: Boolean, stepSec: Int) {
+    @Composable
+    private fun M3GlassChip(
+        icon: ImageVector,
+        label: String,
+        accentBorder: Color? = null,
+        onClick: () -> Unit
+    ) {
+        Surface(
+            color = Color(0xA6111827),
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .border(
+                    1.dp,
+                    accentBorder?.copy(alpha = 0.65f) ?: Color.White.copy(alpha = 0.16f),
+                    RoundedCornerShape(50)
+                )
+                .clickable(onClick = onClick)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+    }
+
+    @kotlin.OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun PlayerOptionsBottomSheet(
+        sheetType: String,
+        accent: Color,
+        onDismiss: () -> Unit
+    ) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = Color(0xFF0E131E),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (sheetType) {
+                    "servers" -> {
+                        Text("Broadcast & Stream Servers", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        val options = buildList {
+                            add(
+                                ServerOptionUi(
+                                    mirrorIndex = -1,
+                                    title = primaryProviderName.ifBlank { "Primary Server" },
+                                    url = streamUrl,
+                                    format = primaryFormatHint.ifBlank { detectShortFormat(streamUrl) },
+                                    hasDrm = primaryDrm != null,
+                                    isActive = uiCurrentFallbackIdx == -1
+                                )
+                            )
+                            fallbackUrls.forEachIndexed { idx, fUrl ->
+                                add(
+                                    ServerOptionUi(
+                                        mirrorIndex = idx,
+                                        title = fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Mirror ${idx + 2}" },
+                                        url = fUrl,
+                                        format = fallbackFormatHints.getOrNull(idx).orEmpty().ifBlank { detectShortFormat(fUrl) },
+                                        hasDrm = (fallbackDrms.getOrNull(idx) ?: primaryDrm) != null,
+                                        isActive = uiCurrentFallbackIdx == idx
+                                    )
+                                )
+                            }
+                        }
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(options) { _, opt ->
+                                M3SheetOptionRow(
+                                    title = opt.title,
+                                    subtitle = buildString {
+                                        if (opt.format.isNotBlank()) append(opt.format.uppercase())
+                                        if (opt.hasDrm) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("ClearKey DRM")
+                                        }
+                                        if (opt.url.contains("/api/stream-proxy", true)) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("Relay")
+                                        } else {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("Direct")
+                                        }
+                                    },
+                                    selected = opt.isActive,
+                                    accent = accent,
+                                    onClick = {
+                                        onDismiss()
+                                        switchToMirror(opt.mirrorIndex)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    "speed" -> {
+                        Text("Playback Speed", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { spd ->
+                            M3SheetOptionRow(
+                                title = if (spd == 1.0f) "Normal (1.0x)" else "${spd}x",
+                                subtitle = null,
+                                selected = abs(uiSpeed - spd) < 0.01f,
+                                accent = accent,
+                                onClick = {
+                                    uiSpeed = spd
+                                    player?.setPlaybackParameters(PlaybackParameters(spd))
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
+
+                    "quality" -> {
+                        Text("Video Quality", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        val tracks = extractTrackOptions(C.TRACK_TYPE_VIDEO)
+                        M3SheetOptionRow(
+                            title = "Auto (Adaptive)",
+                            subtitle = "Automatically adapts to your network speed",
+                            selected = tracks.none { it.selected },
+                            accent = accent,
+                            onClick = {
+                                clearTrackOverride(C.TRACK_TYPE_VIDEO)
+                                onDismiss()
+                            }
+                        )
+                        if (tracks.isEmpty()) {
+                            Text("No alternate video resolutions reported for this stream.", color = AvoColors.TextSecondary, fontSize = 12.5.sp)
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.heightIn(max = 300.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(tracks) { _, opt ->
+                                    M3SheetOptionRow(
+                                        title = opt.label,
+                                        subtitle = null,
+                                        selected = opt.selected,
+                                        accent = accent,
+                                        onClick = {
+                                            selectTrackOption(C.TRACK_TYPE_VIDEO, opt)
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    "audio" -> {
+                        Text("Audio Language & Track", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        val tracks = extractTrackOptions(C.TRACK_TYPE_AUDIO)
+                        if (tracks.isNotEmpty()) {
+                            Text("Stream Audio Tracks", color = AvoColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            LazyColumn(
+                                modifier = Modifier.heightIn(max = 200.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(tracks) { _, opt ->
+                                    M3SheetOptionRow(
+                                        title = opt.label,
+                                        subtitle = null,
+                                        selected = opt.selected,
+                                        accent = accent,
+                                        onClick = {
+                                            selectTrackOption(C.TRACK_TYPE_AUDIO, opt)
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Text("Preferred Audio Language", color = AvoColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        val prefLang = prefs.getPreferredAudioLanguages().firstOrNull().orEmpty()
+                        listOf(
+                            "hi" to "Hindi",
+                            "bn" to "Bengali",
+                            "en" to "English",
+                            "" to "Original / Auto"
+                        ).forEach { (code, name) ->
+                            M3SheetOptionRow(
+                                title = name,
+                                subtitle = null,
+                                selected = prefLang == code,
+                                accent = accent,
+                                onClick = {
+                                    val langs = if (code.isBlank()) emptyList() else listOf(code, "en")
+                                    prefs.setPreferredAudioLanguages(langs)
+                                    player?.let { exo ->
+                                        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                                            .setPreferredAudioLanguages(*langs.toTypedArray())
+                                            .build()
+                                    }
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
+
+                    "subtitles" -> {
+                        Text("Subtitles & Captions", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        val tracks = extractTrackOptions(C.TRACK_TYPE_TEXT)
+                        val isOff = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true || tracks.none { it.selected }
+                        M3SheetOptionRow(
+                            title = "Off",
+                            subtitle = "Disable subtitles",
+                            selected = isOff,
+                            accent = accent,
+                            onClick = {
+                                player?.let { exo ->
+                                    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                        .build()
+                                }
+                                onDismiss()
+                            }
+                        )
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(tracks) { _, opt ->
+                                M3SheetOptionRow(
+                                    title = opt.label,
+                                    subtitle = null,
+                                    selected = opt.selected && !isOff,
+                                    accent = accent,
+                                    onClick = {
+                                        selectTrackOption(C.TRACK_TYPE_TEXT, opt)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    "subtitleStyle" -> {
+                        Text("Subtitle Appearance", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    subtitleScale = (subtitleScale - 0.12f).coerceAtLeast(0.7f)
+                                    uiSubtitleScaleState = subtitleScale
+                                    applySubtitleStyle()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Smaller (A-)") }
+                            FilledTonalButton(
+                                onClick = {
+                                    subtitleScale = (subtitleScale + 0.12f).coerceAtMost(1.8f)
+                                    uiSubtitleScaleState = subtitleScale
+                                    applySubtitleStyle()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Larger (A+)") }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                AndroidColor.WHITE to "White",
+                                AndroidColor.YELLOW to "Yellow",
+                                AndroidColor.CYAN to "Cyan"
+                            ).forEach { (c, label) ->
+                                val active = uiSubtitleColorState == c
+                                FilledTonalButton(
+                                    onClick = {
+                                        subtitleForeground = c
+                                        uiSubtitleColorState = c
+                                        applySubtitleStyle()
+                                    },
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = if (active) accent else Color(0xFF1A2233),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(label) }
+                            }
+                        }
+                        M3SheetOptionRow(
+                            title = if (uiSubtitleBgDarkState) "Dark Box Background: ON" else "Dark Box Background: OFF",
+                            subtitle = "Toggle translucent caption backdrop",
+                            selected = uiSubtitleBgDarkState,
+                            accent = accent,
+                            onClick = {
+                                uiSubtitleBgDarkState = !uiSubtitleBgDarkState
+                                subtitleBackground = if (uiSubtitleBgDarkState) AndroidColor.argb(190, 0, 0, 0) else AndroidColor.TRANSPARENT
+                                applySubtitleStyle()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun M3SheetOptionRow(
+        title: String,
+        subtitle: String?,
+        selected: Boolean,
+        accent: Color,
+        onClick: () -> Unit
+    ) {
+        Surface(
+            color = if (selected) accent.copy(alpha = 0.20f) else Color(0xFF151C2B),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .border(
+                    1.dp,
+                    if (selected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f),
+                    RoundedCornerShape(16.dp)
+                )
+                .clickable(onClick = onClick)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(subtitle, color = AvoColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (selected) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+
+    private fun extractTrackOptions(trackType: Int): List<TrackOptionUi> {
+        val exo = player ?: return emptyList()
+        val result = mutableListOf<TrackOptionUi>()
+        exo.currentTracks.groups.forEachIndexed { gIdx, group ->
+            if (group.type != trackType || !group.isSupported) return@forEachIndexed
+            for (tIdx in 0 until group.length) {
+                if (!group.isTrackSupported(tIdx)) continue
+                val fmt = group.getTrackFormat(tIdx)
+                val label = when (trackType) {
+                    C.TRACK_TYPE_VIDEO -> {
+                        val h = fmt.height
+                        val brMbps = if (fmt.bitrate > 0) String.format(Locale.US, " · %.1f Mbps", fmt.bitrate / 1_000_000.0) else ""
+                        if (h > 0) "${h}p$brMbps" else fmt.label ?: "Track ${result.size + 1}"
+                    }
+                    C.TRACK_TYPE_AUDIO -> {
+                        val lang = fmt.language?.takeIf { it.isNotBlank() }?.let {
+                            Locale(it).displayLanguage.ifBlank { it.uppercase() }
+                        }
+                        val ch = if (fmt.channelCount > 0) "${fmt.channelCount}ch" else ""
+                        listOfNotNull(fmt.label ?: lang, ch.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Audio ${result.size + 1}" }
+                    }
+                    else -> {
+                        val lang = fmt.language?.takeIf { it.isNotBlank() }?.let {
+                            Locale(it).displayLanguage.ifBlank { it.uppercase() }
+                        }
+                        fmt.label ?: lang ?: "Subtitle ${result.size + 1}"
+                    }
+                }
+                result.add(
+                    TrackOptionUi(
+                        groupIndex = gIdx,
+                        trackIndex = tIdx,
+                        label = label,
+                        selected = group.isTrackSelected(tIdx),
+                        rawGroup = group
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    private fun selectTrackOption(trackType: Int, option: TrackOptionUi) {
+        val exo = player ?: return
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(trackType, false)
+            .setOverrideForType(TrackSelectionOverride(option.rawGroup.mediaTrackGroup, option.trackIndex))
+            .build()
+    }
+
+    private fun clearTrackOverride(trackType: Int) {
+        val exo = player ?: return
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(trackType, false)
+            .clearOverridesOfType(trackType)
+            .build()
+    }
+
+    private fun detectShortFormat(url: String): String = when {
+        url.contains(".m3u8", true) -> "HLS"
+        url.contains(".mpd", true) -> "DASH"
+        url.contains(".mp4", true) -> "MP4"
+        url.contains(".mkv", true) -> "MKV"
+        url.contains("/api/torrent/stream", true) -> "P2P"
+        else -> ""
+    }
+
+    private fun formatPlayerTime(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    private fun enterPipSafe() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    builder.setAutoEnterEnabled(true)
+                    builder.setSeamlessResizeEnabled(true)
+                }
+                enterPictureInPictureMode(builder.build())
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun performSeekDelta(isForward: Boolean, stepSec: Int) {
         val exo = player ?: return
         val dir = if (isForward) 1 else -1
         if (lastSeekDirection != dir) {
-            accumulatedSeekSec = 0
+            uiSeekAccumSec = 0
             lastSeekDirection = dir
         }
-        accumulatedSeekSec += stepSec
+        uiSeekAccumSec += stepSec
+        uiSeekDirection = dir
+        uiSeekSeq++
+
         val targetPos = (exo.currentPosition + dir * stepSec * 1000L).let { pos ->
             if (exo.duration > 0L) pos.coerceIn(0L, exo.duration) else pos.coerceAtLeast(0L)
         }
         exo.seekTo(targetPos)
-
-        val activeContainer = if (isForward) seekRightContainer else seekLeftContainer
-        val otherContainer = if (isForward) seekLeftContainer else seekRightContainer
-        val activeLabel = if (isForward) seekRightText else seekLeftText
-        val chevrons = if (isForward) seekRightChevrons else seekLeftChevrons
-        otherContainer.visibility = View.GONE
-        activeLabel.text = if (isForward) "+${accumulatedSeekSec}s" else "-${accumulatedSeekSec}s"
-        activeContainer.alpha = 1f
-        activeContainer.visibility = View.VISIBLE
-
-        // Euthopiar PlayerMotionMath cosine wave phase across the 3 chevrons
-        val sigma = if (isForward) 1f else -1f
-        val twoPiOverThree = (2.0 * PI / 3.0).toFloat()
-        seekChevronAnimator?.cancel()
-        seekChevronAnimator = ValueAnimator.ofFloat(0f, (2.0 * PI).toFloat()).apply {
-            duration = 620L
-            interpolator = LinearInterpolator()
-            addUpdateListener { anim ->
-                val phi = anim.animatedValue as Float
-                chevrons.forEachIndexed { i, tv ->
-                    val phase = phi - sigma * i * twoPiOverThree
-                    val raw = cos(phase.toDouble()).toFloat()
-                    val alphaVal = (raw * 0.5f + 0.5f).coerceIn(0.22f, 1.0f)
-                    tv.alpha = alphaVal
-                    tv.translationX = sigma * ((raw * 4f).coerceIn(-4f, 4f))
-                }
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    activeContainer.animate().alpha(0f).setDuration(180L).withEndAction {
-                        activeContainer.visibility = View.GONE
-                        accumulatedSeekSec = 0
-                    }.start()
-                }
-            })
-            start()
-        }
+        uiCurrentPosMs = targetPos
     }
 
     private fun showFailoverPill(message: String) {
-        if (!::failoverPill.isInitialized || isInPictureInPictureMode) return
+        if (uiPipMode) return
         failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }
-        failoverPillText.text = message
-        failoverPill.visibility = View.VISIBLE
-        failoverPill.alpha = 0f
-        failoverPill.translationY = -48f
-        failoverPill.animate()
-            .alpha(1f)
-            .translationY(0f)
-            .setDuration(260L)
-            .setInterpolator(OvershootInterpolator(1.1f))
-            .start()
+        uiFailoverMsg = message
         val dismiss = Runnable {
-            failoverPill.animate()
-                .alpha(0f)
-                .translationY(-28f)
-                .setDuration(200L)
-                .withEndAction {
-                    if (!isFinishing && !isDestroyed) failoverPill.visibility = View.GONE
-                }
-                .start()
+            if (!isFinishing && !isDestroyed) uiFailoverMsg = null
         }
         failoverDismissRunnable = dismiss
         uiHandler.postDelayed(dismiss, 2_800L)
@@ -924,7 +1965,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun enqueueCurrentDownload() {
         if (isLive) {
-            android.widget.Toast.makeText(this, "Live streams cannot be saved as a file.", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Live streams cannot be saved as a file.", Toast.LENGTH_SHORT).show()
             return
         }
         val (url, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(currentActiveUrl(), customHeaders)
@@ -932,7 +1973,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val path = uri.path.orEmpty().lowercase()
         val extension = listOf(".mp4", ".mkv", ".webm", ".mp3", ".m4a").firstOrNull { path.endsWith(it) }
         if (extension == null || url.contains(".m3u8", true) || url.contains(".mpd", true) || url.contains("/api/torrent/stream", true)) {
-            android.widget.Toast.makeText(this, "Offline download is available for direct media files only.", android.widget.Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Offline download is available for direct media files only.", Toast.LENGTH_LONG).show()
             return
         }
         try {
@@ -948,9 +1989,9 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
             manager.enqueue(request)
-            android.widget.Toast.makeText(this, "Download added to Android Download Manager.", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Download added to Android Download Manager.", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
-            android.widget.Toast.makeText(this, "Unable to start this download.", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Unable to start this download.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -964,6 +2005,34 @@ class NativePlayerActivity : AppCompatActivity() {
         textTrackDisabled = false
         forcedMimeOverride = null
         activePlaybackUrlOverride = null
+    }
+
+    private fun switchToMirror(mirrorIndex: Int) {
+        prebufferCancelFlag?.set(true)
+        uiP2pVisible = false
+        player?.let { activePlayer ->
+            if (!isLive && activePlayer.currentPosition > 0L) {
+                startPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
+            }
+        }
+        currentFallbackIdx = if (mirrorIndex in fallbackUrls.indices) mirrorIndex else -1
+        resetPerServerRecoveryFlags()
+        customHeaders.clear()
+        if (currentFallbackIdx >= 0) {
+            streamFormatHint = fallbackFormatHints.getOrNull(currentFallbackIdx).orEmpty()
+            fallbackHeaderBundles.getOrNull(currentFallbackIdx)?.let { headers ->
+                headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }
+            }
+        } else {
+            streamFormatHint = primaryFormatHint
+            customHeaders.putAll(primaryHeaders)
+        }
+        refreshUiMirrorInfo()
+        val targetUrl = if (currentFallbackIdx >= 0) fallbackUrls[currentFallbackIdx] else streamUrl
+        uiErrorMsg = null
+        uiIsBuffering = true
+        showFailoverPill("Switching to ${currentActiveProviderLabel().ifBlank { "Server ${currentFallbackIdx + 2}" }}")
+        beginLoadUrl(targetUrl)
     }
 
     private fun buildMediaItem(url: String, mimeOverride: String? = null): MediaItem {
@@ -1000,6 +2069,16 @@ class NativePlayerActivity : AppCompatActivity() {
             builder.setMimeType(effectiveMime)
         }
 
+        val drm = activeDrmConfig()
+        if (drm != null && drm.clearKeys.isEmpty() && !drm.licenseUrl.isNullOrBlank()) {
+            builder.setDrmConfiguration(
+                MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID)
+                    .setLicenseUri(drm.licenseUrl)
+                    .setMultiSession(true)
+                    .build()
+            )
+        }
+
         if (isLive && !isRemuxMp4) {
             builder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
@@ -1012,9 +2091,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun initPlayer() {
         if (streamUrl.isBlank()) {
-            errorText.text = "No stream URL provided"
-            errorOverlay.visibility = View.VISIBLE
-            loadingIndicator.visibility = View.GONE
+            showPlaybackError("No stream URL provided")
             return
         }
 
@@ -1028,19 +2105,14 @@ class NativePlayerActivity : AppCompatActivity() {
         val disguisedFactory = DisguisedHlsDataSource.Factory(masqueradedFactory)
         disguisedHlsFactory = disguisedFactory
 
-        val extractorsFactory = DefaultExtractorsFactory()
+        sharedExtractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )
 
-        val directFactory = DefaultMediaSourceFactory(disguisedFactory, extractorsFactory)
-        val cachedDataSourceFactory = StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
-        val cachedFactory = DefaultMediaSourceFactory(cachedDataSourceFactory, extractorsFactory)
-
-        directMediaSourceFactory = directFactory
-        cachedMediaSourceFactory = cachedFactory
+        cachedDataSourceFactory = StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -1052,8 +2124,9 @@ class NativePlayerActivity : AppCompatActivity() {
             isLive = isLive
         )
 
+        val defaultFactory = DefaultMediaSourceFactory(disguisedFactory, sharedExtractorsFactory!!)
         val exo = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(directFactory)
+            .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
@@ -1061,34 +2134,39 @@ class NativePlayerActivity : AppCompatActivity() {
 
         player = exo
         playerView.player = exo
-        uiHandler.removeCallbacks(skipIntroTicker)
-        uiHandler.postDelayed(skipIntroTicker, 1_000L)
-        uiHandler.removeCallbacks(bufferTelemetryTicker)
-        uiHandler.postDelayed(bufferTelemetryTicker, 500L)
+        uiHandler.removeCallbacks(telemetryTicker)
+        uiHandler.post(telemetryTicker)
 
         exo.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                uiIsPlaying = isPlaying
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> {
+                        uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
                         uiHandler.postDelayed(bufferingTimeout, 32_000L)
-                        if (prebufferOverlay.visibility != View.VISIBLE) {
-                            loadingIndicator.visibility = View.VISIBLE
+                        if (!uiP2pVisible) {
+                            uiIsBuffering = true
                         }
-                        errorOverlay.visibility = View.GONE
+                        uiErrorMsg = null
                     }
                     Player.STATE_READY -> {
+                        uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
                         recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
-                        loadingIndicator.visibility = View.GONE
-                        prebufferOverlay.visibility = View.GONE
-                        errorOverlay.visibility = View.GONE
+                        uiIsBuffering = false
+                        uiP2pVisible = false
+                        uiErrorMsg = null
                         applySubtitleStyle()
                         uiHandler.removeCallbacks(progressTicker)
                         uiHandler.postDelayed(progressTicker, 15_000L)
                     }
                     Player.STATE_ENDED -> {
-                        loadingIndicator.visibility = View.GONE
+                        uiIsBuffering = false
+                        uiIsEnded = true
                         saveCurrentProgress()
                     }
                     Player.STATE_IDLE -> {}
@@ -1109,8 +2187,6 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         if (respectUserSelection) {
-            // Honor the user's explicit selection from ServerPickerSheet immediately,
-            // while warming up top fallback TLS sockets & head bytes in the background!
             warmUpFallbackCandidates()
             beginLoadUrl(streamUrl)
         } else {
@@ -1132,7 +2208,6 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = player
         val cause = error.cause
 
-        // 1. Live window behind edge -> seek to live edge & recover cleanly
         if (cause is BehindLiveWindowException && exo != null) {
             exo.seekToDefaultPosition()
             exo.prepare()
@@ -1140,7 +2215,6 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        // 2. Subtitle/text track parse failure -> disable text track and keep video playing
         val causeSummary = "${cause?.javaClass?.simpleName.orEmpty()} ${cause?.message.orEmpty()} ${error.message.orEmpty()}"
         if (!textTrackDisabled && exo != null && (
                 causeSummary.contains("TextRenderer", true) ||
@@ -1154,21 +2228,17 @@ class NativePlayerActivity : AppCompatActivity() {
             exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
-            exo.setMediaItem(buildMediaItem(currentActiveUrl(), forcedMimeOverride))
-            exo.prepare()
-            exo.playWhenReady = true
+            startPlaybackUrl(currentActiveUrl())
             showFailoverPill("Disabled broken subtitles to keep playing")
             return
         }
 
-        // 3. Opaque/extensionless URL threw UnrecognizedInputFormatException -> byte-sniff MIME & retry same server once
         if (!mimeSniffRetried && (cause is UnrecognizedInputFormatException || causeSummary.contains("None of the available extractors", true))) {
             mimeSniffRetried = true
             sniffMimeAndRetryCurrentServer(error)
             return
         }
 
-        // 4. Direct external URL blocked/TLS-blocked/HTTP 403/5xx -> try 1 proxy relay attempt via backend before switching servers
         if (!proxyRelayAttempted && tryProxyRelayForCurrentServer(error.errorCodeName)) {
             return
         }
@@ -1244,10 +2314,40 @@ class NativePlayerActivity : AppCompatActivity() {
         val rawUrl = currentActiveUrl()
         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
         val serverBase = prefs.getServerBaseUrl().trimEnd('/')
-        if (serverBase.isBlank()) return false
         if (!cleanUrl.startsWith("http", true)) return false
-        if (cleanUrl.contains("/api/stream-proxy", true) ||
-            cleanUrl.contains("/api/torrent/stream", true) ||
+
+        // Bidirectional fallback: if already proxied via /api/stream-proxy, unwrap to direct URL + decoded headers
+        if (cleanUrl.contains("/api/stream-proxy", true)) {
+            val uri = Uri.parse(cleanUrl)
+            val innerUrl = uri.getQueryParameter("url")?.trim().orEmpty()
+            if (innerUrl.startsWith("http", true) && !innerUrl.contains("/api/stream-proxy", true)) {
+                proxyRelayAttempted = true
+                uri.getQueryParameter("h")?.let { b64 ->
+                    try {
+                        val decoded = String(Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
+                        val j = JSONObject(decoded)
+                        val it = j.keys()
+                        while (it.hasNext()) {
+                            val k = it.next()
+                            val v = j.optString(k)
+                            if (v.isNotBlank()) customHeaders[k] = v
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                uri.getQueryParameter("referer")?.takeIf { it.isNotBlank() }?.let { customHeaders["Referer"] = it }
+                uri.getQueryParameter("origin")?.takeIf { it.isNotBlank() }?.let { customHeaders["Origin"] = it }
+                uri.getQueryParameter("ua")?.takeIf { it.isNotBlank() }?.let { customHeaders["User-Agent"] = it }
+                activePlaybackUrlOverride = innerUrl
+                showFailoverPill("Trying direct stream...")
+                startPlaybackUrl(innerUrl)
+                return true
+            }
+            return false
+        }
+
+        if (serverBase.isBlank()) return false
+        if (cleanUrl.contains("/api/torrent/stream", true) ||
             PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
             cleanUrl.startsWith(serverBase, true)
         ) {
@@ -1257,10 +2357,23 @@ class NativePlayerActivity : AppCompatActivity() {
         proxyRelayAttempted = true
         val proxyBuilder = Uri.parse("$serverBase/api/stream-proxy").buildUpon()
             .appendQueryParameter("url", cleanUrl)
-        mergedHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value?.let {
+        val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+        if (safeHeaders.isNotEmpty()) {
+            val hdrObj = JSONObject()
+            safeHeaders.forEach { (k, v) -> hdrObj.put(k, v) }
+            val encodedH = Base64.encodeToString(
+                hdrObj.toString().toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+            )
+            proxyBuilder.appendQueryParameter("h", encodedH)
+        }
+        safeHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value?.let {
             proxyBuilder.appendQueryParameter("referer", it)
         }
-        mergedHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value?.let {
+        safeHeaders.entries.firstOrNull { it.key.equals("Origin", true) }?.value?.let {
+            proxyBuilder.appendQueryParameter("origin", it)
+        }
+        safeHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value?.let {
             proxyBuilder.appendQueryParameter("ua", it)
         }
         val proxiedUrl = proxyBuilder.build().toString()
@@ -1271,9 +2384,9 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun showPlaybackError(message: String) {
-        errorText.text = message
-        errorOverlay.visibility = View.VISIBLE
-        loadingIndicator.visibility = View.GONE
+        uiErrorMsg = message
+        uiIsBuffering = false
+        uiP2pVisible = false
     }
 
     private fun beginServerHealthCheck() {
@@ -1289,6 +2402,12 @@ class NativePlayerActivity : AppCompatActivity() {
                 put(url, fallbackProviderNames.getOrNull(index).orEmpty())
             }
         }
+        val drmByUrl = buildMap {
+            put(streamUrl, primaryDrm)
+            fallbackUrls.forEachIndexed { index, url ->
+                put(url, fallbackDrms.getOrNull(index) ?: primaryDrm)
+            }
+        }
         val candidates = buildList {
             add(streamUrl to Bundle().apply {
                 customHeaders.forEach { (key, value) -> putString(key, value) }
@@ -1301,7 +2420,7 @@ class NativePlayerActivity : AppCompatActivity() {
             beginLoadUrl(streamUrl)
             return
         }
-        loadingIndicator.visibility = View.VISIBLE
+        uiIsBuffering = true
         streamProbeExecutor.execute {
             val ranked = candidates.mapIndexed { originalIndex, candidate ->
                 val (rawCandidateUrl, bundleHeaders) = candidate
@@ -1349,15 +2468,23 @@ class NativePlayerActivity : AppCompatActivity() {
                     val ordered = ranked.map { it.first }
                     streamUrl = ordered.first().first
                     streamFormatHint = formatsByUrl[streamUrl].orEmpty()
+                    primaryFormatHint = streamFormatHint
                     primaryProviderName = namesByUrl[streamUrl].orEmpty()
+                    primaryDrm = drmByUrl[streamUrl]
                     customHeaders.clear()
+                    primaryHeaders.clear()
                     ordered.first().second.keySet().forEach { key ->
-                        ordered.first().second.getString(key)?.let { customHeaders[key] = it }
+                        ordered.first().second.getString(key)?.let {
+                            customHeaders[key] = it
+                            primaryHeaders[key] = it
+                        }
                     }
                     fallbackUrls = ordered.drop(1).map { it.first }
                     fallbackFormatHints = ordered.drop(1).map { formatsByUrl[it.first].orEmpty() }
                     fallbackProviderNames = ordered.drop(1).map { namesByUrl[it.first].orEmpty() }
+                    fallbackDrms = ordered.drop(1).map { drmByUrl[it.first] }
                     fallbackHeaderBundles = ArrayList(ordered.drop(1).map { it.second })
+                    refreshUiMirrorInfo()
                 }
                 warmUpFallbackCandidates()
                 beginLoadUrl(streamUrl)
@@ -1383,15 +2510,16 @@ class NativePlayerActivity : AppCompatActivity() {
         if (url.contains("/api/torrent/stream", ignoreCase = true) || url.contains("infoHash=", ignoreCase = true)) {
             startP2PPrebufferAndPlay(url)
         } else {
-            prebufferOverlay.visibility = View.GONE
+            uiP2pVisible = false
             startPlaybackUrl(url)
         }
     }
 
     private fun startPlaybackUrl(rawUrl: String) {
         val exo = player ?: return
-        loadingIndicator.visibility = View.VISIBLE
-        errorOverlay.visibility = View.GONE
+        uiIsBuffering = true
+        uiErrorMsg = null
+        refreshUiMirrorInfo()
 
         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
@@ -1403,9 +2531,23 @@ class NativePlayerActivity : AppCompatActivity() {
         val mediaItem = buildMediaItem(cleanUrl, forcedMimeOverride)
         val isRemuxOrP2P = cleanUrl.contains("remux=1", true) || cleanUrl.contains("/api/torrent/stream", true)
         val useDirectOnly = isLive || isRemuxOrP2P
-        val factory = if (useDirectOnly) directMediaSourceFactory else cachedMediaSourceFactory
-        val mediaSource = factory?.createMediaSource(mediaItem)
+        val dsFactory: DataSource.Factory? = if (useDirectOnly) disguisedHlsFactory else cachedDataSourceFactory
+        val extractors = sharedExtractorsFactory
 
+        val drm = activeDrmConfig()
+        val sourceFactory = if (dsFactory != null && extractors != null) {
+            DefaultMediaSourceFactory(dsFactory, extractors).apply {
+                if (drm != null && drm.clearKeys.isNotEmpty()) {
+                    buildClearKeyDrmManager(drm)?.let { mgr ->
+                        setDrmSessionManagerProvider { _ -> mgr }
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+        val mediaSource = sourceFactory?.createMediaSource(mediaItem)
         val safeStartPos = if (startPosMs > 0L && !isLive && !cleanUrl.contains("remux=1", true)) startPosMs else 0L
         if (mediaSource != null) {
             if (safeStartPos > 0L) {
@@ -1434,14 +2576,12 @@ class NativePlayerActivity : AppCompatActivity() {
         val cancelled = AtomicBoolean(false)
         prebufferCancelFlag = cancelled
 
-        loadingIndicator.visibility = View.GONE
-        errorOverlay.visibility = View.GONE
-        prebufferOverlay.visibility = View.VISIBLE
-        prebufferOverlay.alpha = 0f
-        prebufferOverlay.animate().alpha(1f).setDuration(220L).start()
-        prebufferProgressBar.progress = 5
-        prebufferStatusText.text = "Connecting to BitTorrent swarm & peers..."
-        prebufferStatsText.text = "Preparing metadata & initial video pieces..."
+        uiIsBuffering = false
+        uiErrorMsg = null
+        uiP2pVisible = true
+        uiP2pProgress = 0.06f
+        uiP2pStatus = "Connecting to BitTorrent swarm & peers..."
+        uiP2pStats = "Preparing metadata & initial video pieces..."
 
         prebufferExecutor.execute {
             val startedAt = System.currentTimeMillis()
@@ -1491,14 +2631,14 @@ class NativePlayerActivity : AppCompatActivity() {
 
                 runOnUiThread {
                     if (!cancelled.get() && !isDestroyed) {
-                        prebufferProgressBar.progress = pct
-                        prebufferStatusText.text = when {
+                        uiP2pProgress = (pct / 100f).coerceIn(0.05f, 1f)
+                        uiP2pStatus = when {
                             readyToPlay -> "Prebuffer ready! Launching player..."
                             peers > 0 -> "Prebuffering initial video chunks ($pct%)..."
                             else -> "Discovering swarm peers & trackers..."
                         }
-                        prebufferStatsText.text = String.format(
-                            java.util.Locale.US,
+                        uiP2pStats = String.format(
+                            Locale.US,
                             "Peers: %d · Seeds: %d · %d KB/s · %.1f / %.1f MB",
                             peers,
                             seeders,
@@ -1513,7 +2653,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
-                            prebufferOverlay.visibility = View.GONE
+                            uiP2pVisible = false
                             startPlaybackUrl(torrentStreamUrl)
                         }
                     }
@@ -1529,7 +2669,6 @@ class NativePlayerActivity : AppCompatActivity() {
                     break
                 }
 
-                // Auto-switch if zero peers & zero bytes after 13s and fallbacks remain
                 if (elapsed >= 13_000L && peers == 0 && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
                     cancelled.set(true)
                     runOnUiThread {
@@ -1549,7 +2688,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun advanceToNextFallbackOrError(errorMsg: String) {
         prebufferCancelFlag?.set(true)
-        prebufferOverlay.visibility = View.GONE
+        uiP2pVisible = false
         player?.let { activePlayer ->
             if (!isLive && activePlayer.currentPosition > 0L) {
                 startPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
@@ -1564,13 +2703,13 @@ class NativePlayerActivity : AppCompatActivity() {
             fallbackHeaderBundles.getOrNull(nextIdx)?.let { headers ->
                 headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }
             }
+            refreshUiMirrorInfo()
             val nextUrl = fallbackUrls[nextIdx]
             val nextLabel = fallbackProviderNames.getOrNull(nextIdx).orEmpty()
                 .ifBlank { "Server ${nextIdx + 2}/${fallbackUrls.size + 1}" }
-            errorOverlay.visibility = View.GONE
-            loadingIndicator.visibility = View.VISIBLE
+            uiErrorMsg = null
+            uiIsBuffering = true
             showFailoverPill("Switching to $nextLabel")
-            // Pre-warm the subsequent fallback too
             if (nextIdx + 1 < fallbackUrls.size) {
                 val upcomingHdrs = mutableMapOf<String, String>()
                 fallbackHeaderBundles.getOrNull(nextIdx + 1)?.let { b ->
@@ -1581,75 +2720,7 @@ class NativePlayerActivity : AppCompatActivity() {
             beginLoadUrl(nextUrl)
             return
         }
-        loadingIndicator.visibility = View.GONE
-        errorText.text = "$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried."
-        errorOverlay.visibility = View.VISIBLE
-    }
-
-    private fun showTrackSelection(trackType: Int, dialogTitle: String) {
-        val exo = player ?: return
-        val hasTracks = exo.currentTracks.groups.any { group -> group.type == trackType && group.isSupported }
-        if (!hasTracks) {
-            android.widget.Toast.makeText(this, "No alternate $dialogTitle available for this stream.", android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-        TrackSelectionDialogBuilder(this, dialogTitle, exo, trackType).build().show()
-    }
-
-    private fun showAudioLanguageOptions() {
-        val labels = arrayOf("Hindi", "English", "Bengali", "Tamil", "Telugu", "Original / Auto")
-        val codes = arrayOf("hi", "en", "bn", "ta", "te", "")
-        val current = prefs.getPreferredAudioLanguages().firstOrNull().orEmpty()
-        val selected = codes.indexOf(current).coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("Preferred audio language")
-            .setSingleChoiceItems(labels, selected) { dialog, which ->
-                val chosen = codes[which]
-                val languages = if (chosen.isBlank()) emptyList() else listOf(chosen, "en")
-                prefs.setPreferredAudioLanguages(languages)
-                player?.let { exo ->
-                    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-                        .setPreferredAudioLanguages(*languages.toTypedArray())
-                        .build()
-                }
-                dialog.dismiss()
-                showTrackSelection(C.TRACK_TYPE_AUDIO, "Available audio tracks")
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showSubtitleSettings() {
-        val options = arrayOf(
-            "Increase text size", "Decrease text size",
-            "White text", "Yellow text", "Cyan text",
-            "Dark background", "Transparent background",
-            "Move subtitles up", "Move subtitles down", "Reset style"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Subtitle appearance")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> subtitleScale = (subtitleScale + 0.1f).coerceAtMost(1.8f)
-                    1 -> subtitleScale = (subtitleScale - 0.1f).coerceAtLeast(0.7f)
-                    2 -> subtitleForeground = Color.WHITE
-                    3 -> subtitleForeground = Color.YELLOW
-                    4 -> subtitleForeground = Color.CYAN
-                    5 -> subtitleBackground = Color.argb(190, 0, 0, 0)
-                    6 -> subtitleBackground = Color.TRANSPARENT
-                    7 -> subtitleBottomPadding = (subtitleBottomPadding + 0.04f).coerceAtMost(0.28f)
-                    8 -> subtitleBottomPadding = (subtitleBottomPadding - 0.04f).coerceAtLeast(0.02f)
-                    9 -> {
-                        subtitleScale = 1.0f
-                        subtitleForeground = Color.WHITE
-                        subtitleBackground = Color.TRANSPARENT
-                        subtitleBottomPadding = 0.08f
-                    }
-                }
-                applySubtitleStyle()
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        showPlaybackError("$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried.")
     }
 
     private fun applySubtitleStyle() {
@@ -1658,9 +2729,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 CaptionStyleCompat(
                     subtitleForeground,
                     subtitleBackground,
-                    Color.TRANSPARENT,
+                    AndroidColor.TRANSPARENT,
                     CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                    Color.BLACK,
+                    AndroidColor.BLACK,
                     Typeface.DEFAULT_BOLD
                 )
             )
@@ -1704,26 +2775,13 @@ class NativePlayerActivity : AppCompatActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && player?.isPlaying == true) {
-            try {
-                val builder = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    builder.setAutoEnterEnabled(true)
-                    builder.setSeamlessResizeEnabled(true)
-                }
-                enterPictureInPictureMode(builder.build())
-            } catch (_: Exception) {
-            }
+            enterPipSafe()
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        topBar.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
-        if (isInPictureInPictureMode && ::skipIntroButton.isInitialized) skipIntroButton.visibility = View.GONE
-        if (isInPictureInPictureMode && ::failoverPill.isInitialized) failoverPill.visibility = View.GONE
-        if (isInPictureInPictureMode && ::bufferStatsBadge.isInitialized) bufferStatsBadge.visibility = View.GONE
-        playerView.useController = !isInPictureInPictureMode
+        uiPipMode = isInPictureInPictureMode
     }
 
     override fun onResume() {
@@ -1747,9 +2805,7 @@ class NativePlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()
-        seekChevronAnimator?.cancel()
-        uiHandler.removeCallbacks(skipIntroTicker)
-        uiHandler.removeCallbacks(bufferTelemetryTicker)
+        uiHandler.removeCallbacks(telemetryTicker)
         uiHandler.removeCallbacks(progressTicker)
         uiHandler.removeCallbacks(bufferingTimeout)
         failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }

@@ -105,7 +105,7 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     manifestUrl: 'https://bollywood-streams.onrender.com/manifest.json',
     baseUrl: 'https://bollywood-streams.onrender.com',
     enabled: true,
-    description: 'Hindi, Punjabi & South Indian dubbed movie and series P2P streams',
+    description: 'Hindi, Bengali & Dual-Audio dubbed movie and series P2P streams',
     version: '1.0.0',
   },
   {

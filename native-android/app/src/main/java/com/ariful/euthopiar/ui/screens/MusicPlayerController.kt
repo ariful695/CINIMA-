@@ -8,6 +8,7 @@ import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +110,12 @@ class MusicPlayerController(
         private set
     var currentPosMs by mutableLongStateOf(0L)
         private set
+    var playbackSnapshotPosMs by mutableLongStateOf(0L)
+        private set
+    var playbackSnapshotElapsedMs by mutableLongStateOf(SystemClock.elapsedRealtime())
+        private set
+    var playbackSpeed by mutableFloatStateOf(1f)
+        private set
     var durationMs by mutableLongStateOf(0L)
         private set
     var lyricsData by mutableStateOf<MusicLyricsData?>(null)
@@ -165,7 +172,13 @@ class MusicPlayerController(
 
                 val mc = mediaController
                 if (mc != null) {
-                    if (mc.currentPosition >= 0L) currentPosMs = mc.currentPosition
+                    if (mc.currentPosition >= 0L) {
+                        val pos = mc.currentPosition
+                        currentPosMs = pos
+                        playbackSnapshotPosMs = pos
+                        playbackSnapshotElapsedMs = now
+                        playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
+                    }
                     if (mc.duration > 0L) {
                         durationMs = mc.duration
                         backfillDurationFromMs(mc.duration)
@@ -190,7 +203,7 @@ class MusicPlayerController(
                         lastSnapshotWriteAtMs = now
                     }
                 }
-                delay(if (mc?.isPlaying == true) 75L else 250L)
+                delay(if (mc?.isPlaying == true) 50L else 200L)
             }
         }
     }
@@ -199,6 +212,11 @@ class MusicPlayerController(
         controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                val pos = controller.currentPosition.coerceAtLeast(0L)
+                currentPosMs = pos
+                playbackSnapshotPosMs = pos
+                playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
+                playbackSpeed = controller.playbackParameters.speed.coerceIn(0.25f, 3f)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -219,6 +237,11 @@ class MusicPlayerController(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
+                    val pos = controller.currentPosition.coerceAtLeast(0L)
+                    currentPosMs = pos
+                    playbackSnapshotPosMs = pos
+                    playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
+                    playbackSpeed = controller.playbackParameters.speed.coerceIn(0.25f, 3f)
                     val realDur = controller.duration.coerceAtLeast(0L)
                     if (realDur > 0L) {
                         durationMs = realDur
@@ -457,7 +480,10 @@ class MusicPlayerController(
         lyricsSyncOffsetMs = 0L
         lyricsLoading = true
         isBuffering = true
-        currentPosMs = if (isRestore && pendingRestoreTrackId == track.id) pendingRestorePositionMs ?: 0L else 0L
+        val initialPos = if (isRestore && pendingRestoreTrackId == track.id) pendingRestorePositionMs ?: 0L else 0L
+        currentPosMs = initialPos
+        playbackSnapshotPosMs = initialPos
+        playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
         durationMs = (track.durationSec.toLong() * 1000L).coerceAtLeast(0L)
 
         if (!isRestore) {
@@ -568,7 +594,11 @@ class MusicPlayerController(
                 } else {
                     mc.pause()
                 }
-                currentPosMs = restorePosition ?: 0L
+                val startPos = restorePosition ?: 0L
+                currentPosMs = startPos
+                playbackSnapshotPosMs = startPos
+                playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
+                playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
             } else {
                 pendingMediaItem = mediaItem
             }
@@ -767,6 +797,9 @@ class MusicPlayerController(
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
         mc.seekTo(clamped)
         currentPosMs = clamped
+        playbackSnapshotPosMs = clamped
+        playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
+        playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
         persistPlaybackSnapshot()
     }
 

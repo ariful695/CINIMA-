@@ -40,7 +40,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -77,6 +76,7 @@ import com.ariful.euthopiar.data.ThemeAccent
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.LandscapeContinueCard
+import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
@@ -384,7 +384,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (isCheckingProviders) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                Material3ExpressiveLoader(size = 16.dp, color = Color.White)
                             } else {
                                 Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(15.dp))
                             }
@@ -1105,10 +1105,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isCheckingUpdate) {
-                            CircularProgressIndicator(
-                                color = Color(0xFF050609),
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp)
+                            Material3ExpressiveLoader(
+                                size = 18.dp,
+                                color = Color(0xFF050609)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Checking for Updates...", color = Color(0xFF050609), fontSize = 13.sp, fontWeight = FontWeight.Bold)

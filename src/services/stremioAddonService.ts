@@ -83,7 +83,7 @@ export const POPULAR_STREMIO_PRESETS: Array<{
   {
     name: 'Bollywood Streams (Hindi P2P)',
     manifestUrl: 'https://bollywood-streams.onrender.com/manifest.json',
-    description: 'Hindi, Punjabi & South Indian dubbed movie and series P2P streams',
+    description: 'Hindi & Dual-Audio Bollywood movie and series P2P streams',
   },
   {
     name: 'CNCVerse Bridge (Hindi & Multi)',

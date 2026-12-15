@@ -185,9 +185,22 @@ class MainActivity : ComponentActivity() {
                     }
                     .okHttpClient {
                         OkHttpClient.Builder()
+                            .dns(com.ariful.euthopiar.player.PlayerPlaybackNetworking.playbackDns)
                             .connectTimeout(10, TimeUnit.SECONDS)
                             .readTimeout(15, TimeUnit.SECONDS)
                             .followRedirects(true)
+                            .followSslRedirects(true)
+                            .addInterceptor { chain ->
+                                val req = chain.request()
+                                val b = req.newBuilder()
+                                if (req.header("User-Agent").isNullOrBlank()) {
+                                    b.header("User-Agent", com.ariful.euthopiar.player.PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+                                }
+                                if (req.header("Accept").isNullOrBlank()) {
+                                    b.header("Accept", "image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8")
+                                }
+                                chain.proceed(b.build())
+                            }
                             .build()
                     }
                     .crossfade(true)
@@ -675,8 +688,26 @@ private fun AvoPlayNativeApp(
             return
         }
         musicController.pauseForVideoPlayback()
+        val fallbackHeaderBundles = ArrayList(channel.fallbackUrls.mapIndexed { idx, _ ->
+            val hdrs = channel.fallbackHeaders.getOrNull(idx).orEmpty()
+            Bundle().apply { hdrs.forEach { (k, v) -> putString(k, v) } }
+        })
+        val fallbackFormats = ArrayList(channel.fallbackUrls.mapIndexed { idx, _ ->
+            channel.fallbackFormats.getOrNull(idx).orEmpty()
+        })
+        val fallbackDrmJsons = ArrayList(channel.fallbackUrls.mapIndexed { idx, _ ->
+            val d = channel.fallbackDrms.getOrNull(idx)
+            if (d == null) "" else org.json.JSONObject().apply {
+                put("type", d.type)
+                if (!d.licenseUrl.isNullOrBlank()) put("licenseUrl", d.licenseUrl)
+                if (d.clearKeys.isNotEmpty()) {
+                    put("clearKeys", org.json.JSONObject(d.clearKeys as Map<*, *>))
+                }
+            }.toString()
+        })
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_URL", channel.streamUrl)
+            putExtra("EXTRA_FORMAT", channel.format)
             putExtra("EXTRA_TITLE", "${channel.name} · LIVE")
             putExtra("EXTRA_PROVIDER_NAME", "${channel.name} (Primary)")
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
@@ -686,10 +717,22 @@ private fun AvoPlayNativeApp(
                 "EXTRA_FALLBACK_PROVIDER_NAMES",
                 ArrayList(channel.fallbackUrls.mapIndexed { idx, _ -> "${channel.name} (Mirror ${idx + 2})" })
             )
+            putParcelableArrayListExtra("EXTRA_FALLBACK_HEADER_BUNDLES", fallbackHeaderBundles)
+            putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", fallbackFormats)
+            putStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS", fallbackDrmJsons)
             if (channel.headers.isNotEmpty()) {
                 val bundle = Bundle()
                 channel.headers.forEach { (k, v) -> bundle.putString(k, v) }
                 putExtra("EXTRA_HEADERS", bundle)
+            }
+            channel.drm?.let { d ->
+                putExtra("EXTRA_DRM_TYPE", d.type)
+                d.licenseUrl?.let { putExtra("EXTRA_DRM_LICENSE_URL", it) }
+                if (d.clearKeys.isNotEmpty()) {
+                    val ckBundle = Bundle()
+                    d.clearKeys.forEach { (k, v) -> ckBundle.putString(k, v) }
+                    putExtra("EXTRA_DRM_CLEAR_KEYS", ckBundle)
+                }
             }
         }
         context.startActivity(intent)

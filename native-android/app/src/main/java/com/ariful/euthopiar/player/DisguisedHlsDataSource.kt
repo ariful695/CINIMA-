@@ -38,16 +38,22 @@ class DisguisedHlsDataSource(
         var spec = dataSpec
         val uri = spec.uri
         val masterQuery = factory.sharedMasterQuery ?: initialMasterQuery
-        if (!masterQuery.isNullOrBlank() && uri.encodedQuery.isNullOrBlank()) {
-            val path = uri.path?.lowercase().orEmpty()
+        val path = uri.path?.lowercase().orEmpty()
+        val isProxyPath = path.contains("/api/stream-proxy") || path.contains("/api/proxy")
+        if (!masterQuery.isNullOrBlank() && uri.encodedQuery.isNullOrBlank() && !isProxyPath) {
             if (!path.endsWith(".m3u8") && !path.endsWith(".m3u") && !path.endsWith(".mpd")) {
                 val rebuilt = uri.buildUpon().encodedQuery(masterQuery).build()
                 spec = spec.withUri(rebuilt)
             }
         }
         val headers = factory.sharedMasterHeaders.ifEmpty { initialMasterHeaders }
-        if (headers.isNotEmpty() && spec.httpRequestHeaders.isEmpty()) {
-            spec = spec.buildUpon().setHttpRequestHeaders(headers).build()
+        if (headers.isNotEmpty()) {
+            val merged = LinkedHashMap<String, String>(spec.httpRequestHeaders.size + headers.size)
+            merged.putAll(headers)
+            spec.httpRequestHeaders.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) merged[k] = v
+            }
+            spec = spec.buildUpon().setHttpRequestHeaders(merged).build()
         }
         currentDataSpec = spec
         return upstream.open(spec)
