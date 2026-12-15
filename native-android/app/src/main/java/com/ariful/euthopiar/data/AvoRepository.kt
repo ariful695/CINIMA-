@@ -1591,11 +1591,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val ckParam = uri.getQueryParameter("clearkey") ?: uri.getQueryParameter("ck")
                 val kidParam = uri.getQueryParameter("key_id") ?: uri.getQueryParameter("kid")
                 val keyParam = uri.getQueryParameter("key") ?: uri.getQueryParameter("k")
-                if (!ckParam.isNullOrBlank() && (ckParam.contains(':') || ckParam.contains('='))) {
-                    val idx = if (ckParam.contains(':')) ckParam.indexOf(':') else ckParam.indexOf('=')
-                    ingestPair(ckParam.substring(0, idx), ckParam.substring(idx + 1))
-                } else if (!kidParam.isNullOrBlank() && !keyParam.isNullOrBlank()) {
-                    ingestPair(kidParam, keyParam)
+                val ckValue = ckParam.orEmpty()
+                val kidValue = kidParam.orEmpty()
+                val keyValue = keyParam.orEmpty()
+                if (ckValue.isNotBlank() && (ckValue.contains(':') || ckValue.contains('='))) {
+                    val idx = if (ckValue.contains(':')) ckValue.indexOf(':') else ckValue.indexOf('=')
+                    ingestPair(ckValue.substring(0, idx), ckValue.substring(idx + 1))
+                } else if (kidValue.isNotBlank() && keyValue.isNotBlank()) {
+                    ingestPair(kidValue, keyValue)
                 }
             }
         }
