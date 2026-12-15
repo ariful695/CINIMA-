@@ -1725,6 +1725,8 @@ fun LiveTvScreen(
                     }
                 }
             }
+        }
+    }
 
     // Multi-Feed Stream Picker Sheet
     if (pickerFeeds.isNotEmpty()) {
@@ -1808,7 +1810,6 @@ fun LiveTvScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
         }
-    }
     }
 }
 
