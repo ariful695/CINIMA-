@@ -1257,7 +1257,6 @@ fun LiveTvScreen(
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold
                                         )
-                                    }
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
