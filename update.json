@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.298",
-  "latestVersionCode": 298,
+  "latestVersion": "1.2.304",
+  "latestVersionCode": 304,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.298-298/AVOPLAY.apk",
-  "sha256": "4d62c7343810c3f2db458b6a5fa10fdc4cc4369c1a2e376f20b799f5cbfd4a66",
-  "fileSizeBytes": 20819079,
-  "releaseNotes": "• Add configurable download quality\n• Add offline video downloads\n• Add smart continue watching and up next",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.304-304/AVOPLAY.apk",
+  "sha256": "eedcdbc7c5c1d21a6f163860f18485d3c9d9c395dedee69861303ca8559ec134",
+  "fileSizeBytes": 20884615,
+  "releaseNotes": "• fix(android): import Uri for ClearKey parsing\n• fix(android): normalize ClearKey query parameters\n• fix(android): restore LiveTvScreen composable scope\n• fix(android): keep category header contents in Compose row\n• fix(ui): correct closing braces in LiveTvScreen layout hierarchy",
   "forceUpdate": false,
-  "updatedAt": "2026-12-15T05:29:45.714Z"
+  "updatedAt": "2026-12-15T13:52:49.306Z"
 }
