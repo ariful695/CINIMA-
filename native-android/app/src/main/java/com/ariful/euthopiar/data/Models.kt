@@ -305,6 +305,21 @@ data class DownloadedMusicTrack(
     val downloadId: Long
 )
 
+data class DownloadedVideo(
+    val id: String,
+    val downloadId: Long,
+    val title: String,
+    val mediaId: Int,
+    val mediaType: MediaType,
+    val posterPath: String? = null,
+    val backdropPath: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String? = null,
+    val quality: String = "Offline",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 data class FlixMusicDiscover(
     val topTracks: List<MusicTrack> = emptyList(),
     val trendingTracks: List<MusicTrack> = emptyList(),

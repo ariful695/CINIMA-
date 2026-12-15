@@ -291,6 +291,7 @@ fun ServerPickerSheet(
     repository: AvoRepository,
     preferredQuality: String,
     onSelectStream: (StreamSource, List<StreamSource>, List<SubtitleTrack>) -> Unit,
+    onDownloadStream: (StreamSource) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val accent = LocalAccentColor.current
@@ -644,7 +645,8 @@ fun ServerPickerSheet(
                         ServerSourceCard(
                             source = src,
                             index = idx,
-                            onClick = { onSelectStream(src, filteredSources.ifEmpty { sources }, subtitles) }
+                            onClick = { onSelectStream(src, filteredSources.ifEmpty { sources }, subtitles) },
+                            onDownload = { onDownloadStream(src) }
                         )
                     }
                 }
@@ -657,7 +659,8 @@ fun ServerPickerSheet(
 private fun ServerSourceCard(
     source: StreamSource,
     index: Int = 0,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDownload: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.975f)
@@ -697,6 +700,19 @@ private fun ServerSourceCard(
                 color = qColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Black
+            )
+        }
+
+        androidx.compose.material3.IconButton(
+            onClick = onDownload,
+            modifier = Modifier.size(38.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CloudDownload,
+                contentDescription = "Download for offline viewing",
+                tint = if (source.isP2P || source.format.equals("hls", true) || source.url.contains(".m3u8", true)) {
+                    AvoColors.TextMuted
+                } else AvoColors.Emerald
             )
         }
 

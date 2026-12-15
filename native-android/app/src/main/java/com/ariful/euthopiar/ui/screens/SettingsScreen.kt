@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.ariful.euthopiar.BuildConfig
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.DefaultProviders
+import com.ariful.euthopiar.data.DownloadedVideo
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.ProviderConfig
 import com.ariful.euthopiar.data.ProviderHealthEntry
@@ -105,6 +106,9 @@ fun SettingsScreen(
     onRemoveCustomProvider: (String) -> Unit = {},
     watchlist: List<MediaItem>,
     continueWatching: List<WatchProgressItem>,
+    downloadedVideos: List<DownloadedVideo> = emptyList(),
+    onPlayDownloadedVideo: (DownloadedVideo) -> Unit = {},
+    onRemoveDownloadedVideo: (DownloadedVideo) -> Unit = {},
     onOpenDetails: (MediaItem) -> Unit,
     onQuickPlay: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
@@ -283,6 +287,49 @@ fun SettingsScreen(
                         Text("Clear app cache", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                     Text("Downloaded media and app data are kept separate and will not be deleted by clearing cache.", color = AvoColors.TextMuted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Offline downloads", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    if (downloadedVideos.isEmpty()) {
+                        Text("No offline videos yet. Use the download icon beside a direct source to save one.", color = AvoColors.TextSecondary, fontSize = 13.sp)
+                    } else {
+                        downloadedVideos.forEach { video ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(AvoColors.TileDark)
+                                    .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(14.dp))
+                                    .padding(13.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text(video.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = if (video.mediaType == com.ariful.euthopiar.data.MediaType.TV) "S${video.seasonNumber ?: 1} · E${video.episodeNumber ?: 1} · ${video.quality}" else video.quality,
+                                    color = AvoColors.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LocalAccentColor.current)
+                                            .clickable { onPlayDownloadedVideo(video) }
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) { Text("Play offline", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .clickable { onRemoveDownloadedVideo(video) }
+                                            .padding(horizontal = 15.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) { Text("Delete", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -435,6 +435,63 @@ class AppPreferences(context: Context) {
         saveContinueWatching(updated)
     }
 
+    fun getDownloadedVideos(): List<DownloadedVideo> {
+        val raw = prefs.getString(profileKey("downloaded_videos_json"), null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        DownloadedVideo(
+                            id = o.optString("id"),
+                            downloadId = o.optLong("downloadId"),
+                            title = o.optString("title"),
+                            mediaId = o.optInt("mediaId"),
+                            mediaType = MediaType.from(o.optString("mediaType")),
+                            posterPath = o.optString("posterPath").ifBlank { null },
+                            backdropPath = o.optString("backdropPath").ifBlank { null },
+                            seasonNumber = o.optInt("seasonNumber").takeIf { it > 0 },
+                            episodeNumber = o.optInt("episodeNumber").takeIf { it > 0 },
+                            episodeTitle = o.optString("episodeTitle").ifBlank { null },
+                            quality = o.optString("quality", "Offline"),
+                            createdAt = o.optLong("createdAt", 0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun saveDownloadedVideos(items: List<DownloadedVideo>) {
+        val arr = JSONArray()
+        items.distinctBy { it.id }.sortedByDescending { it.createdAt }.take(100).forEach { item ->
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("downloadId", item.downloadId)
+                put("title", item.title)
+                put("mediaId", item.mediaId)
+                put("mediaType", item.mediaType.value)
+                put("posterPath", item.posterPath ?: "")
+                put("backdropPath", item.backdropPath ?: "")
+                put("seasonNumber", item.seasonNumber ?: 0)
+                put("episodeNumber", item.episodeNumber ?: 0)
+                put("episodeTitle", item.episodeTitle ?: "")
+                put("quality", item.quality)
+                put("createdAt", item.createdAt)
+            })
+        }
+        prefs.edit().putString(profileKey("downloaded_videos_json"), arr.toString()).apply()
+    }
+
+    fun upsertDownloadedVideo(item: DownloadedVideo) {
+        saveDownloadedVideos(listOf(item) + getDownloadedVideos().filterNot { it.id == item.id })
+    }
+
+    fun removeDownloadedVideo(id: String) {
+        saveDownloadedVideos(getDownloadedVideos().filterNot { it.id == id })
+    }
+
     fun getFavoriteChannelIds(): Set<String> =
         prefs.getStringSet(profileKey("favorite_live_ids"), emptySet())?.toSet() ?: emptySet()
 

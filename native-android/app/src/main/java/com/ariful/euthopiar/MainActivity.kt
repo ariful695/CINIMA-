@@ -79,6 +79,7 @@ import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.MusicTrack
 import com.ariful.euthopiar.data.MusicPlaylist
 import com.ariful.euthopiar.data.DownloadedMusicTrack
+import com.ariful.euthopiar.data.DownloadedVideo
 import com.ariful.euthopiar.data.NavTab
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
@@ -238,6 +239,7 @@ private fun AvoPlayNativeApp(
     var musicSearchClickCounts by remember { mutableStateOf(prefs.getMusicSearchClickCounts()) }
     var likedTracks by remember { mutableStateOf(prefs.getLikedTracks()) }
     var downloadedMusicTracks by remember { mutableStateOf(prefs.getDownloadedMusicTracks()) }
+    var downloadedVideos by remember { mutableStateOf(prefs.getDownloadedVideos()) }
     var musicPlaylists by remember { mutableStateOf(prefs.getMusicPlaylists()) }
     var profiles by remember { mutableStateOf(prefs.getProfiles()) }
     var activeProfileId by remember { mutableStateOf(prefs.getActiveProfileId()) }
@@ -399,6 +401,103 @@ private fun AvoPlayNativeApp(
                 Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    fun downloadVideo(source: StreamSource, target: ServerPickerTarget) {
+        val url = source.url.trim()
+        val isUnsupported = url.isBlank() ||
+            !url.startsWith("http", ignoreCase = true) ||
+            source.isP2P ||
+            source.format.equals("hls", ignoreCase = true) ||
+            url.contains(".m3u8", ignoreCase = true) ||
+            url.contains("/embed", ignoreCase = true) ||
+            url.contains("youtube.com", ignoreCase = true)
+        if (isUnsupported) {
+            Toast.makeText(context, "This source cannot be downloaded for offline viewing.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
+        val seasonLabel = if (target.item.mediaType == MediaType.TV) {
+            "_S${target.seasonNumber ?: 1}E${target.episodeNumber ?: 1}"
+        } else ""
+        val safeName = (target.item.title + seasonLabel)
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(70)
+            .ifBlank { "AVOPLAY_Video" }
+        val extension = when {
+            url.contains(".mp4", ignoreCase = true) -> "mp4"
+            url.contains(".mkv", ignoreCase = true) -> "mkv"
+            else -> "mp4"
+        }
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(target.item.title + seasonLabel.replace("_", " "))
+            .setDescription("Offline viewing · AVOPLAY")
+            .setMimeType("video/$extension")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "AVOPLAY_$safeName.$extension")
+        source.headers.forEach { (key, value) ->
+            if (key.isNotBlank() && value.isNotBlank()) request.addRequestHeader(key, value)
+        }
+        val downloadId = runCatching { manager.enqueue(request) }.getOrElse {
+            Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val key = if (target.item.mediaType == MediaType.TV) {
+            "tv:${target.item.id}:s${target.seasonNumber ?: 1}e${target.episodeNumber ?: 1}"
+        } else "movie:${target.item.id}"
+        val item = DownloadedVideo(
+            id = key,
+            downloadId = downloadId,
+            title = target.item.title,
+            mediaId = target.item.id,
+            mediaType = target.item.mediaType,
+            posterPath = target.item.posterPath,
+            backdropPath = target.item.backdropPath,
+            seasonNumber = target.seasonNumber,
+            episodeNumber = target.episodeNumber,
+            episodeTitle = target.episodeTitle,
+            quality = source.quality,
+            createdAt = System.currentTimeMillis()
+        )
+        prefs.upsertDownloadedVideo(item)
+        downloadedVideos = prefs.getDownloadedVideos()
+        Toast.makeText(context, "Download started. You can watch it offline from Settings → Storage.", Toast.LENGTH_LONG).show()
+    }
+
+    fun playDownloadedVideo(item: DownloadedVideo) {
+        val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
+        val uri = runCatching { manager.getUriForDownloadedFile(item.downloadId) }.getOrNull()
+        if (uri == null) {
+            Toast.makeText(context, "This download is still in progress or unavailable.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val title = if (item.mediaType == MediaType.TV && item.seasonNumber != null && item.episodeNumber != null) {
+            "${item.title} · S${item.seasonNumber} E${item.episodeNumber}"
+        } else item.title
+        context.startActivity(Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra("EXTRA_URL", uri.toString())
+            putExtra("EXTRA_FORMAT", "progressive")
+            putExtra("EXTRA_TITLE", title)
+            putExtra("EXTRA_IS_LIVE", false)
+            putExtra("EXTRA_MEDIA_ID", item.mediaId)
+            putExtra("EXTRA_MEDIA_TYPE", item.mediaType.value)
+            putExtra("EXTRA_MEDIA_TITLE", item.title)
+            putExtra("EXTRA_POSTER_PATH", item.posterPath)
+            putExtra("EXTRA_BACKDROP_PATH", item.backdropPath)
+            putExtra("EXTRA_SEASON_NUM", item.seasonNumber ?: 0)
+            putExtra("EXTRA_EPISODE_NUM", item.episodeNumber ?: 0)
+            putExtra("EXTRA_EPISODE_TITLE", item.episodeTitle)
+        })
+    }
+
+    fun removeDownloadedVideo(item: DownloadedVideo) {
+        val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
+        runCatching { manager.remove(item.downloadId) }
+        prefs.removeDownloadedVideo(item.id)
+        downloadedVideos = prefs.getDownloadedVideos()
     }
 
     fun removeMusicDownload(item: DownloadedMusicTrack) {
@@ -742,6 +841,9 @@ private fun AvoPlayNativeApp(
                     },
                     watchlist = watchlist,
                     continueWatching = continueWatching,
+                    downloadedVideos = downloadedVideos,
+                    onPlayDownloadedVideo = ::playDownloadedVideo,
+                    onRemoveDownloadedVideo = ::removeDownloadedVideo,
                     onOpenDetails = { detailStack.add(it) },
                     onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
                     onToggleWatchlist = ::toggleWatchlist,
@@ -852,6 +954,7 @@ private fun AvoPlayNativeApp(
                     serverPickerTarget = null
                     launchStreamPlayer(activeTarget, selected, allSources, subtitles)
                 },
+                onDownloadStream = { selected -> downloadVideo(selected, activeTarget) },
                 onDismiss = { serverPickerTarget = null }
             )
         }
