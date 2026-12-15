@@ -43,6 +43,11 @@ import com.ariful.euthopiar.ui.theme.AvoColors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
+private fun continueProgressRatio(progress: WatchProgressItem): Float =
+    if (progress.durationSec > 0L) {
+        (progress.currentTimeSec.toFloat() / progress.durationSec.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
 @Composable
 fun HomeScreen(
     repository: AvoRepository,
@@ -69,9 +74,16 @@ fun HomeScreen(
     var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendationReason by remember { mutableStateOf("Based on your recent watch activity") }
 
-    LaunchedEffect(continueWatching) {
-        if (continueWatching.isNotEmpty()) {
-            val result = loadPersonalizedRecommendations(repository, continueWatching, animeOnly = false)
+    val smartContinueWatching = remember(continueWatching) {
+        continueWatching.sortedWith(
+            compareByDescending<WatchProgressItem> { it.updatedAt }
+                .thenByDescending { continueProgressRatio(it) }
+        )
+    }
+
+    LaunchedEffect(smartContinueWatching) {
+        if (smartContinueWatching.isNotEmpty()) {
+            val result = loadPersonalizedRecommendations(repository, smartContinueWatching, animeOnly = false)
             pickedForYou = result.first
             recommendationReason = result.second
         } else {
@@ -142,11 +154,33 @@ fun HomeScreen(
             )
         }
 
-        if (continueWatching.isNotEmpty()) {
+        if (smartContinueWatching.isNotEmpty()) {
+            item(key = "upNext") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CarouselRowHeader(
+                        title = "Up Next",
+                        subtitle = "Resume your most recent title",
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item(key = "up-next-primary") {
+                            val progress = smartContinueWatching.first()
+                            LandscapeContinueCard(
+                                progress = progress,
+                                onResume = { onResumeProgress(progress) },
+                                onRemove = { onRemoveProgress(progress.key) }
+                            )
+                        }
+                    }
+                }
+            }
             item(key = "continue") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CarouselRowHeader(
                         title = "Continue Watching",
+                        subtitle = "Sorted by your latest activity",
                         rightAction = {
                             Text(
                                 text = "Clear",
@@ -163,7 +197,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(continueWatching, key = { it.key }) { progress ->
+                        items(smartContinueWatching, key = { it.key }) { progress ->
                             LandscapeContinueCard(
                                 progress = progress,
                                 onResume = { onResumeProgress(progress) },
