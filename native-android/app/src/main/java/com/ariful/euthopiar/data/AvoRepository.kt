@@ -1,5 +1,6 @@
 package com.ariful.euthopiar.data
 
+import android.net.Uri
 import android.util.Base64
 import com.ariful.euthopiar.BuildConfig
 import kotlinx.coroutines.Dispatchers
