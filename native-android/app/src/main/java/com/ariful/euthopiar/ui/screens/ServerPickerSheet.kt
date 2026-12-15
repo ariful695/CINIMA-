@@ -291,7 +291,7 @@ fun ServerPickerSheet(
     repository: AvoRepository,
     preferredQuality: String,
     onSelectStream: (StreamSource, List<StreamSource>, List<SubtitleTrack>) -> Unit,
-    onDownloadStream: (StreamSource) -> Unit = {},
+    onDownloadStream: (StreamSource, List<StreamSource>) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val accent = LocalAccentColor.current
@@ -646,7 +646,7 @@ fun ServerPickerSheet(
                             source = src,
                             index = idx,
                             onClick = { onSelectStream(src, filteredSources.ifEmpty { sources }, subtitles) },
-                            onDownload = { onDownloadStream(src) }
+                            onDownload = { onDownloadStream(src, filteredSources.ifEmpty { sources }) }
                         )
                     }
                 }

@@ -127,6 +127,7 @@ fun SettingsScreen(
     var autoSkipIntro by remember { mutableStateOf(settingPrefs.getSettingBoolean("auto_skip_intro", false)) }
     var seekSeconds by remember { mutableStateOf(settingPrefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)) }
     var subtitleSize by remember { mutableStateOf(settingPrefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32)) }
+    var downloadQuality by remember { mutableStateOf(settingPrefs.getDownloadQuality()) }
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf("settings") } // settings | providers | mylist | history
     var settingsCategory by remember { mutableStateOf("Home") }
@@ -1159,6 +1160,25 @@ fun SettingsScreen(
                         PreferenceStepperRow("Seek interval", "Double-tap forward / rewind interval", seekSeconds, "s", 5, 60, 5) {
                             seekSeconds = it; settingPrefs.setSettingInt("seek_seconds", it)
                         }
+                        Text("OFFLINE DOWNLOADS", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(top = 12.dp))
+                        Text("Download quality", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                        Text("Choose the preferred quality when saving direct video sources for offline viewing", color = AvoColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 15.sp)
+                        PreferenceChoiceRow(
+                            options = listOf("Auto", "480p", "720p", "1080p"),
+                            selected = downloadQuality,
+                            onSelect = {
+                                downloadQuality = it
+                                settingPrefs.setDownloadQuality(it)
+                            }
+                        )
+                        PreferenceChoiceRow(
+                            options = listOf("360p", "4K"),
+                            selected = downloadQuality,
+                            onSelect = {
+                                downloadQuality = it
+                                settingPrefs.setDownloadQuality(it)
+                            }
+                        )
                         Text("SUBTITLES & CAPTIONS", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(top = 12.dp))
                         PreferenceStepperRow("Caption font size", "Display scale for dialogue text", subtitleSize, "sp", 12, 32, 2) {
                             subtitleSize = it; settingPrefs.setSettingInt("subtitle_size", it)

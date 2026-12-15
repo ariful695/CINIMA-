@@ -296,6 +296,19 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("setting_$key", value).apply()
     }
 
+    private val downloadQualityOptions = setOf("Auto", "360p", "480p", "720p", "1080p", "4K")
+
+    fun getDownloadQuality(): String {
+        val saved = prefs.getString("download_quality", "Auto") ?: "Auto"
+        return saved.takeIf { it in downloadQualityOptions } ?: "Auto"
+    }
+
+    fun setDownloadQuality(quality: String) {
+        if (quality in downloadQualityOptions) {
+            prefs.edit().putString("download_quality", quality).apply()
+        }
+    }
+
     fun getPreferredQuality(): String =
         prefs.getString("preferred_quality", "Auto") ?: "Auto"
 

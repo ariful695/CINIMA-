@@ -115,6 +115,41 @@ import coil.decode.SvgDecoder
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
+private fun downloadQualityRank(value: String): Int = when {
+    value.contains("4K", ignoreCase = true) || value.contains("2160", ignoreCase = true) -> 4
+    value.contains("1080", ignoreCase = true) -> 3
+    value.contains("720", ignoreCase = true) -> 2
+    value.contains("480", ignoreCase = true) -> 1
+    value.contains("360", ignoreCase = true) -> 0
+    else -> 1
+}
+
+private fun chooseDownloadSource(sources: List<StreamSource>, preferredQuality: String): StreamSource? {
+    val directSources = sources.filter { source ->
+        val url = source.url
+        !source.isP2P &&
+            url.startsWith("http", ignoreCase = true) &&
+            !source.format.equals("hls", ignoreCase = true) &&
+            !url.contains(".m3u8", ignoreCase = true) &&
+            !url.contains("/embed", ignoreCase = true) &&
+            !url.contains("youtube.com", ignoreCase = true)
+    }
+    if (directSources.isEmpty()) return null
+    if (preferredQuality == "Auto") return directSources.maxByOrNull { downloadQualityRank(it.quality) }
+
+    val targetRank = downloadQualityRank(preferredQuality)
+    return directSources.minWithOrNull(
+        compareBy<StreamSource> {
+            val rank = downloadQualityRank(it.quality)
+            when {
+                rank == targetRank -> 0
+                rank < targetRank -> targetRank - rank
+                else -> 100 + rank - targetRank
+            }
+        }.thenByDescending { it.isVerified }.thenByDescending { it.speedKbps ?: 0L }
+    )
+}
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var prefs: AppPreferences
@@ -403,12 +438,14 @@ private fun AvoPlayNativeApp(
         }
     }
 
-    fun downloadVideo(source: StreamSource, target: ServerPickerTarget) {
-        val url = source.url.trim()
+    fun downloadVideo(source: StreamSource, target: ServerPickerTarget, availableSources: List<StreamSource> = listOf(source)) {
+        val preferredQuality = prefs.getDownloadQuality()
+        val selectedSource = chooseDownloadSource(availableSources, preferredQuality) ?: source
+        val url = selectedSource.url.trim()
         val isUnsupported = url.isBlank() ||
             !url.startsWith("http", ignoreCase = true) ||
-            source.isP2P ||
-            source.format.equals("hls", ignoreCase = true) ||
+            selectedSource.isP2P ||
+            selectedSource.format.equals("hls", ignoreCase = true) ||
             url.contains(".m3u8", ignoreCase = true) ||
             url.contains("/embed", ignoreCase = true) ||
             url.contains("youtube.com", ignoreCase = true)
@@ -438,7 +475,7 @@ private fun AvoPlayNativeApp(
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "AVOPLAY_$safeName.$extension")
-        source.headers.forEach { (key, value) ->
+        selectedSource.headers.forEach { (key, value) ->
             if (key.isNotBlank() && value.isNotBlank()) request.addRequestHeader(key, value)
         }
         val downloadId = runCatching { manager.enqueue(request) }.getOrElse {
@@ -459,12 +496,12 @@ private fun AvoPlayNativeApp(
             seasonNumber = target.seasonNumber,
             episodeNumber = target.episodeNumber,
             episodeTitle = target.episodeTitle,
-            quality = source.quality,
+            quality = selectedSource.quality,
             createdAt = System.currentTimeMillis()
         )
         prefs.upsertDownloadedVideo(item)
         downloadedVideos = prefs.getDownloadedVideos()
-        Toast.makeText(context, "Download started. You can watch it offline from Settings → Storage.", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Download started in ${selectedSource.quality.ifBlank { preferredQuality }}. You can watch it offline from Settings → Storage.", Toast.LENGTH_LONG).show()
     }
 
     fun playDownloadedVideo(item: DownloadedVideo) {
@@ -954,7 +991,7 @@ private fun AvoPlayNativeApp(
                     serverPickerTarget = null
                     launchStreamPlayer(activeTarget, selected, allSources, subtitles)
                 },
-                onDownloadStream = { selected -> downloadVideo(selected, activeTarget) },
+                onDownloadStream = { selected, sources -> downloadVideo(selected, activeTarget, sources) },
                 onDismiss = { serverPickerTarget = null }
             )
         }
