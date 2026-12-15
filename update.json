@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.296",
-  "latestVersionCode": 296,
+  "latestVersion": "1.2.297",
+  "latestVersionCode": 297,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.296-296/AVOPLAY.apk",
-  "sha256": "9cd3d894d96e4f94ba23aa30a453d7c78061aee81e381dd85aebfd9939a113ca",
-  "fileSizeBytes": 20802695,
-  "releaseNotes": "• Add smart continue watching and up next\n• feat(android): enhance image loading, styling, and provider filtering\n• feat(player): enhance video player fallback and provider metadata",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.297-297/AVOPLAY.apk",
+  "sha256": "268fc5e7a304a2a885f8b75b40dce096e2d03ac6efb48e770bf8f112649be5a6",
+  "fileSizeBytes": 20819079,
+  "releaseNotes": "• Add offline video downloads\n• Add smart continue watching and up next\n• feat(android): enhance image loading, styling, and provider filtering",
   "forceUpdate": false,
-  "updatedAt": "2026-12-15T04:25:52.443Z"
+  "updatedAt": "2026-12-15T04:32:51.401Z"
 }
