@@ -46,8 +46,10 @@ function normalizeKey(value: string): string {
     .trim();
 }
 
+import { cleanMatchChannelName } from '../services/cricbuzzService';
+
 function normalizeChannelTitle(rawName: string): string {
-  return (rawName || '')
+  return cleanMatchChannelName(rawName || '')
     .replace(/\[(?:geo-blocked|not 24\/7|hd|fhd|sd|4k|drm)\]/gi, '')
     .replace(/\((?:1080p|720p|576p|480p|360p|backup|hd|fhd)\)/gi, '')
     .replace(/^(?:\[DRM\]\s*|ENG\s*\|\s*|HIN\s*\|\s*|UK\s*\|\s*|US\s*\|\s*)+/gi, '')
@@ -55,13 +57,24 @@ function normalizeChannelTitle(rawName: string): string {
     .trim();
 }
 
+function isPlaceholderLogoUrl(raw?: string): boolean {
+  const lower = (raw || '').trim().toLowerCase();
+  if (!lower) return true;
+  return (
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower === 'none' ||
+    lower === 'n/a' ||
+    lower === 'false' ||
+    lower === '-' ||
+    lower.includes('iconexperience.com') ||
+    lower.includes('/unknown.png')
+  );
+}
+
 function resolveChannelLogoSrc(raw?: string, forceProxy = false): string | undefined {
   const trimmed = (raw || '').trim();
-  if (!trimmed) return undefined;
-  const lower = trimmed.toLowerCase();
-  if (lower === 'null' || lower === 'undefined' || lower === 'none' || lower === 'n/a') {
-    return undefined;
-  }
+  if (!trimmed || isPlaceholderLogoUrl(trimmed)) return undefined;
   if (trimmed.startsWith('/')) {
     return trimmed.startsWith('/api/') ? resolveApiUrl(trimmed) : trimmed;
   }
@@ -197,6 +210,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       const cleanTitle = normalizeChannelTitle(ch.name) || ch.name;
       const key = normalizeKey(cleanTitle);
       if (!key) continue;
+      const validChLogo = !isPlaceholderLogoUrl(ch.logo) ? ch.logo : undefined;
 
       const existing = map.get(key);
       if (!existing) {
@@ -204,7 +218,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
           key,
           name: cleanTitle,
           group: (ch.group || 'General').trim(),
-          logo: ch.logo,
+          logo: validChLogo,
           country: ch.country,
           language: ch.language,
           primary: ch,
@@ -214,10 +228,10 @@ export const LiveTvScreen: React.FC = React.memo(() => {
         if (!existing.feeds.some((f) => f.streamUrl === ch.streamUrl)) {
           existing.feeds.push(ch);
         }
-        if (!existing.logo && ch.logo) existing.logo = ch.logo;
+        if (!existing.logo && validChLogo) existing.logo = validChLogo;
         if (scoreChannel(ch) > scoreChannel(existing.primary)) {
           existing.primary = ch;
-          if (ch.logo) existing.logo = ch.logo;
+          if (validChLogo) existing.logo = validChLogo;
         }
       }
     }
@@ -235,17 +249,18 @@ export const LiveTvScreen: React.FC = React.memo(() => {
     for (const grp of groupedChannels) {
       const label = grp.group || 'General';
       const k = normalizeKey(label);
+      const validLogo = !isPlaceholderLogoUrl(grp.logo) ? grp.logo : undefined;
       const prev = counts.get(k);
       if (!prev) {
         counts.set(k, {
           label,
           count: 1,
-          sampleLogo: grp.logo,
+          sampleLogo: validLogo,
         });
       } else {
         prev.count += 1;
-        if (!prev.sampleLogo && grp.logo) {
-          prev.sampleLogo = grp.logo;
+        if (!prev.sampleLogo && validLogo) {
+          prev.sampleLogo = validLogo;
         }
       }
     }

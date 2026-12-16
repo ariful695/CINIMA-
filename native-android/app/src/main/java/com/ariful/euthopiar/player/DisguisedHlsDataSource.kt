@@ -1,17 +1,23 @@
 package com.ariful.euthopiar.player
 
 import android.net.Uri
+import android.util.Base64
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.TreeMap
 
 /**
- * Ported from Euthopiar: handles disguised HLS playlists & MPEG-TS chunks served under
- * non-video extensions (.png, .jpg, .html, .txt, .js) or prepended with fake image headers.
- * Strips prepended bytes up to MPEG-TS 0x47 sync byte or #EXTM3U and fixes response MIME types.
+ * Handles:
+ * 1) ClearKey MPD ContentProtection + ISO BMFF v1 CENC PSSH injection for DASH streams
+ *    that only advertise Widevine/PlayReady/mp4protection in their MPD.
+ * 2) Disguised HLS playlists & MPEG-TS chunks served under non-video extensions
+ *    (.png, .jpg, .html, .txt, .js) or prepended with fake image headers.
  */
 @OptIn(UnstableApi::class)
 class DisguisedHlsDataSource(
@@ -25,6 +31,9 @@ class DisguisedHlsDataSource(
     private var prefixBuffer: ByteArray? = null
     private var prefixOffset: Int = 0
     private var prefixLimit: Int = 0
+    private var bufferedOnlyMode: Boolean = false
+    private var capturedUri: Uri? = null
+    private var capturedResponseHeaders: Map<String, List<String>>? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -34,6 +43,9 @@ class DisguisedHlsDataSource(
         prefixBuffer = null
         prefixOffset = 0
         prefixLimit = 0
+        bufferedOnlyMode = false
+        capturedUri = null
+        capturedResponseHeaders = null
 
         var spec = dataSpec
         val uri = spec.uri
@@ -56,14 +68,71 @@ class DisguisedHlsDataSource(
             spec = spec.buildUpon().setHttpRequestHeaders(merged).build()
         }
         currentDataSpec = spec
-        return upstream.open(spec)
+        val openedLen = upstream.open(spec)
+
+        val ckKids = factory.sharedClearKeyKids
+        val uriStr = spec.uri.toString().lowercase()
+        val respHeaders = TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER).apply {
+            putAll(upstream.responseHeaders)
+        }
+        val ct = respHeaders["Content-Type"]?.firstOrNull()?.lowercase().orEmpty()
+        val isMediaSegment = path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".ts") ||
+            path.endsWith(".m4a") || path.endsWith(".m4v") || path.endsWith(".m3u8")
+        val isMpdManifest = !isMediaSegment && !isProxyPath && ckKids.isNotEmpty() && (
+            path.endsWith(".mpd") || uriStr.contains(".mpd?") || uriStr.contains(".mpd&") ||
+                ct.contains("dash+xml") || uriStr.contains("format=mpd")
+            )
+
+        if (isMpdManifest && spec.position == 0L) {
+            capturedUri = upstream.uri ?: spec.uri
+            val baos = ByteArrayOutputStream()
+            val tmp = ByteArray(8192)
+            var total = 0
+            while (total < 2 * 1024 * 1024) {
+                val n = upstream.read(tmp, 0, tmp.size)
+                if (n == C.RESULT_END_OF_INPUT || n <= 0) break
+                baos.write(tmp, 0, n)
+                total += n
+            }
+            runCatching { upstream.close() }
+
+            val rawBytes = baos.toByteArray()
+            val rawXml = String(rawBytes, Charsets.UTF_8).replace("\uFEFF", "")
+            val outBytes = if (rawXml.contains("<MPD", ignoreCase = true)) {
+                val rewritten = injectClearKeyContentProtection(rawXml, ckKids)
+                rewritten.toByteArray(Charsets.UTF_8)
+            } else {
+                rawBytes
+            }
+            respHeaders["Content-Type"] = listOf("application/dash+xml; charset=utf-8")
+            respHeaders["Content-Length"] = listOf(outBytes.size.toString())
+            capturedResponseHeaders = respHeaders
+            prefixBuffer = outBytes
+            prefixOffset = 0
+            prefixLimit = outBytes.size
+            bufferedOnlyMode = true
+            return outBytes.size.toLong()
+        }
+
+        return openedLen
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (bufferedOnlyMode) {
+            val pBuf = prefixBuffer ?: return C.RESULT_END_OF_INPUT
+            val available = prefixLimit - prefixOffset
+            if (available <= 0) return C.RESULT_END_OF_INPUT
+            val bytesToCopy = minOf(length, available)
+            System.arraycopy(pBuf, prefixOffset, buffer, offset, bytesToCopy)
+            prefixOffset += bytesToCopy
+            return bytesToCopy
+        }
+
         if (prefixBuffer == null && prefixLimit == 0) {
             val uriStr = (currentDataSpec?.uri ?: upstream.uri)?.toString()?.lowercase().orEmpty()
             val path = (currentDataSpec?.uri ?: upstream.uri)?.path?.lowercase().orEmpty()
-            val isPlaylist = path.endsWith(".m3u8") || path.endsWith(".m3u") || uriStr.contains("format=m3u8")
+            val isPlaylist = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
             val isM4sOrMp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
             val ct = upstream.responseHeaders.entries
                 .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
@@ -119,16 +188,17 @@ class DisguisedHlsDataSource(
         return upstream.read(buffer, offset, length)
     }
 
-    override fun getUri(): Uri? = upstream.uri ?: currentDataSpec?.uri
+    override fun getUri(): Uri? = capturedUri ?: upstream.uri ?: currentDataSpec?.uri
 
     override fun getResponseHeaders(): Map<String, List<String>> {
+        capturedResponseHeaders?.let { return it }
         val original = upstream.responseHeaders
         val headers = TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER)
         headers.putAll(original)
         val uri = currentDataSpec?.uri ?: upstream.uri
         val uriStr = uri?.toString()?.lowercase().orEmpty()
         val path = uri?.path?.lowercase().orEmpty()
-        val isPlaylist = path.endsWith(".m3u8") || path.endsWith(".m3u") || uriStr.contains("format=m3u8")
+        val isPlaylist = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
         val isFmp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
         if (!isPlaylist && !isFmp4) {
             val rawContentType = headers["Content-Type"]?.firstOrNull()?.lowercase().orEmpty()
@@ -148,17 +218,126 @@ class DisguisedHlsDataSource(
     }
 
     override fun close() {
+        val wasBufferedOnly = bufferedOnlyMode
         prefixBuffer = null
         prefixOffset = 0
         prefixLimit = 0
+        bufferedOnlyMode = false
+        capturedUri = null
+        capturedResponseHeaders = null
         currentDataSpec = null
-        upstream.close()
+        if (!wasBufferedOnly) {
+            upstream.close()
+        }
+    }
+
+    private fun decodeKidTo16Bytes(rawKid: String): ByteArray? {
+        val clean = rawKid.trim()
+        val hex = clean.replace(Regex("[^0-9a-fA-F]"), "")
+        if (hex.length == 32 && clean.replace("-", "").matches(Regex("^[0-9a-fA-F]{32}$"))) {
+            return ByteArray(16) { idx -> hex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte() }
+        }
+        return runCatching {
+            val norm = clean.replace("-", "+").replace("_", "/")
+            val padded = when (norm.length % 4) {
+                2 -> "$norm=="
+                3 -> "$norm="
+                else -> norm
+            }
+            val decoded = Base64.decode(padded, Base64.DEFAULT)
+            if (decoded.size == 16) decoded else null
+        }.getOrNull()
+    }
+
+    private fun buildCommonPsshBase64(rawKids: List<String>): String? {
+        val seen = HashSet<String>()
+        val kidBytesList = ArrayList<ByteArray>()
+        rawKids.forEach { raw ->
+            val bytes = decodeKidTo16Bytes(raw)
+            if (bytes != null) {
+                val key = bytes.joinToString("") { "%02x".format(it) }
+                if (seen.add(key)) kidBytesList.add(bytes)
+            }
+        }
+        if (kidBytesList.isEmpty()) return null
+
+        val totalSize = 32 + 16 * kidBytesList.size
+        val buf = ByteBuffer.allocate(totalSize)
+        buf.putInt(totalSize)
+        buf.put("pssh".toByteArray(Charsets.US_ASCII))
+        buf.putInt(0x01000000) // version 1, flags 0
+        // Common SystemID 1077efec-c0b2-4d02-ace3-3c1e52e2fb4b
+        val commonUuidHex = "1077efecc0b24d02ace33c1e52e2fb4b"
+        for (i in 0 until 16) {
+            buf.put(commonUuidHex.substring(i * 2, i * 2 + 2).toInt(16).toByte())
+        }
+        buf.putInt(kidBytesList.size)
+        kidBytesList.forEach { buf.put(it) }
+        return Base64.encodeToString(buf.array(), Base64.NO_WRAP)
+    }
+
+    private fun injectClearKeyContentProtection(mpdXml: String, configuredKids: List<String>): String {
+        fun stripUuid(uuid: String, xml: String): String {
+            val re = Regex(
+                "<ContentProtection\\b[^>]*$uuid[^>]*(?:/>|>[\\s\\S]*?</ContentProtection>)",
+                setOf(RegexOption.IGNORE_CASE)
+            )
+            return re.replace(xml, "")
+        }
+
+        var out = stripUuid("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed", mpdXml)
+        out = stripUuid("9a04f079-9840-4286-ab92-e65be0885f95", out)
+        out = stripUuid("94ce86fb-07ff-4f43-adb8-93d2fa968ca2", out)
+
+        if (out.contains("e2719d58-a985-b3c9-781a-b030af78d30e", ignoreCase = true)) {
+            return out
+        }
+
+        val mpdKids = Regex("cenc:default_KID=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+            .findAll(out)
+            .map { it.groupValues[1] }
+            .toList()
+        val firstKid = mpdKids.firstOrNull()
+        val kidAttr = if (!firstKid.isNullOrBlank()) " cenc:default_KID=\"$firstKid\"" else ""
+        val psshB64 = buildCommonPsshBase64(mpdKids.ifEmpty { configuredKids })
+
+        val clearKeyBlocks = if (!psshB64.isNullOrBlank()) {
+            """
+            <ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013">
+              <cenc:pssh>$psshB64</cenc:pssh>
+            </ContentProtection>
+            <ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013">
+              <cenc:pssh>$psshB64</cenc:pssh>
+            </ContentProtection>
+            """.trimIndent()
+        } else {
+            """
+            <ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013"/>
+            <ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013"/>
+            """.trimIndent()
+        }
+
+        val mp4ProtRegex = Regex(
+            "(<ContentProtection\\b[^>]*urn:mpeg:dash:mp4protection:2011[^>]*(?:/>|>[\\s\\S]*?</ContentProtection>))",
+            RegexOption.IGNORE_CASE
+        )
+        var injected = false
+        out = mp4ProtRegex.replace(out) { m ->
+            injected = true
+            "${m.value}\n$clearKeyBlocks"
+        }
+        if (!injected) {
+            val adaptRegex = Regex("(<AdaptationSet\\b[^>]*>)", RegexOption.IGNORE_CASE)
+            out = adaptRegex.replace(out) { m -> "${m.value}\n$clearKeyBlocks" }
+        }
+        return out
     }
 
     class Factory(
         private val upstreamFactory: DataSource.Factory,
         initialMasterUrl: String? = null,
-        initialMasterHeaders: Map<String, String> = emptyMap()
+        initialMasterHeaders: Map<String, String> = emptyMap(),
+        initialClearKeyKids: List<String> = emptyList()
     ) : DataSource.Factory {
         @Volatile
         var sharedMasterQuery: String? = initialMasterUrl?.let { runCatching { Uri.parse(it).encodedQuery }.getOrNull() }
@@ -166,9 +345,17 @@ class DisguisedHlsDataSource(
         @Volatile
         var sharedMasterHeaders: Map<String, String> = initialMasterHeaders
 
-        fun updateActiveSource(url: String?, headers: Map<String, String>) {
+        @Volatile
+        var sharedClearKeyKids: List<String> = initialClearKeyKids
+
+        fun updateActiveSource(
+            url: String?,
+            headers: Map<String, String>,
+            clearKeyKids: List<String> = emptyList()
+        ) {
             sharedMasterQuery = url?.let { runCatching { Uri.parse(it).encodedQuery }.getOrNull() }
             sharedMasterHeaders = headers
+            sharedClearKeyKids = clearKeyKids
         }
 
         override fun createDataSource(): DataSource {

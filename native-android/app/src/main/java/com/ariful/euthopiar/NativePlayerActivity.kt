@@ -86,7 +86,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -215,7 +214,6 @@ class NativePlayerActivity : AppCompatActivity() {
     private var respectUserSelection: Boolean = true
     private var isLive: Boolean = false
     private var startPosMs: Long = 0L
-    private var initialSeekApplied = false
     private var activeServerStartedAt: Long = 0L
 
     private var fallbackUrls: List<String> = emptyList()
@@ -269,7 +267,6 @@ class NativePlayerActivity : AppCompatActivity() {
     // Reactive Compose HUD State
     private var uiIsPlaying by mutableStateOf(false)
     private var uiIsBuffering by mutableStateOf(true)
-    private var uiLoadingAnimationEnabled by mutableStateOf(true)
     private var uiIsEnded by mutableStateOf(false)
     private var uiCurrentPosMs by mutableLongStateOf(0L)
     private var uiDurationMs by mutableLongStateOf(0L)
@@ -333,8 +330,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 val active = player
                 if (active != null) {
                     uiCurrentPosMs = active.currentPosition.coerceAtLeast(0L)
-                    val knownDuration = active.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                    if (knownDuration != null) uiDurationMs = knownDuration
+                    uiDurationMs = active.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                     uiBufferedPosMs = active.bufferedPosition.coerceAtLeast(0L)
                     uiIsPlaying = active.isPlaying
                     uiThroughputKbps = StreamingPlaybackCacheManager.currentThroughputKbps
@@ -363,7 +359,6 @@ class NativePlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         prefs = AppPreferences(this)
-        uiLoadingAnimationEnabled = prefs.getPlayerLoadingAnimationEnabled()
         subtitleScale = (prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32) / 18f)
         uiSubtitleScaleState = subtitleScale
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -512,9 +507,11 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun activeDrmConfig(): LiveDrmConfig? {
         return if (currentFallbackIdx in fallbackDrms.indices) {
-            fallbackDrms[currentFallbackIdx] ?: primaryDrm
-        } else {
+            fallbackDrms[currentFallbackIdx]
+        } else if (currentFallbackIdx < 0) {
             primaryDrm
+        } else {
+            null
         }
     }
 
@@ -745,19 +742,11 @@ class NativePlayerActivity : AppCompatActivity() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (uiLoadingAnimationEnabled) {
-                        Material3ExpressiveLoader(
-                            size = 48.dp,
-                            color = accent,
-                            containerColor = Color(0xCC0D121F)
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(42.dp),
-                            color = accent,
-                            strokeWidth = 3.dp
-                        )
-                    }
+                    Material3ExpressiveLoader(
+                        size = 48.dp,
+                        color = accent,
+                        containerColor = Color(0xCC0D121F)
+                    )
                     Surface(
                         color = Color(0xCC0D121F),
                         shape = RoundedCornerShape(50),
@@ -1569,7 +1558,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                         title = fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Mirror ${idx + 2}" },
                                         url = fUrl,
                                         format = fallbackFormatHints.getOrNull(idx).orEmpty().ifBlank { detectShortFormat(fUrl) },
-                                        hasDrm = (fallbackDrms.getOrNull(idx) ?: primaryDrm) != null,
+                                        hasDrm = fallbackDrms.getOrNull(idx) != null,
                                         isActive = uiCurrentFallbackIdx == idx
                                     )
                                 )
@@ -2134,8 +2123,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val loadControl = StreamingPlaybackCacheManager.buildAdaptiveLoadControl(
             context = this,
             bufferMbPref = prefs.getPlayerBufferMb(),
-            isLive = isLive,
-            startupPrebufferSeconds = prefs.getStartupPrebufferSeconds()
+            isLive = isLive
         )
 
         val defaultFactory = DefaultMediaSourceFactory(disguisedFactory, sharedExtractorsFactory!!)
@@ -2152,11 +2140,6 @@ class NativePlayerActivity : AppCompatActivity() {
         uiHandler.post(telemetryTicker)
 
         exo.addListener(object : Player.Listener {
-            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                val duration = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                if (duration != null) uiDurationMs = duration
-            }
-
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 uiIsPlaying = isPlaying
             }
@@ -2179,16 +2162,6 @@ class NativePlayerActivity : AppCompatActivity() {
                         uiIsBuffering = false
                         uiP2pVisible = false
                         uiErrorMsg = null
-                        val readyDuration = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                        if (readyDuration != null) uiDurationMs = readyDuration
-                        if (!initialSeekApplied && startPosMs > 0L && !isLive) {
-                            val target = if (readyDuration != null) {
-                                startPosMs.coerceAtMost((readyDuration - 1_000L).coerceAtLeast(0L))
-                            } else startPosMs
-                            exo.seekTo(target)
-                            uiCurrentPosMs = target
-                            initialSeekApplied = true
-                        }
                         applySubtitleStyle()
                         uiHandler.removeCallbacks(progressTicker)
                         uiHandler.postDelayed(progressTicker, 15_000L)
@@ -2405,6 +2378,10 @@ class NativePlayerActivity : AppCompatActivity() {
         safeHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value?.let {
             proxyBuilder.appendQueryParameter("ua", it)
         }
+        val drm = activeDrmConfig()
+        if (drm != null && drm.clearKeys.isNotEmpty()) {
+            proxyBuilder.appendQueryParameter("ck", "1")
+        }
         val proxiedUrl = proxyBuilder.build().toString()
         activePlaybackUrlOverride = proxiedUrl
         showFailoverPill("Retrying via Stream Relay ($reason)...")
@@ -2434,7 +2411,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val drmByUrl = buildMap {
             put(streamUrl, primaryDrm)
             fallbackUrls.forEachIndexed { index, url ->
-                put(url, fallbackDrms.getOrNull(index) ?: primaryDrm)
+                put(url, fallbackDrms.getOrNull(index))
             }
         }
         val candidates = buildList {
@@ -2464,12 +2441,59 @@ class NativePlayerActivity : AppCompatActivity() {
                 var latencyMs = if (isP2P) 1_200L else 9_999L
                 if (!isP2P && (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://"))) {
                     try {
-                        val requestBuilder = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-1023")
+                        val requestBuilder = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-4095")
                         safeHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
                         PlayerPlaybackNetworking.probeHttpClient.newCall(requestBuilder.build()).execute().use { response ->
                             if (response.isSuccessful || response.code == 206) {
-                                reachable = true
-                                response.body?.byteStream()?.use { it.read() }
+                                val ct = response.header("Content-Type").orEmpty().lowercase()
+                                val peekStr = try {
+                                    val stream = response.body?.byteStream()
+                                    val buf = ByteArray(4096)
+                                    val read = stream?.read(buf) ?: 0
+                                    if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart() else ""
+                                } catch (_: Exception) {
+                                    ""
+                                }
+                                val isBadBody = ct.contains("text/html") ||
+                                    ct.contains("application/json") ||
+                                    peekStr.startsWith("<!doctype", true) ||
+                                    peekStr.startsWith("<html", true) ||
+                                    peekStr.startsWith("{\"error\"", true) ||
+                                    (peekStr.contains("/test/segment_", true) && peekStr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
+
+                                if (!isBadBody && peekStr.contains("#EXTM3U") && peekStr.contains("#EXT-X-STREAM-INF", true)) {
+                                    val firstVariant = peekStr.lines()
+                                        .map { it.trim() }
+                                        .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+                                    if (!firstVariant.isNullOrBlank() && !firstVariant.startsWith("data:", true)) {
+                                        reachable = try {
+                                            val resolvedChild = java.net.URL(java.net.URL(cleanUrl), firstVariant).toString()
+                                            val childReq = Request.Builder().url(resolvedChild).get().header("Range", "bytes=0-2047")
+                                            safeHeaders.forEach { (k, v) -> childReq.header(k, v) }
+                                            PlayerPlaybackNetworking.probeHttpClient.newCall(childReq.build()).execute().use { cres ->
+                                                if (cres.isSuccessful || cres.code == 206) {
+                                                    val cct = cres.header("Content-Type").orEmpty().lowercase()
+                                                    val cbuf = ByteArray(1024)
+                                                    val cread = cres.body?.byteStream()?.read(cbuf) ?: 0
+                                                    val cstr = if (cread > 0) String(cbuf, 0, cread, Charsets.UTF_8).trimStart() else ""
+                                                    !cct.contains("text/html") &&
+                                                        !cct.contains("application/json") &&
+                                                        !cstr.startsWith("<!doctype", true) &&
+                                                        !cstr.startsWith("<html", true) &&
+                                                        !(cstr.contains("/test/segment_", true) && cstr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                        } catch (_: Exception) {
+                                            true
+                                        }
+                                    } else {
+                                        reachable = true
+                                    }
+                                } else {
+                                    reachable = !isBadBody
+                                }
                             } else if (response.code in listOf(405, 416, 501)) {
                                 val headReq = Request.Builder().url(cleanUrl).head()
                                 safeHeaders.forEach { (k, v) -> headReq.header(k, v) }
@@ -2553,11 +2577,10 @@ class NativePlayerActivity : AppCompatActivity() {
         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
 
+        val drm = activeDrmConfig()
+        val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
         okHttpSourceFactory?.setDefaultRequestProperties(safeHeaders)
-        disguisedHlsFactory?.updateActiveSource(cleanUrl, safeHeaders)
-        if (!isLive && !StreamingPlaybackCacheManager.isManifestPlaylistUrl(cleanUrl)) {
-            StreamingPlaybackCacheManager.prebufferHeadAsync(cleanUrl, safeHeaders)
-        }
+        disguisedHlsFactory?.updateActiveSource(cleanUrl, safeHeaders, clearKeyKids)
         activeServerStartedAt = System.currentTimeMillis()
 
         val mediaItem = buildMediaItem(cleanUrl, forcedMimeOverride)
@@ -2565,8 +2588,6 @@ class NativePlayerActivity : AppCompatActivity() {
         val useDirectOnly = isLive || isRemuxOrP2P
         val dsFactory: DataSource.Factory? = if (useDirectOnly) disguisedHlsFactory else cachedDataSourceFactory
         val extractors = sharedExtractorsFactory
-
-        val drm = activeDrmConfig()
         val sourceFactory = if (dsFactory != null && extractors != null) {
             DefaultMediaSourceFactory(dsFactory, extractors).apply {
                 if (drm != null && drm.clearKeys.isNotEmpty()) {
@@ -2581,7 +2602,6 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val mediaSource = sourceFactory?.createMediaSource(mediaItem)
         val safeStartPos = if (startPosMs > 0L && !isLive && !cleanUrl.contains("remux=1", true)) startPosMs else 0L
-        initialSeekApplied = safeStartPos <= 0L
         if (mediaSource != null) {
             if (safeStartPos > 0L) {
                 exo.setMediaSource(mediaSource, safeStartPos)
@@ -2777,6 +2797,7 @@ class NativePlayerActivity : AppCompatActivity() {
         if (isLive || mediaId <= 0) return
         val exo = player ?: return
         val posSec = (exo.currentPosition / 1000L).coerceAtLeast(0L)
+        val durSec = (exo.duration / 1000L).coerceAtLeast(0L)
         if (posSec < 5L) return
 
         val mType = MediaType.from(mediaTypeRaw)
@@ -2785,9 +2806,6 @@ class NativePlayerActivity : AppCompatActivity() {
         } else {
             "movie:$mediaId"
         }
-        val knownDurationSec = (exo.duration / 1000L).takeIf { it > 0L }
-            ?: prefs.getContinueWatching().firstOrNull { it.key == key }?.durationSec
-            ?: 0L
 
         prefs.upsertWatchProgress(
             WatchProgressItem(
@@ -2801,7 +2819,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 episodeNumber = if (mType == MediaType.TV) episodeNumber.coerceAtLeast(1) else null,
                 episodeTitle = episodeTitle,
                 currentTimeSec = posSec,
-                durationSec = knownDurationSec,
+                durationSec = durSec,
                 updatedAt = System.currentTimeMillis()
             )
         )

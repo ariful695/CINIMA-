@@ -3172,39 +3172,40 @@ async function resolveHostnameSafely(host: string): Promise<DnsResolutionEntry> 
   let addresses: string[] = [];
   let source: DnsResolutionEntry['source'] = 'failed';
 
-  // Tier 1: High-Speed Secure Public DNS (Cloudflare 1.1.1.1 + Google 8.8.8.8)
+  // Tier 1: Local OS libc getaddrinfo FIRST so global CDNs (Akamai, CloudFront, Fastly)
+  // route to this runtime's local edge PoP and avoid cross-region HTTP 403 token/geo mismatches
   try {
-    const v4 = await Promise.race([
-      securePublicResolver.resolve4(cleanHost),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('DNS v4 timeout')), 2200)),
+    const records = await Promise.race([
+      dns.lookup(cleanHost, { all: true }),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('libc lookup timeout')), 1800)),
     ]);
-    if (Array.isArray(v4) && v4.length > 0) {
-      addresses = v4;
-      source = 'public_dns';
+    if (Array.isArray(records)) {
+      addresses = records.map((r) => r.address).filter(Boolean);
+      if (addresses.length > 0) source = 'libc';
     }
   } catch {}
 
-  // Tier 2: Encrypted DNS-over-HTTPS (DoH) — immune to local ISP blocks and DNS poisoning
+  // Tier 2: High-Speed Secure Public DNS (Cloudflare 1.1.1.1 + Google 8.8.8.8) if system DNS fails
+  if (addresses.length === 0) {
+    try {
+      const v4 = await Promise.race([
+        securePublicResolver.resolve4(cleanHost),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('DNS v4 timeout')), 2200)),
+      ]);
+      if (Array.isArray(v4) && v4.length > 0) {
+        addresses = v4;
+        source = 'public_dns';
+      }
+    } catch {}
+  }
+
+  // Tier 3: Encrypted DNS-over-HTTPS (DoH) — bypasses ISP blocks / DNS poisoning when Tier 1 & 2 fail
   if (addresses.length === 0) {
     try {
       const dohRes = await resolveViaDoH(cleanHost, activeDnsProfile, 2600);
       if (dohRes.ips.length > 0) {
         addresses = dohRes.ips;
         source = dohRes.source;
-      }
-    } catch {}
-  }
-
-  // Tier 3: Local libc getaddrinfo lookup
-  if (addresses.length === 0) {
-    try {
-      const records = await Promise.race([
-        dns.lookup(cleanHost, { all: true }),
-        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('libc lookup timeout')), 2000)),
-      ]);
-      if (Array.isArray(records)) {
-        addresses = records.map((r) => r.address).filter(Boolean);
-        if (addresses.length > 0) source = 'libc';
       }
     } catch {}
   }
@@ -4137,7 +4138,7 @@ async function getPlayFyCategoryChannels(category: PlayFyCategoryEntry): Promise
 }
 
 const PLAYFY_PLACEHOLDER_VOD_REGEX =
-  /video\.twimg\.com\/amplify_video\/2068980653379764224/i;
+  /video\.twimg\.com\/amplify_video\/2068980653379764224|\/test\/segment_/i;
 
 function parsePlayFyEventDrm(item: PlayFyServerLinkItem): PlayFyNormalizedEventStream['drm'] {
   const rawApi = (item.api || '').trim();
@@ -4317,7 +4318,80 @@ async function probePlayFyUrlReachable(
         m3uLow.includes('skd://') ||
         m3uLow.includes('edef8ba9-79d6-4ace-a3c8-27dcd51d21ed') ||
         m3uLow.includes('com.apple.streamingkeydelivery');
-      status = hasUnsupportedHlsDrm && !hasClearKey ? 'dead' : 'ok';
+      if (hasUnsupportedHlsDrm && !hasClearKey) {
+        status = 'dead';
+      } else if (/\/test\/segment_/i.test(peekText) && m3uLow.includes('#ext-x-playlist-type:vod')) {
+        // Countdown / loop placeholder VOD
+        status = 'dead';
+      } else {
+        // If this is an HLS master playlist, probe its first variant child playlist so expired/403 child CDNs are caught
+        const firstVariantRel = peekText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l && !l.startsWith('#'));
+        if (
+          firstVariantRel &&
+          /#EXT-X-STREAM-INF/i.test(peekText) &&
+          !/^(?:data|blob|skd):/i.test(firstVariantRel)
+        ) {
+          try {
+            const childAbs = new URL(firstVariantRel, response.url || targetUrl).toString();
+            if (await assertPublicHostnameResolvesSafely(childAbs)) {
+              const childResObj = await fetchWithSafeRedirects(childAbs, {
+                method: 'GET',
+                headers: probeHeaders,
+                signal: AbortSignal.timeout(2200),
+              });
+              if (childResObj.blockedBySsrf) {
+                status = 'dead';
+              } else {
+                const cres = childResObj.response;
+                const cct = (cres.headers.get('content-type') || '').toLowerCase();
+                let childPeek = '';
+                if (cres.body && cres.status < 400) {
+                  try {
+                    const cr = cres.body.getReader();
+                    const cbufs: Uint8Array[] = [];
+                    let cbytes = 0;
+                    while (cbytes < 4096) {
+                      const cn = await cr.read();
+                      if (cn.done || !cn.value?.length) break;
+                      cbufs.push(cn.value);
+                      cbytes += cn.value.length;
+                    }
+                    if (cbufs.length > 0) {
+                      childPeek = Buffer.concat(cbufs).subarray(0, 4096).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+                    }
+                    await cr.cancel().catch(() => {});
+                  } catch {
+                    void cres.body?.cancel().catch(() => {});
+                  }
+                } else {
+                  void cres.body?.cancel().catch(() => {});
+                }
+                if (
+                  cres.status >= 400 ||
+                  cct.includes('text/html') ||
+                  cct.includes('application/json') ||
+                  /^<!doctype|^<html|^\{"error"/i.test(childPeek) ||
+                  (/\/test\/segment_/i.test(childPeek) && /#ext-x-playlist-type:vod/i.test(childPeek))
+                ) {
+                  status = 'dead';
+                } else {
+                  status = 'ok';
+                }
+              }
+            } else {
+              status = 'dead';
+            }
+          } catch {
+            // Transient timeout on child check -> keep as timeout rather than assuming dead unless master itself was dead
+            status = 'ok';
+          }
+        } else {
+          status = 'ok';
+        }
+      }
     } else {
       status = 'ok';
     }
@@ -5130,7 +5204,22 @@ async function startServer() {
             .json({ error: 'Upstream returned an invalid HLS playlist' });
         }
         const finalUrl = response.url || targetUrl;
-        const rewritten = rewriteM3u8Playlist(text, finalUrl, hParam);
+        // Ensure query-param headers (referer, origin, ua) & auto-injected domain headers propagate to rewritten child playlists & segments
+        const effectiveHeadersForChildren: Record<string, string> = {};
+        for (const [hk, hv] of Object.entries(forwardHeaders)) {
+          const low = hk.toLowerCase();
+          if (low === 'accept' || low === 'accept-language' || low === 'range') continue;
+          if (low === 'user-agent' && hv === DEFAULT_UA && !qUa && !customHeaders['User-Agent'] && !customHeaders['user-agent']) {
+            continue;
+          }
+          effectiveHeadersForChildren[hk] = hv;
+        }
+        const effectiveHParam =
+          hParam ||
+          (Object.keys(effectiveHeadersForChildren).length > 0
+            ? encodeHeadersParam(effectiveHeadersForChildren)
+            : '');
+        const rewritten = rewriteM3u8Playlist(text, finalUrl, effectiveHParam);
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache');
         return res.status(response.status).send(rewritten);
@@ -5202,12 +5291,41 @@ async function startServer() {
             .replace(stripDrmTagPattern('9a04f079-9840-4286-ab92-e65be0885f95'), '')
             .replace(stripDrmTagPattern('94ce86fb-07ff-4f43-adb8-93d2fa968ca2'), '');
 
-          const kidMatch = outMpd.match(/cenc:default_KID="([^"]+)"/i);
-          const kidAttr = kidMatch ? ` cenc:default_KID="${kidMatch[1]}"` : '';
-          const clearKeyTags = [
-            `<ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013"/>`,
-            `<ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013"/>`,
-          ].join('\n        ');
+          const kidMatches = Array.from(outMpd.matchAll(/cenc:default_KID="([^"]+)"/gi)).map((m) => m[1]);
+          const firstKid = kidMatches[0];
+          const kidAttr = firstKid ? ` cenc:default_KID="${firstKid}"` : '';
+
+          const kidByteChunks: Buffer[] = [];
+          const seenKidHex = new Set<string>();
+          for (const rawKid of kidMatches) {
+            const hex = rawKid.replace(/[^0-9a-f]/gi, '').toLowerCase();
+            if (hex.length === 32 && !seenKidHex.has(hex)) {
+              seenKidHex.add(hex);
+              kidByteChunks.push(Buffer.from(hex, 'hex'));
+            }
+          }
+          let psshElement = '';
+          if (kidByteChunks.length > 0) {
+            const totalSize = 32 + 16 * kidByteChunks.length;
+            const psshBuf = Buffer.alloc(totalSize);
+            psshBuf.writeUInt32BE(totalSize, 0);
+            psshBuf.write('pssh', 4, 'ascii');
+            psshBuf.writeUInt32BE(0x01000000, 8); // version 1, flags 0
+            Buffer.from('1077efec-c0b2-4d02-ace3-3c1e52e2fb4b'.replace(/-/g, ''), 'hex').copy(psshBuf, 12);
+            psshBuf.writeUInt32BE(kidByteChunks.length, 28);
+            kidByteChunks.forEach((kb, idx) => kb.copy(psshBuf, 32 + idx * 16));
+            psshElement = `<cenc:pssh>${psshBuf.toString('base64')}</cenc:pssh>`;
+          }
+
+          const clearKeyTags = psshElement
+            ? [
+                `<ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013">\n          ${psshElement}\n        </ContentProtection>`,
+                `<ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013">\n          ${psshElement}\n        </ContentProtection>`,
+              ].join('\n        ')
+            : [
+                `<ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013"/>`,
+                `<ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"${kidAttr} xmlns:cenc="urn:mpeg:cenc:2013"/>`,
+              ].join('\n        ');
 
           if (!/e2719d58-a985-b3c9-781a-b030af78d30e/i.test(outMpd)) {
             let injectedClearKey = false;
@@ -5490,7 +5608,18 @@ async function startServer() {
             return;
           }
           const finalUrl = response.url || targetUrl;
-          const rewritten = rewriteM3u8Playlist(fullText, finalUrl, hParam);
+          const disguisedHdrs: Record<string, string> = {};
+          for (const [hk, hv] of Object.entries(forwardHeaders)) {
+            const low = hk.toLowerCase();
+            if (low === 'accept' || low === 'accept-language' || low === 'range') continue;
+            if (low === 'user-agent' && hv === DEFAULT_UA && !qUa && !customHeaders['User-Agent'] && !customHeaders['user-agent']) {
+              continue;
+            }
+            disguisedHdrs[hk] = hv;
+          }
+          const effectiveDisguisedH =
+            hParam || (Object.keys(disguisedHdrs).length > 0 ? encodeHeadersParam(disguisedHdrs) : '');
+          const rewritten = rewriteM3u8Playlist(fullText, finalUrl, effectiveDisguisedH);
           res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache');
           if (!res.writableEnded) {

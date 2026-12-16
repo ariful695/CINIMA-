@@ -222,7 +222,12 @@ export function cleanMatchChannelName(rawName: string): string {
 
 export function isMatchLikeChannel(name: string): boolean {
   const clean = cleanMatchChannelName(name);
-  return /\b(?:vs\.?|Vs\.?| v )\b/i.test(clean);
+  if (
+    /\b(chef\s+vs\s+chef|gli\s+immortali|seagal\s+vs\s+lundgren|food\s+network)\b/i.test(clean)
+  ) {
+    return false;
+  }
+  return /\b(?:vs\.?)\b/i.test(clean);
 }
 
 const UNKEYED_DRM_URL_PATTERN =
@@ -733,10 +738,7 @@ function pickChannelsForMatch(
 }
 
 const NON_SPORTS_PLAYLIST_REGEX =
-  /\b(pluto tv|samsung tv|distro tv|movies|kids|news|musics|discovery|bigboss|entertainment|world tv)\b/i;
-
-const SPORTS_PLAYLIST_OR_TITLE_REGEX =
-  /\b(sport|sports|cricket|football|soccer|fancode|sonyliv|sony ?liv|crichd|tapmad|willow|sky sports|free sports|prime live|prime x|icc tv|jiohotstar|jio cinema|laliga|la liga|premier league|serie a|bundesliga|ligue 1|t20|odi|test match|ipl|bbl|wbbl|psl|ilt20|sa20|cpl|bpl|asia cup|world cup|trophy|shield)\b/i;
+  /\b(pluto tv|samsung tv|distro tv|world tv|movies|kids|news|music|musics|discovery|bigboss|entertainment|ayna|bangla|india\b|india 2|india tv|pakistan|united states|uk\b|spain|vzy|zee5|jio\s*tv|tataplay|voot|toffee|akash|pishow|sun\s*nxt|sun\s*direct|tubi|watcho|dangal|dish\s*tv|free\s*tv|waves\s*ott|sofast)\b/i;
 
 function isMatchEndedText(stateText?: string, statusSummary?: string): boolean {
   const combined = `${stateText || ''} ${statusSummary || ''}`.toLowerCase();
@@ -922,43 +924,30 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
   for (const ch of liveChannels) {
     const playlistAndGroup = `${ch.playlistName || ''} ${ch.group || ''}`;
     const raw = ch.name || '';
+    const cleanedTitle = cleanMatchChannelName(raw);
 
-    // Exclude non-sports entertainment/movie channels and any highlight/replay stubs
+    // Exclude non-sports entertainment/movie/country TV channels and any highlight/replay/cinema stubs
     if (
-      (NON_SPORTS_PLAYLIST_REGEX.test(playlistAndGroup) &&
-        !SPORTS_PLAYLIST_OR_TITLE_REGEX.test(`${playlistAndGroup} ${raw}`)) ||
-      /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|pre[-\s]?show|post[-\s]?show)\b/i.test(
-        `${raw} ${ch.description || ''} ${ch.group || ''}`
+      NON_SPORTS_PLAYLIST_REGEX.test(playlistAndGroup) ||
+      /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|pre[-\s]?show|post[-\s]?show|chef\s+vs\s+chef|gli\s+immortali|seagal\s+vs\s+lundgren|food\s+network)\b/i.test(
+        `${cleanedTitle} ${ch.description || ''} ${ch.group || ''}`
       )
     ) {
       continue;
     }
 
-    let s = raw.trim();
-    const lastQuoteComma = s.lastIndexOf('",');
-    if (lastQuoteComma !== -1) s = s.slice(lastQuoteComma + 2).trim();
-
+    let s = cleanedTitle;
     let lang = '';
-    const langMatch = s.match(/^(ENG|HIN|TAM|TEL|BNG|SPA|POR|ITA|KAN|UK)\s*\|\s*/i);
-    if (langMatch) {
-      lang = langMatch[1].toUpperCase();
-      s = s.slice(langMatch[0].length).trim();
+    const langPrefixMatch = raw.match(/(?:^|",\s*)(ENG|HIN|TAM|TEL|BNG|SPA|POR|ITA|KAN|UK)\s*\|\s*/i);
+    if (langPrefixMatch) {
+      lang = langPrefixMatch[1].toUpperCase();
     }
 
-    const vsMatch = s.match(/(.*?)\s+(?:vs\.?|Vs\.?| v )\s+(.*)/i);
-    let left = '';
-    let right = '';
-    if (vsMatch) {
-      left = vsMatch[1].trim();
-      right = vsMatch[2].trim();
-    } else {
-      // Fallback: check poster/thumbnail URL or description for encoded match pairs like "NZ_vs_IND"
-      const metaHint = `${ch.thumbnail || ''} ${ch.logo || ''} ${ch.description || ''}`;
-      const metaVs = metaHint.match(/(?:^|[^a-z0-9])([A-Za-z]{2,14})_vs_([A-Za-z]{2,14})(?:[^a-z0-9]|$)/i);
-      if (!metaVs) continue;
-      left = metaVs[1].trim();
-      right = metaVs[2].trim();
-    }
+    // Require explicit "vs" / "vs." (never bare " v ", which falsifies "NO: V Sport 1", "IR: v", "V Classic TV")
+    const vsMatch = s.match(/(.*?)\s+(?:vs\.?)\s+(.*)/i);
+    if (!vsMatch) continue;
+    let left = vsMatch[1].trim();
+    let right = vsMatch[2].trim();
     let league = ch.playlistName || ch.group || 'Live Sports';
     let matchDesc = '';
 
@@ -987,7 +976,9 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
 
     left = left.replace(/^[\s☰═─•|*_~-]+/u, '').trim();
     right = right.replace(/[\s☰═─•|*_~-]+$/u, '').trim();
-    if (!left || !right) continue;
+    if (left.length < 2 || right.length < 2) continue;
+    // Drop broadcast country-tag artifacts like "IR:" or "NO:"
+    if (/^[a-z]{2,3}\s*:$/i.test(left) || /^[a-z]{2,3}\s*:$/i.test(right)) continue;
 
     const hay = `${league} ${left} ${right} ${ch.group || ''} ${ch.playlistName || ''}`.toLowerCase();
     const isCricketMatch =
@@ -1162,7 +1153,7 @@ export function extractCricfyMatchEvents(liveChannels: LiveChannel[]): SportsEve
       team2: {
         name: grp.team2,
         shortName: grp.team2.slice(0, 4).toUpperCase(),
-        flagUrl: getTeamFlagUrl(grp.team2),
+        flagUrl: getTeamFlagUrl(grp.team2) || grp.channels[1]?.logo || grp.channels[0]?.logo,
         accentColor: getTeamColor(grp.team2),
       },
       channels: grp.channels,
@@ -1852,14 +1843,24 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
     const mapped: SportsEvent[] = [];
     for (const item of rawList) {
       if (!item || !item.id || String(item.publish || '1') !== '1') continue;
-      // Hide events that only return placeholder countdown clips or zero reachable streams
-      if (item.hasActiveStreams === false || item.isPlaceholderOnly === true) continue;
 
       const rawTitle = (item.title || item.eventInfo?.eventName || 'Live Event').trim();
       const highlightCheck = `${rawTitle} ${item.cat || ''} ${item.category || ''} ${item.eventInfo?.eventName || ''}`;
       if (/\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|pre[-\s]?show|post[-\s]?show)\b/i.test(highlightCheck)) {
         continue;
       }
+
+      const rawStartMs = parsePlayFyDateUtc(item.eventInfo?.startTime);
+      const rawEndMs = parsePlayFyDateUtc(item.eventInfo?.endTime);
+      const startTimeMs = rawStartMs || now - 15 * 60 * 1000;
+      const endTimeMs = rawEndMs && rawStartMs && rawEndMs > rawStartMs ? rawEndMs : rawEndMs && !rawStartMs ? rawEndMs : undefined;
+      const isFutureScheduled = Boolean(rawStartMs && rawStartMs > now + 60 * 1000);
+      const isNoStream = item.hasActiveStreams === false || item.isPlaceholderOnly === true;
+
+      // Hide past/live events that only return placeholder countdown clips or zero reachable streams,
+      // while keeping future upcoming scheduled matches so Upcoming tab stays accurate.
+      if (isNoStream && !isFutureScheduled) continue;
+
       let team1Name = (item.eventInfo?.teamA || '').trim();
       let team2Name = (item.eventInfo?.teamB || '').trim();
 
@@ -1874,15 +1875,12 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
         }
       }
 
-      const startTimeMs = parsePlayFyDateUtc(item.eventInfo?.startTime) || now - 15 * 60 * 1000;
-      const endTimeMs = parsePlayFyDateUtc(item.eventInfo?.endTime);
-
       let status: SportsEventStatus = 'live';
       let stateText = 'Live';
       if (endTimeMs && now > endTimeMs + 30 * 60 * 1000) {
         status = 'recent';
         stateText = 'Ended';
-      } else if (startTimeMs > now + 5 * 60 * 1000) {
+      } else if (startTimeMs > now + 60 * 1000) {
         status = 'upcoming';
         stateText = 'Upcoming';
       }
@@ -1891,6 +1889,7 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
         if (typeof u !== 'string') return undefined;
         const t = u.trim();
         if (!t || /^(null|undefined|none|n\/a)$/i.test(t)) return undefined;
+        if (/iconexperience\.com|\/unknown\.png/i.test(t)) return undefined;
         return /^https?:\/\//i.test(t) ? t : undefined;
       };
 
@@ -1949,6 +1948,8 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
       const eventChannels: SportsBroadcastChannel[] =
         resolvedChannels.length > 0
           ? resolvedChannels
+          : isNoStream
+          ? []
           : [
               {
                 id: `playfy-event-ch-${item.id}`,
@@ -1980,7 +1981,9 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
         statusSummary:
           eventChannels.length > 1
             ? `${eventChannels.length} Verified Channels${categoryLabel ? ` · ${categoryLabel}` : ''}`
-            : `Streaming on ${eventChannels[0]?.name || 'Live Broadcast'}${categoryLabel ? ` · ${categoryLabel}` : ''}`,
+            : eventChannels.length === 1
+            ? `Streaming on ${eventChannels[0]?.name || 'Live Broadcast'}${categoryLabel ? ` · ${categoryLabel}` : ''}`
+            : `Scheduled · Streams open near kick-off`,
         startTimeMs,
         endTimeMs,
         team1: {

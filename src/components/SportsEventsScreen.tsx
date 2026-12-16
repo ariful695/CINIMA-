@@ -48,7 +48,7 @@ const MATCH_TYPE_TABS: Array<{
   { id: 'Domestic', label: 'Domestic', icon: ClipboardList },
 ];
 
-function formatStartDateTime(ms: number): { timeText: string; dateText: string } {
+function formatStartDateTime(ms: number): { timeText: string; dateText: string; dateTimeText: string } {
   const d = new Date(ms);
   const timeText = d
     .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })
@@ -56,7 +56,12 @@ function formatStartDateTime(ms: number): { timeText: string; dateText: string }
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const yyyy = d.getFullYear();
-  return { timeText, dateText: `${dd}/${mm}/${yyyy}` };
+  const shortMonth = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return {
+    timeText,
+    dateText: `${dd}/${mm}/${yyyy}`,
+    dateTimeText: `${shortMonth} · ${timeText}`,
+  };
 }
 
 function formatElapsed(startMs: number, nowMs: number): string | null {
@@ -113,7 +118,9 @@ function cleanEventLogoUrl(raw?: string): string | undefined {
     lower === 'none' ||
     lower === 'n/a' ||
     lower === 'false' ||
-    lower === '-'
+    lower === '-' ||
+    lower.includes('iconexperience.com') ||
+    lower.includes('/unknown.png')
   ) {
     return undefined;
   }
@@ -746,8 +753,8 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
               /\b(stumps|innings break|lunch|tea|rain|delay|delayed|break)\b/i.test(
                 ev.stateText || ''
               );
-            const upcomingTimeLabel =
-              ev.status === 'upcoming' ? formatStartDateTime(ev.startTimeMs).timeText : '';
+            const upcomingDateTimeLabel =
+              ev.status === 'upcoming' ? formatStartDateTime(ev.startTimeMs).dateTimeText : '';
             const elapsedLabel =
               ev.status === 'live' ? formatElapsed(ev.startTimeMs, nowMs) : null;
             const remainingLabel =
@@ -770,6 +777,10 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                 }}
                 whileTap={{ scale: 0.985 }}
                 onClick={() => {
+                  if (ev.status === 'upcoming' && ev.channels.length === 0) {
+                    setSelectedEventForModal(ev);
+                    return;
+                  }
                   if (ev.channels.length === 1) {
                     handleSelectChannel(ev.channels[0], ev);
                   } else {
@@ -779,6 +790,10 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
+                    if (ev.status === 'upcoming' && ev.channels.length === 0) {
+                      setSelectedEventForModal(ev);
+                      return;
+                    }
                     if (ev.channels.length === 1) {
                       handleSelectChannel(ev.channels[0], ev);
                     } else {
@@ -830,9 +845,9 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                           <span className="font-mono-tabular normal-case font-semibold text-sky-200">
                             {startsInLabel}
                           </span>
-                          {upcomingTimeLabel ? (
+                          {upcomingDateTimeLabel ? (
                             <span className="normal-case font-medium text-slate-400">
-                              {` (${upcomingTimeLabel})`}
+                              {` (${upcomingDateTimeLabel})`}
                             </span>
                           ) : null}
                         </span>
@@ -902,30 +917,42 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                   </div>
                 )}
 
-                {/* Bottom Center Watch Button */}
+                {/* Bottom Center Watch / Scheduled Button */}
                 <div className="flex justify-center pt-1">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (ev.channels.length === 1) {
-                        handleSelectChannel(ev.channels[0], ev);
-                      } else {
-                        setSelectedEventForModal(ev);
+                  {ev.status === 'upcoming' && ev.channels.length === 0 ? (
+                    <div
+                      className="w-full min-h-[44px] px-4 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2"
+                    >
+                      <CalendarClock className="h-4 w-4 text-sky-300 shrink-0" />
+                      <span>
+                        {startsInLabel || 'Upcoming'}
+                        {upcomingDateTimeLabel ? ` · ${upcomingDateTimeLabel}` : ''}
+                      </span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (ev.channels.length === 1) {
+                          handleSelectChannel(ev.channels[0], ev);
+                        } else {
+                          setSelectedEventForModal(ev);
+                        }
+                      }}
+                      className="ui-tactile w-full min-h-[44px] px-6 rounded-xl bg-gradient-to-r from-[#E50914] to-rose-600 hover:brightness-110 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#E50914]/30 cursor-pointer transition-transform group-hover:scale-[1.01]"
+                      aria-label={
+                        isSingleEntity
+                          ? `Watch ${ev.team1.name}`
+                          : `Watch ${ev.team1.name} vs ${ev.team2.name}`
                       }
-                    }}
-                    className="ui-tactile w-full min-h-[44px] px-6 rounded-xl bg-gradient-to-r from-[#E50914] to-rose-600 hover:brightness-110 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#E50914]/30 cursor-pointer transition-transform group-hover:scale-[1.01]"
-                    aria-label={
-                      isSingleEntity
-                        ? `Watch ${ev.team1.name}`
-                        : `Watch ${ev.team1.name} vs ${ev.team2.name}`
-                    }
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>
-                      {isSingleEntity ? 'Watch Event' : 'Watch Match'}
-                    </span>
-                  </button>
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      <span>
+                        {isSingleEntity ? 'Watch Event' : 'Watch Match'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </motion.div>
             );

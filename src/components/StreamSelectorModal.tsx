@@ -322,8 +322,10 @@ export const StreamSelectorModal: React.FC<StreamSelectorModalProps> = React.mem
           {displayedChannels.length === 0 && pendingSlots.length === 0 ? (
             <div className="py-8 px-4 text-center rounded-2xl bg-white/[0.03] border border-white/[0.06] space-y-2">
               <Tv className="h-7 w-7 text-slate-500 mx-auto" />
-              <p className="text-xs text-slate-300">
-                No verified public sports streams found for this search.
+              <p className="text-xs font-semibold text-slate-200">
+                {event.status === 'upcoming'
+                  ? "Match hasn't started yet · Broadcast feeds open near kick-off."
+                  : 'No verified public sports streams found for this search.'}
               </p>
               <p className="text-[11px] text-slate-400">
                 Use <span className="text-white font-semibold">Add Link</span> above to paste your own

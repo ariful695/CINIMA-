@@ -200,7 +200,13 @@ private fun sanitizeSourceDisplayName(raw: String?, fallback: String = "Live Bro
 }
 
 private fun cleanChannelBaseName(rawName: String): String {
-    return rawName
+    var base = rawName.trim()
+    val quoteComma = base.lastIndexOf("\",")
+    if (quoteComma >= 0 && quoteComma + 2 < base.length) {
+        base = base.substring(quoteComma + 2).trim()
+    }
+    base = base.replace(Regex("^\\S{1,120}(?:%7C|%2F)[^,]{0,200},", RegexOption.IGNORE_CASE), "").trim()
+    return base
         .replace(Regex("\\[[^\\]]*\\]"), " ")
         .replace(
             Regex(
@@ -259,6 +265,9 @@ private fun scoreLiveFeedPriority(ch: LiveChannel): Int {
     return score
 }
 
+private fun normalizeCatKey(raw: String): String =
+    raw.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
 private fun channelMatchesCategory(ch: LiveChannel, category: String, favoriteIds: Set<String>): Boolean {
     if (category == "All") return true
     if (category == "Favorites") return favoriteIds.contains(ch.id)
@@ -266,7 +275,10 @@ private fun channelMatchesCategory(ch: LiveChannel, category: String, favoriteId
     val n = ch.name.lowercase()
     val p = ch.playlistName.lowercase()
     val c = category.lowercase()
-    if (g == c) return true
+    val gNorm = normalizeCatKey(ch.group)
+    val pNorm = normalizeCatKey(ch.playlistName)
+    val cNorm = normalizeCatKey(category)
+    if (g == c || (cNorm.isNotBlank() && (gNorm == cNorm || pNorm == cNorm))) return true
     val hay = "$g $n $p"
 
     val isCricketMatch = Regex(
@@ -383,7 +395,12 @@ private fun buildLogoCandidates(rawUrl: String?, serverBase: String): List<Strin
     val clean = rawUrl?.trim().orEmpty()
     if (clean.isBlank()) return emptyList()
     val lower = clean.lowercase()
-    if (lower in setOf("null", "undefined", "none", "n/a", "false", "-")) return emptyList()
+    if (lower in setOf("null", "undefined", "none", "n/a", "false", "-") ||
+        lower.contains("iconexperience.com") ||
+        lower.contains("/unknown.png")
+    ) {
+        return emptyList()
+    }
     val proxied = AvoRepository.tmdbImageProxyUrl(serverBase, clean)
     return buildList {
         if (clean.startsWith("http://", ignoreCase = true) && !proxied.isNullOrBlank()) {
@@ -414,6 +431,7 @@ fun LiveTvScreen(
     var channels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
     var events by remember { mutableStateOf<List<LiveEventItem>>(emptyList()) }
     var categoryLogos by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var playfyCategoriesOrdered by remember { mutableStateOf<List<AvoRepository.PlayFyCategoryMeta>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
 
@@ -453,6 +471,7 @@ fun LiveTvScreen(
                 val chList = repository.getLiveChannels()
                 channels = chList
                 categoryLogos = repository.getPlayFyCategoryLogos()
+                playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()
                 events = repository.getLiveEvents(chList)
             } catch (_: Exception) {
             }
@@ -463,7 +482,70 @@ fun LiveTvScreen(
 
     LaunchedEffect(Unit) { loadAll(false) }
 
-    fun openChannelPlayback(ch: LiveChannel, overrideTitle: String? = null) {
+    fun launchChannelWithFailover(
+        primary: LiveChannel,
+        siblingFeeds: List<LiveChannel> = emptyList(),
+        overrideTitle: String? = null
+    ) {
+        val displayTitle = overrideTitle?.takeIf { it.isNotBlank() } ?: primary.name
+        val backupUrls = mutableListOf<String>()
+        val backupHeaders = mutableListOf<Map<String, String>>()
+        val backupFormats = mutableListOf<String>()
+        val backupDrms = mutableListOf<com.ariful.euthopiar.data.LiveDrmConfig?>()
+        val seen = hashSetOf(primary.streamUrl)
+
+        fun pushMirror(
+            url: String,
+            hdrs: Map<String, String>,
+            fmt: String,
+            drmCfg: com.ariful.euthopiar.data.LiveDrmConfig?
+        ) {
+            if (backupUrls.size >= 12) return
+            if (url.isBlank() || url.startsWith("stremio-lazy://", ignoreCase = true) || !seen.add(url)) return
+            backupUrls.add(url)
+            backupHeaders.add(hdrs)
+            backupFormats.add(fmt)
+            backupDrms.add(drmCfg)
+        }
+
+        primary.fallbackUrls.forEachIndexed { idx, fUrl ->
+            pushMirror(
+                fUrl,
+                primary.fallbackHeaders.getOrNull(idx) ?: primary.headers,
+                primary.fallbackFormats.getOrNull(idx) ?: primary.format,
+                primary.fallbackDrms.getOrNull(idx)
+            )
+        }
+        siblingFeeds.forEach { sib ->
+            if (sib.streamUrl != primary.streamUrl) {
+                pushMirror(sib.streamUrl, sib.headers, sib.format, sib.drm)
+            }
+            sib.fallbackUrls.forEachIndexed { idx, fUrl ->
+                pushMirror(
+                    fUrl,
+                    sib.fallbackHeaders.getOrNull(idx) ?: sib.headers,
+                    sib.fallbackFormats.getOrNull(idx) ?: sib.format,
+                    sib.fallbackDrms.getOrNull(idx)
+                )
+            }
+        }
+
+        onPlayLiveChannel(
+            primary.copy(
+                name = displayTitle,
+                fallbackUrls = backupUrls,
+                fallbackHeaders = backupHeaders,
+                fallbackFormats = backupFormats,
+                fallbackDrms = backupDrms
+            )
+        )
+    }
+
+    fun openChannelPlayback(
+        ch: LiveChannel,
+        overrideTitle: String? = null,
+        siblingFeeds: List<LiveChannel> = emptyList()
+    ) {
         val displayTitle = overrideTitle?.takeIf { it.isNotBlank() } ?: ch.name
         if (ch.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) || ch.streamUrl.isBlank()) {
             if (resolvingChannelId != null) return
@@ -476,11 +558,10 @@ fun LiveTvScreen(
                         Toast.makeText(context, "Stream offline for $displayTitle. Try another feed.", Toast.LENGTH_SHORT).show()
                     }
                     streams.size == 1 -> {
-                        onPlayLiveChannel(
-                            streams.first().copy(
-                                name = displayTitle,
-                                logo = ch.logo ?: streams.first().logo
-                            )
+                        launchChannelWithFailover(
+                            primary = streams.first().copy(logo = ch.logo ?: streams.first().logo),
+                            siblingFeeds = siblingFeeds,
+                            overrideTitle = displayTitle
                         )
                     }
                     else -> {
@@ -491,7 +572,11 @@ fun LiveTvScreen(
                 }
             }
         } else {
-            onPlayLiveChannel(ch.copy(name = displayTitle))
+            launchChannelWithFailover(
+                primary = ch,
+                siblingFeeds = siblingFeeds,
+                overrideTitle = displayTitle
+            )
         }
     }
 
@@ -501,58 +586,10 @@ fun LiveTvScreen(
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
         if (directFeeds.isNotEmpty()) {
-            val primary = directFeeds.first()
-            val backupUrls = mutableListOf<String>()
-            val backupHeaders = mutableListOf<Map<String, String>>()
-            val backupFormats = mutableListOf<String>()
-            val backupDrms = mutableListOf<com.ariful.euthopiar.data.LiveDrmConfig?>()
-            val seen = hashSetOf(primary.streamUrl)
-
-            fun pushMirror(
-                url: String,
-                hdrs: Map<String, String>,
-                fmt: String,
-                drmCfg: com.ariful.euthopiar.data.LiveDrmConfig?
-            ) {
-                if (backupUrls.size >= 10) return
-                if (url.isBlank() || url.startsWith("stremio-lazy://", ignoreCase = true) || !seen.add(url)) return
-                backupUrls.add(url)
-                backupHeaders.add(hdrs)
-                backupFormats.add(fmt)
-                backupDrms.add(drmCfg)
-            }
-
-            // Preserve primary feed's own variants (direct + proxy + remux) FIRST
-            primary.fallbackUrls.forEachIndexed { idx, fUrl ->
-                pushMirror(
-                    fUrl,
-                    primary.fallbackHeaders.getOrNull(idx) ?: primary.headers,
-                    primary.fallbackFormats.getOrNull(idx) ?: primary.format,
-                    primary.fallbackDrms.getOrNull(idx) ?: primary.drm
-                )
-            }
-
-            // Then append other mirrors of the same channel preserving their own headers, format & ClearKey DRM
-            directFeeds.drop(1).forEach { feed ->
-                pushMirror(feed.streamUrl, feed.headers, feed.format, feed.drm)
-                feed.fallbackUrls.forEachIndexed { idx, fUrl ->
-                    pushMirror(
-                        fUrl,
-                        feed.fallbackHeaders.getOrNull(idx) ?: feed.headers,
-                        feed.fallbackFormats.getOrNull(idx) ?: feed.format,
-                        feed.fallbackDrms.getOrNull(idx) ?: feed.drm
-                    )
-                }
-            }
-
-            onPlayLiveChannel(
-                primary.copy(
-                    name = entry.displayName,
-                    fallbackUrls = backupUrls,
-                    fallbackHeaders = backupHeaders,
-                    fallbackFormats = backupFormats,
-                    fallbackDrms = backupDrms
-                )
+            launchChannelWithFailover(
+                primary = directFeeds.first(),
+                siblingFeeds = directFeeds.drop(1),
+                overrideTitle = entry.displayName
             )
             return
         }
@@ -580,7 +617,11 @@ fun LiveTvScreen(
                 when {
                     streams.size == 1 -> {
                         val s = streams.first()
-                        onPlayLiveChannel(s.copy(name = ev.title, logo = ev.imageUrl ?: ev.teamAFlag ?: s.logo))
+                        launchChannelWithFailover(
+                            primary = s.copy(logo = ev.imageUrl ?: ev.teamAFlag ?: s.logo),
+                            siblingFeeds = ev.channels,
+                            overrideTitle = ev.title
+                        )
                     }
                     streams.size > 1 -> {
                         pickerTitle = ev.title
@@ -589,7 +630,7 @@ fun LiveTvScreen(
                     }
                     ev.channels.isNotEmpty() -> {
                         if (ev.channels.size == 1) {
-                            openChannelPlayback(ev.channels.first(), overrideTitle = ev.title)
+                            openChannelPlayback(ev.channels.first(), overrideTitle = ev.title, siblingFeeds = ev.channels)
                         } else {
                             pickerTitle = ev.title
                             pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
@@ -618,7 +659,7 @@ fun LiveTvScreen(
 
         val singleCh = ev.channels.firstOrNull()
         if (singleCh != null) {
-            openChannelPlayback(singleCh, overrideTitle = ev.title)
+            openChannelPlayback(singleCh, overrideTitle = ev.title, siblingFeeds = ev.channels)
             return
         }
 
@@ -628,7 +669,7 @@ fun LiveTvScreen(
                 val streams = repository.resolveLiveStreams(chId)
                 resolvingEventId = null
                 when {
-                    streams.size == 1 -> onPlayLiveChannel(streams.first().copy(name = ev.title))
+                    streams.size == 1 -> launchChannelWithFailover(streams.first(), overrideTitle = ev.title)
                     streams.size > 1 -> {
                         pickerTitle = ev.title
                         pickerSubtitle = "Select match broadcast feed (${streams.size} available)"
@@ -680,51 +721,183 @@ fun LiveTvScreen(
             add(l)
             if (alnumId.isNotBlank()) add(alnumId)
             if (alnumLabel.isNotBlank()) add(alnumLabel)
-            when (k) {
-                "usa", "united states" -> { add("usa"); add("us"); add("unitedstates") }
-                "uk" -> { add("uk"); add("unitedkingdom"); add("british") }
-                "bangla" -> { add("bangla"); add("bangladesh"); add("bd") }
-                "india" -> { add("india"); add("indiatv"); add("hindi") }
-                "pakistan" -> { add("pakistan"); add("pak") }
+            when {
+                k == "usa" || k == "united states" || k.contains("united states") -> {
+                    add("united states"); add("unitedstates"); add("united states v2"); add("usa"); add("us")
+                }
+                k == "uk" || k.contains("sky sports") || k.contains("free sports") -> {
+                    add("uk"); add("unitedkingdom"); add("british")
+                }
+                k == "bangla" || k.contains("bangla") || k.contains("jagobd") || k.contains("ayna") || k.contains("bdix") -> {
+                    add("bangla"); add("bangladesh"); add("bd")
+                }
+                k == "india" || k == "india tv" || k == "india tv 2" || k == "india 2" -> {
+                    add("india"); add("india 2"); add("india2")
+                }
+                k == "pakistan" || k.contains("pakistan") -> {
+                    add("pakistan"); add("pak")
+                }
+                k.contains("fancode") -> {
+                    add("fancode (ind)"); add("fancodeind"); add("fancode bd"); add("fancode np"); add("fancode sl")
+                }
+                k.contains("sonyliv") || k.contains("sony liv") -> {
+                    add("sonyliv"); add("sony (ind)")
+                }
+                k.contains("sony") -> {
+                    add("sony (ind)"); add("sonyind"); add("sonyliv")
+                }
+                k.contains("zee5 hd") || k.contains("zee5 live") || k.contains("zee5") -> {
+                    add("zee5 hd"); add("zee5 (ind)"); add("zee5hd"); add("zee5ind")
+                }
+                k.contains("jiotv+") || k.contains("jio tv+") -> {
+                    add("jio tv+ (ind)"); add("jiotvplusind"); add("jio tv (ind)")
+                }
+                k.contains("jio") || k.contains("hotstar") -> {
+                    add("jio tv (ind)"); add("jio tv+ (ind)"); add("jiotvind")
+                }
+                k.contains("tata") -> {
+                    add("tataplay (ind)"); add("tataplayind")
+                }
+                k.contains("voot") -> {
+                    add("voot (ind)"); add("vootind")
+                }
+                k.contains("vzy") -> add("vzy")
+                k.contains("toffee") -> add("toffee")
+                k.contains("tapmad") -> {
+                    add("tapmad pk"); add("tapmadpk")
+                }
+                k.contains("akash") -> {
+                    add("akash go"); add("akashgo")
+                }
+                k.contains("pishow") -> add("pishow")
+                k.contains("sun nxt") || k.contains("sun direct") -> {
+                    add("sun nxt"); add("sunnxt")
+                }
+                k.contains("tubi") -> {
+                    add("tubi tv"); add("tubitv")
+                }
+                k.contains("world tv") -> {
+                    add("world tv"); add("worldtv")
+                }
+                k.contains("icc") || k == "cricket" || k == "sports" -> {
+                    add("icc tv"); add("icctv"); add("fancode (ind)"); add("sonyliv")
+                }
             }
         }
         for (key in aliasCandidates) {
             categoryLogos[key]?.takeIf { it.isNotBlank() }?.let { return it }
         }
         categoryLogos.entries.firstOrNull { (catKey, url) ->
+            val catAlnum = catKey.lowercase().replace(Regex("[^a-z0-9]+"), "")
             url.isNotBlank() && alnumLabel.isNotBlank() &&
-                (catKey.lowercase().replace(Regex("[^a-z0-9]+"), "") == alnumLabel ||
-                    catKey.lowercase().replace(Regex("[^a-z0-9]+"), "").contains(alnumId))
+                (catAlnum == alnumLabel || (alnumId.length >= 3 && catAlnum.contains(alnumId)))
         }?.value?.let { return it }
 
         if (!networkKey.isNullOrBlank()) {
             channels.firstOrNull { ch ->
-                getNormalizedSourceKey(ch) == networkKey && !ch.logo.isNullOrBlank()
+                getNormalizedSourceKey(ch) == networkKey && buildLogoCandidates(ch.logo, serverBase).isNotEmpty()
             }?.logo?.let { return it }
         }
         return null
     }
 
-    // Build dynamic Categories matching webapp LiveTvScreen.tsx
-    val categoryTiles = remember(channels, categoryLogos, favoriteChannelIds) {
-        CURATED_CATEGORIES_SPEC.map { spec ->
-            val count = if (spec.id == "All") channels.size
-            else channels.count { channelMatchesCategory(it, spec.id, favoriteChannelIds) }
-            LiveHubTile(
-                id = spec.id,
-                label = spec.label,
-                icon = spec.icon,
-                orbStyle = spec.orbStyle,
-                glowColor = spec.glowColor,
-                count = count,
-                customLogoUrl = resolveTileLogoUrl(spec.id, spec.label)
-            )
-        }.filter { tile ->
-            tile.id == "All" || tile.id == "Favorites" || channels.isEmpty() || tile.count > 0
+    // Build dynamic Categories matching PlayFy order & logos + webapp LiveTvScreen.tsx
+    val categoryTiles = remember(channels, categoryLogos, playfyCategoriesOrdered, favoriteChannelIds, serverBase) {
+        if (channels.isEmpty()) {
+            return@remember CURATED_CATEGORIES_SPEC.map { spec ->
+                LiveHubTile(
+                    id = spec.id,
+                    label = spec.label,
+                    icon = spec.icon,
+                    orbStyle = spec.orbStyle,
+                    glowColor = spec.glowColor,
+                    count = 0,
+                    customLogoUrl = resolveTileLogoUrl(spec.id, spec.label)
+                )
+            }
         }
+
+        data class CatBucket(val label: String, var count: Int, var sampleLogo: String?)
+        val buckets = linkedMapOf<String, CatBucket>()
+        for (ch in channels) {
+            val rawLabel = ch.group.ifBlank { ch.playlistName }.ifBlank { "General" }.trim()
+            val key = normalizeCatKey(rawLabel).ifBlank { "general" }
+            val validLogo = ch.logo?.takeIf { buildLogoCandidates(it, serverBase).isNotEmpty() }
+            val existing = buckets[key]
+            if (existing == null) {
+                buckets[key] = CatBucket(rawLabel, 1, validLogo)
+            } else {
+                existing.count += 1
+                if (existing.sampleLogo == null && validLogo != null) {
+                    existing.sampleLogo = validLogo
+                }
+            }
+        }
+
+        val playfyOrder = hashMapOf<String, Int>()
+        val playfyMetaMap = hashMapOf<String, AvoRepository.PlayFyCategoryMeta>()
+        playfyCategoriesOrdered.forEachIndexed { idx, meta ->
+            val mk = normalizeCatKey(meta.title)
+            if (mk.isNotBlank()) {
+                playfyOrder[mk] = idx
+                playfyMetaMap[mk] = meta
+            }
+        }
+
+        val dynamicTiles = buckets.entries
+            .sortedWith(
+                compareBy<Map.Entry<String, CatBucket>>(
+                    { playfyOrder[it.key] ?: 500 },
+                    { -it.value.count },
+                    { it.value.label.lowercase() }
+                )
+            )
+            .map { (key, info) ->
+                val directMeta = playfyMetaMap[key] ?: playfyCategoriesOrdered.firstOrNull { m ->
+                    val mk = normalizeCatKey(m.title)
+                    mk.isNotBlank() && (mk.contains(key) || key.contains(mk))
+                }
+                val logoUrl = directMeta?.logo?.takeIf { buildLogoCandidates(it, serverBase).isNotEmpty() }
+                    ?: resolveTileLogoUrl(info.label, info.label)
+                    ?: info.sampleLogo
+                val (orb, glow) = resolveNetworkOrbStyle(info.label)
+                LiveHubTile(
+                    id = info.label,
+                    label = info.label,
+                    icon = Icons.Rounded.Tv,
+                    orbStyle = orb,
+                    glowColor = glow,
+                    count = info.count,
+                    customLogoUrl = logoUrl
+                )
+            }
+
+        val favCount = channels.count { favoriteChannelIds.contains(it.id) }
+        val allTile = LiveHubTile(
+            id = "All",
+            label = "All Live",
+            icon = Icons.Rounded.Tv,
+            orbStyle = OrbStyle.ALL,
+            glowColor = Color(0xFF3B82F6),
+            count = channels.size,
+            customLogoUrl = null
+        )
+        val favTile = if (favCount > 0) {
+            LiveHubTile(
+                id = "Favorites",
+                label = "Favorites",
+                icon = Icons.Rounded.Favorite,
+                orbStyle = OrbStyle.FAVORITES,
+                glowColor = Color(0xFFEF4444),
+                count = favCount,
+                customLogoUrl = null
+            )
+        } else null
+
+        listOfNotNull(allTile, favTile) + dynamicTiles
     }
 
-    // Build Broadcast Networks dynamically from loaded PlayFy/CricFy channels
+    // Build Broadcast Networks dynamically from loaded PlayFy/CricFy channels using authentic PlayFy & CricFy logos
     val networkTiles = remember(channels, categoryLogos) {
         val map = linkedMapOf<String, Pair<String, Int>>()
         for (ch in channels) {
@@ -1251,12 +1424,12 @@ fun LiveTvScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                        Text(
-                                            text = "Categories",
-                                            color = Color.White,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                    Text(
+                                        text = "Categories",
+                                        color = Color.White,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
@@ -1726,7 +1899,6 @@ fun LiveTvScreen(
                 }
             }
         }
-    }
 
     // Multi-Feed Stream Picker Sheet
     if (pickerFeeds.isNotEmpty()) {
@@ -1772,8 +1944,9 @@ fun LiveTvScreen(
                                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                                 .clickable(enabled = resolvingChannelId == null) {
                                     val chosen = feed
+                                    val siblings = pickerFeeds.filter { it.streamUrl != chosen.streamUrl }
                                     pickerFeeds = emptyList()
-                                    openChannelPlayback(chosen, overrideTitle = pickerTitle)
+                                    openChannelPlayback(chosen, overrideTitle = pickerTitle, siblingFeeds = siblings)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1810,6 +1983,7 @@ fun LiveTvScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
         }
+    }
     }
 }
 
@@ -2274,7 +2448,7 @@ private fun LiveEventMatchCard(
                         modifier = Modifier.weight(1f, fill = false).padding(end = 10.dp)
                     )
                     TeamCircularEmblem(
-                        imageUrl = event.teamBFlag,
+                        imageUrl = event.teamBFlag ?: event.imageUrl,
                         fallbackLabel = event.teamB,
                         sizeDp = 42,
                         serverBase = serverBase
@@ -2319,8 +2493,19 @@ private fun LiveEventMatchCard(
             }
         }
 
-        val ctaBrush = Brush.horizontalGradient(listOf(Color(0xFFFF0E3A), Color(0xFFD90429)))
-        val ctaLabel = if (isTeamMatch) "Watch Match" else "Watch Event"
+        val isUpcomingNoStream = event.status == "upcoming" && !event.hasDedicatedStream && event.channels.isEmpty()
+        val ctaBrush = if (isUpcomingNoStream) {
+            Brush.horizontalGradient(listOf(Color(0xFF1E3A8A), Color(0xFF0284C7)))
+        } else {
+            Brush.horizontalGradient(listOf(Color(0xFFFF0E3A), Color(0xFFD90429)))
+        }
+        val ctaLabel = when {
+            isUpcomingNoStream && event.startTimeMs > nowMs ->
+                "Upcoming · Starts at ${formatClockTime(event.startTimeMs)}"
+            isUpcomingNoStream -> "Scheduled · Streams Open Soon"
+            isTeamMatch -> "Watch Match"
+            else -> "Watch Event"
+        }
 
         Row(
             modifier = Modifier
@@ -2338,13 +2523,20 @@ private fun LiveEventMatchCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Loading Streams...", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
             } else {
-                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(
+                    imageVector = if (isUpcomingNoStream) Icons.Rounded.Event else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isUpcomingNoStream) 18.dp else 20.dp)
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = ctaLabel,
                     color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = if (isUpcomingNoStream) 13.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -2399,261 +2591,275 @@ private fun TeamCircularEmblem(
 }
 
 @Composable
+private fun LiveCategoryOrbFallback(tile: LiveHubTile, sizeDp: Int) {
+    when (tile.orbStyle) {
+        OrbStyle.FLAG_BANGLA -> Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(Color(0xFF006A4E))
+            drawCircle(
+                color = Color(0xFFF42A41),
+                radius = size.minDimension * 0.25f,
+                center = Offset(size.width * 0.48f, size.height * 0.5f)
+            )
+        }
+        OrbStyle.FLAG_INDIA -> Canvas(modifier = Modifier.fillMaxSize()) {
+            val h3 = size.height / 3f
+            drawRect(Color(0xFFFF9933), topLeft = Offset.Zero, size = Size(size.width, h3))
+            drawRect(Color.White, topLeft = Offset(0f, h3), size = Size(size.width, h3))
+            drawRect(Color(0xFF138808), topLeft = Offset(0f, h3 * 2f), size = Size(size.width, h3))
+            val r = h3 * 0.42f
+            drawCircle(Color(0xFF000080), radius = r, style = Stroke(width = size.minDimension * 0.04f))
+            drawCircle(Color(0xFF000080), radius = size.minDimension * 0.04f)
+        }
+        OrbStyle.FLAG_USA -> Canvas(modifier = Modifier.fillMaxSize()) {
+            val stripes = 11
+            val sh = size.height / stripes
+            for (i in 0 until stripes) {
+                drawRect(
+                    color = if (i % 2 == 0) Color(0xFFB22234) else Color.White,
+                    topLeft = Offset(0f, i * sh),
+                    size = Size(size.width, sh + 0.5f)
+                )
+            }
+            drawRect(Color(0xFF3C3B6E), topLeft = Offset.Zero, size = Size(size.width * 0.48f, size.height * 0.54f))
+            for (row in 0..3) {
+                for (col in 0..3) {
+                    drawCircle(
+                        Color.White,
+                        radius = size.minDimension * 0.025f,
+                        center = Offset(size.width * (0.09f + col * 0.1f), size.height * (0.10f + row * 0.11f))
+                    )
+                }
+            }
+        }
+        OrbStyle.FLAG_SPAIN -> Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(Color(0xFFAA151B), topLeft = Offset.Zero, size = Size(size.width, size.height * 0.27f))
+            drawRect(Color(0xFFF1BF00), topLeft = Offset(0f, size.height * 0.27f), size = Size(size.width, size.height * 0.46f))
+            drawRect(Color(0xFFAA151B), topLeft = Offset(0f, size.height * 0.73f), size = Size(size.width, size.height * 0.27f))
+            drawCircle(Color(0xFFAA151B), radius = size.minDimension * 0.10f, center = Offset(size.width * 0.36f, size.height * 0.5f))
+        }
+        OrbStyle.FLAG_UK -> Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(Color(0xFF012169))
+            val w = size.width
+            val h = size.height
+            drawLine(Color.White, Offset.Zero, Offset(w, h), strokeWidth = w * 0.20f)
+            drawLine(Color.White, Offset(w, 0f), Offset(0f, h), strokeWidth = w * 0.20f)
+            drawLine(Color(0xFFC8102E), Offset.Zero, Offset(w, h), strokeWidth = w * 0.09f)
+            drawLine(Color(0xFFC8102E), Offset(w, 0f), Offset(0f, h), strokeWidth = w * 0.09f)
+            drawRect(Color.White, topLeft = Offset(w * 0.37f, 0f), size = Size(w * 0.26f, h))
+            drawRect(Color.White, topLeft = Offset(0f, h * 0.37f), size = Size(w, h * 0.26f))
+            drawRect(Color(0xFFC8102E), topLeft = Offset(w * 0.42f, 0f), size = Size(w * 0.16f, h))
+            drawRect(Color(0xFFC8102E), topLeft = Offset(0f, h * 0.42f), size = Size(w, h * 0.16f))
+        }
+        OrbStyle.FLAG_PAKISTAN -> Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(Color.White, topLeft = Offset.Zero, size = Size(size.width * 0.28f, size.height))
+            drawRect(Color(0xFF01411C), topLeft = Offset(size.width * 0.28f, 0f), size = Size(size.width * 0.72f, size.height))
+            drawCircle(Color.White, radius = size.minDimension * 0.22f, center = Offset(size.width * 0.62f, size.height * 0.50f))
+            drawCircle(Color(0xFF01411C), radius = size.minDimension * 0.18f, center = Offset(size.width * 0.67f, size.height * 0.46f))
+            drawCircle(Color.White, radius = size.minDimension * 0.055f, center = Offset(size.width * 0.72f, size.height * 0.38f))
+        }
+        OrbStyle.SPORTS -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFE50914), Color(0xFFB91C1C)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Whatshot, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.52f).dp))
+        }
+        OrbStyle.CRICKET -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF047857)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.SportsCricket, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.FOOTBALL -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.SportsSoccer, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.NEWS -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFFFACC15)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Newspaper, null, tint = Color(0xFF111827), modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.KIDS -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF14B8A6), Color(0xFF7C3AED)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.ChildCare, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.INFOTAINMENT -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFF38BDF8)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Info, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.ENTERTAINMENT -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFA855F7), Color(0xFFEC4899)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.LiveTv, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.MOVIES -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFF4F46E5)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Movie, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.MUSIC -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFEC4899), Color(0xFFDB2777)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.SONYLIV -> Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF9333EA), Color(0xFFF97316)))
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("SONY", color = Color.White, fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.ExtraBold)
+                Text("liv", color = Color(0xFFFEF08A), fontSize = (sizeDp * 0.22f).sp, fontWeight = FontWeight.Black)
+            }
+        }
+        OrbStyle.VZY -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0D)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Vzy", color = Color(0xFFFACC15), fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.FANCODE -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFFEA580C)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("FC", color = Color.White, fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.SONY_IN -> Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFFDC2626), Color(0xFF7C3AED)))
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("SONY", color = Color.White, fontSize = (sizeDp * 0.21f).sp, fontWeight = FontWeight.ExtraBold)
+        }
+        OrbStyle.ZEE5_IND -> Box(
+            modifier = Modifier.fillMaxSize().background(Color.White).border(3.dp, Color(0xFFEC4899), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("ZEE5", color = Color(0xFF0F172A), fontSize = (sizeDp * 0.20f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.JIO_TV_IN -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFFDC2626)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("JioTV", color = Color.White, fontSize = (sizeDp * 0.20f).sp, fontWeight = FontWeight.Bold)
+        }
+        OrbStyle.JIO_TV_PLUS -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFF090A0F)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Jio+", color = Color.White, fontSize = (sizeDp * 0.22f).sp, fontWeight = FontWeight.ExtraBold)
+        }
+        OrbStyle.TATAPLAY -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFF090A0F)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("PL>Y", color = Color(0xFFEC4899), fontSize = (sizeDp * 0.23f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.VOOT_IN -> Box(
+            modifier = Modifier.fillMaxSize().background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("voot", color = Color(0xFF7C3AED), fontSize = (sizeDp * 0.28f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.TOFFEE -> Box(
+            modifier = Modifier.fillMaxSize().background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("TOFFEE", color = Color(0xFFDB2777), fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.ZEE5_HD -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFF1F1D2B)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Z5", color = Color.White, fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.AKASH_GO -> Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.linearGradient(listOf(Color(0xFFE11D48), Color(0xFF0284C7)))
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("GO", color = Color.White, fontSize = (sizeDp * 0.28f).sp, fontWeight = FontWeight.Black)
+        }
+        OrbStyle.PISHOW -> Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.linearGradient(listOf(Color(0xFFEA580C), Color(0xFFDC2626)))
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("PiSHOW", color = Color.White, fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.ExtraBold)
+        }
+        OrbStyle.WORLD_TV -> Box(
+            modifier = Modifier.fillMaxSize().background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Public, null, tint = Color(0xFF0284C7), modifier = Modifier.size((sizeDp * 0.56f).dp))
+        }
+        OrbStyle.FAVORITES -> Box(
+            modifier = Modifier.fillMaxSize().background(Color(0xFF7F1D1D)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size((sizeDp * 0.52f).dp))
+        }
+        OrbStyle.ALL -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF1D4ED8)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Tv, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
+        }
+        OrbStyle.GENERIC -> Box(
+            modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))),
+            contentAlignment = Alignment.Center
+        ) {
+            val init = tile.label.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
+            Text(init, color = Color.White, fontSize = (sizeDp * 0.26f).sp, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+@Composable
 private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int, serverBase: String) {
     val logoUrls = remember(tile.customLogoUrl, serverBase) { buildLogoCandidates(tile.customLogoUrl, serverBase) }
+    val isFlagLogo = remember(tile.customLogoUrl) {
+        tile.customLogoUrl.orEmpty().contains("flagcdn.com", ignoreCase = true)
+    }
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
-            .background(Color(0xFF121826))
+            .background(Color(0xFF0E1424))
             .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        when (tile.orbStyle) {
-            OrbStyle.FLAG_BANGLA -> Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(Color(0xFF006A4E))
-                drawCircle(
-                    color = Color(0xFFF42A41),
-                    radius = size.minDimension * 0.25f,
-                    center = Offset(size.width * 0.48f, size.height * 0.5f)
-                )
-            }
-            OrbStyle.FLAG_INDIA -> Canvas(modifier = Modifier.fillMaxSize()) {
-                val h3 = size.height / 3f
-                drawRect(Color(0xFFFF9933), topLeft = Offset.Zero, size = Size(size.width, h3))
-                drawRect(Color.White, topLeft = Offset(0f, h3), size = Size(size.width, h3))
-                drawRect(Color(0xFF138808), topLeft = Offset(0f, h3 * 2f), size = Size(size.width, h3))
-                val r = h3 * 0.42f
-                drawCircle(Color(0xFF000080), radius = r, style = Stroke(width = size.minDimension * 0.04f))
-                drawCircle(Color(0xFF000080), radius = size.minDimension * 0.04f)
-            }
-            OrbStyle.FLAG_USA -> Canvas(modifier = Modifier.fillMaxSize()) {
-                val stripes = 11
-                val sh = size.height / stripes
-                for (i in 0 until stripes) {
-                    drawRect(
-                        color = if (i % 2 == 0) Color(0xFFB22234) else Color.White,
-                        topLeft = Offset(0f, i * sh),
-                        size = Size(size.width, sh + 0.5f)
-                    )
-                }
-                drawRect(Color(0xFF3C3B6E), topLeft = Offset.Zero, size = Size(size.width * 0.48f, size.height * 0.54f))
-                for (row in 0..3) {
-                    for (col in 0..3) {
-                        drawCircle(
-                            Color.White,
-                            radius = size.minDimension * 0.025f,
-                            center = Offset(size.width * (0.09f + col * 0.1f), size.height * (0.10f + row * 0.11f))
-                        )
-                    }
-                }
-            }
-            OrbStyle.FLAG_SPAIN -> Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(Color(0xFFAA151B), topLeft = Offset.Zero, size = Size(size.width, size.height * 0.27f))
-                drawRect(Color(0xFFF1BF00), topLeft = Offset(0f, size.height * 0.27f), size = Size(size.width, size.height * 0.46f))
-                drawRect(Color(0xFFAA151B), topLeft = Offset(0f, size.height * 0.73f), size = Size(size.width, size.height * 0.27f))
-                drawCircle(Color(0xFFAA151B), radius = size.minDimension * 0.10f, center = Offset(size.width * 0.36f, size.height * 0.5f))
-            }
-            OrbStyle.FLAG_UK -> Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(Color(0xFF012169))
-                val w = size.width
-                val h = size.height
-                drawLine(Color.White, Offset.Zero, Offset(w, h), strokeWidth = w * 0.20f)
-                drawLine(Color.White, Offset(w, 0f), Offset(0f, h), strokeWidth = w * 0.20f)
-                drawLine(Color(0xFFC8102E), Offset.Zero, Offset(w, h), strokeWidth = w * 0.09f)
-                drawLine(Color(0xFFC8102E), Offset(w, 0f), Offset(0f, h), strokeWidth = w * 0.09f)
-                drawRect(Color.White, topLeft = Offset(w * 0.37f, 0f), size = Size(w * 0.26f, h))
-                drawRect(Color.White, topLeft = Offset(0f, h * 0.37f), size = Size(w, h * 0.26f))
-                drawRect(Color(0xFFC8102E), topLeft = Offset(w * 0.42f, 0f), size = Size(w * 0.16f, h))
-                drawRect(Color(0xFFC8102E), topLeft = Offset(0f, h * 0.42f), size = Size(w, h * 0.16f))
-            }
-            OrbStyle.FLAG_PAKISTAN -> Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(Color.White, topLeft = Offset.Zero, size = Size(size.width * 0.28f, size.height))
-                drawRect(Color(0xFF01411C), topLeft = Offset(size.width * 0.28f, 0f), size = Size(size.width * 0.72f, size.height))
-                drawCircle(Color.White, radius = size.minDimension * 0.22f, center = Offset(size.width * 0.62f, size.height * 0.50f))
-                drawCircle(Color(0xFF01411C), radius = size.minDimension * 0.18f, center = Offset(size.width * 0.67f, size.height * 0.46f))
-                drawCircle(Color.White, radius = size.minDimension * 0.055f, center = Offset(size.width * 0.72f, size.height * 0.38f))
-            }
-            OrbStyle.SPORTS -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFE50914), Color(0xFFB91C1C)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Whatshot, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.52f).dp))
-            }
-            OrbStyle.CRICKET -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF047857)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.SportsCricket, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.FOOTBALL -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.SportsSoccer, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.NEWS -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFFFACC15)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Newspaper, null, tint = Color(0xFF111827), modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.KIDS -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF14B8A6), Color(0xFF7C3AED)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.ChildCare, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.INFOTAINMENT -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF38BDF8)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Info, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.ENTERTAINMENT -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFA855F7), Color(0xFFEC4899)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.LiveTv, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.MOVIES -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFF4F46E5)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Movie, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.MUSIC -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFEC4899), Color(0xFFDB2777)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.SONYLIV -> Box(
-                modifier = Modifier.fillMaxSize().background(
-                    Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF9333EA), Color(0xFFF97316)))
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("SONY", color = Color.White, fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.ExtraBold)
-                    Text("liv", color = Color(0xFFFEF08A), fontSize = (sizeDp * 0.22f).sp, fontWeight = FontWeight.Black)
-                }
-            }
-            OrbStyle.VZY -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0D)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Vzy", color = Color(0xFFFACC15), fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.FANCODE -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFFEA580C)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("FC", color = Color.White, fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.SONY_IN -> Box(
-                modifier = Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFFDC2626), Color(0xFF7C3AED)))
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("SONY", color = Color.White, fontSize = (sizeDp * 0.21f).sp, fontWeight = FontWeight.ExtraBold)
-            }
-            OrbStyle.ZEE5_IND -> Box(
-                modifier = Modifier.fillMaxSize().background(Color.White).border(3.dp, Color(0xFFEC4899), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("ZEE5", color = Color(0xFF0F172A), fontSize = (sizeDp * 0.20f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.JIO_TV_IN -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFFDC2626)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("JioTV", color = Color.White, fontSize = (sizeDp * 0.20f).sp, fontWeight = FontWeight.Bold)
-            }
-            OrbStyle.JIO_TV_PLUS -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF090A0F)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Jio+", color = Color.White, fontSize = (sizeDp * 0.22f).sp, fontWeight = FontWeight.ExtraBold)
-            }
-            OrbStyle.TATAPLAY -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF090A0F)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("PL>Y", color = Color(0xFFEC4899), fontSize = (sizeDp * 0.23f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.VOOT_IN -> Box(
-                modifier = Modifier.fillMaxSize().background(Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("voot", color = Color(0xFF7C3AED), fontSize = (sizeDp * 0.28f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.TOFFEE -> Box(
-                modifier = Modifier.fillMaxSize().background(Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("TOFFEE", color = Color(0xFFDB2777), fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.ZEE5_HD -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF1F1D2B)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Z5", color = Color.White, fontSize = (sizeDp * 0.30f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.AKASH_GO -> Box(
-                modifier = Modifier.fillMaxSize().background(
-                    Brush.linearGradient(listOf(Color(0xFFE11D48), Color(0xFF0284C7)))
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("GO", color = Color.White, fontSize = (sizeDp * 0.28f).sp, fontWeight = FontWeight.Black)
-            }
-            OrbStyle.PISHOW -> Box(
-                modifier = Modifier.fillMaxSize().background(
-                    Brush.linearGradient(listOf(Color(0xFFEA580C), Color(0xFFDC2626)))
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("PiSHOW", color = Color.White, fontSize = (sizeDp * 0.17f).sp, fontWeight = FontWeight.ExtraBold)
-            }
-            OrbStyle.WORLD_TV -> Box(
-                modifier = Modifier.fillMaxSize().background(Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Public, null, tint = Color(0xFF0284C7), modifier = Modifier.size((sizeDp * 0.56f).dp))
-            }
-            OrbStyle.FAVORITES -> Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF7F1D1D)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size((sizeDp * 0.52f).dp))
-            }
-            OrbStyle.ALL -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF1D4ED8)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Tv, null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.50f).dp))
-            }
-            OrbStyle.GENERIC -> Box(
-                modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))),
-                contentAlignment = Alignment.Center
-            ) {
-                val init = tile.label.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
-                Text(init, color = Color.White, fontSize = (sizeDp * 0.26f).sp, fontWeight = FontWeight.ExtraBold)
-            }
-        }
-
         if (logoUrls.isNotEmpty()) {
             ResilientUrlImage(
                 urls = logoUrls,
                 contentDescription = tile.label,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .padding(3.dp)
+                contentScale = if (isFlagLogo) ContentScale.Crop else ContentScale.Fit,
+                shape = CircleShape,
+                showShimmerWhileLoading = true,
+                modifier = if (isFlagLogo) {
+                    Modifier.fillMaxSize().clip(CircleShape)
+                } else {
+                    Modifier.fillMaxSize().padding((sizeDp * 0.14f).dp)
+                },
+                fallbackContent = {
+                    LiveCategoryOrbFallback(tile = tile, sizeDp = sizeDp)
+                }
             )
+        } else {
+            LiveCategoryOrbFallback(tile = tile, sizeDp = sizeDp)
         }
     }
 }
@@ -2680,8 +2886,8 @@ private fun formatDurationShort(diffMs: Long): String {
 
 private fun formatClockTime(epochMs: Long): String {
     return try {
-        val sdf = SimpleDateFormat("hh:mm a", Locale.US)
-        sdf.format(Date(epochMs)).lowercase(Locale.US)
+        val sdf = SimpleDateFormat("d MMM · hh:mm a", Locale.US)
+        sdf.format(Date(epochMs))
     } catch (_: Exception) {
         ""
     }

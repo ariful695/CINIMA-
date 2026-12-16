@@ -144,6 +144,28 @@ object PlayerPlaybackNetworking {
         return isStorageHost || hasSigParams
     }
 
+    private fun isLiveOrHeaderSensitiveRequest(request: Request): Boolean {
+        val urlStr = request.url.toString().lowercase()
+        val host = request.url.host.lowercase()
+        val hasExplicitRefOrOrigin =
+            !request.header("Referer").isNullOrBlank() || !request.header("Origin").isNullOrBlank()
+        if (hasExplicitRefOrOrigin) return true
+        return urlStr.contains(".m3u8") ||
+            urlStr.contains(".mpd") ||
+            urlStr.contains(".m4s") ||
+            urlStr.contains("/api/stream-proxy") ||
+            host.contains("aiv-cdn.net") ||
+            host.contains("pv-cdn.net") ||
+            host.contains("fancode") ||
+            host.contains("sonyliv") ||
+            host.contains("akamaized") ||
+            host.contains("cloudfront") ||
+            host.contains("jiotv") ||
+            host.contains("zee5") ||
+            host.contains("toffee") ||
+            host.contains("willow")
+    }
+
     private fun requiresNativePlayerUserAgent(host: String): Boolean {
         val h = host.lowercase()
         return h in nativeUaPreferredHosts ||
@@ -155,7 +177,7 @@ object PlayerPlaybackNetworking {
     private fun nextFallbackRequest(request: Request, response: Response): Request? {
         val isUaBlocked = response.code == 428 || response.code == 403
         val hasBrowserUa = (request.header("User-Agent") ?: "").startsWith("Mozilla/5.0")
-        if (isUaBlocked && hasBrowserUa) {
+        if (isUaBlocked && hasBrowserUa && !isLiveOrHeaderSensitiveRequest(request)) {
             nativeUaPreferredHosts.add(request.url.host.lowercase())
             return request.newBuilder()
                 .header("User-Agent", NATIVE_PLAYER_USER_AGENT)
@@ -219,7 +241,7 @@ object PlayerPlaybackNetworking {
                 }.build()
 
                 val targetHost = current.url.host.lowercase()
-                if (requiresNativePlayerUserAgent(targetHost)) {
+                if (requiresNativePlayerUserAgent(targetHost) && !isLiveOrHeaderSensitiveRequest(current)) {
                     val ua = current.header("User-Agent").orEmpty()
                     if (ua.startsWith("Mozilla/5.0") || ua.isBlank()) {
                         current = current.newBuilder()

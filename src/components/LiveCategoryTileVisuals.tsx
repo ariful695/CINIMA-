@@ -139,19 +139,34 @@ export const LiveCategoryOrbBadge: React.FC<OrbVisualProps> = ({ id, label, logo
   const dim = size === 'sm' ? 'h-12 w-12' : 'h-16 w-16 sm:h-20 sm:w-20';
   const iconCls = size === 'sm' ? 'h-5 w-5' : 'h-8 w-8 sm:h-9 sm:w-9';
 
+  const cleanLogoInput = (logoUrl || '').trim();
+  const isPlaceholderLogo =
+    !cleanLogoInput ||
+    /^(?:null|undefined|none|n\/a|false|-)$/i.test(cleanLogoInput) ||
+    cleanLogoInput.toLowerCase().includes('iconexperience.com') ||
+    cleanLogoInput.toLowerCase().includes('/unknown.png');
+
   const safeLogoUrl =
-    logoUrl && /^https?:\/\//i.test(logoUrl)
-      ? logoUrl.startsWith('http://') && typeof window !== 'undefined' && window.location.protocol === 'https:'
-        ? resolveApiUrl(`/api/proxy?url=${encodeURIComponent(logoUrl)}`)
-        : logoUrl
-      : logoUrl && logoUrl.startsWith('/')
-      ? logoUrl
+    !isPlaceholderLogo && /^https?:\/\//i.test(cleanLogoInput)
+      ? cleanLogoInput.startsWith('http://') &&
+        typeof window !== 'undefined' &&
+        window.location.protocol === 'https:'
+        ? resolveApiUrl(`/api/proxy?url=${encodeURIComponent(cleanLogoInput)}`)
+        : cleanLogoInput
+      : !isPlaceholderLogo && cleanLogoInput.startsWith('/')
+      ? cleanLogoInput
       : undefined;
+
+  const isFlagUrl = Boolean(safeLogoUrl && /flagcdn\.com/i.test(safeLogoUrl));
 
   const renderInner = () => {
     if (safeLogoUrl && !imgFailed) {
       return (
-        <div className="h-full w-full bg-[#0d1220] flex items-center justify-center overflow-hidden">
+        <div
+          className={`h-full w-full flex items-center justify-center overflow-hidden ${
+            isFlagUrl ? 'bg-[#0d1220]' : 'bg-[#0e1424] p-1.5'
+          }`}
+        >
           <img
             src={safeLogoUrl}
             alt={label}
@@ -159,7 +174,11 @@ export const LiveCategoryOrbBadge: React.FC<OrbVisualProps> = ({ id, label, logo
             decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover scale-[1.05]"
+            className={
+              isFlagUrl
+                ? 'h-full w-full object-cover'
+                : 'h-full w-full object-contain'
+            }
           />
         </div>
       );
