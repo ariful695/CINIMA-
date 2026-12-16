@@ -1966,6 +1966,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
+            val allBody = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json?all=1", 16)
+            if (!allBody.isNullOrBlank()) {
+                try {
+                    val metas = JSONObject(allBody).optJSONArray("metas")
+                    val parsed = parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
+                    if (parsed.isNotEmpty()) {
+                        return@async parsed
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
             if (catTitles.isEmpty()) {
                 val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 20)
                 if (!body.isNullOrBlank()) {
@@ -1981,13 +1993,13 @@ class AvoRepository(private val prefs: AppPreferences) {
             val priorityRegex = Regex("sport|cricket|football|soccer|fancode|sony|zee|jio|bangla|india|news|uk|usa|united states|spain|pak|tapmad|toffee|vzy|voot|tataplay|akash|pishow|world|icc|tubi|sun nxt", RegexOption.IGNORE_CASE)
             val prioritized = (catTitles.filter { priorityRegex.containsMatchIn(it) } + catTitles)
                 .distinct()
-                .take(48)
+                .take(32)
 
-            prioritized.chunked(10).flatMap { batch ->
+            prioritized.chunked(12).flatMap { batch ->
                 batch.map { catTitle ->
                     async {
                         val catUrl = "${baseUrl()}/api/playfy/catalog/tv/playfy_channels/genre=${encode(catTitle)}.json"
-                        val body = getText(catUrl, 16) ?: return@async emptyList<LiveChannel>()
+                        val body = getText(catUrl, 12) ?: return@async emptyList<LiveChannel>()
                         try {
                             val metas = JSONObject(body).optJSONArray("metas")
                             parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", catTitle)

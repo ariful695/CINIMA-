@@ -209,9 +209,13 @@ class DisguisedHlsDataSource(
             val isDisguisedMime = rawContentType.startsWith("image/") ||
                 rawContentType.startsWith("text/plain") ||
                 rawContentType.startsWith("text/javascript") ||
-                rawContentType.startsWith("application/javascript")
+                rawContentType.startsWith("application/javascript") ||
+                rawContentType.startsWith("text/html")
             if (isDisguisedExt || isDisguisedMime) {
-                headers["Content-Type"] = listOf("video/mp2t")
+                val pBuf = prefixBuffer
+                val isExtM3u = pBuf != null && pBuf.size >= 7 && String(pBuf, 0, minOf(pBuf.size, 16), Charsets.US_ASCII).contains("#EXTM3U", true)
+                val assignedMime = if (isExtM3u) "application/vnd.apple.mpegurl" else "video/mp2t"
+                headers["Content-Type"] = listOf(assignedMime)
             }
         }
         return headers

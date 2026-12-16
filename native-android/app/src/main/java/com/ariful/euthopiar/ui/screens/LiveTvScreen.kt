@@ -474,7 +474,17 @@ fun LiveTvScreen(
         scope.launch {
             if (isManualRefresh) refreshing = true else loading = true
             try {
-                val chList = repository.getLiveChannels()
+                // Fetch events and channels in parallel so Live Matches render instantly (<150ms)
+                val channelsDeferred = async { repository.getLiveChannels() }
+                val eventsDeferred = async {
+                    val logos = repository.getPlayFyCategoryLogos()
+                    categoryLogos = logos
+                    playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()
+                    repository.getLiveEvents(emptyList())
+                }
+                events = eventsDeferred.await()
+                loading = false
+                val chList = channelsDeferred.await()
                 channels = chList
                 categoryLogos = repository.getPlayFyCategoryLogos()
                 playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()

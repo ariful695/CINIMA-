@@ -523,10 +523,11 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun hexOrB64ToBase64Url(input: String): String {
         val clean = input.trim()
-        if (clean.matches(Regex("^[0-9a-fA-F]{32}$"))) {
+        val unhyphenated = clean.replace("-", "")
+        if (unhyphenated.matches(Regex("^[0-9a-fA-F]{32}$"))) {
             val bytes = ByteArray(16)
             for (i in 0 until 16) {
-                bytes[i] = clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+                bytes[i] = unhyphenated.substring(i * 2, i * 2 + 2).toInt(16).toByte()
             }
             return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
         }
@@ -2149,7 +2150,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> {
                         uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
-                        uiHandler.postDelayed(bufferingTimeout, 32_000L)
+                        uiHandler.postDelayed(bufferingTimeout, 12_000L)
                         if (!uiP2pVisible) {
                             uiIsBuffering = true
                         }
