@@ -113,6 +113,7 @@ import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
