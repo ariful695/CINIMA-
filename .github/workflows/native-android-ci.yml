@@ -47,7 +47,9 @@ jobs:
 
       - name: Build debug APK
         working-directory: native-android
-        run: gradle assembleDebug --no-daemon --console=plain
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --console=plain
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
