@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.304",
-  "latestVersionCode": 304,
+  "latestVersion": "1.2.306",
+  "latestVersionCode": 306,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.304-304/AVOPLAY.apk",
-  "sha256": "eedcdbc7c5c1d21a6f163860f18485d3c9d9c395dedee69861303ca8559ec134",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.306-306/AVOPLAY.apk",
+  "sha256": "2eb23a6875fdec2b6f4997ecc14758511b20d9f7508866e68bb899c3dbdefe2e",
   "fileSizeBytes": 20884615,
-  "releaseNotes": "• fix(android): import Uri for ClearKey parsing\n• fix(android): normalize ClearKey query parameters\n• fix(android): restore LiveTvScreen composable scope\n• fix(android): keep category header contents in Compose row\n• fix(ui): correct closing braces in LiveTvScreen layout hierarchy",
+  "releaseNotes": "• Fix player loading indicator import\n• Fix movie resume timing and configurable prebuffering\n• fix(android): import Uri for ClearKey parsing\n• fix(android): normalize ClearKey query parameters",
   "forceUpdate": false,
-  "updatedAt": "2026-12-15T13:52:49.306Z"
+  "updatedAt": "2026-12-16T04:31:55.781Z"
 }
