@@ -48,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,8 +99,8 @@ import com.ariful.euthopiar.ui.screens.MusicNowPlayingSheet
 import com.ariful.euthopiar.ui.screens.MusicPlayerController
 import com.ariful.euthopiar.ui.screens.MusicScreen
 import com.ariful.euthopiar.ui.screens.SearchScreen
-import com.ariful.euthopiar.ui.screens.ServerPickerSheet
 import com.ariful.euthopiar.ui.screens.SettingsScreen
+import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.AvoPlayTheme
 import com.ariful.euthopiar.update.UpdateAvailableBanner
@@ -298,7 +299,7 @@ private fun AvoPlayNativeApp(
     val appScope = rememberCoroutineScope()
 
     val detailStack = remember { mutableStateListOf<MediaItem>() }
-    var serverPickerTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
+    var autoPlayTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
     var nowPlayingInitialView by remember { mutableStateOf("player") }
     var lastBackTapMs by remember { mutableLongStateOf(0L) }
@@ -621,7 +622,7 @@ private fun AvoPlayNativeApp(
         profiles = prefs.getProfiles()
         musicController.reloadProfileHistory()
         detailStack.clear()
-        serverPickerTarget = null
+        autoPlayTarget = null
         showProfiles = false
     }
 
@@ -680,6 +681,10 @@ private fun AvoPlayNativeApp(
             }
         }
         context.startActivity(intent)
+    }
+
+    fun playMediaDirect(target: ServerPickerTarget) {
+        autoPlayTarget = target
     }
 
     fun launchLivePlayer(channel: LiveChannel) {
@@ -746,20 +751,20 @@ private fun AvoPlayNativeApp(
             posterPath = progress.posterPath,
             backdropPath = progress.backdropPath
         )
-        serverPickerTarget = ServerPickerTarget(
+        playMediaDirect(ServerPickerTarget(
             item = item,
             seasonNumber = progress.seasonNumber,
             episodeNumber = progress.episodeNumber,
             episodeTitle = progress.episodeTitle,
             initialTimeSec = progress.currentTimeSec
-        )
+        ))
     }
 
     // Native Android Back Navigation
     BackHandler {
         when {
             showNowPlayingSheet -> showNowPlayingSheet = false
-            serverPickerTarget != null -> serverPickerTarget = null
+            autoPlayTarget != null -> autoPlayTarget = null
             detailStack.isNotEmpty() -> detailStack.removeAt(detailStack.lastIndex)
             activeTab != NavTab.HOME -> activeTab = NavTab.HOME
             else -> {
@@ -792,7 +797,7 @@ private fun AvoPlayNativeApp(
                     continueWatching = continueWatching,
                     isInWatchlist = ::isInWatchlist,
                     onOpenDetails = { detailStack.add(it) },
-                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onQuickPlay = { playMediaDirect(ServerPickerTarget(it)) },
                     onResumeProgress = ::resumeWatchProgress,
                     onRemoveProgress = { key ->
                         val next = continueWatching.filterNot { it.key == key }
@@ -812,7 +817,7 @@ private fun AvoPlayNativeApp(
                     continueWatching = continueWatching,
                     isInWatchlist = ::isInWatchlist,
                     onOpenDetails = { detailStack.add(it) },
-                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onQuickPlay = { playMediaDirect(ServerPickerTarget(it)) },
                     onToggleWatchlist = ::toggleWatchlist
                 )
 
@@ -875,7 +880,7 @@ private fun AvoPlayNativeApp(
                     },
                     isInWatchlist = ::isInWatchlist,
                     onOpenDetails = { detailStack.add(it) },
-                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onQuickPlay = { playMediaDirect(ServerPickerTarget(it)) },
                     onToggleWatchlist = ::toggleWatchlist
                 )
 
@@ -925,7 +930,7 @@ private fun AvoPlayNativeApp(
                     onPlayDownloadedVideo = ::playDownloadedVideo,
                     onRemoveDownloadedVideo = ::removeDownloadedVideo,
                     onOpenDetails = { detailStack.add(it) },
-                    onQuickPlay = { serverPickerTarget = ServerPickerTarget(it) },
+                    onQuickPlay = { playMediaDirect(ServerPickerTarget(it)) },
                     onToggleWatchlist = ::toggleWatchlist,
                     onResumeProgress = ::resumeWatchProgress,
                     onRemoveProgress = { key ->
@@ -981,7 +986,7 @@ private fun AvoPlayNativeApp(
                         if (detailStack.isNotEmpty()) detailStack.removeAt(detailStack.lastIndex)
                     },
                     onToggleWatchlist = ::toggleWatchlist,
-                    onSelectTargetToPlay = { target -> serverPickerTarget = target },
+                    onSelectTargetToPlay = ::playMediaDirect,
                     onOpenSimilar = { sim -> detailStack.add(sim) }
                 )
             }
@@ -1023,20 +1028,51 @@ private fun AvoPlayNativeApp(
             }
         }
 
-        // Stream Server Picker Modal
-        val activeTarget = serverPickerTarget
-        if (activeTarget != null) {
-            ServerPickerSheet(
-                target = activeTarget,
-                repository = repository,
-                preferredQuality = preferredQuality,
-                onSelectStream = { selected, allSources, subtitles ->
-                    serverPickerTarget = null
-                    launchStreamPlayer(activeTarget, selected, allSources, subtitles)
-                },
-                onDownloadStream = { selected, sources -> downloadVideo(selected, activeTarget, sources) },
-                onDismiss = { serverPickerTarget = null }
-            )
+        // Direct movie/series playback: resolve Hindi-first, then choose the fastest usable server.
+        val activeAutoPlayTarget = autoPlayTarget
+        LaunchedEffect(activeAutoPlayTarget) {
+            val target = activeAutoPlayTarget ?: return@LaunchedEffect
+            val selection = try {
+                resolveBestAutoplayStream(repository, target, preferredQuality)
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (autoPlayTarget != target) return@LaunchedEffect
+            autoPlayTarget = null
+            if (selection == null) {
+                Toast.makeText(context, "No playable stream found. Please try again later.", Toast.LENGTH_LONG).show()
+            } else {
+                launchStreamPlayer(target, selection.selected, selection.sources, selection.subtitles)
+            }
+        }
+        if (activeAutoPlayTarget != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.82f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = AvoColors.Emerald, strokeWidth = 3.dp)
+                    Text(
+                        text = "Finding Hindi or the fastest playable stream…",
+                        color = Color.White,
+                        modifier = Modifier.padding(top = 16.dp)
+                    )
+                    Text(
+                        text = activeAutoPlayTarget.item.title,
+                        color = AvoColors.TextSecondary,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    Text(
+                        text = "Hindi preferred · Press Back to cancel",
+                        color = AvoColors.TextMuted,
+                        modifier = Modifier.padding(top = 10.dp)
+                    )
+                }
+            }
         }
 
         // Music Now Playing Modal

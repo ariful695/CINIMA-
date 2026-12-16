@@ -54,11 +54,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.request.ImageRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.EventListener
@@ -210,7 +215,7 @@ private fun isPlavioHdSource(source: StreamSource): Boolean {
 private fun websiteLanguageTags(raw: String): Set<String> {
     val value = raw.lowercase()
     val rules = linkedMapOf(
-        "Hindi" to "\\b(hindi|hin|bolly|bollywood|hindustani)\\b|\\[hin(?:di)?\\]|\\(hin(?:di)?\\)|hin[\\s._+-]+eng|eng[\\s._+-]+hin|🇮🇳",
+        "Hindi" to "\\b(hindi|hin|hi|bolly|bollywood|hindustani)\\b|\\[hin(?:di)?\\]|\\(hin(?:di)?\\)|hin[\\s._+-]+eng|eng[\\s._+-]+hin|🇮🇳",
         "Bengali" to "\\b(bengali|bangla|ben|bdix)\\b",
         "English" to "\\b(english|eng)\\b"
     )
@@ -283,6 +288,114 @@ private fun sortSourcesLikeWebsite(
             .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
             .thenByDescending { it.speedKbps ?: -1L }
     )
+
+data class AutoplayStreamSelection(
+    val selected: StreamSource,
+    val sources: List<StreamSource>,
+    val subtitles: List<SubtitleTrack>
+)
+
+private fun hasHindiAudio(source: StreamSource): Boolean =
+    websiteLanguageTags("${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()} ${source.id} ${source.url}")
+        .contains("Hindi")
+
+private fun rankAutoplaySources(sources: List<StreamSource>, preferHindi: Boolean): List<StreamSource> =
+    sources.sortedWith(
+        compareBy<StreamSource> {
+            when (it.isReachable) {
+                true -> 0
+                null -> 1
+                false -> 2
+            }
+        }
+            .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
+            .thenByDescending { it.isDirectPlayable && !it.isP2P }
+            .thenByDescending { it.speedKbps ?: -1L }
+            .thenByDescending { it.isVerified }
+            .thenBy { it.connectMs ?: Long.MAX_VALUE }
+            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
+            .thenByDescending { websiteQualityRank(it.quality) }
+            .thenByDescending { it.seeders ?: 0 }
+    )
+
+/** Resolves without displaying the picker, giving Hindi sources a short head start before speed testing. */
+suspend fun resolveBestAutoplayStream(
+    repository: AvoRepository,
+    target: ServerPickerTarget,
+    preferredQuality: String,
+    hindiSearchWindowMs: Long = 2_200L,
+    extraHindiWindowMs: Long = 500L,
+    initialSourceTimeoutMs: Long = 6_000L
+): AutoplayStreamSelection? = coroutineScope {
+    val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
+    val resolverJob = launch {
+        try {
+            repository.resolveStreamsProgressive(target).collect { result ->
+                updates.trySend(result)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        } finally {
+            updates.close()
+        }
+    }
+
+    var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList())
+    val startedAt = System.currentTimeMillis()
+    var firstSourceAt: Long? = null
+    var firstHindiAt: Long? = null
+    try {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val sourceStartedAt = firstSourceAt ?: startedAt
+            val deadline = when {
+                latest.sources.isEmpty() -> startedAt + initialSourceTimeoutMs
+                firstHindiAt != null -> minOf(sourceStartedAt + hindiSearchWindowMs, firstHindiAt!! + extraHindiWindowMs)
+                else -> sourceStartedAt + hindiSearchWindowMs
+            }
+            val remaining = deadline - now
+            if (remaining <= 0L) break
+            val next = withTimeoutOrNull(remaining) {
+                updates.receiveCatching().getOrNull()
+            } ?: break
+            latest = next
+            if (firstSourceAt == null && next.sources.isNotEmpty()) {
+                firstSourceAt = System.currentTimeMillis()
+            }
+            if (firstHindiAt == null && next.sources.any(::hasHindiAudio)) {
+                firstHindiAt = System.currentTimeMillis()
+            }
+        }
+    } finally {
+        resolverJob.cancelAndJoin()
+    }
+
+    val available = latest.sources
+        .filter { AvoRepository.isAllowedStreamLanguage(it) }
+        .distinctBy { "${it.id}::${it.url}::${it.audioLanguage}" }
+    if (available.isEmpty()) return@coroutineScope null
+
+    val hindiSources = available.filter(::hasHindiAudio)
+    val preferredPool = hindiSources.ifEmpty { available }
+    val firstPass = sortSourcesLikeWebsite(
+        preferredPool,
+        target.item.title,
+        if (hindiSources.isNotEmpty()) "Hindi" else "All",
+        preferredQuality
+    ).take(3)
+    val measured = withTimeoutOrNull(3_000L) {
+        benchmarkServerSources(firstPass)
+    } ?: firstPass
+    val measurementsByKey = measured.associateBy { "${it.id}::${it.url}::${it.audioLanguage}" }
+    val withMeasurements = available.map { source ->
+        measurementsByKey["${source.id}::${source.url}::${source.audioLanguage}"] ?: source
+    }
+    val ordered = rankAutoplaySources(withMeasurements, preferHindi = hindiSources.isNotEmpty())
+    val selected = ordered.firstOrNull { it.isReachable != false } ?: ordered.firstOrNull()
+        ?: return@coroutineScope null
+    AutoplayStreamSelection(selected, ordered, latest.subtitles)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
