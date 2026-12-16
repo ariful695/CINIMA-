@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.312",
-  "latestVersionCode": 312,
+  "latestVersion": "1.2.313",
+  "latestVersionCode": 313,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.312-312/AVOPLAY.apk",
-  "sha256": "559064e4832295caf8c1bb2b6c1878ea2f34c18c5593a72b37fb00cf208bc41c",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.313-313/AVOPLAY.apk",
+  "sha256": "0a443d6fdf8dda6f19c44db34bc0d7539d046306d6f408f5b3adb6490a8b4c6c",
   "fileSizeBytes": 20900999,
-  "releaseNotes": "• fix(android): import coroutine async extension\n• ci: enable gradle wrapper generation in workflow\n• ci: use gradle wrapper for native android builds\n• fix(player/livetv): improve live stream loading speed and player reliability",
+  "releaseNotes": "• feat(android): autoplay Hindi-first fastest movie streams\n• fix(android): import coroutine async extension\n• ci: enable gradle wrapper generation in workflow\n• ci: use gradle wrapper for native android builds",
   "forceUpdate": false,
-  "updatedAt": "2026-12-16T16:00:50.431Z"
+  "updatedAt": "2026-12-16T16:25:21.628Z"
 }
