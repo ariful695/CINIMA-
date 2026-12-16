@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.306",
-  "latestVersionCode": 306,
+  "latestVersion": "1.2.308",
+  "latestVersionCode": 308,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.306-306/AVOPLAY.apk",
-  "sha256": "2eb23a6875fdec2b6f4997ecc14758511b20d9f7508866e68bb899c3dbdefe2e",
-  "fileSizeBytes": 20884615,
-  "releaseNotes": "• Fix player loading indicator import\n• Fix movie resume timing and configurable prebuffering\n• fix(android): import Uri for ClearKey parsing\n• fix(android): normalize ClearKey query parameters",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.308-308/AVOPLAY.apk",
+  "sha256": "be28f87ca5266d2d288a9bff06842e843f4f44958d5429155ec20a0a8a8d5e82",
+  "fileSizeBytes": 20901003,
+  "releaseNotes": "• refactor(livetv): hoist CatBucket data class and improve metadata matching\n• feat: enhance HLS streaming, player networking, and repo metadata\n• Fix player loading indicator import\n• Fix movie resume timing and configurable prebuffering",
   "forceUpdate": false,
-  "updatedAt": "2026-12-16T04:31:55.781Z"
+  "updatedAt": "2026-12-16T13:54:46.101Z"
 }
