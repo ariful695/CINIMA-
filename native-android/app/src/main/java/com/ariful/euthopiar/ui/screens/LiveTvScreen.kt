@@ -146,6 +146,12 @@ private data class GroupedChannelEntry(
     val feeds: List<LiveChannel>
 )
 
+private data class CatBucket(
+    val label: String,
+    var count: Int,
+    var sampleLogo: String?
+)
+
 private data class CuratedCategorySpec(
     val id: String,
     val label: String,
@@ -817,7 +823,6 @@ fun LiveTvScreen(
             }
         }
 
-        data class CatBucket(val label: String, var count: Int, var sampleLogo: String?)
         val buckets = linkedMapOf<String, CatBucket>()
         for (ch in channels) {
             val rawLabel = ch.group.ifBlank { ch.playlistName }.ifBlank { "General" }.trim()
@@ -853,11 +858,15 @@ fun LiveTvScreen(
                 )
             )
             .map { (key, info) ->
-                val directMeta = playfyMetaMap[key] ?: playfyCategoriesOrdered.firstOrNull { m ->
-                    val mk = normalizeCatKey(m.title)
-                    mk.isNotBlank() && (mk.contains(key) || key.contains(mk))
+                val directMeta: AvoRepository.PlayFyCategoryMeta? =
+                    playfyMetaMap[key] ?: playfyCategoriesOrdered.firstOrNull { m ->
+                        val mk = normalizeCatKey(m.title)
+                        mk.isNotBlank() && (mk.contains(key) || key.contains(mk))
+                    }
+                val directLogo = directMeta?.imageUrl?.takeIf { candidate ->
+                    buildLogoCandidates(candidate, serverBase).isNotEmpty()
                 }
-                val logoUrl = directMeta?.logo?.takeIf { buildLogoCandidates(it, serverBase).isNotEmpty() }
+                val logoUrl = directLogo
                     ?: resolveTileLogoUrl(info.label, info.label)
                     ?: info.sampleLogo
                 val (orb, glow) = resolveNetworkOrbStyle(info.label)
