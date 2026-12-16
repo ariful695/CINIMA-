@@ -128,6 +128,8 @@ fun SettingsScreen(
     var seekSeconds by remember { mutableStateOf(settingPrefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)) }
     var subtitleSize by remember { mutableStateOf(settingPrefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32)) }
     var downloadQuality by remember { mutableStateOf(settingPrefs.getDownloadQuality()) }
+    var startupPrebufferSeconds by remember { mutableStateOf(settingPrefs.getStartupPrebufferSeconds()) }
+    var playerLoadingAnimation by remember { mutableStateOf(settingPrefs.getPlayerLoadingAnimationEnabled()) }
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf("settings") } // settings | providers | mylist | history
     var settingsCategory by remember { mutableStateOf("Home") }
@@ -1158,6 +1160,15 @@ fun SettingsScreen(
                         }
                         PreferenceStepperRow("Seek interval", "Double-tap forward / rewind interval", seekSeconds, "s", 5, 60, 5) {
                             seekSeconds = it; settingPrefs.setSettingInt("seek_seconds", it)
+                        }
+                        Text("PLAYER STARTUP", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(top = 12.dp))
+                        PreferenceStepperRow("Startup prebuffer", "Wait for a larger initial buffer before playing", startupPrebufferSeconds, "s", 2, 15, 1) {
+                            startupPrebufferSeconds = it
+                            settingPrefs.setStartupPrebufferSeconds(it)
+                        }
+                        PreferenceSwitchRow("Animated loading overlay", "Show the Euthopiar-style pulsing loading indicator while buffering", playerLoadingAnimation) {
+                            playerLoadingAnimation = it
+                            settingPrefs.setPlayerLoadingAnimationEnabled(it)
                         }
                         Text("OFFLINE DOWNLOADS", color = AvoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(top = 12.dp))
                         Text("Download quality", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))

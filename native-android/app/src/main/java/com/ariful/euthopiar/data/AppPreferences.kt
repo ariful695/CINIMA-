@@ -323,6 +323,20 @@ class AppPreferences(context: Context) {
         prefs.edit().putInt("player_buffer_mb", mb).apply()
     }
 
+    fun getStartupPrebufferSeconds(): Int =
+        prefs.getInt("startup_prebuffer_seconds", 5).coerceIn(2, 15)
+
+    fun setStartupPrebufferSeconds(seconds: Int) {
+        prefs.edit().putInt("startup_prebuffer_seconds", seconds.coerceIn(2, 15)).apply()
+    }
+
+    fun getPlayerLoadingAnimationEnabled(): Boolean =
+        prefs.getBoolean("player_loading_animation", true)
+
+    fun setPlayerLoadingAnimationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("player_loading_animation", enabled).apply()
+    }
+
     fun getPreferredAudioLanguages(): List<String> =
         prefs.getString("preferred_audio_languages", "hi,en").orEmpty()
             .split(",").map { it.trim().lowercase() }

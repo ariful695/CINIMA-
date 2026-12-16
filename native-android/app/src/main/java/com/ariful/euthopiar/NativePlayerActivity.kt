@@ -214,6 +214,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var respectUserSelection: Boolean = true
     private var isLive: Boolean = false
     private var startPosMs: Long = 0L
+    private var initialSeekApplied = false
     private var activeServerStartedAt: Long = 0L
 
     private var fallbackUrls: List<String> = emptyList()
@@ -267,6 +268,7 @@ class NativePlayerActivity : AppCompatActivity() {
     // Reactive Compose HUD State
     private var uiIsPlaying by mutableStateOf(false)
     private var uiIsBuffering by mutableStateOf(true)
+    private var uiLoadingAnimationEnabled by mutableStateOf(true)
     private var uiIsEnded by mutableStateOf(false)
     private var uiCurrentPosMs by mutableLongStateOf(0L)
     private var uiDurationMs by mutableLongStateOf(0L)
@@ -330,7 +332,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 val active = player
                 if (active != null) {
                     uiCurrentPosMs = active.currentPosition.coerceAtLeast(0L)
-                    uiDurationMs = active.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                    val knownDuration = active.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    if (knownDuration != null) uiDurationMs = knownDuration
                     uiBufferedPosMs = active.bufferedPosition.coerceAtLeast(0L)
                     uiIsPlaying = active.isPlaying
                     uiThroughputKbps = StreamingPlaybackCacheManager.currentThroughputKbps
@@ -359,6 +362,7 @@ class NativePlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         prefs = AppPreferences(this)
+        uiLoadingAnimationEnabled = prefs.getPlayerLoadingAnimationEnabled()
         subtitleScale = (prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32) / 18f)
         uiSubtitleScaleState = subtitleScale
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -740,11 +744,19 @@ class NativePlayerActivity : AppCompatActivity() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Material3ExpressiveLoader(
-                        size = 48.dp,
-                        color = accent,
-                        containerColor = Color(0xCC0D121F)
-                    )
+                    if (uiLoadingAnimationEnabled) {
+                        Material3ExpressiveLoader(
+                            size = 48.dp,
+                            color = accent,
+                            containerColor = Color(0xCC0D121F)
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(42.dp),
+                            color = accent,
+                            strokeWidth = 3.dp
+                        )
+                    }
                     Surface(
                         color = Color(0xCC0D121F),
                         shape = RoundedCornerShape(50),
@@ -2121,7 +2133,8 @@ class NativePlayerActivity : AppCompatActivity() {
         val loadControl = StreamingPlaybackCacheManager.buildAdaptiveLoadControl(
             context = this,
             bufferMbPref = prefs.getPlayerBufferMb(),
-            isLive = isLive
+            isLive = isLive,
+            startupPrebufferSeconds = prefs.getStartupPrebufferSeconds()
         )
 
         val defaultFactory = DefaultMediaSourceFactory(disguisedFactory, sharedExtractorsFactory!!)
@@ -2138,6 +2151,11 @@ class NativePlayerActivity : AppCompatActivity() {
         uiHandler.post(telemetryTicker)
 
         exo.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                val duration = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                if (duration != null) uiDurationMs = duration
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 uiIsPlaying = isPlaying
             }
@@ -2160,6 +2178,16 @@ class NativePlayerActivity : AppCompatActivity() {
                         uiIsBuffering = false
                         uiP2pVisible = false
                         uiErrorMsg = null
+                        val readyDuration = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                        if (readyDuration != null) uiDurationMs = readyDuration
+                        if (!initialSeekApplied && startPosMs > 0L && !isLive) {
+                            val target = if (readyDuration != null) {
+                                startPosMs.coerceAtMost((readyDuration - 1_000L).coerceAtLeast(0L))
+                            } else startPosMs
+                            exo.seekTo(target)
+                            uiCurrentPosMs = target
+                            initialSeekApplied = true
+                        }
                         applySubtitleStyle()
                         uiHandler.removeCallbacks(progressTicker)
                         uiHandler.postDelayed(progressTicker, 15_000L)
@@ -2526,6 +2554,9 @@ class NativePlayerActivity : AppCompatActivity() {
 
         okHttpSourceFactory?.setDefaultRequestProperties(safeHeaders)
         disguisedHlsFactory?.updateActiveSource(cleanUrl, safeHeaders)
+        if (!isLive && !StreamingPlaybackCacheManager.isManifestPlaylistUrl(cleanUrl)) {
+            StreamingPlaybackCacheManager.prebufferHeadAsync(cleanUrl, safeHeaders)
+        }
         activeServerStartedAt = System.currentTimeMillis()
 
         val mediaItem = buildMediaItem(cleanUrl, forcedMimeOverride)
@@ -2549,6 +2580,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val mediaSource = sourceFactory?.createMediaSource(mediaItem)
         val safeStartPos = if (startPosMs > 0L && !isLive && !cleanUrl.contains("remux=1", true)) startPosMs else 0L
+        initialSeekApplied = safeStartPos <= 0L
         if (mediaSource != null) {
             if (safeStartPos > 0L) {
                 exo.setMediaSource(mediaSource, safeStartPos)
@@ -2744,7 +2776,6 @@ class NativePlayerActivity : AppCompatActivity() {
         if (isLive || mediaId <= 0) return
         val exo = player ?: return
         val posSec = (exo.currentPosition / 1000L).coerceAtLeast(0L)
-        val durSec = (exo.duration / 1000L).coerceAtLeast(0L)
         if (posSec < 5L) return
 
         val mType = MediaType.from(mediaTypeRaw)
@@ -2753,6 +2784,9 @@ class NativePlayerActivity : AppCompatActivity() {
         } else {
             "movie:$mediaId"
         }
+        val knownDurationSec = (exo.duration / 1000L).takeIf { it > 0L }
+            ?: prefs.getContinueWatching().firstOrNull { it.key == key }?.durationSec
+            ?: 0L
 
         prefs.upsertWatchProgress(
             WatchProgressItem(
@@ -2766,7 +2800,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 episodeNumber = if (mType == MediaType.TV) episodeNumber.coerceAtLeast(1) else null,
                 episodeTitle = episodeTitle,
                 currentTimeSec = posSec,
-                durationSec = durSec,
+                durationSec = knownDurationSec,
                 updatedAt = System.currentTimeMillis()
             )
         )

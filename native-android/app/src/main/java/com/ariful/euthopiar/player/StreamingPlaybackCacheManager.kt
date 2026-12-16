@@ -77,7 +77,12 @@ object StreamingPlaybackCacheManager {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    fun buildAdaptiveLoadControl(context: Context, bufferMbPref: Int, isLive: Boolean): DefaultLoadControl {
+    fun buildAdaptiveLoadControl(
+        context: Context,
+        bufferMbPref: Int,
+        isLive: Boolean,
+        startupPrebufferSeconds: Int = 5
+    ): DefaultLoadControl {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(memInfo)
@@ -99,8 +104,9 @@ object StreamingPlaybackCacheManager {
             isLive -> 14_000
             else -> (bufferMbPref * 1_000).coerceIn(30_000, 100_000)
         }
-        val playStartMs = if (isLive) 600 else 1_200
-        val rebufferMs = if (isLive) 1_500 else 2_800
+        val startupMs = (startupPrebufferSeconds.coerceIn(2, 15) * 1_000).toInt()
+        val playStartMs = if (isLive) 600 else startupMs
+        val rebufferMs = if (isLive) 1_500 else (startupMs + 1_000).coerceAtMost(8_000)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
