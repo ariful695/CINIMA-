@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.308",
-  "latestVersionCode": 308,
+  "latestVersion": "1.2.312",
+  "latestVersionCode": 312,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.308-308/AVOPLAY.apk",
-  "sha256": "be28f87ca5266d2d288a9bff06842e843f4f44958d5429155ec20a0a8a8d5e82",
-  "fileSizeBytes": 20901003,
-  "releaseNotes": "• refactor(livetv): hoist CatBucket data class and improve metadata matching\n• feat: enhance HLS streaming, player networking, and repo metadata\n• Fix player loading indicator import\n• Fix movie resume timing and configurable prebuffering",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.312-312/AVOPLAY.apk",
+  "sha256": "559064e4832295caf8c1bb2b6c1878ea2f34c18c5593a72b37fb00cf208bc41c",
+  "fileSizeBytes": 20900999,
+  "releaseNotes": "• fix(android): import coroutine async extension\n• ci: enable gradle wrapper generation in workflow\n• ci: use gradle wrapper for native android builds\n• fix(player/livetv): improve live stream loading speed and player reliability",
   "forceUpdate": false,
-  "updatedAt": "2026-12-16T13:54:46.101Z"
+  "updatedAt": "2026-12-16T16:00:50.431Z"
 }
