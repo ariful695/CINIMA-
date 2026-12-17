@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.316",
-  "latestVersionCode": 316,
+  "latestVersion": "1.2.318",
+  "latestVersionCode": 318,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.316-316/AVOPLAY.apk",
-  "sha256": "4483c8e0144482006f2ffabdb1ff736e30617b84f11d5eae25a5702097977e78",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.318-318/AVOPLAY.apk",
+  "sha256": "9ac9e2a045b69fcd5b05137c3cb3f790bca6d92e49111e3d66dae4b9d699c22f",
   "fileSizeBytes": 20900999,
-  "releaseNotes": "• fix(android): recognize PALVIO HD provider aliases\n• fix(android): open player before stream discovery\n• fix(playback): open player before provider discovery",
+  "releaseNotes": "• fix(android): prioritize PALVIO and skip blocking stream benchmarks\n• fix(android): normalize PALVIO HD player labels\n• fix(android): recognize PALVIO HD provider aliases",
   "forceUpdate": false,
-  "updatedAt": "2026-12-17T05:54:48.496Z"
+  "updatedAt": "2026-12-17T06:12:26.101Z"
 }
