@@ -269,6 +269,19 @@ private fun scoreServerChoice(
     return score
 }
 
+private fun isP2pSource(source: StreamSource): Boolean =
+    source.isP2P ||
+        source.url.contains("/api/torrent/stream", ignoreCase = true) ||
+        source.url.contains("infoHash=", ignoreCase = true)
+
+private fun autoplayTier(source: StreamSource): Int = when {
+    isP2pSource(source) -> 3
+    isPlavioHdSource(source) && source.isDirectPlayable && !source.url.contains("remux=1", true) -> 0
+    isPlavioHdSource(source) -> 1
+    source.isDirectPlayable && !source.url.contains("remux=1", true) -> 1
+    else -> 2
+}
+
 private fun sortSourcesLikeWebsite(
     list: List<StreamSource>,
     title: String,
@@ -276,15 +289,14 @@ private fun sortSourcesLikeWebsite(
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
     list.sortedWith(
-        compareBy<StreamSource> { if (it.isP2P || it.url.contains("/api/torrent/stream", true)) 1 else 0 }
-            .thenBy { if (isPlavioHdSource(it)) 0 else 1 }
+        compareBy<StreamSource> { autoplayTier(it) }
             .thenBy {
-            when (it.isReachable) {
-                true -> 0
-                null -> 1
-                false -> 2
+                when (it.isReachable) {
+                    true -> 0
+                    null -> 1
+                    false -> 2
+                }
             }
-        }
             .thenByDescending { scoreServerChoice(it, title, language, preferredQuality) }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
             .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
@@ -301,19 +313,33 @@ private fun hasHindiAudio(source: StreamSource): Boolean =
     websiteLanguageTags("${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()} ${source.id} ${source.url}")
         .contains("Hindi")
 
-private fun rankAutoplaySources(sources: List<StreamSource>, preferHindi: Boolean): List<StreamSource> =
+private fun qualityPreferenceMatch(source: StreamSource, preferredQuality: String): Int {
+    val prefQ = preferredQuality.lowercase()
+    val srcQ = source.quality.lowercase()
+    if (prefQ.isBlank() || prefQ == "auto") return 0
+    val matched = (prefQ.contains("4k") || prefQ.contains("2160")) && (srcQ.contains("4k") || srcQ.contains("2160")) ||
+        prefQ.contains("1080") && srcQ.contains("1080") ||
+        prefQ.contains("720") && srcQ.contains("720") ||
+        prefQ.contains("480") && srcQ.contains("480")
+    return if (matched) 0 else 1
+}
+
+private fun rankAutoplaySources(
+    sources: List<StreamSource>,
+    preferHindi: Boolean,
+    preferredQuality: String = "Auto"
+): List<StreamSource> =
     sources.sortedWith(
-        compareBy<StreamSource> { if (it.isP2P || it.url.contains("/api/torrent/stream", true)) 1 else 0 }
-            .thenBy { if (isPlavioHdSource(it)) 0 else 1 }
+        compareBy<StreamSource> { autoplayTier(it) }
             .thenBy {
-            when (it.isReachable) {
-                true -> 0
-                null -> 1
-                false -> 2
+                when (it.isReachable) {
+                    true -> 0
+                    null -> 1
+                    false -> 2
+                }
             }
-        }
             .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
-            .thenByDescending { it.isDirectPlayable && !it.isP2P }
+            .thenBy { qualityPreferenceMatch(it, preferredQuality) }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
@@ -322,14 +348,19 @@ private fun rankAutoplaySources(sources: List<StreamSource>, preferHindi: Boolea
             .thenByDescending { it.seeders ?: 0 }
     )
 
-/** Resolves without displaying the picker, giving Hindi sources a short head start before speed testing. */
+/**
+ * Resolves fastest autoplay candidate cleanly with strict priority:
+ * 1) PALVIO HD direct (starts immediately as soon as PALVIO HD arrives)
+ * 2) Other direct providers (starts immediately if PALVIO HD finishes empty)
+ * 3) P2P torrent fallback (only after giving direct providers a fair window)
+ */
 suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    hindiSearchWindowMs: Long = 2_200L,
-    extraHindiWindowMs: Long = 500L,
-    initialSourceTimeoutMs: Long = 6_000L
+    plavioWaitTimeoutMs: Long = 5_800L,
+    directFallbackTimeoutMs: Long = 2_000L,
+    initialSourceTimeoutMs: Long = 7_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -345,18 +376,22 @@ suspend fun resolveBestAutoplayStream(
         }
     }
 
-    var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList())
+    var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val startedAt = System.currentTimeMillis()
     var firstSourceAt: Long? = null
-    var firstHindiAt: Long? = null
     try {
         while (true) {
+            val allowedNow = latest.sources.filter { AvoRepository.isAllowedStreamLanguage(it) }
+            val hasPlavioDirect = allowedNow.any { isPlavioHdSource(it) && !isP2pSource(it) && it.isDirectPlayable }
+            val hasOtherDirect = allowedNow.any { !isP2pSource(it) && it.isDirectPlayable }
+            if (hasPlavioDirect) break
+            if (latest.plavioCompleted && hasOtherDirect) break
+
             val now = System.currentTimeMillis()
-            val sourceStartedAt = firstSourceAt ?: startedAt
             val deadline = when {
-                latest.sources.isEmpty() -> startedAt + initialSourceTimeoutMs
-                firstHindiAt != null -> minOf(sourceStartedAt + 3_500L, firstHindiAt!! + extraHindiWindowMs)
-                else -> sourceStartedAt + 3_500L
+                allowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
+                !latest.plavioCompleted -> startedAt + plavioWaitTimeoutMs
+                else -> minOf(startedAt + 6_500L, (firstSourceAt ?: startedAt) + directFallbackTimeoutMs)
             }
             val remaining = deadline - now
             if (remaining <= 0L) break
@@ -364,11 +399,8 @@ suspend fun resolveBestAutoplayStream(
                 updates.receiveCatching().getOrNull()
             } ?: break
             latest = next
-            if (firstSourceAt == null && next.sources.isNotEmpty()) {
+            if (firstSourceAt == null && next.sources.any { AvoRepository.isAllowedStreamLanguage(it) }) {
                 firstSourceAt = System.currentTimeMillis()
-            }
-            if (firstHindiAt == null && next.sources.any(::hasHindiAudio)) {
-                firstHindiAt = System.currentTimeMillis()
             }
         }
     } finally {
@@ -380,17 +412,8 @@ suspend fun resolveBestAutoplayStream(
         .distinctBy { "${it.id}::${it.url}::${it.audioLanguage}" }
     if (available.isEmpty()) return@coroutineScope null
 
-    val hindiSources = available.filter(::hasHindiAudio)
-    val preferredPool = hindiSources.ifEmpty { available }
-    val firstPass = sortSourcesLikeWebsite(
-        preferredPool,
-        target.item.title,
-        if (hindiSources.isNotEmpty()) "Hindi" else "All",
-        preferredQuality
-    ).take(3)
-    // Do not block playback on network benchmarking; the player will validate the
-    // selected stream and switch to the next ranked source if it fails.
-    val ordered = rankAutoplaySources(available, preferHindi = hindiSources.isNotEmpty())
+    val hasHindi = available.any(::hasHindiAudio)
+    val ordered = rankAutoplaySources(available, preferHindi = hasHindi, preferredQuality = preferredQuality)
     val selected = ordered.firstOrNull { it.isReachable != false } ?: ordered.firstOrNull()
         ?: return@coroutineScope null
     AutoplayStreamSelection(selected, ordered, latest.subtitles)

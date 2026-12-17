@@ -155,7 +155,8 @@ data class SubtitleTrack(
 
 data class StreamResolutionResult(
     val sources: List<StreamSource>,
-    val subtitles: List<SubtitleTrack>
+    val subtitles: List<SubtitleTrack>,
+    val plavioCompleted: Boolean = false
 )
 
 data class ServerPickerTarget(

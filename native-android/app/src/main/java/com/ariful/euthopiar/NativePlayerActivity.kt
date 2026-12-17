@@ -328,7 +328,7 @@ class NativePlayerActivity : AppCompatActivity() {
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
             if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
             if (currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)) {
-                advanceToNextFallbackOrError("This server did not start playback within 32 seconds")
+                advanceToNextFallbackOrError("This server did not start playback within 12 seconds")
             } else {
                 showPlaybackError("Playback timed out. Check your connection or switch servers.")
             }
@@ -486,7 +486,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 mediaType = MediaType.from(mediaTypeRaw),
                 title = mediaTitle,
                 posterPath = posterPath,
-                backdropPath = backdropPath
+                backdropPath = backdropPath,
+                releaseDate = intent.getStringExtra("EXTRA_RELEASE_DATE").orEmpty(),
+                originalLanguage = intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE").orEmpty().ifBlank { "en" },
+                imdbId = intent.getStringExtra("EXTRA_IMDB_ID")?.takeIf { it.startsWith("tt", true) }
             ),
             seasonNumber = seasonNumber.takeIf { it > 0 },
             episodeNumber = episodeNumber.takeIf { it > 0 },
@@ -513,10 +516,43 @@ class NativePlayerActivity : AppCompatActivity() {
             streamUrl = selected.url
             streamFormatHint = selected.format
             primaryFormatHint = selected.format
-            primaryProviderName = if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn(selected.providerName)) "PALVIO HD" else selected.providerName
+            primaryProviderName = if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn(selected.providerName)) {
+                "PALVIO HD (${selected.quality})"
+            } else {
+                "${selected.providerName} (${selected.quality})"
+            }
+            customHeaders.clear()
+            primaryHeaders.clear()
+            selected.headers.forEach { (k, v) ->
+                customHeaders[k] = v
+                primaryHeaders[k] = v
+            }
+            if (subtitleConfigs.isEmpty() && selection.subtitles.isNotEmpty()) {
+                subtitleConfigs = selection.subtitles.mapIndexedNotNull { idx, sub ->
+                    if (sub.url.isBlank()) return@mapIndexedNotNull null
+                    val mime = when {
+                        sub.url.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                        sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                        else -> MimeTypes.TEXT_VTT
+                    }
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                        .setMimeType(mime)
+                        .setLabel(sub.label.ifBlank { "Subtitle ${idx + 1}" })
+                        .setLanguage(sub.language.ifBlank { "en" })
+                        .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                        .build()
+                }
+                uiHasSubtitles = subtitleConfigs.isNotEmpty()
+            }
             fallbackUrls = alternatives.map { it.url }
             fallbackFormatHints = ArrayList(alternatives.map { it.format })
-            fallbackProviderNames = ArrayList(alternatives.map { if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn(it.providerName)) "PALVIO HD" else it.providerName })
+            fallbackProviderNames = ArrayList(alternatives.map {
+                if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn(it.providerName)) {
+                    "PALVIO HD (${it.quality})"
+                } else {
+                    "${it.providerName} (${it.quality})"
+                }
+            })
             fallbackHeaderBundles = ArrayList(alternatives.map { source ->
                 Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
             })
@@ -2133,15 +2169,21 @@ class NativePlayerActivity : AppCompatActivity() {
             builder.setSubtitleConfigurations(subtitleConfigs)
         }
 
+        val cleanPath = probe.substringBefore("?").lowercase()
+        val isDisguisedTextOrAsset = cleanPath.endsWith(".txt") ||
+            cleanPath.endsWith(".png") ||
+            cleanPath.endsWith(".js") ||
+            cleanPath.endsWith(".html") ||
+            cleanPath.contains("pixeldrain", ignoreCase = true)
         val effectiveMime = mimeOverride ?: when {
-            isRemuxMp4 || format in listOf("mp4", "video/mp4", "direct mp4") -> MimeTypes.VIDEO_MP4
-            format in listOf("mkv", "matroska", "video/x-matroska") || probe.substringBefore("?").endsWith(".mkv", ignoreCase = true) -> MimeTypes.VIDEO_MATROSKA
-            format in listOf("webm", "video/webm") || probe.substringBefore("?").endsWith(".webm", ignoreCase = true) -> MimeTypes.VIDEO_WEBM
+            isRemuxMp4 -> MimeTypes.VIDEO_MP4
             format in listOf("hls", "m3u8", "application/vnd.apple.mpegurl", "application/x-mpegurl") ||
                 probe.contains(".m3u8", ignoreCase = true) || probe.contains("chunklist", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
             format in listOf("dash", "mpd", "application/dash+xml") ||
                 probe.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
-            probe.substringBefore("?").endsWith(".mp4", ignoreCase = true) -> MimeTypes.VIDEO_MP4
+            format in listOf("mkv", "matroska", "video/x-matroska") || cleanPath.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
+            format in listOf("webm", "video/webm") || cleanPath.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
+            !isDisguisedTextOrAsset && (cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4v") || format in listOf("mp4", "video/mp4", "direct mp4")) -> MimeTypes.VIDEO_MP4
             else -> null
         }
         if (effectiveMime != null) {
