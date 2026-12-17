@@ -154,6 +154,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.ServerPickerTarget
+import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
 import com.ariful.euthopiar.data.LiveDrmConfig
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.WatchProgressItem
@@ -165,7 +168,12 @@ import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.AvoPlayTheme
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -207,6 +215,8 @@ class NativePlayerActivity : AppCompatActivity() {
     private var prebufferCancelFlag: AtomicBoolean? = null
 
     private var streamUrl: String = ""
+    private var providerDiscoveryJob: Job? = null
+    private var providerDiscoveryMode: Boolean = false
     private var streamTitle: String = "AVOPLAY Player"
     private var streamFormatHint: String = ""
     private var primaryFormatHint: String = ""
@@ -267,6 +277,7 @@ class NativePlayerActivity : AppCompatActivity() {
     // Reactive Compose HUD State
     private var uiIsPlaying by mutableStateOf(false)
     private var uiIsBuffering by mutableStateOf(true)
+    private var uiProviderDiscovery by mutableStateOf(false)
     private var uiIsEnded by mutableStateOf(false)
     private var uiCurrentPosMs by mutableLongStateOf(0L)
     private var uiDurationMs by mutableLongStateOf(0L)
@@ -368,6 +379,8 @@ class NativePlayerActivity : AppCompatActivity() {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
 
+        providerDiscoveryMode = intent.getBooleanExtra("EXTRA_PROVIDER_DISCOVERY", false)
+        uiProviderDiscovery = providerDiscoveryMode
         streamUrl = intent.getStringExtra("EXTRA_URL") ?: intent.dataString.orEmpty()
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
         streamFormatHint = intent.getStringExtra("EXTRA_FORMAT").orEmpty()
@@ -444,7 +457,11 @@ class NativePlayerActivity : AppCompatActivity() {
         refreshUiMirrorInfo()
 
         buildLayout()
-        initPlayer()
+        if (providerDiscoveryMode && streamUrl.isBlank()) {
+            beginProviderDiscovery()
+        } else {
+            initPlayer()
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -460,6 +477,53 @@ class NativePlayerActivity : AppCompatActivity() {
                 finish()
             }
         })
+    }
+
+    private fun beginProviderDiscovery() {
+        val target = ServerPickerTarget(
+            item = com.ariful.euthopiar.data.MediaItem(
+                id = mediaId,
+                mediaType = MediaType.from(mediaTypeRaw),
+                title = mediaTitle,
+                posterPath = posterPath,
+                backdropPath = backdropPath
+            ),
+            seasonNumber = seasonNumber.takeIf { it > 0 },
+            episodeNumber = episodeNumber.takeIf { it > 0 },
+            episodeTitle = episodeTitle,
+            initialTimeSec = startPosMs / 1000L
+        )
+        val preferredQuality = intent.getStringExtra("EXTRA_PREFERRED_QUALITY") ?: prefs.getPreferredQuality()
+        providerDiscoveryJob = lifecycleScope.launch {
+            val selection = try {
+                withContext(Dispatchers.IO) {
+                    resolveBestAutoplayStream(AvoRepository(prefs), target, preferredQuality)
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (selection == null) {
+                uiProviderDiscovery = false
+                showPlaybackError("No playable direct stream was found. Try another server.")
+                return@launch
+            }
+            val selected = selection.selected
+            val alternatives = selection.sources.filter { it.url.isNotBlank() && it.url != selected.url }.distinctBy { it.url }
+            streamUrl = selected.url
+            streamFormatHint = selected.format
+            primaryFormatHint = selected.format
+            primaryProviderName = if (selected.providerName.contains("plavio", true)) "PALVIO HD" else selected.providerName
+            fallbackUrls = alternatives.map { it.url }
+            fallbackFormatHints = ArrayList(alternatives.map { it.format })
+            fallbackProviderNames = ArrayList(alternatives.map { if (it.providerName.contains("plavio", true)) "PALVIO HD" else it.providerName })
+            fallbackHeaderBundles = ArrayList(alternatives.map { source ->
+                Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
+            })
+            uiProviderDiscovery = false
+            refreshUiMirrorInfo()
+            initPlayer()
+        }
     }
 
     private fun parseDrmFromIntent(type: String?, licenseUrl: String?, ckBundle: Bundle?): LiveDrmConfig? {
@@ -737,7 +801,19 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             // Center Material 3 Expressive Buffering Loader + Buffer Stats Pill
-            if (uiIsBuffering && !uiP2pVisible && uiErrorMsg == null) {
+            if (uiProviderDiscovery && uiErrorMsg == null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Material3ExpressiveLoader(size = 52.dp, color = accent, containerColor = Color(0xCC0D121F))
+                    Text("Opening player…", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Direct streams · PALVIO HD preferred", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                }
+            }
+
+            if (uiIsBuffering && !uiProviderDiscovery && !uiP2pVisible && uiErrorMsg == null) {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2857,6 +2933,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        providerDiscoveryJob?.cancel()
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()
         uiHandler.removeCallbacks(telemetryTicker)

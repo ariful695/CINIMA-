@@ -276,7 +276,9 @@ private fun sortSourcesLikeWebsite(
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
     list.sortedWith(
-        compareBy<StreamSource> {
+        compareBy<StreamSource> { if (it.isP2P || it.url.contains("/api/torrent/stream", true)) 1 else 0 }
+            .thenBy { if (isPlavioHdSource(it)) 0 else 1 }
+            .thenBy {
             when (it.isReachable) {
                 true -> 0
                 null -> 1
@@ -301,7 +303,9 @@ private fun hasHindiAudio(source: StreamSource): Boolean =
 
 private fun rankAutoplaySources(sources: List<StreamSource>, preferHindi: Boolean): List<StreamSource> =
     sources.sortedWith(
-        compareBy<StreamSource> {
+        compareBy<StreamSource> { if (it.isP2P || it.url.contains("/api/torrent/stream", true)) 1 else 0 }
+            .thenBy { if (isPlavioHdSource(it)) 0 else 1 }
+            .thenBy {
             when (it.isReachable) {
                 true -> 0
                 null -> 1

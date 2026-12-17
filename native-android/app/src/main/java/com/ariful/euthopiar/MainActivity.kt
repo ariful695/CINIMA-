@@ -683,8 +683,28 @@ private fun AvoPlayNativeApp(
         context.startActivity(intent)
     }
 
+    fun launchDeferredStreamPlayer(target: ServerPickerTarget) {
+        musicController.pauseForVideoPlayback()
+        val intent = Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra("EXTRA_PROVIDER_DISCOVERY", true)
+            putExtra("EXTRA_TITLE", target.item.title)
+            putExtra("EXTRA_MEDIA_ID", target.item.id)
+            putExtra("EXTRA_MEDIA_TYPE", target.item.mediaType.value)
+            putExtra("EXTRA_MEDIA_TITLE", target.item.title)
+            putExtra("EXTRA_POSTER_PATH", target.item.posterPath)
+            putExtra("EXTRA_BACKDROP_PATH", target.item.backdropPath)
+            putExtra("EXTRA_SEASON_NUM", target.seasonNumber ?: 0)
+            putExtra("EXTRA_EPISODE_NUM", target.episodeNumber ?: 0)
+            putExtra("EXTRA_EPISODE_TITLE", target.episodeTitle)
+            putExtra("EXTRA_START_POS_MS", target.initialTimeSec * 1000L)
+            putExtra("EXTRA_PREFERRED_QUALITY", preferredQuality)
+            putExtra("EXTRA_RESPECT_USER_SELECTION", true)
+        }
+        context.startActivity(intent)
+    }
+
     fun playMediaDirect(target: ServerPickerTarget) {
-        autoPlayTarget = target
+        launchDeferredStreamPlayer(target)
     }
 
     fun launchLivePlayer(channel: LiveChannel) {
@@ -1028,52 +1048,7 @@ private fun AvoPlayNativeApp(
             }
         }
 
-        // Direct movie/series playback: resolve Hindi-first, then choose the fastest usable server.
-        val activeAutoPlayTarget = autoPlayTarget
-        LaunchedEffect(activeAutoPlayTarget) {
-            val target = activeAutoPlayTarget ?: return@LaunchedEffect
-            val selection = try {
-                resolveBestAutoplayStream(repository, target, preferredQuality)
-            } catch (cancelled: java.util.concurrent.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            if (autoPlayTarget != target) return@LaunchedEffect
-            autoPlayTarget = null
-            if (selection == null) {
-                Toast.makeText(context, "No playable stream found. Please try again later.", Toast.LENGTH_LONG).show()
-            } else {
-                launchStreamPlayer(target, selection.selected, selection.sources, selection.subtitles)
-            }
-        }
-        if (activeAutoPlayTarget != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.82f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = AvoColors.Emerald, strokeWidth = 3.dp)
-                    Text(
-                        text = "Finding Hindi or the fastest playable stream…",
-                        color = Color.White,
-                        modifier = Modifier.padding(top = 16.dp)
-                    )
-                    Text(
-                        text = activeAutoPlayTarget.item.title,
-                        color = AvoColors.TextSecondary,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                    Text(
-                        text = "Hindi preferred · Press Back to cancel",
-                        color = AvoColors.TextMuted,
-                        modifier = Modifier.padding(top = 10.dp)
-                    )
-                }
-            }
-        }
+        // Direct playback opens NativePlayerActivity immediately; provider discovery runs inside the player.
 
         // Music Now Playing Modal
         if (showNowPlayingSheet) {
