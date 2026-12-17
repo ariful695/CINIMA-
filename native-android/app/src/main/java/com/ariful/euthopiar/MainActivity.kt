@@ -101,6 +101,7 @@ import com.ariful.euthopiar.ui.screens.MusicScreen
 import com.ariful.euthopiar.ui.screens.SearchScreen
 import com.ariful.euthopiar.ui.screens.SettingsScreen
 import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
+import com.ariful.euthopiar.ui.screens.triggerAutoplayPrefetch
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.AvoPlayTheme
 import com.ariful.euthopiar.update.UpdateAvailableBanner
@@ -707,6 +708,7 @@ private fun AvoPlayNativeApp(
     }
 
     fun playMediaDirect(target: ServerPickerTarget) {
+        triggerAutoplayPrefetch(repository, target, preferredQuality)
         launchDeferredStreamPlayer(target)
     }
 

@@ -55,7 +55,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -71,6 +74,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaType
@@ -369,8 +373,68 @@ private fun rankAutoplaySources(
             .thenByDescending { it.seeders ?: 0 }
     )
 
+private data class CachedAutoplayEntry(
+    val cachedAtMs: Long,
+    val selection: AutoplayStreamSelection
+)
+
+private val autoplayCache = ConcurrentHashMap<String, CachedAutoplayEntry>()
+private val autoplayInFlight = ConcurrentHashMap<String, CompletableDeferred<AutoplayStreamSelection?>>()
+private val autoplayPrefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private const val AUTOPLAY_CACHE_TTL_MS = 8 * 60 * 1000L
+
+private fun autoplayCacheKey(target: ServerPickerTarget, preferredQuality: String): String =
+    "${target.item.mediaType.value}:${target.item.id}:s${target.seasonNumber ?: 0}:e${target.episodeNumber ?: 0}:$preferredQuality"
+
+private fun prewarmSelectionStreams(selection: AutoplayStreamSelection) {
+    val candidates = (listOf(selection.selected) + selection.sources.filter { it.url != selection.selected.url })
+        .filter { !isP2pSource(it) && it.url.startsWith("http", true) }
+        .take(2)
+    candidates.forEach { src ->
+        StreamingPlaybackCacheManager.prebufferHeadAsync(src.url, src.headers)
+    }
+}
+
 /**
- * Resolves fastest autoplay candidate cleanly with strict priority:
+ * Starts stream resolution and TCP/TLS/head prebuffering in the background
+ * (e.g. while browsing MediaDetailsScreen or immediately on Play tap) so the player starts instantaneously.
+ */
+fun triggerAutoplayPrefetch(
+    repository: AvoRepository,
+    target: ServerPickerTarget,
+    preferredQuality: String
+) {
+    val key = autoplayCacheKey(target, preferredQuality)
+    val now = System.currentTimeMillis()
+    autoplayCache[key]?.let { existing ->
+        if (now - existing.cachedAtMs < AUTOPLAY_CACHE_TTL_MS) {
+            prewarmSelectionStreams(existing.selection)
+            return
+        }
+    }
+    if (autoplayInFlight.containsKey(key)) return
+
+    val deferred = CompletableDeferred<AutoplayStreamSelection?>()
+    if (autoplayInFlight.putIfAbsent(key, deferred) != null) return
+
+    autoplayPrefetchScope.launch {
+        try {
+            val resolved = resolveBestAutoplayStreamUncached(repository, target, preferredQuality)
+            if (resolved != null) {
+                autoplayCache[key] = CachedAutoplayEntry(System.currentTimeMillis(), resolved)
+                prewarmSelectionStreams(resolved)
+            }
+            deferred.complete(resolved)
+        } catch (t: Throwable) {
+            deferred.complete(null)
+        } finally {
+            autoplayInFlight.remove(key, deferred)
+        }
+    }
+}
+
+/**
+ * Resolves fastest autoplay candidate cleanly with strict priority and in-flight/cache reuse:
  * 1) PALVIO HD direct (starts immediately as soon as PALVIO HD arrives)
  * 2) Other direct providers (starts immediately if PALVIO HD finishes empty)
  * 3) P2P torrent fallback (only after giving direct providers a fair window)
@@ -379,9 +443,70 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 9_000L,
-    directFallbackTimeoutMs: Long = 2_000L,
-    initialSourceTimeoutMs: Long = 9_500L
+    plavioWaitTimeoutMs: Long = 6_500L,
+    directFallbackTimeoutMs: Long = 1_500L,
+    initialSourceTimeoutMs: Long = 8_000L
+): AutoplayStreamSelection? {
+    val key = autoplayCacheKey(target, preferredQuality)
+    val now = System.currentTimeMillis()
+    autoplayCache[key]?.let { cached ->
+        if (now - cached.cachedAtMs < AUTOPLAY_CACHE_TTL_MS) {
+            prewarmSelectionStreams(cached.selection)
+            return cached.selection
+        }
+    }
+
+    autoplayInFlight[key]?.let { running ->
+        val joined = running.await()
+        if (joined != null) {
+            prewarmSelectionStreams(joined)
+            return joined
+        }
+    }
+
+    val deferred = CompletableDeferred<AutoplayStreamSelection?>()
+    val existing = autoplayInFlight.putIfAbsent(key, deferred)
+    if (existing != null) {
+        val joined = existing.await()
+        if (joined != null) {
+            prewarmSelectionStreams(joined)
+        }
+        return joined
+    }
+
+    return try {
+        val resolved = resolveBestAutoplayStreamUncached(
+            repository = repository,
+            target = target,
+            preferredQuality = preferredQuality,
+            plavioWaitTimeoutMs = plavioWaitTimeoutMs,
+            directFallbackTimeoutMs = directFallbackTimeoutMs,
+            initialSourceTimeoutMs = initialSourceTimeoutMs
+        )
+        if (resolved != null) {
+            autoplayCache[key] = CachedAutoplayEntry(System.currentTimeMillis(), resolved)
+            prewarmSelectionStreams(resolved)
+        }
+        deferred.complete(resolved)
+        resolved
+    } catch (c: CancellationException) {
+        deferred.cancel(c)
+        throw c
+    } catch (t: Throwable) {
+        deferred.complete(null)
+        null
+    } finally {
+        autoplayInFlight.remove(key, deferred)
+    }
+}
+
+private suspend fun resolveBestAutoplayStreamUncached(
+    repository: AvoRepository,
+    target: ServerPickerTarget,
+    preferredQuality: String,
+    plavioWaitTimeoutMs: Long = 6_500L,
+    directFallbackTimeoutMs: Long = 1_500L,
+    initialSourceTimeoutMs: Long = 8_000L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -412,7 +537,7 @@ suspend fun resolveBestAutoplayStream(
             val deadline = when {
                 allowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
                 !latest.plavioCompleted -> startedAt + plavioWaitTimeoutMs
-                else -> minOf(startedAt + 6_500L, (firstSourceAt ?: startedAt) + directFallbackTimeoutMs)
+                else -> minOf(startedAt + 5_500L, (firstSourceAt ?: startedAt) + directFallbackTimeoutMs)
             }
             val remaining = deadline - now
             if (remaining <= 0L) break

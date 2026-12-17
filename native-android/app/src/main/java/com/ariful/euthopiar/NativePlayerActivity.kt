@@ -23,8 +23,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -50,7 +50,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -109,14 +108,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -199,34 +202,33 @@ private data class ServerOptionUi(
 )
 
 /**
- * Self-contained crystal glassmorphism palette for the player screen.
+ * Self-contained smoked dark glassmorphism palette for the player screen.
  * Intentionally decoupled from both app theme settings and Android system light/dark themes.
  */
 private object PlayerGlassColors {
-    val CrystalAccent = Color(0xFF7DD3FC)
-    val CrystalAccentDeep = Color(0xFF38BDF8)
-    val GlassBase = Color(0x4709101F)
-    val GlassElevated = Color(0x6B09101F)
-    val GlassDrawer = Color(0x6E070D1B)
-    val GlassRow = Color(0x28FFFFFF)
-    val GlassRowSelected = Color(0x3638BDF8)
+    val CrystalAccent = Color.White
+    val GlassBase = Color(0x52080B12)
+    val GlassElevated = Color(0x70080B12)
+    val GlassDrawer = Color(0x88070A10)
+    val GlassRow = Color(0x14FFFFFF)
+    val GlassRowSelected = Color(0x2EFFFFFF)
     val TextPrimary = Color.White
-    val TextSecondary = Color(0xFFD6E2F0)
-    val DangerTint = Color(0x4D7F1D1D)
-    val DangerBorder = Color(0x99FCA5A5)
+    val TextSecondary = Color(0xB8FFFFFF)
+    val DangerTint = Color(0x661E0A0E)
+    val DangerBorder = Color(0x66FCA5A5)
 }
 
 private val PlayerIndependentColorScheme = darkColorScheme(
-    primary = PlayerGlassColors.CrystalAccent,
-    onPrimary = Color(0xFF041322),
-    secondary = PlayerGlassColors.CrystalAccentDeep,
+    primary = Color.White,
+    onPrimary = Color(0xFF080B12),
+    secondary = Color(0xFFD6DCE8),
     background = Color.Black,
     onBackground = PlayerGlassColors.TextPrimary,
-    surface = Color(0x6B09101F),
+    surface = PlayerGlassColors.GlassDrawer,
     onSurface = PlayerGlassColors.TextPrimary,
-    surfaceVariant = Color(0x38FFFFFF),
+    surfaceVariant = PlayerGlassColors.GlassRow,
     onSurfaceVariant = PlayerGlassColors.TextSecondary,
-    outline = Color.White.copy(alpha = 0.28f)
+    outline = Color.White.copy(alpha = 0.22f)
 )
 
 @OptIn(UnstableApi::class)
@@ -756,40 +758,30 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun Modifier.frostedGlass(
         shape: Shape,
         baseTint: Color = PlayerGlassColors.GlassBase,
-        sheenTopAlpha: Float = 0.20f,
-        borderAlpha: Float = 0.44f,
+        sheenTopAlpha: Float = 0.11f,
+        borderAlpha: Float = 0.22f,
         highlighted: Boolean = false
     ): Modifier {
-        val borderBrush = if (highlighted) {
-            Brush.linearGradient(
-                listOf(
-                    PlayerGlassColors.CrystalAccent.copy(alpha = 0.85f),
-                    Color.White.copy(alpha = 0.26f),
-                    PlayerGlassColors.CrystalAccentDeep.copy(alpha = 0.55f)
-                )
+        val topRimAlpha = if (highlighted) maxOf(borderAlpha, 0.38f) else borderAlpha
+        val bottomRimAlpha = if (highlighted) 0.12f else 0.05f
+        val borderBrush = Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = topRimAlpha),
+                Color.White.copy(alpha = bottomRimAlpha)
             )
-        } else {
-            Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = borderAlpha),
-                    Color.White.copy(alpha = 0.10f),
-                    Color.White.copy(alpha = borderAlpha * 0.55f)
-                )
-            )
-        }
+        )
         return this
             .clip(shape)
             .background(baseTint)
             .background(
-                Brush.linearGradient(
+                Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = sheenTopAlpha),
-                        Color.White.copy(alpha = 0.03f),
-                        PlayerGlassColors.CrystalAccent.copy(alpha = if (highlighted) 0.16f else 0.05f)
+                        Color.White.copy(alpha = if (highlighted) sheenTopAlpha + 0.07f else sheenTopAlpha),
+                        Color.Transparent
                     )
                 )
             )
-            .border(1.dp, borderBrush, shape)
+            .border(0.75.dp, borderBrush, shape)
     }
 
     @Composable
@@ -916,32 +908,32 @@ class NativePlayerActivity : AppCompatActivity() {
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.72f),
-                                0.25f to Color.Transparent,
-                                0.72f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.86f)
+                                0f to Color.Black.copy(alpha = 0.62f),
+                                0.24f to Color.Transparent,
+                                0.68f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.78f)
                             )
                         )
                 )
             }
 
-            // Minimal centered frosted glass loading indicator (no extra status text)
+            // Minimal centered smoked-glass loading indicator
             if ((uiProviderDiscovery || (uiIsBuffering && !uiP2pVisible)) && uiErrorMsg == null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .frostedGlass(CircleShape, baseTint = PlayerGlassColors.GlassElevated, sheenTopAlpha = 0.24f, borderAlpha = 0.45f)
-                        .padding(12.dp)
+                        .frostedGlass(CircleShape, baseTint = PlayerGlassColors.GlassElevated, sheenTopAlpha = 0.12f, borderAlpha = 0.24f)
+                        .padding(10.dp)
                 ) {
                     Material3ExpressiveLoader(
-                        size = 44.dp,
-                        color = glassAccent,
+                        size = 42.dp,
+                        color = Color.White,
                         containerColor = Color.Transparent
                     )
                 }
             }
 
-            // Double-Tap Seek Frosted Glass Pill
+            // Double-Tap Seek Smoked Glass Pill
             AnimatedVisibility(
                 visible = uiSeekDirection != 0 && !uiLocked,
                 enter = fadeIn(tween(120)),
@@ -953,34 +945,34 @@ class NativePlayerActivity : AppCompatActivity() {
                 val forward = uiSeekDirection > 0
                 Box(
                     modifier = Modifier.frostedGlass(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(22.dp),
                         baseTint = PlayerGlassColors.GlassElevated,
-                        sheenTopAlpha = 0.24f,
-                        borderAlpha = 0.48f
+                        sheenTopAlpha = 0.12f,
+                        borderAlpha = 0.24f
                     )
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
                             imageVector = if (forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                         Text(
                             text = if (forward) "+${uiSeekAccumSec}s" else "-${uiSeekAccumSec}s",
                             color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
 
-            // Brightness / Volume Vertical Frosted Glass HUD
+            // Brightness / Volume Vertical Smoked Glass HUD
             AnimatedVisibility(
                 visible = uiGestureType != null && !uiLocked,
                 enter = fadeIn(tween(120)),
@@ -991,45 +983,45 @@ class NativePlayerActivity : AppCompatActivity() {
             ) {
                 Box(
                     modifier = Modifier.frostedGlass(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(50),
                         baseTint = PlayerGlassColors.GlassElevated,
-                        sheenTopAlpha = 0.22f,
-                        borderAlpha = 0.46f
+                        sheenTopAlpha = 0.12f,
+                        borderAlpha = 0.22f
                     )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = if (uiGestureType == "brightness") Icons.Rounded.BrightnessHigh else Icons.AutoMirrored.Rounded.VolumeUp,
                             contentDescription = null,
-                            tint = glassAccent,
-                            modifier = Modifier.size(20.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
                         LinearProgressIndicator(
                             progress = { uiGestureValue.coerceIn(0f, 1f) },
-                            color = glassAccent,
-                            trackColor = Color.White.copy(alpha = 0.20f),
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.22f),
                             strokeCap = StrokeCap.Round,
                             modifier = Modifier
-                                .width(110.dp)
-                                .height(6.dp)
+                                .width(104.dp)
+                                .height(4.dp)
                                 .clip(RoundedCornerShape(50))
                         )
                         Text(
                             text = "${(uiGestureValue * 100).toInt()}%",
                             color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             fontFamily = FontFamily.Monospace
                         )
                     }
                 }
             }
 
-            // Top & Bottom Glassmorphism Player Controls (hidden while side drawer is open for clean clarity)
+            // Top & Bottom Icon-Only Smoked Glass Controls
             AnimatedVisibility(
                 visible = uiControlsVisible && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
                 enter = fadeIn(tween(180)),
@@ -1042,9 +1034,9 @@ class NativePlayerActivity : AppCompatActivity() {
                         .displayCutoutPadding()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
                 ) {
-                    // TOP GLASS BAR
+                    // TOP BAR: Back orb + clean shadow-lit title + icon-only orbs (no boxes around title or labels on buttons)
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -1055,47 +1047,46 @@ class NativePlayerActivity : AppCompatActivity() {
                         GlassIconOrb(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            size = 42.dp,
-                            iconSize = 20.dp,
+                            size = 40.dp,
+                            iconSize = 19.dp,
                             onClick = {
                                 saveCurrentProgress()
                                 finish()
                             }
                         )
 
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .frostedGlass(
-                                    shape = RoundedCornerShape(50),
-                                    baseTint = Color(0x3D0A101E),
-                                    sheenTopAlpha = 0.16f,
-                                    borderAlpha = 0.30f
-                                )
-                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (isLive) {
-                                    LivePulsingBadge()
-                                }
-                                Text(
-                                    text = streamTitle,
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            if (isLive) {
+                                LivePulsingBadge()
                             }
+                            Text(
+                                text = streamTitle,
+                                color = Color.White,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    shadow = Shadow(
+                                        color = Color.Black.copy(alpha = 0.72f),
+                                        offset = Offset(0f, 1.5f),
+                                        blurRadius = 8f
+                                    )
+                                )
+                            )
                         }
 
-                        // Aspect mode toggle pill
-                        M3GlassChip(
+                        GlassIconOrb(
                             icon = Icons.Rounded.AspectRatio,
-                            label = resizeModes[uiResizeIdx].second,
+                            contentDescription = "Aspect Ratio",
+                            size = 40.dp,
+                            iconSize = 19.dp,
                             onClick = {
                                 uiResizeIdx = (uiResizeIdx + 1) % resizeModes.size
                                 playerView.resizeMode = resizeModes[uiResizeIdx].first
@@ -1125,38 +1116,41 @@ class NativePlayerActivity : AppCompatActivity() {
                         )
                     }
 
-                    // CENTER GLASS TRANSPORT CLUSTER
+                    // CENTER TRANSPORT CLUSTER
                     Row(
                         modifier = Modifier.align(Alignment.Center),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(28.dp)
+                        horizontalArrangement = Arrangement.spacedBy(32.dp)
                     ) {
                         if (!isLive) {
                             GlassIconOrb(
                                 icon = Icons.Rounded.Replay10,
                                 contentDescription = "Rewind",
-                                size = 54.dp,
-                                iconSize = 26.dp,
+                                size = 50.dp,
+                                iconSize = 24.dp,
                                 onClick = { performSeekDelta(false, stepSeconds) }
                             )
                         }
 
                         if (!uiIsBuffering) {
-                            val playCorner by animateDpAsState(
-                                targetValue = if (uiIsPlaying) 24.dp else 36.dp,
-                                animationSpec = spring(dampingRatio = 0.62f, stiffness = 380f),
-                                label = "glassPlayMorph"
+                            val playScale by animateFloatAsState(
+                                targetValue = if (uiIsPlaying) 1.0f else 1.06f,
+                                animationSpec = spring(dampingRatio = 0.65f, stiffness = 400f),
+                                label = "glassPlayScale"
                             )
-                            val playShape = RoundedCornerShape(playCorner)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(72.dp)
+                                    .size(66.dp)
+                                    .graphicsLayer {
+                                        scaleX = playScale
+                                        scaleY = playScale
+                                    }
                                     .frostedGlass(
-                                        shape = playShape,
-                                        baseTint = Color(0x5E0B1426),
-                                        sheenTopAlpha = 0.30f,
-                                        borderAlpha = 0.68f,
+                                        shape = CircleShape,
+                                        baseTint = PlayerGlassColors.GlassElevated,
+                                        sheenTopAlpha = 0.16f,
+                                        borderAlpha = 0.32f,
                                         highlighted = true
                                     )
                                     .clickable {
@@ -1179,7 +1173,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     imageVector = if (uiIsPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (uiIsPlaying) "Pause" else "Play",
                                     tint = Color.White,
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 )
                             }
                         }
@@ -1188,171 +1182,177 @@ class NativePlayerActivity : AppCompatActivity() {
                             GlassIconOrb(
                                 icon = Icons.Rounded.Forward10,
                                 contentDescription = "Forward",
-                                size = 54.dp,
-                                iconSize = 26.dp,
+                                size = 50.dp,
+                                iconSize = 24.dp,
                                 onClick = { performSeekDelta(true, stepSeconds) }
                             )
                         }
                     }
 
-                    // BOTTOM FLOATING FROSTED GLASS DOCK (Scrubber & Action Pills)
-                    Box(
+                    // BOTTOM CONTROLS (Clean borderless scrim layout: sleek scrubber + icon-only glass orbs)
+                    Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .frostedGlass(
-                                shape = RoundedCornerShape(24.dp),
-                                baseTint = Color(0x4709101F),
-                                sheenTopAlpha = 0.16f,
-                                borderAlpha = 0.34f
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (isLive) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    LivePulsingBadge()
-                                    Box(
-                                        modifier = Modifier
-                                            .frostedGlass(
-                                                shape = RoundedCornerShape(50),
-                                                baseTint = Color(0x4D0C1426),
-                                                sheenTopAlpha = 0.18f,
-                                                borderAlpha = 0.36f
-                                            )
-                                            .clickable { player?.seekToDefaultPosition() }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Sync Live Edge",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            } else {
-                                val duration = uiDurationMs.coerceAtLeast(1L)
-                                val livePos = uiCurrentPosMs.coerceIn(0L, duration)
-                                val displayTimeMs = if (uiIsScrubbing && uiScrubTargetMs >= 0L) {
-                                    uiScrubTargetMs.coerceIn(0L, duration)
-                                } else {
-                                    livePos
-                                }
-                                val sliderVal = (displayTimeMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = formatPlayerTime(displayTimeMs),
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Slider(
-                                        value = sliderVal,
-                                        onValueChange = { f ->
-                                            uiIsScrubbing = true
-                                            uiScrubTargetMs = (f * duration).toLong().coerceIn(0L, duration)
-                                        },
-                                        onValueChangeFinished = {
-                                            val targetMs = (if (uiScrubTargetMs >= 0L) uiScrubTargetMs else uiCurrentPosMs)
-                                                .coerceIn(0L, duration)
-                                            seekSettlingUntilMs = System.currentTimeMillis() + 1_200L
-                                            activeSeekPendingMs = targetMs
-                                            lastKnownPlaybackPosMs = targetMs
-                                            startPosMs = targetMs
-                                            player?.seekTo(targetMs)
-                                            uiCurrentPosMs = targetMs
-                                            uiIsScrubbing = false
-                                            uiScrubTargetMs = -1L
-                                        },
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color.White,
-                                            activeTrackColor = glassAccent,
-                                            inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = formatPlayerTime(uiDurationMs),
-                                        color = PlayerGlassColors.TextSecondary,
-                                        fontSize = 12.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
-                            }
-
-                            // Frosted glass action chips row
+                        if (isLive) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                if (fallbackUrls.isNotEmpty()) {
-                                    val totalMirrors = fallbackUrls.size + 1
-                                    val activeNum = (uiCurrentFallbackIdx + 2).coerceIn(1, totalMirrors)
-                                    M3GlassChip(
-                                        icon = Icons.Rounded.Dns,
-                                        label = "Server $activeNum/$totalMirrors",
-                                        highlighted = true,
-                                        onClick = { uiActiveSheet = "servers" }
-                                    )
-                                }
-                                if (!isLive) {
-                                    M3GlassChip(
-                                        icon = Icons.Rounded.Speed,
-                                        label = "${uiSpeed}x",
-                                        onClick = { uiActiveSheet = "speed" }
-                                    )
-                                }
-                                M3GlassChip(
-                                    icon = Icons.Rounded.HighQuality,
-                                    label = "Quality",
-                                    onClick = { uiActiveSheet = "quality" }
+                                LivePulsingBadge()
+                                GlassIconOrb(
+                                    icon = Icons.Rounded.FastForward,
+                                    contentDescription = "Live Edge",
+                                    size = 38.dp,
+                                    iconSize = 18.dp,
+                                    onClick = { player?.seekToDefaultPosition() }
                                 )
-                                M3GlassChip(
-                                    icon = Icons.Rounded.Audiotrack,
-                                    label = "Audio",
-                                    onClick = { uiActiveSheet = "audio" }
+                            }
+                        } else {
+                            val duration = uiDurationMs.coerceAtLeast(1L)
+                            val livePos = uiCurrentPosMs.coerceIn(0L, duration)
+                            val displayTimeMs = if (uiIsScrubbing && uiScrubTargetMs >= 0L) {
+                                uiScrubTargetMs.coerceIn(0L, duration)
+                            } else {
+                                livePos
+                            }
+                            val sliderVal = (displayTimeMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = formatPlayerTime(displayTimeMs),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                    style = TextStyle(
+                                        shadow = Shadow(
+                                            color = Color.Black.copy(alpha = 0.7f),
+                                            offset = Offset(0f, 1f),
+                                            blurRadius = 6f
+                                        )
+                                    )
                                 )
-                                if (!isLive) {
-                                    M3GlassChip(
-                                        icon = Icons.Rounded.Subtitles,
-                                        label = if (uiHasSubtitles) "Subtitles" else "CC",
-                                        onClick = { uiActiveSheet = "subtitles" }
+                                Slider(
+                                    value = sliderVal,
+                                    onValueChange = { f ->
+                                        uiIsScrubbing = true
+                                        uiScrubTargetMs = (f * duration).toLong().coerceIn(0L, duration)
+                                    },
+                                    onValueChangeFinished = {
+                                        val targetMs = (if (uiScrubTargetMs >= 0L) uiScrubTargetMs else uiCurrentPosMs)
+                                            .coerceIn(0L, duration)
+                                        seekSettlingUntilMs = System.currentTimeMillis() + 1_200L
+                                        activeSeekPendingMs = targetMs
+                                        lastKnownPlaybackPosMs = targetMs
+                                        startPosMs = targetMs
+                                        player?.seekTo(targetMs)
+                                        uiCurrentPosMs = targetMs
+                                        uiIsScrubbing = false
+                                        uiScrubTargetMs = -1L
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = formatPlayerTime(uiDurationMs),
+                                    color = PlayerGlassColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(
+                                        shadow = Shadow(
+                                            color = Color.Black.copy(alpha = 0.7f),
+                                            offset = Offset(0f, 1f),
+                                            blurRadius = 6f
+                                        )
                                     )
-                                    M3GlassChip(
-                                        icon = Icons.Rounded.Tune,
-                                        label = "Caption Style",
-                                        onClick = { uiActiveSheet = "subtitleStyle" }
-                                    )
-                                    M3GlassChip(
-                                        icon = Icons.Rounded.Download,
-                                        label = "Download",
-                                        onClick = { enqueueCurrentDownload() }
-                                    )
-                                }
+                                )
+                            }
+                        }
+
+                        // Sleek centered row of icon-only smoked-glass action orbs (zero text labels)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (fallbackUrls.isNotEmpty()) {
+                                GlassIconOrb(
+                                    icon = Icons.Rounded.Dns,
+                                    contentDescription = "Servers",
+                                    size = 42.dp,
+                                    iconSize = 19.dp,
+                                    highlighted = uiCurrentFallbackIdx >= 0,
+                                    onClick = { uiActiveSheet = "servers" }
+                                )
+                            }
+                            if (!isLive) {
+                                GlassIconOrb(
+                                    icon = Icons.Rounded.Speed,
+                                    contentDescription = "Speed",
+                                    size = 42.dp,
+                                    iconSize = 19.dp,
+                                    highlighted = abs(uiSpeed - 1.0f) > 0.01f,
+                                    onClick = { uiActiveSheet = "speed" }
+                                )
+                            }
+                            GlassIconOrb(
+                                icon = Icons.Rounded.HighQuality,
+                                contentDescription = "Quality",
+                                size = 42.dp,
+                                iconSize = 19.dp,
+                                onClick = { uiActiveSheet = "quality" }
+                            )
+                            GlassIconOrb(
+                                icon = Icons.Rounded.Audiotrack,
+                                contentDescription = "Audio",
+                                size = 42.dp,
+                                iconSize = 19.dp,
+                                onClick = { uiActiveSheet = "audio" }
+                            )
+                            if (!isLive) {
+                                GlassIconOrb(
+                                    icon = Icons.Rounded.Subtitles,
+                                    contentDescription = "Subtitles",
+                                    size = 42.dp,
+                                    iconSize = 19.dp,
+                                    highlighted = uiHasSubtitles,
+                                    onClick = { uiActiveSheet = "subtitles" }
+                                )
+                                GlassIconOrb(
+                                    icon = Icons.Rounded.Tune,
+                                    contentDescription = "Caption Style",
+                                    size = 42.dp,
+                                    iconSize = 19.dp,
+                                    onClick = { uiActiveSheet = "subtitleStyle" }
+                                )
+                                GlassIconOrb(
+                                    icon = Icons.Rounded.Download,
+                                    contentDescription = "Download",
+                                    size = 42.dp,
+                                    iconSize = 19.dp,
+                                    onClick = { enqueueCurrentDownload() }
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Locked screen floating glass unlock pill
+            // Locked screen floating smoked-glass unlock orb (icon-only)
             AnimatedVisibility(
                 visible = uiLocked && uiUnlockHintVisible,
                 enter = fadeIn(tween(150)),
@@ -1362,32 +1362,21 @@ class NativePlayerActivity : AppCompatActivity() {
                     .navigationBarsPadding()
                     .padding(bottom = 28.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .frostedGlass(
-                            shape = RoundedCornerShape(50),
-                            baseTint = PlayerGlassColors.GlassElevated,
-                            sheenTopAlpha = 0.24f,
-                            borderAlpha = 0.46f
-                        )
-                        .clickable {
-                            uiLocked = false
-                            uiUnlockHintVisible = false
-                            uiControlsVisible = true
-                        }
-                        .padding(horizontal = 18.dp, vertical = 10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.LockOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text("Unlock Controls", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                GlassIconOrb(
+                    icon = Icons.Rounded.LockOpen,
+                    contentDescription = "Unlock Controls",
+                    size = 48.dp,
+                    iconSize = 21.dp,
+                    highlighted = true,
+                    onClick = {
+                        uiLocked = false
+                        uiUnlockHintVisible = false
+                        uiControlsVisible = true
                     }
-                }
+                )
             }
 
-            // Skip Intro Frosted Glass Pill
+            // Skip Intro Smoked Glass Orb/Pill
             AnimatedVisibility(
                 visible = uiShowSkipIntro && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
                 enter = fadeIn(tween(200)),
@@ -1395,15 +1384,15 @@ class NativePlayerActivity : AppCompatActivity() {
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = 126.dp)
+                    .padding(end = 20.dp, bottom = 112.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .frostedGlass(
                             shape = RoundedCornerShape(50),
-                            baseTint = Color(0x5E0C172B),
-                            sheenTopAlpha = 0.26f,
-                            borderAlpha = 0.56f,
+                            baseTint = PlayerGlassColors.GlassElevated,
+                            sheenTopAlpha = 0.14f,
+                            borderAlpha = 0.30f,
                             highlighted = true
                         )
                         .clickable {
@@ -1419,58 +1408,58 @@ class NativePlayerActivity : AppCompatActivity() {
                             skipIntroDismissed = true
                             uiShowSkipIntro = false
                         }
-                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
                 ) {
-                    Text("Skip Intro", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Skip Intro", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
-            // P2P Swarm Prebuffer Frosted Glass Card
+            // P2P Swarm Prebuffer Smoked Glass Card
             if (uiP2pVisible) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xB8050912)),
+                        .background(Color(0xA605070C)),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 420.dp)
+                            .widthIn(max = 400.dp)
                             .fillMaxWidth(0.86f)
                             .frostedGlass(
-                                shape = RoundedCornerShape(28.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 baseTint = PlayerGlassColors.GlassDrawer,
-                                sheenTopAlpha = 0.20f,
-                                borderAlpha = 0.44f
+                                sheenTopAlpha = 0.12f,
+                                borderAlpha = 0.24f
                             )
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier.padding(22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Material3ExpressiveLoader(size = 40.dp, color = glassAccent, containerColor = Color.Transparent)
+                            Material3ExpressiveLoader(size = 38.dp, color = glassAccent, containerColor = Color.Transparent)
                             Text(
                                 text = uiP2pStatus,
                                 color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center
                             )
                             LinearProgressIndicator(
                                 progress = { uiP2pProgress.coerceIn(0f, 1f) },
-                                color = glassAccent,
-                                trackColor = Color.White.copy(alpha = 0.16f),
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.18f),
                                 strokeCap = StrokeCap.Round,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(7.dp)
+                                    .height(5.dp)
                                     .clip(RoundedCornerShape(50))
                             )
                             Text(
                                 text = uiP2pStats,
                                 color = PlayerGlassColors.TextSecondary,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 textAlign = TextAlign.Center
                             )
@@ -1503,41 +1492,40 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
 
-            // Playback Error Frosted Glass Card
+            // Playback Error Smoked Glass Card
             if (!uiErrorMsg.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xB8050912)),
+                        .background(Color(0xA605070C)),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 420.dp)
+                            .widthIn(max = 400.dp)
                             .fillMaxWidth(0.86f)
                             .frostedGlass(
-                                shape = RoundedCornerShape(28.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 baseTint = PlayerGlassColors.DangerTint,
-                                sheenTopAlpha = 0.18f,
-                                borderAlpha = 0.42f
+                                sheenTopAlpha = 0.10f,
+                                borderAlpha = 0.28f
                             )
-                            .border(1.dp, PlayerGlassColors.DangerBorder.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier.padding(22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
                                 tint = Color(0xFFFCA5A5),
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(36.dp)
                             )
                             Text(
                                 text = uiErrorMsg.orEmpty(),
                                 color = Color(0xFFFEE2E2),
-                                fontSize = 13.5.sp,
+                                fontSize = 13.sp,
                                 textAlign = TextAlign.Center
                             )
                             Row(
@@ -1573,7 +1561,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
 
-            // Transparent Frosted Glass Side Panel (slides in from the right)
+            // Transparent Smoked Glass Side Panel (slides in from the right)
             var retainedSheetType by remember { mutableStateOf("quality") }
             if (uiActiveSheet != null) {
                 retainedSheetType = uiActiveSheet!!
@@ -1588,7 +1576,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f))
+                        .background(Color.Black.copy(alpha = 0.24f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -1625,7 +1613,7 @@ class NativePlayerActivity : AppCompatActivity() {
         )
         Surface(
             color = Color(0xFFE50914),
-            shape = RoundedCornerShape(6.dp)
+            shape = RoundedCornerShape(50)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -1634,7 +1622,7 @@ class NativePlayerActivity : AppCompatActivity() {
             ) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(5.dp)
                         .alpha(alpha)
                         .clip(CircleShape)
                         .background(Color.White)
@@ -1642,9 +1630,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 Text(
                     text = "LIVE",
                     color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.6.sp
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp
                 )
             }
         }
@@ -1656,6 +1644,7 @@ class NativePlayerActivity : AppCompatActivity() {
         contentDescription: String?,
         size: Dp,
         iconSize: Dp,
+        highlighted: Boolean = false,
         onClick: () -> Unit
     ) {
         Box(
@@ -1664,9 +1653,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 .size(size)
                 .frostedGlass(
                     shape = CircleShape,
-                    baseTint = PlayerGlassColors.GlassBase,
-                    sheenTopAlpha = 0.24f,
-                    borderAlpha = 0.44f
+                    baseTint = if (highlighted) PlayerGlassColors.GlassElevated else PlayerGlassColors.GlassBase,
+                    sheenTopAlpha = 0.12f,
+                    borderAlpha = 0.22f,
+                    highlighted = highlighted
                 )
                 .clickable(onClick = onClick)
         ) {
@@ -1687,9 +1677,9 @@ class NativePlayerActivity : AppCompatActivity() {
             modifier = modifier
                 .frostedGlass(
                     shape = RoundedCornerShape(50),
-                    baseTint = if (highlighted) Color(0x4738BDF8) else PlayerGlassColors.GlassRow,
-                    sheenTopAlpha = 0.24f,
-                    borderAlpha = if (highlighted) 0.62f else 0.36f,
+                    baseTint = if (highlighted) PlayerGlassColors.GlassRowSelected else PlayerGlassColors.GlassRow,
+                    sheenTopAlpha = 0.12f,
+                    borderAlpha = if (highlighted) 0.36f else 0.16f,
                     highlighted = highlighted
                 )
                 .clickable(onClick = onClick)
@@ -1702,36 +1692,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (icon != null) {
                     Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 }
-                Text(label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-        }
-    }
-
-    @Composable
-    private fun M3GlassChip(
-        icon: ImageVector,
-        label: String,
-        highlighted: Boolean = false,
-        onClick: () -> Unit
-    ) {
-        Box(
-            modifier = Modifier
-                .frostedGlass(
-                    shape = RoundedCornerShape(50),
-                    baseTint = if (highlighted) Color(0x3838BDF8) else Color(0x36FFFFFF),
-                    sheenTopAlpha = 0.22f,
-                    borderAlpha = if (highlighted) 0.60f else 0.34f,
-                    highlighted = highlighted
-                )
-                .clickable(onClick = onClick)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
@@ -1754,12 +1715,12 @@ class NativePlayerActivity : AppCompatActivity() {
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .widthIn(min = 276.dp, max = 348.dp)
+                .widthIn(min = 276.dp, max = 340.dp)
                 .frostedGlass(
-                    shape = RoundedCornerShape(26.dp),
+                    shape = RoundedCornerShape(24.dp),
                     baseTint = PlayerGlassColors.GlassDrawer,
-                    sheenTopAlpha = 0.22f,
-                    borderAlpha = 0.46f
+                    sheenTopAlpha = 0.12f,
+                    borderAlpha = 0.22f
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -1780,8 +1741,8 @@ class NativePlayerActivity : AppCompatActivity() {
                     Text(
                         text = headerTitle,
                         color = Color.White,
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -1790,7 +1751,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         icon = Icons.Rounded.Close,
                         contentDescription = "Close",
                         size = 34.dp,
-                        iconSize = 17.dp,
+                        iconSize = 16.dp,
                         onClick = onDismiss
                     )
                 }
@@ -2079,16 +2040,16 @@ class NativePlayerActivity : AppCompatActivity() {
             modifier = Modifier
                 .fillMaxWidth()
                 .frostedGlass(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     baseTint = if (selected) PlayerGlassColors.GlassRowSelected else PlayerGlassColors.GlassRow,
-                    sheenTopAlpha = if (selected) 0.22f else 0.12f,
-                    borderAlpha = if (selected) 0.65f else 0.24f,
+                    sheenTopAlpha = if (selected) 0.14f else 0.06f,
+                    borderAlpha = if (selected) 0.36f else 0.14f,
                     highlighted = selected
                 )
                 .clickable(onClick = onClick)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -2097,7 +2058,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         text = title,
                         color = Color.White,
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2115,7 +2076,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = PlayerGlassColors.CrystalAccent,
+                        tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                 }

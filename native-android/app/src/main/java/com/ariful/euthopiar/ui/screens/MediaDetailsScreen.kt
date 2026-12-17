@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.Episode
 import com.ariful.euthopiar.data.MediaDetails
@@ -174,6 +175,8 @@ fun MediaDetailsScreen(
         }.distinct()
     }
 
+    val preferredQuality = remember(context) { AppPreferences(context).getPreferredQuality() }
+
     val primaryPlayTarget = remember(activeItem, resumeProgress, episodes, selectedSeason) {
         if (activeItem.mediaType == MediaType.TV) {
             val sNum = resumeProgress?.seasonNumber ?: selectedSeason
@@ -193,6 +196,24 @@ fun MediaDetailsScreen(
                 initialTimeSec = resumeProgress?.currentTimeSec ?: 0L
             )
         }
+    }
+
+    LaunchedEffect(
+        activeItem.id,
+        activeItem.imdbId,
+        primaryPlayTarget.seasonNumber,
+        primaryPlayTarget.episodeNumber,
+        isLoadingDetails,
+        isLoadingSeason
+    ) {
+        if (activeItem.mediaType == MediaType.MOVIE && isLoadingDetails && activeItem.imdbId.isNullOrBlank()) {
+            return@LaunchedEffect
+        }
+        if (activeItem.mediaType == MediaType.TV && (isLoadingDetails || isLoadingSeason) && activeItem.imdbId.isNullOrBlank()) {
+            return@LaunchedEffect
+        }
+        delay(120L)
+        triggerAutoplayPrefetch(repository, primaryPlayTarget, preferredQuality)
     }
 
     Box(
