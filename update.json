@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.323",
-  "latestVersionCode": 323,
+  "latestVersion": "1.2.324",
+  "latestVersionCode": 324,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.323-323/AVOPLAY.apk",
-  "sha256": "0bac0c84c54b38751b86c63bfc8948ae452c3a15914f9af2b1bbc9f64b9efc42",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.324-324/AVOPLAY.apk",
+  "sha256": "cb199cbe1ee9b1ae703af60c3bb451e35f7351026a51d61e235c16546fe9d6de",
   "fileSizeBytes": 20917383,
-  "releaseNotes": "• feat(player): optimize playback start time and stream parsing\n• ci: fix gradle setup and timeout types in repository\n• fix(player): optimize stream proxy handling and playback timeout",
+  "releaseNotes": "• feat(player): update control animations to horizontal slide\n• feat(player): optimize playback start time and stream parsing\n• ci: fix gradle setup and timeout types in repository",
   "forceUpdate": false,
-  "updatedAt": "2026-12-17T13:38:50.344Z"
+  "updatedAt": "2026-12-17T13:59:08.202Z"
 }
