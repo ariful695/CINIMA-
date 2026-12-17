@@ -423,10 +423,6 @@ function selectBestPlayableSource(
     }
     return true;
   };
-  if (preferredSourceId) {
-    const exact = sourcesList.find((s) => s.id === preferredSourceId && isNotFailed(s));
-    if (exact) return exact;
-  }
   const nonP2pPool = sourcesList.filter(
     (s) =>
       isNotFailed(s) &&
@@ -435,6 +431,12 @@ function selectBestPlayableSource(
       s.format !== 'embed'
   );
   if (nonP2pPool.length > 0) {
+    // A remembered/preferred P2P source must never bypass the direct-stream tier.
+    // Only honor a preferred source after the direct pool has been exhausted.
+    if (preferredSourceId) {
+      const preferredDirect = nonP2pPool.find((s) => s.id === preferredSourceId);
+      if (preferredDirect) return preferredDirect;
+    }
     return (
       selectMostCompatibleSource(nonP2pPool, failedSet, 'Hindi', true, failedUrlsSet) ||
       selectMostCompatibleSource(nonP2pPool, failedSet, 'Hindi', false, failedUrlsSet) ||
@@ -445,6 +447,10 @@ function selectBestPlayableSource(
   }
   if (!allowHeavyFallback) {
     return null;
+  }
+  if (preferredSourceId) {
+    const exact = sourcesList.find((s) => s.id === preferredSourceId && isNotFailed(s));
+    if (exact) return exact;
   }
   return (
     selectMostCompatibleSource(sourcesList, failedSet, 'Hindi', true, failedUrlsSet) ||
@@ -4582,13 +4588,14 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         </div>
       )}
 
-      {/* Initial Cinema Pre-Buffering HUD (P2P Swarm & initial stream discovery only — Non-P2P providers play immediately with zero buffering overlay) */}
+      {/* Keep the player visible while providers are discovered. Only P2P prebuffering
+          needs a blocking HUD because it has a measurable swarm wait. */}
       {!hasFirstFrame &&
         !streamError &&
         !isLive &&
         openMenu === 'none' &&
-        ((isActiveP2PTorrent && p2pAttachUrl !== activeSource?.url) ||
-          (isResolvingStreams && !activeSource)) && (
+        isActiveP2PTorrent &&
+        p2pAttachUrl !== activeSource?.url && (
           <CinemaPrebufferHUD
             mode={isActiveP2PTorrent ? 'p2p' : 'resolving'}
             session={session}

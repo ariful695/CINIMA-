@@ -452,6 +452,14 @@ function mergeResults(
   const originalRegex = getOriginalLanguageRegex(params.originalLanguage);
 
   const allSources = Array.from(deduplicated.values()).sort((a, b) => {
+    const aIsP2P = a.url.includes('/api/torrent/stream');
+    const bIsP2P = b.url.includes('/api/torrent/stream');
+    const aIsDirect = !aIsP2P && a.isDirectPlayable !== false;
+    const bIsDirect = !bIsP2P && b.isDirectPlayable !== false;
+    if (aIsDirect !== bIsDirect) {
+      // Direct HTTP/HLS/MP4 providers must always be attempted before P2P.
+      return aIsDirect ? -1 : 1;
+    }
     const aPlavio = isPlavioHdSource(a);
     const bPlavio = isPlavioHdSource(b);
     if (aPlavio !== bPlavio) {
