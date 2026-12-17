@@ -951,7 +951,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             idCandidates.take(3)
         }
 
-        val directTimeoutSec = if (isPlavio) 9 else 6
+        val directTimeoutSec = if (isPlavio) 9L else 6L
         var body: String? = null
         for (seg in candidatesToTry) {
             val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
