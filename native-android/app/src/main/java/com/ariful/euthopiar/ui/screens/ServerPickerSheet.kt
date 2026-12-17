@@ -210,7 +210,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
 
 private fun isPlavioHdSource(source: StreamSource): Boolean {
     val hay = "${source.providerName} ${source.id} ${source.label} ${source.url}"
-    return Regex("\\b(?:plavio|palvio)(?:\\s*hd)?\\b|(?:plavio|palvio)\\.site|(?:plavio|palvio)hd", RegexOption.IGNORE_CASE).containsMatchIn(hay)
+    return Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?|(?:plavio|palvio)\\.site", RegexOption.IGNORE_CASE).containsMatchIn(hay)
 }
 private fun websiteLanguageTags(raw: String): Set<String> {
     val value = raw.lowercase()
@@ -355,8 +355,8 @@ suspend fun resolveBestAutoplayStream(
             val sourceStartedAt = firstSourceAt ?: startedAt
             val deadline = when {
                 latest.sources.isEmpty() -> startedAt + initialSourceTimeoutMs
-                firstHindiAt != null -> minOf(sourceStartedAt + hindiSearchWindowMs, firstHindiAt!! + extraHindiWindowMs)
-                else -> sourceStartedAt + hindiSearchWindowMs
+                firstHindiAt != null -> minOf(sourceStartedAt + 3_500L, firstHindiAt!! + extraHindiWindowMs)
+                else -> sourceStartedAt + 3_500L
             }
             val remaining = deadline - now
             if (remaining <= 0L) break
@@ -388,14 +388,9 @@ suspend fun resolveBestAutoplayStream(
         if (hindiSources.isNotEmpty()) "Hindi" else "All",
         preferredQuality
     ).take(3)
-    val measured = withTimeoutOrNull(3_000L) {
-        benchmarkServerSources(firstPass)
-    } ?: firstPass
-    val measurementsByKey = measured.associateBy { "${it.id}::${it.url}::${it.audioLanguage}" }
-    val withMeasurements = available.map { source ->
-        measurementsByKey["${source.id}::${source.url}::${source.audioLanguage}"] ?: source
-    }
-    val ordered = rankAutoplaySources(withMeasurements, preferHindi = hindiSources.isNotEmpty())
+    // Do not block playback on network benchmarking; the player will validate the
+    // selected stream and switch to the next ranked source if it fails.
+    val ordered = rankAutoplaySources(available, preferHindi = hindiSources.isNotEmpty())
     val selected = ordered.firstOrNull { it.isReachable != false } ?: ordered.firstOrNull()
         ?: return@coroutineScope null
     AutoplayStreamSelection(selected, ordered, latest.subtitles)
