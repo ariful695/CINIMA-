@@ -375,7 +375,7 @@ class NativePlayerActivity : AppCompatActivity() {
             if (preserved > 0L) startPosMs = preserved
             if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
             if (currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)) {
-                advanceToNextFallbackOrError("This server did not start playback within 15 seconds")
+                advanceToNextFallbackOrError("This stream did not respond in time")
             } else {
                 showPlaybackError("Playback timed out. Check your connection or switch servers.")
             }
@@ -442,15 +442,13 @@ class NativePlayerActivity : AppCompatActivity() {
         primaryFormatHint = streamFormatHint
         primaryProviderName = intent.getStringExtra("EXTRA_PROVIDER_NAME").orEmpty()
         respectUserSelection = intent.getBooleanExtra("EXTRA_RESPECT_USER_SELECTION", true)
-        fallbackFormatHints = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
-        fallbackProviderNames = intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
+        val rawFallbackFormats = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
+        val rawFallbackProviderNames = intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
         isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
         startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
-        fallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS")?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
+        val rawFallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS") ?: emptyList()
         @Suppress("DEPRECATION")
-        run {
-            fallbackHeaderBundles = intent.getParcelableArrayListExtra<Bundle>("EXTRA_FALLBACK_HEADER_BUNDLES") ?: arrayListOf()
-        }
+        val rawFallbackHeaderBundles = intent.getParcelableArrayListExtra<Bundle>("EXTRA_FALLBACK_HEADER_BUNDLES") ?: arrayListOf()
 
         // Parse primary & fallback ClearKey DRM configurations
         primaryDrm = parseDrmFromIntent(
@@ -458,9 +456,32 @@ class NativePlayerActivity : AppCompatActivity() {
             licenseUrl = intent.getStringExtra("EXTRA_DRM_LICENSE_URL"),
             ckBundle = intent.getBundleExtra("EXTRA_DRM_CLEAR_KEYS")
         )
-        fallbackDrms = (intent.getStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS") ?: emptyList()).map { jsonRaw ->
+        val rawFallbackDrms = (intent.getStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS") ?: emptyList()).map { jsonRaw ->
             parseDrmJson(jsonRaw)
         }
+
+        // Keep URLs, format hints, provider labels, header bundles, and ClearKey DRM configs strictly aligned by index
+        val seenFallbackUrls = HashSet<String>()
+        val alignedUrls = ArrayList<String>(rawFallbackUrls.size)
+        val alignedFormats = ArrayList<String>(rawFallbackUrls.size)
+        val alignedNames = ArrayList<String>(rawFallbackUrls.size)
+        val alignedHeaders = ArrayList<Bundle>(rawFallbackUrls.size)
+        val alignedDrms = ArrayList<LiveDrmConfig?>(rawFallbackUrls.size)
+        rawFallbackUrls.forEachIndexed { idx, candidateUrl ->
+            val clean = candidateUrl.trim()
+            if (clean.isNotEmpty() && seenFallbackUrls.add(clean)) {
+                alignedUrls.add(clean)
+                alignedFormats.add(rawFallbackFormats.getOrNull(idx).orEmpty())
+                alignedNames.add(rawFallbackProviderNames.getOrNull(idx).orEmpty())
+                alignedHeaders.add(rawFallbackHeaderBundles.getOrNull(idx) ?: Bundle())
+                alignedDrms.add(rawFallbackDrms.getOrNull(idx))
+            }
+        }
+        fallbackUrls = alignedUrls
+        fallbackFormatHints = alignedFormats
+        fallbackProviderNames = alignedNames
+        fallbackHeaderBundles = alignedHeaders
+        fallbackDrms = alignedDrms
 
         mediaId = intent.getIntExtra("EXTRA_MEDIA_ID", 0)
         mediaTypeRaw = intent.getStringExtra("EXTRA_MEDIA_TYPE") ?: "movie"
@@ -2333,13 +2354,8 @@ class NativePlayerActivity : AppCompatActivity() {
             )
         }
 
-        if (isLive && !isRemuxMp4) {
-            builder.setLiveConfiguration(
-                MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(2_500L)
-                    .build()
-            )
-        }
+        // Let ExoPlayer honor each live playlist's native target duration / live window
+        // instead of forcing a tight 2.5s offset that causes BehindLiveWindow resets.
         return builder.build()
     }
 
@@ -2403,7 +2419,8 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> {
                         uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
-                        uiHandler.postDelayed(bufferingTimeout, 15_000L)
+                        val stallTimeoutMs = if (isLive) 9_000L else 15_000L
+                        uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
                             uiIsBuffering = true
                         }
@@ -2539,7 +2556,8 @@ class NativePlayerActivity : AppCompatActivity() {
                             headStr.contains("<MPD", true) || ct.contains("dash+xml", true) -> MimeTypes.APPLICATION_MPD
                             bytes.size >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" -> MimeTypes.VIDEO_MP4
                             bytes.size >= 4 && bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() && bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte() -> MimeTypes.VIDEO_MATROSKA
-                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> MimeTypes.APPLICATION_M3U8
+                            // Raw MPEG-TS starts with 0x47 sync bytes (not #EXTM3U); let proxy/failover handle if TsExtractor already rejected it
+                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> null
                             ct.startsWith("video/mp4") -> MimeTypes.VIDEO_MP4
                             ct.startsWith("video/webm") -> MimeTypes.VIDEO_WEBM
                             ct.contains("matroska") -> MimeTypes.VIDEO_MATROSKA

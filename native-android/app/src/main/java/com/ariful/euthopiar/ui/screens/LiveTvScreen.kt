@@ -113,6 +113,7 @@ import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -193,7 +194,7 @@ private val EVENT_SPORT_FILTERS = listOf(
     EventSportFilter("Combat", "WWE & UFC", Icons.Rounded.SportsMma),
     EventSportFilter("Motorsport", "F1 & MotoGP", Icons.Rounded.SportsMotorsports),
     EventSportFilter("Basketball", "Basketball", Icons.Rounded.SportsBasketball),
-    EventSportFilter("Sports", "All Sports", Icons.Rounded.Public)
+    EventSportFilter("Sports", "More Sports", Icons.Rounded.Public)
 )
 
 private fun sanitizeSourceDisplayName(raw: String?, fallback: String = "Live Broadcast"): String {
@@ -435,12 +436,21 @@ fun LiveTvScreen(
     val scope = rememberCoroutineScope()
     val serverBase = remember(repository) { repository.baseUrl() }
 
-    var channels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
-    var events by remember { mutableStateOf<List<LiveEventItem>>(emptyList()) }
-    var categoryLogos by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var playfyCategoriesOrdered by remember { mutableStateOf<List<AvoRepository.PlayFyCategoryMeta>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    val initialChannels = remember(repository) { repository.getCachedLiveChannelsSnapshot().orEmpty() }
+    val initialBaseEvents = remember(repository) { repository.getCachedLiveEventsSnapshot().orEmpty() }
+    val initialMergedEvents = remember(initialBaseEvents, initialChannels) {
+        if (initialBaseEvents.isEmpty() && initialChannels.isEmpty()) emptyList()
+        else repository.mergeLiveEventsWithChannels(initialBaseEvents, initialChannels)
+    }
+
+    var channels by remember { mutableStateOf(initialChannels) }
+    var events by remember { mutableStateOf(initialMergedEvents) }
+    var categoryLogos by remember { mutableStateOf(repository.getPlayFyCategoryLogos()) }
+    var playfyCategoriesOrdered by remember { mutableStateOf(repository.getPlayFyCategoriesOrdered()) }
+    var loading by remember { mutableStateOf(initialMergedEvents.isEmpty() && initialChannels.isEmpty()) }
+    var channelsLoading by remember { mutableStateOf(initialChannels.isEmpty()) }
     var refreshing by remember { mutableStateOf(false) }
+    var activeLoadJob by remember { mutableStateOf<Job?>(null) }
 
     var activeTab by remember { mutableStateOf("events") } // "events" | "channels"
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
@@ -458,6 +468,7 @@ fun LiveTvScreen(
     var pickerTitle by remember { mutableStateOf("") }
     var pickerSubtitle by remember { mutableStateOf("") }
     var pickerFeeds by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
+    var pickerPendingSiblings by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -472,28 +483,43 @@ fun LiveTvScreen(
     }
 
     fun loadAll(isManualRefresh: Boolean = false) {
-        scope.launch {
-            if (isManualRefresh) refreshing = true else loading = true
+        activeLoadJob?.cancel()
+        activeLoadJob = scope.launch {
+            if (isManualRefresh) {
+                refreshing = true
+            } else {
+                if (events.isEmpty()) loading = true
+                if (channels.isEmpty()) channelsLoading = true
+            }
             try {
-                // Fetch events and channels in parallel so Live Matches render instantly (<150ms)
-                val channelsDeferred = async { repository.getLiveChannels() }
-                val eventsDeferred = async {
-                    val logos = repository.getPlayFyCategoryLogos()
-                    categoryLogos = logos
-                    playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()
-                    repository.getLiveEvents(emptyList())
+                // Fetch PlayFy events + all Live TV channels once in parallel
+                val channelsDeferred = async { repository.getLiveChannels(forceRefresh = isManualRefresh) }
+                val eventsDeferred = async { repository.getLiveEvents(emptyList(), forceRefresh = isManualRefresh) }
+
+                val baseEvents = eventsDeferred.await()
+                val logosNow = repository.getPlayFyCategoryLogos()
+                if (logosNow.isNotEmpty()) categoryLogos = logosNow
+                val orderedNow = repository.getPlayFyCategoriesOrdered()
+                if (orderedNow.isNotEmpty()) playfyCategoriesOrdered = orderedNow
+
+                events = if (channels.isNotEmpty()) {
+                    repository.mergeLiveEventsWithChannels(baseEvents, channels)
+                } else {
+                    baseEvents
                 }
-                events = eventsDeferred.await()
                 loading = false
+
                 val chList = channelsDeferred.await()
                 channels = chList
                 categoryLogos = repository.getPlayFyCategoryLogos()
                 playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()
-                events = repository.getLiveEvents(chList)
+                events = repository.mergeLiveEventsWithChannels(baseEvents, chList)
             } catch (_: Exception) {
+            } finally {
+                loading = false
+                channelsLoading = false
+                refreshing = false
             }
-            loading = false
-            refreshing = false
         }
     }
 
@@ -565,27 +591,42 @@ fun LiveTvScreen(
     ) {
         val displayTitle = overrideTitle?.takeIf { it.isNotBlank() } ?: ch.name
         if (ch.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) || ch.streamUrl.isBlank()) {
-            if (resolvingChannelId != null) return
+            if (resolvingChannelId != null || resolvingEventId != null) return
             scope.launch {
                 resolvingChannelId = ch.id
-                val streams = repository.resolveLiveStreams(ch.id)
-                resolvingChannelId = null
-                when {
-                    streams.isEmpty() -> {
-                        Toast.makeText(context, "Stream offline for $displayTitle. Try another feed.", Toast.LENGTH_SHORT).show()
+                try {
+                    val streams = repository.resolveLiveStreams(ch.id)
+                    when {
+                        streams.isEmpty() -> {
+                            val nextDirect = siblingFeeds.firstOrNull {
+                                it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", true)
+                            }
+                            if (nextDirect != null) {
+                                launchChannelWithFailover(
+                                    primary = nextDirect.copy(logo = ch.logo ?: nextDirect.logo),
+                                    siblingFeeds = siblingFeeds.filter { it.streamUrl != nextDirect.streamUrl },
+                                    overrideTitle = displayTitle
+                                )
+                            } else {
+                                Toast.makeText(context, "Stream offline for $displayTitle. Try another feed.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        streams.size == 1 -> {
+                            launchChannelWithFailover(
+                                primary = streams.first().copy(logo = ch.logo ?: streams.first().logo),
+                                siblingFeeds = siblingFeeds,
+                                overrideTitle = displayTitle
+                            )
+                        }
+                        else -> {
+                            pickerTitle = displayTitle
+                            pickerSubtitle = "Select broadcast feed (${streams.size} available)"
+                            pickerPendingSiblings = siblingFeeds
+                            pickerFeeds = streams.map { s -> s.copy(logo = ch.logo ?: s.logo) }
+                        }
                     }
-                    streams.size == 1 -> {
-                        launchChannelWithFailover(
-                            primary = streams.first().copy(logo = ch.logo ?: streams.first().logo),
-                            siblingFeeds = siblingFeeds,
-                            overrideTitle = displayTitle
-                        )
-                    }
-                    else -> {
-                        pickerTitle = displayTitle
-                        pickerSubtitle = "Select broadcast feed (${streams.size} available)"
-                        pickerFeeds = streams.map { s -> s.copy(logo = ch.logo ?: s.logo) }
-                    }
+                } finally {
+                    resolvingChannelId = null
                 }
             }
         } else {
@@ -613,6 +654,7 @@ fun LiveTvScreen(
         if (allFeeds.size > 1) {
             pickerTitle = entry.displayName
             pickerSubtitle = "Select broadcast feed (${allFeeds.size} available)"
+            pickerPendingSiblings = emptyList()
             pickerFeeds = allFeeds
         } else {
             openChannelPlayback(entry.primary, overrideTitle = entry.displayName)
@@ -622,6 +664,15 @@ fun LiveTvScreen(
     fun openEventPlayback(ev: LiveEventItem) {
         if (resolvingEventId != null || resolvingChannelId != null) return
 
+        if (ev.status == "upcoming" && !ev.hasDedicatedStream && ev.channels.isEmpty()) {
+            Toast.makeText(
+                context,
+                "Match hasn't started yet · Broadcast streams open near kick-off.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
         val hasDirectPlayableInList = ev.channels.any {
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
@@ -629,39 +680,44 @@ fun LiveTvScreen(
         if (chId != null && chId.startsWith("event:", ignoreCase = true) && !hasDirectPlayableInList) {
             scope.launch {
                 resolvingEventId = ev.id
-                val streams = repository.resolveLiveStreams(chId)
-                resolvingEventId = null
-                when {
-                    streams.size == 1 -> {
-                        val s = streams.first()
-                        launchChannelWithFailover(
-                            primary = s.copy(logo = ev.imageUrl ?: ev.teamAFlag ?: s.logo),
-                            siblingFeeds = ev.channels,
-                            overrideTitle = ev.title
-                        )
-                    }
-                    streams.size > 1 -> {
-                        pickerTitle = ev.title
-                        pickerSubtitle = "Verified match feeds (${streams.size} servers)"
-                        pickerFeeds = streams
-                    }
-                    ev.channels.isNotEmpty() -> {
-                        if (ev.channels.size == 1) {
-                            openChannelPlayback(ev.channels.first(), overrideTitle = ev.title, siblingFeeds = ev.channels)
-                        } else {
+                try {
+                    val streams = repository.resolveLiveStreams(chId)
+                    when {
+                        streams.size == 1 -> {
+                            val s = streams.first()
+                            launchChannelWithFailover(
+                                primary = s.copy(logo = ev.imageUrl ?: ev.teamAFlag ?: s.logo),
+                                siblingFeeds = ev.channels,
+                                overrideTitle = ev.title
+                            )
+                        }
+                        streams.size > 1 -> {
                             pickerTitle = ev.title
-                            pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
-                            pickerFeeds = ev.channels
+                            pickerSubtitle = "Verified match feeds (${streams.size} servers)"
+                            pickerPendingSiblings = ev.channels
+                            pickerFeeds = streams
+                        }
+                        ev.channels.isNotEmpty() -> {
+                            if (ev.channels.size == 1) {
+                                openChannelPlayback(ev.channels.first(), overrideTitle = ev.title, siblingFeeds = ev.channels)
+                            } else {
+                                pickerTitle = ev.title
+                                pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
+                                pickerPendingSiblings = emptyList()
+                                pickerFeeds = ev.channels
+                            }
+                        }
+                        else -> {
+                            val msg = if (ev.status == "upcoming") {
+                                "Match hasn't started yet · Broadcast streams open near kick-off."
+                            } else {
+                                "Broadcast feeds unavailable right now."
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
-                    else -> {
-                        val msg = if (ev.status == "upcoming") {
-                            "Match hasn't started yet · Broadcast streams open near kick-off."
-                        } else {
-                            "Broadcast feeds unavailable right now."
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    }
+                } finally {
+                    resolvingEventId = null
                 }
             }
             return
@@ -670,6 +726,7 @@ fun LiveTvScreen(
         if (ev.channels.size > 1) {
             pickerTitle = ev.title
             pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
+            pickerPendingSiblings = emptyList()
             pickerFeeds = ev.channels
             return
         }
@@ -683,23 +740,27 @@ fun LiveTvScreen(
         if (!chId.isNullOrBlank()) {
             scope.launch {
                 resolvingEventId = ev.id
-                val streams = repository.resolveLiveStreams(chId)
-                resolvingEventId = null
-                when {
-                    streams.size == 1 -> launchChannelWithFailover(streams.first(), overrideTitle = ev.title)
-                    streams.size > 1 -> {
-                        pickerTitle = ev.title
-                        pickerSubtitle = "Select match broadcast feed (${streams.size} available)"
-                        pickerFeeds = streams
-                    }
-                    else -> {
-                        val msg = if (ev.status == "upcoming") {
-                            "Match hasn't started yet · Broadcast streams open near kick-off."
-                        } else {
-                            "Broadcast feeds unavailable right now."
+                try {
+                    val streams = repository.resolveLiveStreams(chId)
+                    when {
+                        streams.size == 1 -> launchChannelWithFailover(streams.first(), overrideTitle = ev.title)
+                        streams.size > 1 -> {
+                            pickerTitle = ev.title
+                            pickerSubtitle = "Select match broadcast feed (${streams.size} available)"
+                            pickerPendingSiblings = emptyList()
+                            pickerFeeds = streams
                         }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        else -> {
+                            val msg = if (ev.status == "upcoming") {
+                                "Match hasn't started yet · Broadcast streams open near kick-off."
+                            } else {
+                                "Broadcast feeds unavailable right now."
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
+                } finally {
+                    resolvingEventId = null
                 }
             }
             return
@@ -953,9 +1014,8 @@ fun LiveTvScreen(
         val terms = if (q.isNotBlank()) q.split(Regex("\\s+")).filter { it.isNotBlank() } else emptyList()
 
         val filtered = channels.filter { ch ->
-            if (favoritesOnly && !favoriteChannelIds.contains(ch.id)) return@filter false
             if (selectedNetworkId != null && getNormalizedSourceKey(ch) != selectedNetworkId) return@filter false
-            val matchesCat = if (terms.isNotEmpty() || selectedCategoryId == null) {
+            val matchesCat = if (terms.isNotEmpty() || selectedCategoryId == null || selectedCategoryId == "Favorites") {
                 true
             } else {
                 channelMatchesCategory(ch, selectedCategoryId!!, favoriteChannelIds)
@@ -976,7 +1036,8 @@ fun LiveTvScreen(
             }
         }
 
-        groupMap.entries.map { (key, feeds) ->
+        groupMap.entries.mapNotNull { (key, feeds) ->
+            if (favoritesOnly && feeds.none { favoriteChannelIds.contains(it.id) }) return@mapNotNull null
             val sorted = feeds.sortedByDescending { scoreLiveFeedPriority(it) }
             val primary = sorted.first()
             GroupedChannelEntry(
@@ -1012,10 +1073,15 @@ fun LiveTvScreen(
     val sportFilteredEvents = remember(events, selectedSportFilter, searchQuery) {
         val q = searchQuery.trim()
         events.filter { ev ->
-            val sportOk = selectedSportFilter == "All" ||
-                ev.category.equals(selectedSportFilter, true) ||
-                ev.matchType.contains(selectedSportFilter, true) ||
-                (selectedSportFilter == "Combat" && Regex("combat|wwe|ufc|nxt|mma|boxing", RegexOption.IGNORE_CASE).containsMatchIn("${ev.title} ${ev.league} ${ev.matchType}"))
+            val sportOk = when (selectedSportFilter) {
+                "All" -> true
+                "Sports" -> ev.category.equals("Sports", true) ||
+                    ev.category !in setOf("Cricket", "Football", "Combat", "Motorsport", "Basketball")
+                "Combat" -> ev.category.equals("Combat", true) ||
+                    Regex("combat|wwe|ufc|nxt|mma|boxing", RegexOption.IGNORE_CASE).containsMatchIn("${ev.title} ${ev.league} ${ev.matchType}")
+                else -> ev.category.equals(selectedSportFilter, true) ||
+                    ev.matchType.contains(selectedSportFilter, true)
+            }
             val searchOk = q.isBlank() ||
                 ev.title.contains(q, true) ||
                 ev.league.contains(q, true) ||
@@ -1125,7 +1191,7 @@ fun LiveTvScreen(
                                     selectedCategoryId = "Favorites"
                                     selectedNetworkId = null
                                 } else if (selectedCategoryId == "Favorites") {
-                                    selectedCategoryId = "All"
+                                    selectedCategoryId = null
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -1211,6 +1277,7 @@ fun LiveTvScreen(
                                 if (key == "events") {
                                     selectedCategoryId = null
                                     selectedNetworkId = null
+                                    favoritesOnly = false
                                 }
                             },
                         verticalAlignment = Alignment.CenterVertically,
@@ -1387,22 +1454,51 @@ fun LiveTvScreen(
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.padding(24.dp)
                             ) {
                                 Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(40.dp))
                                 Text(
-                                    text = "No matches in this filter",
+                                    text = if (events.isEmpty()) "No matches loaded right now" else "No matches in this filter",
                                     color = Color.White,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Try All Matches or switch to TV Channels.",
+                                    text = if (events.isEmpty()) "Tap Retry to reload live sports or browse TV Channels." else "Try All Matches or switch to TV Channels.",
                                     color = AvoColors.TextMuted,
                                     fontSize = 12.5.sp,
                                     textAlign = TextAlign.Center
                                 )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (selectedSportFilter != "All" || selectedStatusFilter != "All" || searchQuery.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    selectedSportFilter = "All"
+                                                    selectedStatusFilter = "All"
+                                                    searchQuery = ""
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                                        ) {
+                                            Text("Reset Filters", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    if (events.isEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFFE50914))
+                                                .clickable { if (!refreshing) loadAll(true) }
+                                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                                        ) {
+                                            Text("Retry", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -1518,7 +1614,7 @@ fun LiveTvScreen(
                                         Text(
                                             text = when {
                                                 networkTiles.isNotEmpty() -> "${networkTiles.size} live ${if (networkTiles.size == 1) "source" else "sources"}"
-                                                loading -> "Loading..."
+                                                channelsLoading -> "Loading..."
                                                 else -> "0 sources"
                                             },
                                             color = Color(0xFFCBD5E1),
@@ -1529,7 +1625,7 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            if (loading && networkTiles.isEmpty()) {
+                            if (channelsLoading && networkTiles.isEmpty()) {
                                 items(3, key = { "netskel-$it" }) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1797,7 +1893,7 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            if (loading && channels.isEmpty()) {
+                            if (channelsLoading && channels.isEmpty()) {
                                 items(4, key = { "chskel-$it" }) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1872,14 +1968,24 @@ fun LiveTvScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         pair.forEach { entry ->
-                                            val isFav = entry.feeds.any { favoriteChannelIds.contains(it.id) }
+                                            val matchingFavIds = entry.feeds
+                                                .map { it.id }
+                                                .distinct()
+                                                .filter { favoriteChannelIds.contains(it) }
+                                            val isFav = matchingFavIds.isNotEmpty()
                                             LiveChannelGridCard(
                                                 entry = entry,
                                                 isFav = isFav,
                                                 resolving = resolvingChannelId == entry.primary.id,
                                                 serverBase = serverBase,
                                                 modifier = Modifier.weight(1f),
-                                                onToggleFav = { onToggleFavoriteChannel(entry.primary.id) },
+                                                onToggleFav = {
+                                                    if (isFav) {
+                                                        matchingFavIds.forEach { onToggleFavoriteChannel(it) }
+                                                    } else {
+                                                        onToggleFavoriteChannel(entry.primary.id)
+                                                    }
+                                                },
                                                 onPlay = { handlePlayGroup(entry) }
                                             )
                                         }
@@ -1964,8 +2070,10 @@ fun LiveTvScreen(
                                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                                 .clickable(enabled = resolvingChannelId == null) {
                                     val chosen = feed
-                                    val siblings = pickerFeeds.filter { it.streamUrl != chosen.streamUrl }
+                                    val pendingSiblings = pickerPendingSiblings
+                                    val siblings = (pickerFeeds + pendingSiblings).filter { it.streamUrl != chosen.streamUrl }
                                     pickerFeeds = emptyList()
+                                    pickerPendingSiblings = emptyList()
                                     openChannelPlayback(chosen, overrideTitle = pickerTitle, siblingFeeds = siblings)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),

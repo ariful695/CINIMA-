@@ -45,8 +45,6 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private val logoCache = mutableMapOf<String, String?>()
     private val imdbCache = mutableMapOf<String, String?>()
-    private val playfyCategoryLogos = mutableMapOf<String, String>()
-    private val playfyCategoriesOrdered = mutableListOf<PlayFyCategoryMeta>()
     private val csPluginCache = ConcurrentHashMap<String, Pair<Long, List<CloudStreamPluginMeta>>>()
 
     private data class CloudStreamPluginMeta(
@@ -55,10 +53,14 @@ class AvoRepository(private val prefs: AppPreferences) {
         val language: String
     )
 
-    fun getPlayFyCategoryLogos(): Map<String, String> = playfyCategoryLogos.toMap()
-    fun getPlayFyCategoriesOrdered(): List<PlayFyCategoryMeta> = synchronized(playfyCategoriesOrdered) {
-        playfyCategoriesOrdered.toList()
+    fun getPlayFyCategoryLogos(): Map<String, String> = sharedPlayFyCategoryLogos.toMap()
+    fun getPlayFyCategoriesOrdered(): List<PlayFyCategoryMeta> = synchronized(sharedPlayFyCategoriesOrdered) {
+        sharedPlayFyCategoriesOrdered.toList()
     }
+    fun getCachedLiveChannelsSnapshot(): List<LiveChannel>? =
+        sharedLiveChannelsCache?.takeIf { System.currentTimeMillis() - it.first < LIVE_CHANNELS_CACHE_TTL_MS }?.second
+    fun getCachedLiveEventsSnapshot(): List<LiveEventItem>? =
+        sharedPlayFyEventsCache?.takeIf { System.currentTimeMillis() - it.first < LIVE_EVENTS_CACHE_TTL_MS }?.second
 
     fun baseUrl(): String = prefs.getServerBaseUrl()
 
@@ -94,6 +96,21 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
+
+        private const val LIVE_CHANNELS_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val LIVE_EVENTS_CACHE_TTL_MS = 90 * 1000L
+
+        @Volatile
+        private var sharedLiveChannelsCache: Pair<Long, List<LiveChannel>>? = null
+
+        @Volatile
+        private var sharedPlayFyEventsCache: Pair<Long, List<LiveEventItem>>? = null
+
+        @Volatile
+        private var cricfyDirectBlocked: Boolean = false
+
+        private val sharedPlayFyCategoryLogos = ConcurrentHashMap<String, String>()
+        private val sharedPlayFyCategoriesOrdered = mutableListOf<PlayFyCategoryMeta>()
 
         fun tmdbImageUrl(path: String?, size: String = "w500"): String? {
             val clean = path?.trim().orEmpty()
@@ -1857,8 +1874,13 @@ class AvoRepository(private val prefs: AppPreferences) {
         return false
     }
 
-    private fun parseBehaviorHeaders(streamObj: JSONObject?): Map<String, String> {
-        val headersMap = mutableMapOf<String, String>()
+    private fun stripPipeHeaders(rawUrl: String): String {
+        val pipeIdx = rawUrl.indexOf('|')
+        return if (pipeIdx > 0) rawUrl.substring(0, pipeIdx).trim() else rawUrl.trim()
+    }
+
+    private fun parseBehaviorHeaders(streamObj: JSONObject?, rawUrl: String = ""): Map<String, String> {
+        val headersMap = linkedMapOf<String, String>()
         val hints = streamObj?.optJSONObject("behaviorHints")
         listOf(
             hints?.optJSONObject("proxyHeaders")?.optJSONObject("request"),
@@ -1869,8 +1891,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val keys = hObj.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
-                    val v = hObj.optString(k)
-                    if (v.isNotBlank()) headersMap[k] = v
+                    val v = hObj.optString(k).trim()
+                    if (k.isNotBlank() && v.isNotBlank()) headersMap[k.trim()] = v
+                }
+            }
+        }
+        val pipeIdx = rawUrl.indexOf('|')
+        if (pipeIdx > 0 && pipeIdx + 1 < rawUrl.length) {
+            val headerPart = rawUrl.substring(pipeIdx + 1).trim()
+            headerPart.split('&').forEach { pair ->
+                val eq = pair.indexOf('=')
+                if (eq > 0) {
+                    val k = runCatching { Uri.decode(pair.substring(0, eq)).trim() }.getOrDefault(pair.substring(0, eq).trim())
+                    val v = runCatching { Uri.decode(pair.substring(eq + 1)).trim() }.getOrDefault(pair.substring(eq + 1).trim())
+                    if (k.isNotBlank() && v.isNotBlank()) headersMap[k] = v
                 }
             }
         }
@@ -1883,8 +1917,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         drm: LiveDrmConfig? = null
     ): Boolean {
         if (drm != null) return false
-        val low = rawUrl.lowercase()
-        val cleanPath = low.substringBefore("|").substringBefore("?")
+        val low = stripPipeHeaders(rawUrl).lowercase()
+        val cleanPath = low.substringBefore("?")
         // Never force valid HLS playlists, DASH MPDs, or native MP4/WebM streams through FFmpeg remux even if marked notWebReady
         if (cleanPath.endsWith(".m3u8") ||
             low.contains("chunklist") ||
@@ -1914,7 +1948,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         forceRemux: Boolean = false,
         hasClearKey: Boolean = false
     ): String {
-        val clean = resolveServerUrl(rawUrl)
+        val clean = resolveServerUrl(stripPipeHeaders(rawUrl))
         if (clean.isBlank() || clean.startsWith("stremio-lazy://", true)) return clean
         if (clean.contains("/api/stream-proxy", ignoreCase = true)) {
             var out = clean
@@ -1943,7 +1977,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         notWebReady: Boolean = false,
         drm: LiveDrmConfig? = null
     ): List<LiveFeedVariant> {
-        val resolved = resolveServerUrl(rawUrl)
+        val stripped = stripPipeHeaders(rawUrl)
+        val resolved = resolveServerUrl(stripped)
         if (resolved.isBlank()) return emptyList()
         if (resolved.startsWith("stremio-lazy://", true)) {
             return listOf(LiveFeedVariant(url = resolved, headers = headers, format = "", drm = drm))
@@ -1990,7 +2025,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         notWebReady: Boolean = false
     ): String {
         return buildLiveFeedVariants(rawUrl, headers, notWebReady, null).firstOrNull()?.url
-            ?: resolveServerUrl(rawUrl)
+            ?: resolveServerUrl(stripPipeHeaders(rawUrl))
     }
 
     private fun cleanStremioLiveTitle(raw: String): String {
@@ -2043,7 +2078,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val stTitle = st.optString("title").ifBlank { st.optString("name") }
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
                         if (isUnplayableLiveUrl(rawUrl, "$name $stTitle", group, drmCfg, st)) continue
-                        val hdrs = parseBehaviorHeaders(st)
+                        val hdrs = parseBehaviorHeaders(st, rawUrl)
                         val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
                         val feedVariants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
                         if (feedVariants.isNotEmpty()) {
@@ -2092,12 +2127,20 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
-    suspend fun getLiveChannels(): List<LiveChannel> = coroutineScope {
+    suspend fun getLiveChannels(forceRefresh: Boolean = false): List<LiveChannel> = coroutineScope {
+        if (!forceRefresh) {
+            sharedLiveChannelsCache?.let { (ts, cached) ->
+                if (System.currentTimeMillis() - ts < LIVE_CHANNELS_CACHE_TTL_MS && cached.isNotEmpty()) {
+                    return@coroutineScope cached
+                }
+            }
+        }
+
         val allChannels = mutableListOf<LiveChannel>()
 
-        // 1. Fetch ALL PlayFy categories + exact PlayFy logos in parallel batches
+        // 1. Fetch ALL PlayFy categories + exact PlayFy logos concurrently (bounded Semaphore avoids 8-category truncation)
         val playfyJob = async {
-            val catsBody = getText("${baseUrl()}/api/playfy/categories", 14)
+            val catsBody = getText("${baseUrl()}/api/playfy/categories", 10)
             val catTitles = mutableListOf<String>()
             val parsedMetas = mutableListOf<PlayFyCategoryMeta>()
             if (!catsBody.isNullOrBlank()) {
@@ -2114,11 +2157,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 catTitles.add(title)
                                 parsedMetas.add(PlayFyCategoryMeta(catId, title, logoUrl.ifBlank { null }))
                                 if (logoUrl.isNotBlank()) {
-                                    playfyCategoryLogos[title] = logoUrl
-                                    playfyCategoryLogos[title.lowercase()] = logoUrl
+                                    sharedPlayFyCategoryLogos[title] = logoUrl
+                                    sharedPlayFyCategoryLogos[title.lowercase()] = logoUrl
                                     val alnumKey = title.lowercase().replace(Regex("[^a-z0-9]+"), "")
                                     if (alnumKey.isNotBlank()) {
-                                        playfyCategoryLogos[alnumKey] = logoUrl
+                                        sharedPlayFyCategoryLogos[alnumKey] = logoUrl
                                     }
                                 }
                             }
@@ -2128,26 +2171,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
             if (parsedMetas.isNotEmpty()) {
-                synchronized(playfyCategoriesOrdered) {
-                    playfyCategoriesOrdered.clear()
-                    playfyCategoriesOrdered.addAll(parsedMetas)
-                }
-            }
-
-            val allBody = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json?all=1", 16)
-            if (!allBody.isNullOrBlank()) {
-                try {
-                    val metas = JSONObject(allBody).optJSONArray("metas")
-                    val parsed = parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
-                    if (parsed.isNotEmpty()) {
-                        return@async parsed
-                    }
-                } catch (_: Exception) {
+                synchronized(sharedPlayFyCategoriesOrdered) {
+                    sharedPlayFyCategoriesOrdered.clear()
+                    sharedPlayFyCategoriesOrdered.addAll(parsedMetas)
                 }
             }
 
             if (catTitles.isEmpty()) {
-                val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 20)
+                val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 14)
                 if (!body.isNullOrBlank()) {
                     try {
                         val metas = JSONObject(body).optJSONArray("metas")
@@ -2161,13 +2192,13 @@ class AvoRepository(private val prefs: AppPreferences) {
             val priorityRegex = Regex("sport|cricket|football|soccer|fancode|sony|zee|jio|bangla|india|news|uk|usa|united states|spain|pak|tapmad|toffee|vzy|voot|tataplay|akash|pishow|world|icc|tubi|sun nxt", RegexOption.IGNORE_CASE)
             val prioritized = (catTitles.filter { priorityRegex.containsMatchIn(it) } + catTitles)
                 .distinct()
-                .take(32)
 
-            prioritized.chunked(12).flatMap { batch ->
-                batch.map { catTitle ->
-                    async {
+            val sem = Semaphore(14)
+            prioritized.map { catTitle ->
+                async {
+                    sem.withPermit {
                         val catUrl = "${baseUrl()}/api/playfy/catalog/tv/playfy_channels/genre=${encode(catTitle)}.json"
-                        val body = getText(catUrl, 12) ?: return@async emptyList<LiveChannel>()
+                        val body = getText(catUrl, 9) ?: return@withPermit emptyList<LiveChannel>()
                         try {
                             val metas = JSONObject(body).optJSONArray("metas")
                             parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", catTitle)
@@ -2175,19 +2206,28 @@ class AvoRepository(private val prefs: AppPreferences) {
                             emptyList()
                         }
                     }
-                }.awaitAll().flatten()
-            }
+                }
+            }.awaitAll().flatten()
         }
 
-        // 2. Fetch CricFy Sports Stremio Addon genres (prioritizing sports, FanCode, SonyLiv, CricHD, Tapmad, Prime Live, JioHotstar, ICC, Sky/Free Sports, India/Bangla/Pak)
+        // 2. Fetch CricFy Sports Stremio Addon genres concurrently with fast proxy fallback if direct is blocked
         val cricfyJob = async {
             val disabledIds = prefs.getDisabledProviderIds()
             if (disabledIds.contains("stremio-cricfy")) return@async emptyList<LiveChannel>()
             val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
-            val manifestBody = getText("$cricfyBase/manifest.json", 8)
-                ?: getText("${baseUrl()}/api/proxy?url=${encode("$cricfyBase/manifest.json")}", 10)
-                ?: return@async emptyList()
-            val genreTasks = mutableListOf<Pair<String, String>>() // url to displayName
+            val manifestBody = if (cricfyDirectBlocked) {
+                getText("${baseUrl()}/api/proxy?url=${encode("$cricfyBase/manifest.json")}", 8)
+            } else {
+                val directManifest = getText("$cricfyBase/manifest.json", 5)
+                if (!directManifest.isNullOrBlank()) {
+                    directManifest
+                } else {
+                    cricfyDirectBlocked = true
+                    getText("${baseUrl()}/api/proxy?url=${encode("$cricfyBase/manifest.json")}", 9)
+                }
+            } ?: return@async emptyList()
+
+            val genreTasks = mutableListOf<Pair<String, String>>()
             val baseFallbackTasks = mutableListOf<Pair<String, String>>()
             try {
                 val cats = JSONObject(manifestBody).optJSONArray("catalogs")
@@ -2219,7 +2259,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                             val orderedGenres = (
                                                 allGenres.filter { cricfyPriorityRegex.containsMatchIn(it) } +
                                                     allGenres.filter { !cricfyPriorityRegex.containsMatchIn(it) }
-                                                ).distinct().take(42)
+                                                ).distinct().take(48)
                                             orderedGenres.forEach { genreVal ->
                                                 genreTasks.add(
                                                     "$cricfyBase/catalog/$cType/$cId/genre=${encode(genreVal)}.json" to genreVal
@@ -2241,12 +2281,20 @@ class AvoRepository(private val prefs: AppPreferences) {
             } else {
                 listOf("$cricfyBase/catalog/tv/cricfy_catalog.json" to "CricFy Sports")
             }
-            catalogTasks.distinctBy { it.first }.chunked(8).flatMap { batch ->
-                batch.map { (catUrl, label) ->
-                    async {
-                        val body = getText(catUrl, 10)
-                            ?: getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 12)
-                            ?: return@async emptyList<LiveChannel>()
+
+            val sem = Semaphore(16)
+            catalogTasks.distinctBy { it.first }.map { (catUrl, label) ->
+                async {
+                    sem.withPermit {
+                        val body = if (cricfyDirectBlocked) {
+                            getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 8)
+                        } else {
+                            getText(catUrl, 6)
+                                ?: run {
+                                    cricfyDirectBlocked = true
+                                    getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 8)
+                                }
+                        } ?: return@withPermit emptyList<LiveChannel>()
                         try {
                             val metas = JSONObject(body).optJSONArray("metas")
                             parseStremioLiveMetas(metas, cricfyBase, label)
@@ -2254,15 +2302,15 @@ class AvoRepository(private val prefs: AppPreferences) {
                             emptyList()
                         }
                     }
-                }.awaitAll().flatten()
-            }
+                }
+            }.awaitAll().flatten()
         }
 
         allChannels.addAll(cricfyJob.await())
         allChannels.addAll(playfyJob.await())
 
         // Group same-name + same-group mirrors so backup stream feeds preserve their own headers, format & ClearKey DRM
-        allChannels
+        val grouped = allChannels
             .groupBy { it.name.lowercase().trim() to it.group.lowercase().trim() }
             .values
             .map { copies ->
@@ -2306,6 +2354,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                     primary.copy(logo = bestLogo)
                 }
             }
+        if (grouped.isNotEmpty()) {
+            sharedLiveChannelsCache = System.currentTimeMillis() to grouped
+        }
+        grouped
     }
 
     private fun detectSportCategory(text: String): String = when {
@@ -2447,147 +2499,163 @@ class AvoRepository(private val prefs: AppPreferences) {
             ).containsMatchIn(ch.name)
     }
 
-    suspend fun getLiveEvents(channels: List<LiveChannel> = emptyList()): List<LiveEventItem> = coroutineScope {
+    suspend fun getLiveEvents(
+        channels: List<LiveChannel> = emptyList(),
+        forceRefresh: Boolean = false
+    ): List<LiveEventItem> {
         val nowMs = System.currentTimeMillis()
+        val cachedBase = if (!forceRefresh) {
+            sharedPlayFyEventsCache?.takeIf { nowMs - it.first < LIVE_EVENTS_CACHE_TTL_MS }?.second
+        } else null
 
-        val playfyJob = async {
-            val body = getText("${baseUrl()}/api/playfy/events", 15) ?: return@async emptyList<LiveEventItem>()
-            try {
-                val json = JSONObject(body)
-                val arr = json.optJSONArray("events") ?: return@async emptyList()
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val e = arr.optJSONObject(i) ?: continue
-                        if (e.optString("publish", "1") != "1") continue
-                        val info = e.optJSONObject("eventInfo")
-                        val id = e.optString("id").trim()
-                        val rawTitle = e.optString("title").ifBlank { info?.optString("eventName") ?: "Live Match" }.trim()
-                        val cat = e.optString("cat").ifBlank {
-                            e.optString("category").ifBlank {
-                                info?.optString("eventName").orEmpty().ifBlank { detectSportCategory(rawTitle) }
-                            }
+        val playfyEvents = cachedBase ?: fetchPlayFyBaseEvents(nowMs)
+        return mergeLiveEventsWithChannels(playfyEvents, channels, nowMs)
+    }
+
+    private suspend fun fetchPlayFyBaseEvents(nowMs: Long): List<LiveEventItem> {
+        val body = getText("${baseUrl()}/api/playfy/events", 12) ?: return emptyList()
+        val parsed = try {
+            val json = JSONObject(body)
+            val arr = json.optJSONArray("events") ?: return emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val e = arr.optJSONObject(i) ?: continue
+                    if (e.optString("publish", "1") != "1") continue
+                    val info = e.optJSONObject("eventInfo")
+                    val id = e.optString("id").trim()
+                    val rawTitle = e.optString("title").ifBlank { info?.optString("eventName") ?: "Live Match" }.trim()
+                    val cat = e.optString("cat").ifBlank {
+                        e.optString("category").ifBlank {
+                            info?.optString("eventName").orEmpty().ifBlank { detectSportCategory(rawTitle) }
                         }
-                        if (isHighlightOrPromo("$rawTitle $cat ${info?.optString("eventName").orEmpty()}")) continue
-
-                        val rawStartMs = parseIsoUtcMs(info?.optString("startTime"))
-                            ?: parseIsoUtcMs(e.optString("startTime"))
-                        val startMs = rawStartMs ?: 0L
-                        val rawEndMs = parseIsoUtcMs(info?.optString("endTime"))
-                            ?: parseIsoUtcMs(e.optString("endTime"))
-                        val endMs = if (rawEndMs != null && (rawStartMs == null || rawEndMs > rawStartMs)) rawEndMs else null
-
-                        val hasActiveStreams = e.optBoolean("hasActiveStreams", true)
-                        val isPlaceholderOnly = e.optBoolean("isPlaceholderOnly", false)
-                        val isFutureScheduled = rawStartMs != null && rawStartMs > nowMs + 60_000L
-                        val isNoStream = !hasActiveStreams || isPlaceholderOnly
-
-                        // Keep scheduled future upcoming PlayFy matches even before streams go live near kick-off;
-                        // only skip placeholder events that are already past/stale.
-                        if (isNoStream && !isFutureScheduled) continue
-
-                        val matchTypeRaw = cat.ifBlank { detectSportCategory(rawTitle) }
-                        val bannerImg = cleanLiveLogoUrl(
-                            info?.optString("eventBanner")?.ifBlank { e.optString("image") } ?: e.optString("image")
-                        )
-
-                        var teamA = info?.optString("teamA")?.trim().orEmpty()
-                        var teamB = info?.optString("teamB")?.trim().orEmpty()
-                        if (teamA.isBlank() || teamB.isBlank()) {
-                            extractTeamPair(rawTitle)?.let { (a, b) ->
-                                if (teamA.isBlank()) teamA = a
-                                if (teamB.isBlank()) teamB = b
-                            }
-                        }
-                        if (teamA.isNotBlank() && teamA.equals(teamB, ignoreCase = true)) {
-                            teamA = ""
-                            teamB = ""
-                        }
-                        val flagA = cleanLiveLogoUrl(info?.optString("teamAFlag"))
-                            ?: resolveCountryFlagUrl(teamA)
-                        val flagB = cleanLiveLogoUrl(info?.optString("teamBFlag"))
-                            ?: resolveCountryFlagUrl(teamB)
-
-                        val inlineChannels = mutableListOf<LiveChannel>()
-                        e.optJSONArray("servers")?.let { srvArr ->
-                            for (sIdx in 0 until srvArr.length()) {
-                                val srv = srvArr.optJSONObject(sIdx) ?: continue
-                                val rawUrl = srv.optString("url").trim()
-                                val srvName = srv.optString("name").ifBlank { srv.optString("title") }.ifBlank { "Stream ${sIdx + 1}" }
-                                val drmCfg = parseLiveDrmConfig(srv, rawUrl)
-                                if (isUnplayableLiveUrl(rawUrl, "$rawTitle $srvName", cat, drmCfg, srv)) continue
-                                val hdrs = parseBehaviorHeaders(srv)
-                                val remux = isRemuxNeededForLive(rawUrl, srv, drmCfg)
-                                val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
-                                if (variants.isNotEmpty()) {
-                                    val firstVar = variants.first()
-                                    val rest = variants.drop(1)
-                                    inlineChannels.add(
-                                        LiveChannel(
-                                            id = "ev-$id-$sIdx",
-                                            name = srvName,
-                                            group = cat,
-                                            logo = bannerImg ?: flagA,
-                                            streamUrl = firstVar.url,
-                                            headers = firstVar.headers,
-                                            playlistName = "PlayFy Event",
-                                            fallbackUrls = rest.map { it.url },
-                                            format = firstVar.format,
-                                            drm = firstVar.drm,
-                                            fallbackHeaders = rest.map { it.headers },
-                                            fallbackFormats = rest.map { it.format },
-                                            fallbackDrms = rest.map { it.drm }
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        val derivedStatus = when {
-                            endMs != null && endMs > 0L && nowMs > endMs -> "recent"
-                            startMs > nowMs + 60_000L -> "upcoming"
-                            hasActiveStreams && (inlineChannels.isNotEmpty() || id.isNotBlank() || (startMs in 1L..nowMs)) -> "live"
-                            else -> "upcoming"
-                        }
-
-                        if (!hasActiveStreams && inlineChannels.isEmpty() && derivedStatus == "live") {
-                            continue
-                        }
-
-                        add(
-                            LiveEventItem(
-                                id = if (id.isNotBlank()) "playfy-$id" else "playfy-ev-$i",
-                                title = rawTitle,
-                                category = detectSportCategory("$rawTitle $cat"),
-                                imageUrl = bannerImg,
-                                teamA = teamA,
-                                teamB = teamB,
-                                teamAFlag = flagA,
-                                teamBFlag = flagB,
-                                statusText = when (derivedStatus) {
-                                    "live" -> "LIVE"
-                                    "recent" -> "ENDED"
-                                    else -> "UPCOMING"
-                                },
-                                status = derivedStatus,
-                                matchType = matchTypeRaw.uppercase().takeIf { it.length <= 20 } ?: cat,
-                                startTimeMs = startMs,
-                                endTimeMs = endMs,
-                                channelId = if (id.isNotBlank() && !isNoStream) "event:$id" else inlineChannels.firstOrNull()?.id,
-                                streamUrl = inlineChannels.firstOrNull()?.streamUrl,
-                                league = info?.optString("eventName").orEmpty().ifBlank { cat },
-                                isLive = derivedStatus == "live",
-                                channels = inlineChannels,
-                                hasDedicatedStream = inlineChannels.isNotEmpty() || (!isNoStream && id.isNotBlank())
-                            )
-                        )
                     }
-                }
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
+                    if (isHighlightOrPromo("$rawTitle $cat ${info?.optString("eventName").orEmpty()}")) continue
 
-        // Group ONLY real sports "vs" match channels from CricFy/PlayFy by canonical team-pair key
+                    val rawStartMs = parseIsoUtcMs(info?.optString("startTime"))
+                        ?: parseIsoUtcMs(e.optString("startTime"))
+                    val startMs = rawStartMs ?: 0L
+                    val rawEndMs = parseIsoUtcMs(info?.optString("endTime"))
+                        ?: parseIsoUtcMs(e.optString("endTime"))
+                    val endMs = if (rawEndMs != null && (rawStartMs == null || rawEndMs > rawStartMs)) rawEndMs else null
+
+                    val hasActiveStreams = e.optBoolean("hasActiveStreams", true)
+                    val isPlaceholderOnly = e.optBoolean("isPlaceholderOnly", false)
+                    val isFutureScheduled = rawStartMs != null && rawStartMs > nowMs + 60_000L
+                    val isNoStream = !hasActiveStreams || isPlaceholderOnly
+
+                    if (isNoStream && !isFutureScheduled) continue
+
+                    val matchTypeRaw = cat.ifBlank { detectSportCategory(rawTitle) }
+                    val bannerImg = cleanLiveLogoUrl(
+                        info?.optString("eventBanner")?.ifBlank { e.optString("image") } ?: e.optString("image")
+                    )
+
+                    var teamA = info?.optString("teamA")?.trim().orEmpty()
+                    var teamB = info?.optString("teamB")?.trim().orEmpty()
+                    if (teamA.isBlank() || teamB.isBlank()) {
+                        extractTeamPair(rawTitle)?.let { (a, b) ->
+                            if (teamA.isBlank()) teamA = a
+                            if (teamB.isBlank()) teamB = b
+                        }
+                    }
+                    if (teamA.isNotBlank() && teamA.equals(teamB, ignoreCase = true)) {
+                        teamA = ""
+                        teamB = ""
+                    }
+                    val flagA = cleanLiveLogoUrl(info?.optString("teamAFlag"))
+                        ?: resolveCountryFlagUrl(teamA)
+                    val flagB = cleanLiveLogoUrl(info?.optString("teamBFlag"))
+                        ?: resolveCountryFlagUrl(teamB)
+
+                    val inlineChannels = mutableListOf<LiveChannel>()
+                    e.optJSONArray("servers")?.let { srvArr ->
+                        for (sIdx in 0 until srvArr.length()) {
+                            val srv = srvArr.optJSONObject(sIdx) ?: continue
+                            val rawUrl = srv.optString("url").trim()
+                            val srvName = srv.optString("name").ifBlank { srv.optString("title") }.ifBlank { "Stream ${sIdx + 1}" }
+                            val drmCfg = parseLiveDrmConfig(srv, rawUrl)
+                            if (isUnplayableLiveUrl(rawUrl, "$rawTitle $srvName", cat, drmCfg, srv)) continue
+                            val hdrs = parseBehaviorHeaders(srv, rawUrl)
+                            val remux = isRemuxNeededForLive(rawUrl, srv, drmCfg)
+                            val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
+                            if (variants.isNotEmpty()) {
+                                val firstVar = variants.first()
+                                val rest = variants.drop(1)
+                                inlineChannels.add(
+                                    LiveChannel(
+                                        id = "ev-$id-$sIdx",
+                                        name = srvName,
+                                        group = cat,
+                                        logo = bannerImg ?: flagA,
+                                        streamUrl = firstVar.url,
+                                        headers = firstVar.headers,
+                                        playlistName = "PlayFy Event",
+                                        fallbackUrls = rest.map { it.url },
+                                        format = firstVar.format,
+                                        drm = firstVar.drm,
+                                        fallbackHeaders = rest.map { it.headers },
+                                        fallbackFormats = rest.map { it.format },
+                                        fallbackDrms = rest.map { it.drm }
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    val derivedStatus = when {
+                        endMs != null && endMs > 0L && nowMs > endMs -> "recent"
+                        startMs > nowMs + 60_000L -> "upcoming"
+                        hasActiveStreams && (inlineChannels.isNotEmpty() || id.isNotBlank() || (startMs in 1L..nowMs)) -> "live"
+                        else -> "upcoming"
+                    }
+
+                    if (!hasActiveStreams && inlineChannels.isEmpty() && derivedStatus == "live") {
+                        continue
+                    }
+
+                    add(
+                        LiveEventItem(
+                            id = if (id.isNotBlank()) "playfy-$id" else "playfy-ev-$i",
+                            title = rawTitle,
+                            category = detectSportCategory("$rawTitle $cat"),
+                            imageUrl = bannerImg,
+                            teamA = teamA,
+                            teamB = teamB,
+                            teamAFlag = flagA,
+                            teamBFlag = flagB,
+                            statusText = when (derivedStatus) {
+                                "live" -> "LIVE"
+                                "recent" -> "ENDED"
+                                else -> "UPCOMING"
+                            },
+                            status = derivedStatus,
+                            matchType = matchTypeRaw.uppercase().takeIf { it.length <= 20 } ?: cat,
+                            startTimeMs = startMs,
+                            endTimeMs = endMs,
+                            channelId = if (id.isNotBlank() && !isNoStream) "event:$id" else inlineChannels.firstOrNull()?.id,
+                            streamUrl = inlineChannels.firstOrNull()?.streamUrl,
+                            league = info?.optString("eventName").orEmpty().ifBlank { cat },
+                            isLive = derivedStatus == "live",
+                            channels = inlineChannels,
+                            hasDedicatedStream = inlineChannels.isNotEmpty() || (!isNoStream && id.isNotBlank())
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (parsed.isNotEmpty()) {
+            sharedPlayFyEventsCache = System.currentTimeMillis() to parsed
+        }
+        return parsed
+    }
+
+    fun mergeLiveEventsWithChannels(
+        playfyEvents: List<LiveEventItem>,
+        channels: List<LiveChannel>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<LiveEventItem> {
         val matchGroups = linkedMapOf<String, MutableList<Triple<LiveChannel, String, String>>>()
         for (ch in channels) {
             if (!isEligibleSportsMatchChannel(ch)) continue
@@ -2633,9 +2701,6 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         }
 
-        val playfyEvents = playfyJob.await()
-
-        // Merge ONLY PlayFy + CricFy match events, deduplicating by exact team-pair match and combining their feeds
         val mergedEvents = mutableListOf<LiveEventItem>()
         for (ev in (playfyEvents + matchChannelsFromCatalog)) {
             val existingIdx = mergedEvents.indexOfFirst { cur ->
@@ -2663,7 +2728,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        mergedEvents.sortedWith(
+        return mergedEvents.sortedWith(
             compareBy<LiveEventItem>(
                 {
                     when (it.status) {
@@ -2696,10 +2761,15 @@ class AvoRepository(private val prefs: AppPreferences) {
             val directEndpoint = "$addonBase/stream/tv/$encodedId.json"
             val isOwnServer = addonBase.startsWith(baseUrl(), ignoreCase = true)
             val body = if (isOwnServer) {
-                getText(directEndpoint, 14)
+                getText(directEndpoint, 10)
+            } else if (cricfyDirectBlocked) {
+                getText("${baseUrl()}/api/proxy?url=${encode(directEndpoint)}", 10)
             } else {
-                getText("${baseUrl()}/api/proxy?url=${encode(directEndpoint)}", 14)
-                    ?: getText(directEndpoint, 10)
+                getText(directEndpoint, 6)
+                    ?: run {
+                        cricfyDirectBlocked = true
+                        getText("${baseUrl()}/api/proxy?url=${encode(directEndpoint)}", 10)
+                    }
             } ?: return emptyList()
 
             return try {
@@ -2711,7 +2781,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Server ${i + 1}" }
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
                         if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
-                        val hdrs = parseBehaviorHeaders(st)
+                        val hdrs = parseBehaviorHeaders(st, rawUrl)
                         val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
                         val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
                         if (variants.isNotEmpty()) {
@@ -2748,7 +2818,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
             val encodedEventId = encode(normalizedPlayFyId).replace("+", "%20")
             val rawStreamsUrl = "${baseUrl()}/api/playfy/stream/tv/$encodedEventId.json"
-            val body = getText(rawStreamsUrl, 16) ?: return emptyList()
+            val body = getText(rawStreamsUrl, 12) ?: return emptyList()
             return try {
                 val json = JSONObject(body)
                 if (json.optBoolean("isPlaceholderOnly", false)) return emptyList()
@@ -2760,7 +2830,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Live Feed ${i + 1}" }
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
                         if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
-                        val hdrs = parseBehaviorHeaders(st)
+                        val hdrs = parseBehaviorHeaders(st, rawUrl)
                         val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
                         val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
                         if (variants.isNotEmpty()) {

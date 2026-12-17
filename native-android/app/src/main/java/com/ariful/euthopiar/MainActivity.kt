@@ -718,35 +718,54 @@ private fun AvoPlayNativeApp(
             return
         }
         musicController.pauseForVideoPlayback()
-        val fallbackHeaderBundles = ArrayList(channel.fallbackUrls.mapIndexed { idx, _ ->
+        fun describeLiveMirror(url: String, fmt: String, prefix: String): String {
+            val tag = when {
+                url.contains("remux=1", ignoreCase = true) -> "Remux"
+                url.contains("/api/stream-proxy", ignoreCase = true) || url.contains("/api/proxy", ignoreCase = true) -> "Relay"
+                fmt.equals("mpd", ignoreCase = true) || url.contains(".mpd", ignoreCase = true) -> "DASH"
+                fmt.equals("hls", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true) -> "Direct HLS"
+                else -> "Direct"
+            }
+            return "${channel.name} ($prefix · $tag)"
+        }
+
+        val seenUrls = HashSet<String>().apply { add(channel.streamUrl.trim()) }
+        val cleanFallbackUrls = ArrayList<String>(channel.fallbackUrls.size)
+        val fallbackHeaderBundles = ArrayList<Bundle>(channel.fallbackUrls.size)
+        val fallbackFormats = ArrayList<String>(channel.fallbackUrls.size)
+        val fallbackNames = ArrayList<String>(channel.fallbackUrls.size)
+        val fallbackDrmJsons = ArrayList<String>(channel.fallbackUrls.size)
+
+        channel.fallbackUrls.forEachIndexed { idx, rawUrl ->
+            val clean = rawUrl.trim()
+            if (clean.isBlank() || !seenUrls.add(clean)) return@forEachIndexed
+            cleanFallbackUrls.add(clean)
             val hdrs = channel.fallbackHeaders.getOrNull(idx).orEmpty()
-            Bundle().apply { hdrs.forEach { (k, v) -> putString(k, v) } }
-        })
-        val fallbackFormats = ArrayList(channel.fallbackUrls.mapIndexed { idx, _ ->
-            channel.fallbackFormats.getOrNull(idx).orEmpty()
-        })
-        val fallbackDrmJsons = ArrayList(channel.fallbackUrls.mapIndexed { idx, _ ->
+            fallbackHeaderBundles.add(Bundle().apply { hdrs.forEach { (k, v) -> putString(k, v) } })
+            val fmt = channel.fallbackFormats.getOrNull(idx).orEmpty()
+            fallbackFormats.add(fmt)
+            fallbackNames.add(describeLiveMirror(clean, fmt, "Mirror ${cleanFallbackUrls.size + 1}"))
             val d = channel.fallbackDrms.getOrNull(idx)
-            if (d == null) "" else org.json.JSONObject().apply {
-                put("type", d.type)
-                if (!d.licenseUrl.isNullOrBlank()) put("licenseUrl", d.licenseUrl)
-                if (d.clearKeys.isNotEmpty()) {
-                    put("clearKeys", org.json.JSONObject(d.clearKeys as Map<*, *>))
-                }
-            }.toString()
-        })
+            fallbackDrmJsons.add(
+                if (d == null) "" else org.json.JSONObject().apply {
+                    put("type", d.type)
+                    if (!d.licenseUrl.isNullOrBlank()) put("licenseUrl", d.licenseUrl)
+                    if (d.clearKeys.isNotEmpty()) {
+                        put("clearKeys", org.json.JSONObject(d.clearKeys as Map<*, *>))
+                    }
+                }.toString()
+            )
+        }
+
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_URL", channel.streamUrl)
             putExtra("EXTRA_FORMAT", channel.format)
             putExtra("EXTRA_TITLE", "${channel.name} · LIVE")
-            putExtra("EXTRA_PROVIDER_NAME", "${channel.name} (Primary)")
+            putExtra("EXTRA_PROVIDER_NAME", describeLiveMirror(channel.streamUrl, channel.format, "Primary"))
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putExtra("EXTRA_IS_LIVE", true)
-            putStringArrayListExtra("EXTRA_FALLBACK_URLS", ArrayList(channel.fallbackUrls))
-            putStringArrayListExtra(
-                "EXTRA_FALLBACK_PROVIDER_NAMES",
-                ArrayList(channel.fallbackUrls.mapIndexed { idx, _ -> "${channel.name} (Mirror ${idx + 2})" })
-            )
+            putStringArrayListExtra("EXTRA_FALLBACK_URLS", cleanFallbackUrls)
+            putStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES", fallbackNames)
             putParcelableArrayListExtra("EXTRA_FALLBACK_HEADER_BUNDLES", fallbackHeaderBundles)
             putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", fallbackFormats)
             putStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS", fallbackDrmJsons)

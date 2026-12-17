@@ -78,9 +78,9 @@ class DisguisedHlsDataSource(
         val ct = respHeaders["Content-Type"]?.firstOrNull()?.lowercase().orEmpty()
         val isMediaSegment = path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".ts") ||
             path.endsWith(".m4a") || path.endsWith(".m4v") || path.endsWith(".m3u8")
-        val isMpdManifest = !isMediaSegment && !isProxyPath && ckKids.isNotEmpty() && (
+        val isMpdManifest = !isMediaSegment && ckKids.isNotEmpty() && (
             path.endsWith(".mpd") || uriStr.contains(".mpd?") || uriStr.contains(".mpd&") ||
-                ct.contains("dash+xml") || uriStr.contains("format=mpd")
+                uriStr.contains("%2empd") || ct.contains("dash+xml") || uriStr.contains("format=mpd")
             )
 
         if (isMpdManifest && spec.position == 0L) {
@@ -294,11 +294,14 @@ class DisguisedHlsDataSource(
         out = stripUuid("9a04f079-9840-4286-ab92-e65be0885f95", out)
         out = stripUuid("94ce86fb-07ff-4f43-adb8-93d2fa968ca2", out)
 
-        if (out.contains("e2719d58-a985-b3c9-781a-b030af78d30e", ignoreCase = true)) {
+        val hasClearKeyUuid = out.contains("e2719d58-a985-b3c9-781a-b030af78d30e", ignoreCase = true)
+        val hasPsshOrCommon = out.contains("<cenc:pssh", ignoreCase = true) ||
+            out.contains("1077efec-c0b2-4d02-ace3-3c1e52e2fb4b", ignoreCase = true)
+        if (hasClearKeyUuid && hasPsshOrCommon) {
             return out
         }
 
-        val mpdKids = Regex("cenc:default_KID=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        val mpdKids = Regex("(?:[a-z0-9_]+:)?default_KID=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
             .findAll(out)
             .map { it.groupValues[1] }
             .toList()
