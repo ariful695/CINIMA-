@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.322",
-  "latestVersionCode": 322,
+  "latestVersion": "1.2.323",
+  "latestVersionCode": 323,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.322-322/AVOPLAY.apk",
-  "sha256": "c4280b102ddd4ed781ad3313ebef6d9f7a301449621823ed86996b3a4a58a4fd",
-  "fileSizeBytes": 20901003,
-  "releaseNotes": "• ci: fix gradle setup and timeout types in repository\n• fix(player): optimize stream proxy handling and playback timeout\n• fix(android): normalize PALVIO HD provider aliases\n• fix(android): recognize PALVIO provider in fast lane",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.323-323/AVOPLAY.apk",
+  "sha256": "0bac0c84c54b38751b86c63bfc8948ae452c3a15914f9af2b1bbc9f64b9efc42",
+  "fileSizeBytes": 20917383,
+  "releaseNotes": "• feat(player): optimize playback start time and stream parsing\n• ci: fix gradle setup and timeout types in repository\n• fix(player): optimize stream proxy handling and playback timeout",
   "forceUpdate": false,
-  "updatedAt": "2026-12-17T13:12:24.221Z"
+  "updatedAt": "2026-12-17T13:38:50.344Z"
 }
