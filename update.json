@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.315",
-  "latestVersionCode": 315,
+  "latestVersion": "1.2.316",
+  "latestVersionCode": 316,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.315-315/AVOPLAY.apk",
-  "sha256": "2bc83889406f4b6d6ec2b1a73b0bebce3ef3cc1bb140b0a33891368164dd2a21",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.316-316/AVOPLAY.apk",
+  "sha256": "4483c8e0144482006f2ffabdb1ff736e30617b84f11d5eae25a5702097977e78",
   "fileSizeBytes": 20900999,
-  "releaseNotes": "• fix(android): open player before stream discovery\n• fix(playback): open player before provider discovery\n• feat(android): autoplay Hindi-first fastest movie streams",
+  "releaseNotes": "• fix(android): recognize PALVIO HD provider aliases\n• fix(android): open player before stream discovery\n• fix(playback): open player before provider discovery",
   "forceUpdate": false,
-  "updatedAt": "2026-12-17T04:36:39.880Z"
+  "updatedAt": "2026-12-17T05:54:48.496Z"
 }
