@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.325",
-  "latestVersionCode": 325,
+  "latestVersion": "1.2.326",
+  "latestVersionCode": 326,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.325-325/AVOPLAY.apk",
-  "sha256": "051805b19e18e92f81e9e15a6e2d304128ae15feb47e0419d4890ae8d685edbf",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.326-326/AVOPLAY.apk",
+  "sha256": "f0f1dd2eaa39ff26544a9480328bc5f7b0973f70a79c516e586851571c9ab7b1",
   "fileSizeBytes": 20917383,
-  "releaseNotes": "• feat: optimize streaming performance and playback networking\n• feat(player): update control animations to horizontal slide\n• feat(player): optimize playback start time and stream parsing",
+  "releaseNotes": "• refactor: improve live stream parsing and playback handling\n• feat: optimize streaming performance and playback networking\n• feat(player): update control animations to horizontal slide",
   "forceUpdate": false,
-  "updatedAt": "2026-12-17T15:36:47.741Z"
+  "updatedAt": "2026-12-17T15:50:30.119Z"
 }
