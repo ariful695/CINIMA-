@@ -513,10 +513,10 @@ class NativePlayerActivity : AppCompatActivity() {
             streamUrl = selected.url
             streamFormatHint = selected.format
             primaryFormatHint = selected.format
-            primaryProviderName = if (selected.providerName.contains("plavio", true)) "PALVIO HD" else selected.providerName
+            primaryProviderName = if (Regex("(?:plavio|palvio)", RegexOption.IGNORE_CASE).containsMatchIn(selected.providerName)) "PALVIO HD" else selected.providerName
             fallbackUrls = alternatives.map { it.url }
             fallbackFormatHints = ArrayList(alternatives.map { it.format })
-            fallbackProviderNames = ArrayList(alternatives.map { if (it.providerName.contains("plavio", true)) "PALVIO HD" else it.providerName })
+            fallbackProviderNames = ArrayList(alternatives.map { if (Regex("(?:plavio|palvio)", RegexOption.IGNORE_CASE).containsMatchIn(it.providerName)) "PALVIO HD" else it.providerName })
             fallbackHeaderBundles = ArrayList(alternatives.map { source ->
                 Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
             })
