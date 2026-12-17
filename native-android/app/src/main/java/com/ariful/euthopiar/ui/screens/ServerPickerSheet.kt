@@ -210,7 +210,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
 
 private fun isPlavioHdSource(source: StreamSource): Boolean {
     val hay = "${source.providerName} ${source.id} ${source.label} ${source.url}"
-    return Regex("\\bplavio(?:\\s*hd)?\\b|plavio\\.site|plaviohd", RegexOption.IGNORE_CASE).containsMatchIn(hay)
+    return Regex("\\b(?:plavio|palvio)(?:\\s*hd)?\\b|(?:plavio|palvio)\\.site|(?:plavio|palvio)hd", RegexOption.IGNORE_CASE).containsMatchIn(hay)
 }
 private fun websiteLanguageTags(raw: String): Set<String> {
     val value = raw.lowercase()
@@ -798,7 +798,7 @@ private fun ServerSourceCard(
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.975f)
     val isP2P = source.isP2P || source.url.contains("/api/torrent/stream", true)
-    val providerDisplayName = if (isPlavioHdSource(source)) "PLAVIO HD" else source.providerName
+    val providerDisplayName = if (isPlavioHdSource(source)) "PALVIO HD" else source.providerName
     val qColor = when {
         source.quality.contains("4K", true) || source.quality.contains("2160", true) -> Color(0xFFF59E0B)
         source.quality.contains("1080", true) -> AvoColors.Emerald
