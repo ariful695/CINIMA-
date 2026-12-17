@@ -80,6 +80,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         @Volatile
         var tmdbApiDirectBlocked: Boolean = false
 
+        private val sharedImdbCache = ConcurrentHashMap<String, String>()
+        private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
+        private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
+
         fun tmdbImageUrl(path: String?, size: String = "w500"): String? {
             val clean = path?.trim().orEmpty()
             if (clean.isBlank()) return null
@@ -138,7 +142,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             ).containsMatchIn(combined)
             if (hasDisallowedLang) return false
 
-            val hasDualOrMulti = Regex("\\bdual\\b|\\bmulti\\b|\\+", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+            val isPlavio = source.id.contains("plavio", ignoreCase = true) ||
+                source.providerName.contains("PALVIO", ignoreCase = true) ||
+                source.providerName.contains("PLAVIO", ignoreCase = true)
+            if (isPlavio) return true
+
+            val hasDualOrMulti = Regex("\\bdual\\b|\\bmulti\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined)
             if (hasDualOrMulti) return false
 
             return true
@@ -754,6 +763,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         item.imdbId?.takeIf { it.startsWith("tt") }?.let { return@coroutineScope it }
         val cacheKey = "${item.mediaType.value}:${item.id}"
         imdbCache[cacheKey]?.let { return@coroutineScope it }
+        sharedImdbCache[cacheKey]?.let {
+            imdbCache[cacheKey] = it
+            return@coroutineScope it
+        }
 
         val tmdbJob = async {
             val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
@@ -772,11 +785,13 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (tmdbHit != null) {
             srvJob.cancel()
             imdbCache[cacheKey] = tmdbHit
+            sharedImdbCache[cacheKey] = tmdbHit
             return@coroutineScope tmdbHit
         }
         val srvHit = srvJob.await()
         if (srvHit != null) {
             imdbCache[cacheKey] = srvHit
+            sharedImdbCache[cacheKey] = srvHit
             return@coroutineScope srvHit
         }
 
@@ -788,6 +803,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val id = candidate?.optString("imdb_id")?.ifBlank { candidate.optString("id") }
                 if (!id.isNullOrBlank() && id.startsWith("tt")) {
                     imdbCache[cacheKey] = id
+                    sharedImdbCache[cacheKey] = id
                     return@coroutineScope id
                 }
             } catch (_: Exception) {
@@ -916,24 +932,26 @@ class AvoRepository(private val prefs: AppPreferences) {
         addon: ProviderConfig,
         target: ServerPickerTarget,
         imdbId: String?,
-        mapping: EpisodeMappingInfo
+        initialMapping: EpisodeMappingInfo,
+        lazyMappingProvider: (suspend () -> EpisodeMappingInfo)? = null
     ): List<StreamSource> {
         val season = target.seasonNumber ?: 1
         val episode = target.episodeNumber ?: 1
         val stremioType = if (target.item.mediaType == MediaType.TV) "series" else "movie"
 
-        val idCandidates = buildList {
-            if (!imdbId.isNullOrBlank() && imdbId.startsWith("tt")) {
+        fun buildIdCandidates(m: EpisodeMappingInfo): List<String> = buildList {
+            val activeImdb = m.imdbId?.takeIf { it.startsWith("tt") } ?: imdbId?.takeIf { it.startsWith("tt") }
+            if (!activeImdb.isNullOrBlank()) {
                 if (target.item.mediaType == MediaType.TV) {
-                    add("$imdbId:$season:$episode")
-                    if (mapping.altSeason != null && mapping.altEpisode != null) {
-                        add("$imdbId:${mapping.altSeason}:${mapping.altEpisode}")
+                    add("$activeImdb:$season:$episode")
+                    if (m.altSeason != null && m.altEpisode != null) {
+                        add("$activeImdb:${m.altSeason}:${m.altEpisode}")
                     }
-                    if (mapping.absoluteEpisode != null) {
-                        add("$imdbId:1:${mapping.absoluteEpisode}")
+                    if (m.absoluteEpisode != null) {
+                        add("$activeImdb:1:${m.absoluteEpisode}")
                     }
                 } else {
-                    add(imdbId)
+                    add(activeImdb)
                 }
             }
             val tmdbSeg = if (target.item.mediaType == MediaType.TV) "tmdb:${target.item.id}:$season:$episode" else "tmdb:${target.item.id}"
@@ -945,41 +963,93 @@ class AvoRepository(private val prefs: AppPreferences) {
         val querySuffix = if (parts.size > 1 && parts[1].isNotBlank()) "?${parts[1]}" else ""
         val isPlavio = addon.id.equals("stremio-plaviohd", true) || cleanBase.contains("plavio", true)
 
-        val candidatesToTry = if (isPlavio) {
-            idCandidates.filter { it.startsWith("tt", true) }.ifEmpty { idCandidates.take(1) }
-        } else {
-            idCandidates.take(3)
+        fun selectCandidates(m: EpisodeMappingInfo): List<String> {
+            val all = buildIdCandidates(m)
+            return if (isPlavio) {
+                all.filter { it.startsWith("tt", true) }.ifEmpty { all.take(1) }
+            } else {
+                all.take(3)
+            }
         }
 
-        val directTimeoutSec = if (isPlavio) 9L else 6L
+        val directTimeoutSec = if (isPlavio) 10L else 6L
+        var activeMapping = initialMapping
+        val attemptedSegs = HashSet<String>()
         var body: String? = null
-        for (seg in candidatesToTry) {
-            val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
-            val directBody = getText(endpointUrl, directTimeoutSec)
-            val candidateBody = directBody
-                ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 8)
-            if (!candidateBody.isNullOrBlank()) {
-                try {
-                    val arr = JSONObject(candidateBody).optJSONArray("streams")
-                    if (arr != null && arr.length() > 0) {
-                        body = candidateBody
-                        break
+
+        suspend fun trySegments(segs: List<String>): String? {
+            val now = System.currentTimeMillis()
+            for (seg in segs) {
+                if (!attemptedSegs.add(seg)) continue
+                val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
+                val cached = sharedStremioBodyCache[endpointUrl]
+                val candidateBody = if (cached != null && now - cached.first < STREMIO_CACHE_TTL_MS) {
+                    cached.second
+                } else {
+                    val directBody = getText(endpointUrl, directTimeoutSec)
+                    val fetched = directBody ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 8)
+                    if (!fetched.isNullOrBlank()) {
+                        try {
+                            val arr = JSONObject(fetched).optJSONArray("streams")
+                            if (arr != null && arr.length() > 0) {
+                                sharedStremioBodyCache[endpointUrl] = now to fetched
+                            }
+                        } catch (_: Exception) {
+                        }
                     }
-                } catch (_: Exception) {
+                    fetched
                 }
+                if (!candidateBody.isNullOrBlank()) {
+                    try {
+                        val arr = JSONObject(candidateBody).optJSONArray("streams")
+                        if (arr != null && arr.length() > 0) {
+                            return candidateBody
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return null
+        }
+
+        body = trySegments(selectCandidates(activeMapping))
+        if (body == null && target.item.mediaType == MediaType.TV && lazyMappingProvider != null) {
+            activeMapping = lazyMappingProvider()
+            val extraSegs = selectCandidates(activeMapping).filterNot { attemptedSegs.contains(it) }
+            if (extraSegs.isNotEmpty()) {
+                body = trySegments(extraSegs)
             }
         }
         if (body.isNullOrBlank()) return emptyList()
+        val mapping = activeMapping
 
         return try {
             val json = JSONObject(body)
             val arr = json.optJSONArray("streams") ?: return emptyList()
+            val epTagRegex = Regex("\\bS0*(\\d{1,2})\\s*E0*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
             buildList {
                 for (i in 0 until arr.length()) {
                     val s = arr.optJSONObject(i) ?: continue
                     val name = s.optString("name")
                     val title = s.optString("title").ifBlank { s.optString("description") }
+                    val filename = s.optJSONObject("behaviorHints")?.optString("filename").orEmpty()
                     val combined = "$name $title"
+                    val episodeProbe = "$filename $title $name"
+
+                    if (target.item.mediaType == MediaType.TV) {
+                        val epTags = epTagRegex.findAll(episodeProbe).toList()
+                        if (epTags.isNotEmpty()) {
+                            val matchesTargetEp = epTags.any { m ->
+                                val tagS = m.groupValues[1].toIntOrNull()
+                                val tagE = m.groupValues[2].toIntOrNull()
+                                (tagS == season && tagE == episode) ||
+                                    (mapping.altSeason != null && mapping.altEpisode != null && tagS == mapping.altSeason && tagE == mapping.altEpisode) ||
+                                    (mapping.absoluteEpisode != null && tagE == mapping.absoluteEpisode)
+                            }
+                            if (!matchesTargetEp) continue
+                        }
+                    }
+
                     var rawUrl = s.optString("url").trim()
 
                     // Handle /extract/?url= redirect wrappers
@@ -1393,6 +1463,12 @@ class AvoRepository(private val prefs: AppPreferences) {
         coroutineScope {
             // Resolve IMDb ID immediately so PALVIO HD can fire without waiting for episode mapping
             val imdbJob = async { resolveImdbId(item) }
+            val epMappingJob = if (item.mediaType == MediaType.TV) {
+                async {
+                    val resolvedImdb = imdbJob.await()
+                    resolveEpisodeMapping(item, resolvedImdb, season, episode)
+                }
+            } else null
 
             // Track live CloudStream repo manifests in parallel while streams arrive
             val csPluginsJob = if (enabledCloudStream.isNotEmpty()) {
@@ -1406,12 +1482,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             } else null
 
-            // Wave 0 (First Priority): PALVIO HD as soon as IMDb ID is ready
+            // Wave 0 (First Priority): PALVIO HD fires immediately on IMDb ID; only falls back to epMapping if 0 results
             if (plavioAddon != null) {
                 launch {
                     try {
                         val resolvedImdb = imdbJob.await()
-                        val list = queryStremioAddon(plavioAddon, target, resolvedImdb, EpisodeMappingInfo(imdbId = resolvedImdb))
+                        val list = queryStremioAddon(
+                            addon = plavioAddon,
+                            target = target,
+                            imdbId = resolvedImdb,
+                            initialMapping = EpisodeMappingInfo(imdbId = resolvedImdb),
+                            lazyMappingProvider = if (epMappingJob != null) ({ epMappingJob.await() }) else null
+                        )
                         plavioCompleted.set(true)
                         emitBatch(list, emptyList(), forceEmit = true)
                     } catch (t: Throwable) {
@@ -1488,7 +1570,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (otherStremio.isNotEmpty()) {
                 launch {
                     val resolvedImdb = imdbJob.await()
-                    val epMapping = resolveEpisodeMapping(item, resolvedImdb, season, episode)
+                    val epMapping = epMappingJob?.await() ?: EpisodeMappingInfo(imdbId = resolvedImdb)
                     val finalImdb = epMapping.imdbId ?: resolvedImdb
                     val stremioGate = Semaphore(12)
                     otherStremio.map { addon ->

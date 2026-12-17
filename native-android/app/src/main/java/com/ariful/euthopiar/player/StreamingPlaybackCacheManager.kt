@@ -81,7 +81,7 @@ object StreamingPlaybackCacheManager {
         context: Context,
         bufferMbPref: Int,
         isLive: Boolean,
-        startupPrebufferSeconds: Int = 5
+        startupPrebufferSeconds: Int = 2
     ): DefaultLoadControl {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
@@ -96,17 +96,17 @@ object StreamingPlaybackCacheManager {
         }
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
-            isLive -> 4_500
-            isLowRam -> 12_000
-            else -> 18_000
+            isLive -> 4_000
+            isLowRam -> 10_000
+            else -> 12_000
         }
         val maxBufferMs = when {
-            isLive -> 14_000
-            else -> (bufferMbPref * 1_000).coerceIn(30_000, 100_000)
+            isLive -> 12_000
+            else -> (bufferMbPref * 1_000).coerceIn(25_000, 90_000)
         }
-        val startupMs = (startupPrebufferSeconds.coerceIn(2, 15) * 1_000).toInt()
-        val playStartMs = if (isLive) 600 else startupMs
-        val rebufferMs = if (isLive) 1_500 else (startupMs + 1_000).coerceAtMost(8_000)
+        val startupMs = if (startupPrebufferSeconds <= 2) 1_500 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 500 else startupMs
+        val rebufferMs = if (isLive) 1_200 else (playStartMs + 900).coerceAtMost(6_000)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)

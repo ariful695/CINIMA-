@@ -313,10 +313,30 @@ private fun hasHindiAudio(source: StreamSource): Boolean =
     websiteLanguageTags("${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()} ${source.id} ${source.url}")
         .contains("Hindi")
 
+private fun autoplayFormatPriority(source: StreamSource): Int {
+    val lowUrl = source.url.lowercase()
+    val fmt = source.format.lowercase()
+    return when {
+        fmt == "hls" || lowUrl.contains(".m3u8") -> 0
+        lowUrl.contains("pixeldrain.") || fmt == "mp4" || lowUrl.contains(".mp4") -> 1
+        fmt == "mkv" || lowUrl.contains(".mkv") -> 2
+        fmt == "dash" || lowUrl.contains(".mpd") -> 3
+        else -> 2
+    }
+}
+
 private fun qualityPreferenceMatch(source: StreamSource, preferredQuality: String): Int {
     val prefQ = preferredQuality.lowercase()
     val srcQ = source.quality.lowercase()
-    if (prefQ.isBlank() || prefQ == "auto") return 0
+    if (prefQ.isBlank() || prefQ == "auto") {
+        // On Auto, prioritize fast-loading 1080p ahead of 720p and ultra-heavy 4K files
+        return when {
+            srcQ.contains("1080") || srcQ.contains("fhd") -> 0
+            srcQ.contains("720") || srcQ == "hd" -> 1
+            srcQ.contains("4k") || srcQ.contains("2160") -> 2
+            else -> 3
+        }
+    }
     val matched = (prefQ.contains("4k") || prefQ.contains("2160")) && (srcQ.contains("4k") || srcQ.contains("2160")) ||
         prefQ.contains("1080") && srcQ.contains("1080") ||
         prefQ.contains("720") && srcQ.contains("720") ||
@@ -340,6 +360,7 @@ private fun rankAutoplaySources(
             }
             .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
             .thenBy { qualityPreferenceMatch(it, preferredQuality) }
+            .thenBy { autoplayFormatPriority(it) }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
@@ -358,9 +379,9 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 5_800L,
+    plavioWaitTimeoutMs: Long = 9_000L,
     directFallbackTimeoutMs: Long = 2_000L,
-    initialSourceTimeoutMs: Long = 7_500L
+    initialSourceTimeoutMs: Long = 9_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {

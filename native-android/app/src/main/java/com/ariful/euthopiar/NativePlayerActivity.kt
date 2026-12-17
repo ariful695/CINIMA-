@@ -142,6 +142,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
@@ -304,11 +305,16 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiHasDrmActive by mutableStateOf(false)
     private var uiHasSubtitles by mutableStateOf(false)
 
-    // Seek animation state
+    // Seek animation & monotonic position-preservation state
     private var uiSeekDirection by mutableIntStateOf(0) // -1 back, +1 fwd, 0 hidden
     private var uiSeekAccumSec by mutableIntStateOf(0)
     private var uiSeekSeq by mutableIntStateOf(0)
     private var lastSeekDirection = 0
+    private var uiIsScrubbing by mutableStateOf(false)
+    private var uiScrubTargetMs by mutableLongStateOf(-1L)
+    private var seekSettlingUntilMs: Long = 0L
+    private var activeSeekPendingMs: Long = -1L
+    private var lastKnownPlaybackPosMs: Long = 0L
 
     // Brightness / Volume gesture HUD
     private var uiGestureType by mutableStateOf<String?>(null) // "brightness" | "volume"
@@ -323,12 +329,25 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private var failoverDismissRunnable: Runnable? = null
 
+    private fun capturePreservedPositionMs(): Long {
+        if (isLive) return 0L
+        val exoPos = player?.currentPosition?.takeIf { it > 0L } ?: 0L
+        return maxOf(
+            exoPos,
+            activeSeekPendingMs.coerceAtLeast(0L),
+            lastKnownPlaybackPosMs.coerceAtLeast(0L),
+            startPosMs.coerceAtLeast(0L)
+        )
+    }
+
     private val bufferingTimeout = Runnable {
         val active = player ?: return@Runnable
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
+            val preserved = capturePreservedPositionMs()
+            if (preserved > 0L) startPosMs = preserved
             if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
             if (currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)) {
-                advanceToNextFallbackOrError("This server did not start playback within 12 seconds")
+                advanceToNextFallbackOrError("This server did not start playback within 15 seconds")
             } else {
                 showPlaybackError("Playback timed out. Check your connection or switch servers.")
             }
@@ -340,7 +359,13 @@ class NativePlayerActivity : AppCompatActivity() {
             if (!isFinishing && !isDestroyed) {
                 val active = player
                 if (active != null) {
-                    uiCurrentPosMs = active.currentPosition.coerceAtLeast(0L)
+                    val livePos = active.currentPosition.coerceAtLeast(0L)
+                    if (livePos > 0L && activeSeekPendingMs < 0L) {
+                        lastKnownPlaybackPosMs = livePos
+                    }
+                    if (!uiIsScrubbing && System.currentTimeMillis() >= seekSettlingUntilMs) {
+                        uiCurrentPosMs = livePos
+                    }
                     uiDurationMs = active.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                     uiBufferedPosMs = active.bufferedPosition.coerceAtLeast(0L)
                     uiIsPlaying = active.isPlaying
@@ -708,9 +733,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val accent = LocalAccentColor.current
         if (uiPipMode) return
 
-        // Auto-hide HUD after 4 seconds of active playback
-        LaunchedEffect(uiControlsVisible, uiIsPlaying, uiIsBuffering, uiActiveSheet, uiLocked) {
-            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && uiActiveSheet == null && !uiLocked && uiErrorMsg == null && !uiP2pVisible) {
+        // Auto-hide HUD after 4 seconds of active playback (never while user is scrubbing)
+        LaunchedEffect(uiControlsVisible, uiIsPlaying, uiIsBuffering, uiActiveSheet, uiLocked, uiIsScrubbing) {
+            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && !uiIsScrubbing && uiActiveSheet == null && !uiLocked && uiErrorMsg == null && !uiP2pVisible) {
                 delay(4_200L)
                 uiControlsVisible = false
             }
@@ -836,99 +861,14 @@ class NativePlayerActivity : AppCompatActivity() {
                 )
             }
 
-            // Center Material 3 Expressive Buffering Loader + Buffer Stats Pill
-            if (uiProviderDiscovery && uiErrorMsg == null) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Material3ExpressiveLoader(size = 52.dp, color = accent, containerColor = Color(0xCC0D121F))
-                    Text("Opening player…", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Direct streams · PALVIO HD preferred", color = Color(0xFFCBD5E1), fontSize = 12.sp)
-                }
-            }
-
-            if (uiIsBuffering && !uiProviderDiscovery && !uiP2pVisible && uiErrorMsg == null) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+            // Minimal centered loading indicator (no extra status text)
+            if ((uiProviderDiscovery || (uiIsBuffering && !uiP2pVisible)) && uiErrorMsg == null) {
+                Box(modifier = Modifier.align(Alignment.Center)) {
                     Material3ExpressiveLoader(
-                        size = 48.dp,
+                        size = 50.dp,
                         color = accent,
                         containerColor = Color(0xCC0D121F)
                     )
-                    Surface(
-                        color = Color(0xCC0D121F),
-                        shape = RoundedCornerShape(50),
-                        tonalElevation = 4.dp,
-                        modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
-                    ) {
-                        val bufSec = ((uiBufferedPosMs - uiCurrentPosMs).coerceAtLeast(0L) / 1000.0)
-                        val speedLabel = when {
-                            uiThroughputKbps >= 1024L -> String.format(Locale.US, "%.1f MB/s", uiThroughputKbps / 1024.0)
-                            uiThroughputKbps > 0L -> "$uiThroughputKbps KB/s"
-                            else -> "Connecting"
-                        }
-                        val statusStr = buildString {
-                            if (uiActiveProvider.isNotBlank()) {
-                                append(uiActiveProvider)
-                                append(" · ")
-                            }
-                            append(speedLabel)
-                            if (bufSec > 0.1) {
-                                append(String.format(Locale.US, " · %.1fs", bufSec))
-                            }
-                        }
-                        Text(
-                            text = statusStr,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-
-            // Top Failover Notification Pill
-            AnimatedVisibility(
-                visible = !uiFailoverMsg.isNullOrBlank(),
-                enter = slideInVertically { -it } + fadeIn(tween(200)),
-                exit = slideOutVertically { -it } + fadeOut(tween(180)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 18.dp, start = 16.dp, end = 16.dp)
-            ) {
-                Surface(
-                    color = Color(0xEB111827),
-                    shape = RoundedCornerShape(50),
-                    tonalElevation = 6.dp,
-                    modifier = Modifier.border(1.dp, Color(0x66F59E0B), RoundedCornerShape(50))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFF59E0B))
-                        )
-                        Text(
-                            text = uiFailoverMsg.orEmpty(),
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
 
@@ -1053,7 +993,14 @@ class NativePlayerActivity : AppCompatActivity() {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                         }
 
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isLive) {
+                                LivePulsingBadge()
+                            }
                             Text(
                                 text = streamTitle,
                                 color = Color.White,
@@ -1062,37 +1009,6 @@ class NativePlayerActivity : AppCompatActivity() {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (isLive) {
-                                    LivePulsingBadge()
-                                }
-                                if (uiActiveProvider.isNotBlank()) {
-                                    Text(
-                                        text = uiActiveProvider,
-                                        color = Color(0xFFCBD5E1),
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (uiHasDrmActive) {
-                                    Surface(
-                                        color = Color(0x3310B981),
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "DRM",
-                                            color = AvoColors.Emerald,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                            }
                         }
 
                         // Aspect mode toggle pill
@@ -1170,6 +1086,9 @@ class NativePlayerActivity : AppCompatActivity() {
                                     .clickable {
                                         val exo = player ?: return@clickable
                                         if (uiIsEnded) {
+                                            startPosMs = 0L
+                                            lastKnownPlaybackPosMs = 0L
+                                            activeSeekPendingMs = -1L
                                             exo.seekTo(0L)
                                             exo.playWhenReady = true
                                             uiIsEnded = false
@@ -1217,19 +1136,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    LivePulsingBadge()
-                                    Text(
-                                        text = "LIVE BROADCAST",
-                                        color = Color(0xFFE2E8F0),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.7.sp
-                                    )
-                                }
+                                LivePulsingBadge()
                                 Surface(
                                     color = Color(0x88111827),
                                     shape = RoundedCornerShape(50),
@@ -1247,12 +1154,14 @@ class NativePlayerActivity : AppCompatActivity() {
                                 }
                             }
                         } else {
-                            var isDragging by remember { mutableStateOf(false) }
-                            var dragFraction by remember { mutableFloatStateOf(0f) }
                             val duration = uiDurationMs.coerceAtLeast(1L)
-                            val liveFraction = (uiCurrentPosMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                            val sliderVal = if (isDragging) dragFraction else liveFraction
-                            val displayTimeMs = if (isDragging) (dragFraction * duration).toLong() else uiCurrentPosMs
+                            val livePos = uiCurrentPosMs.coerceIn(0L, duration)
+                            val displayTimeMs = if (uiIsScrubbing && uiScrubTargetMs >= 0L) {
+                                uiScrubTargetMs.coerceIn(0L, duration)
+                            } else {
+                                livePos
+                            }
+                            val sliderVal = (displayTimeMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1269,14 +1178,20 @@ class NativePlayerActivity : AppCompatActivity() {
                                 Slider(
                                     value = sliderVal,
                                     onValueChange = { f ->
-                                        isDragging = true
-                                        dragFraction = f
+                                        uiIsScrubbing = true
+                                        uiScrubTargetMs = (f * duration).toLong().coerceIn(0L, duration)
                                     },
                                     onValueChangeFinished = {
-                                        val targetMs = (dragFraction * duration).toLong().coerceIn(0L, duration)
+                                        val targetMs = (if (uiScrubTargetMs >= 0L) uiScrubTargetMs else uiCurrentPosMs)
+                                            .coerceIn(0L, duration)
+                                        seekSettlingUntilMs = System.currentTimeMillis() + 1_200L
+                                        activeSeekPendingMs = targetMs
+                                        lastKnownPlaybackPosMs = targetMs
+                                        startPosMs = targetMs
                                         player?.seekTo(targetMs)
                                         uiCurrentPosMs = targetMs
-                                        isDragging = false
+                                        uiIsScrubbing = false
+                                        uiScrubTargetMs = -1L
                                     },
                                     colors = SliderDefaults.colors(
                                         thumbColor = Color.White,
@@ -2052,22 +1967,24 @@ class NativePlayerActivity : AppCompatActivity() {
         uiSeekDirection = dir
         uiSeekSeq++
 
-        val targetPos = (exo.currentPosition + dir * stepSec * 1000L).let { pos ->
+        val basePos = if (System.currentTimeMillis() < seekSettlingUntilMs && activeSeekPendingMs >= 0L) {
+            activeSeekPendingMs
+        } else {
+            maxOf(exo.currentPosition.coerceAtLeast(0L), uiCurrentPosMs)
+        }
+        val targetPos = (basePos + dir * stepSec * 1000L).let { pos ->
             if (exo.duration > 0L) pos.coerceIn(0L, exo.duration) else pos.coerceAtLeast(0L)
         }
+        seekSettlingUntilMs = System.currentTimeMillis() + 1_200L
+        activeSeekPendingMs = targetPos
+        lastKnownPlaybackPosMs = targetPos
+        startPosMs = targetPos
         exo.seekTo(targetPos)
         uiCurrentPosMs = targetPos
     }
 
     private fun showFailoverPill(message: String) {
-        if (uiPipMode) return
-        failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }
-        uiFailoverMsg = message
-        val dismiss = Runnable {
-            if (!isFinishing && !isDestroyed) uiFailoverMsg = null
-        }
-        failoverDismissRunnable = dismiss
-        uiHandler.postDelayed(dismiss, 2_800L)
+        // Keep player HUD clean without status banners
     }
 
     private fun currentActiveProviderLabel(): String {
@@ -2125,10 +2042,9 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun switchToMirror(mirrorIndex: Int) {
         prebufferCancelFlag?.set(true)
         uiP2pVisible = false
-        player?.let { activePlayer ->
-            if (!isLive && activePlayer.currentPosition > 0L) {
-                startPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
-            }
+        val preserved = capturePreservedPositionMs()
+        if (!isLive && preserved > 0L) {
+            startPosMs = preserved
         }
         currentFallbackIdx = if (mirrorIndex in fallbackUrls.indices) mirrorIndex else -1
         resetPerServerRecoveryFlags()
@@ -2228,6 +2144,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
         sharedExtractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
@@ -2249,6 +2166,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .build()
@@ -2268,7 +2186,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> {
                         uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
-                        uiHandler.postDelayed(bufferingTimeout, 12_000L)
+                        uiHandler.postDelayed(bufferingTimeout, 15_000L)
                         if (!uiP2pVisible) {
                             uiIsBuffering = true
                         }
@@ -2276,6 +2194,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     Player.STATE_READY -> {
                         uiIsEnded = false
+                        activeSeekPendingMs = -1L
                         uiHandler.removeCallbacks(bufferingTimeout)
                         recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
                         uiIsBuffering = false
@@ -2329,6 +2248,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = player
         val cause = error.cause
 
+        val preserved = capturePreservedPositionMs()
+        if (preserved > 0L) startPosMs = preserved
+
         if (cause is BehindLiveWindowException && exo != null) {
             exo.seekToDefaultPosition()
             exo.prepare()
@@ -2350,7 +2272,6 @@ class NativePlayerActivity : AppCompatActivity() {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
             startPlaybackUrl(currentActiveUrl())
-            showFailoverPill("Disabled broken subtitles to keep playing")
             return
         }
 
@@ -2704,7 +2625,15 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val mediaItem = buildMediaItem(cleanUrl, forcedMimeOverride)
         val isRemuxOrP2P = cleanUrl.contains("remux=1", true) || cleanUrl.contains("/api/torrent/stream", true)
-        val useDirectOnly = isLive || isRemuxOrP2P
+        val isSegmentedStream = cleanUrl.contains(".m3u8", true) ||
+            cleanUrl.contains(".mpd", true) ||
+            cleanUrl.contains("chunklist", true) ||
+            forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
+            forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
+            streamFormatHint.equals("hls", true) ||
+            streamFormatHint.equals("dash", true)
+        // Progressive files (.mkv/.mp4/pixeldrain) must bypass SimpleCache so byte-range seeks never stall or lock spans
+        val useDirectOnly = isLive || isRemuxOrP2P || !isSegmentedStream
         val dsFactory: DataSource.Factory? = if (useDirectOnly) disguisedHlsFactory else cachedDataSourceFactory
         val extractors = sharedExtractorsFactory
         val sourceFactory = if (dsFactory != null && extractors != null) {
@@ -2720,7 +2649,8 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         val mediaSource = sourceFactory?.createMediaSource(mediaItem)
-        val safeStartPos = if (startPosMs > 0L && !isLive && !cleanUrl.contains("remux=1", true)) startPosMs else 0L
+        val preservedPos = capturePreservedPositionMs()
+        val safeStartPos = if (preservedPos > 0L && !isLive && !cleanUrl.contains("remux=1", true)) preservedPos else 0L
         if (mediaSource != null) {
             if (safeStartPos > 0L) {
                 exo.setMediaSource(mediaSource, safeStartPos)
@@ -2861,10 +2791,9 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun advanceToNextFallbackOrError(errorMsg: String) {
         prebufferCancelFlag?.set(true)
         uiP2pVisible = false
-        player?.let { activePlayer ->
-            if (!isLive && activePlayer.currentPosition > 0L) {
-                startPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
-            }
+        val preserved = capturePreservedPositionMs()
+        if (!isLive && preserved > 0L) {
+            startPosMs = preserved
         }
         val nextIdx = currentFallbackIdx + 1
         if (nextIdx < fallbackUrls.size) {

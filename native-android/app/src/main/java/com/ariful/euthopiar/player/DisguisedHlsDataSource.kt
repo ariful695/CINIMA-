@@ -130,6 +130,7 @@ class DisguisedHlsDataSource(
         }
 
         if (prefixBuffer == null && prefixLimit == 0) {
+            val isRangeSeek = (currentDataSpec?.position ?: 0L) > 0L
             val uriStr = (currentDataSpec?.uri ?: upstream.uri)?.toString()?.lowercase().orEmpty()
             val path = (currentDataSpec?.uri ?: upstream.uri)?.path?.lowercase().orEmpty()
             val isPlaylist = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
@@ -137,7 +138,7 @@ class DisguisedHlsDataSource(
             val ct = upstream.responseHeaders.entries
                 .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
                 ?.value?.firstOrNull()?.lowercase().orEmpty()
-            val mightBeDisguised = !isPlaylist && !isM4sOrMp4 && (
+            val mightBeDisguised = !isRangeSeek && !isPlaylist && !isM4sOrMp4 && !ct.startsWith("video/") && (
                 ct.startsWith("image/") ||
                     ct.startsWith("text/") ||
                     path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
