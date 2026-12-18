@@ -155,26 +155,74 @@ object PlayerPlaybackNetworking {
         return isStorageHost || hasSigParams
     }
 
+    private val cookieStore = ConcurrentHashMap<String, MutableList<okhttp3.Cookie>>()
+
+    private val sessionCookieJar = object : okhttp3.CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<okhttp3.Cookie>) {
+            if (cookies.isEmpty() || isPreSignedStorageUrl(url)) return
+            val host = url.host.lowercase()
+            val list = cookieStore.getOrPut(host) { java.util.Collections.synchronizedList(mutableListOf()) }
+            val now = System.currentTimeMillis()
+            synchronized(list) {
+                list.removeAll { it.expiresAt < now }
+                for (c in cookies) {
+                    list.removeAll { it.name == c.name && it.path == c.path && it.domain == c.domain }
+                    if (c.expiresAt >= now && c.value.isNotBlank()) {
+                        list.add(c)
+                    }
+                }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<okhttp3.Cookie> {
+            if (isPreSignedStorageUrl(url)) return emptyList()
+            val now = System.currentTimeMillis()
+            val host = url.host.lowercase()
+            val valid = mutableListOf<okhttp3.Cookie>()
+            cookieStore.forEach { (storedHost, cookies) ->
+                if (host == storedHost || host.endsWith(".$storedHost")) {
+                    synchronized(cookies) {
+                        cookies.removeAll { it.expiresAt < now }
+                        cookies.forEach { c ->
+                            if (c.matches(url)) valid.add(c)
+                        }
+                    }
+                }
+            }
+            return valid
+        }
+    }
+
     private fun isLiveOrHeaderSensitiveRequest(request: Request): Boolean {
         val urlStr = request.url.toString().lowercase()
         val host = request.url.host.lowercase()
         val hasExplicitRefOrOrigin =
-            !request.header("Referer").isNullOrBlank() || !request.header("Origin").isNullOrBlank()
+            !request.header("Referer").isNullOrBlank() ||
+                !request.header("Origin").isNullOrBlank() ||
+                !request.header("Cookie").isNullOrBlank()
         if (hasExplicitRefOrOrigin) return true
         return urlStr.contains(".m3u8") ||
             urlStr.contains(".mpd") ||
             urlStr.contains(".m4s") ||
+            urlStr.contains(".ts") ||
+            urlStr.contains(".php") ||
+            urlStr.contains("playlist") ||
+            urlStr.contains("chunklist") ||
+            urlStr.contains("edge-cache-token") ||
             urlStr.contains("/api/stream-proxy") ||
             host.contains("aiv-cdn.net") ||
             host.contains("pv-cdn.net") ||
             host.contains("fancode") ||
             host.contains("sonyliv") ||
+            host.contains("slivcdn") ||
             host.contains("akamaized") ||
             host.contains("cloudfront") ||
             host.contains("jiotv") ||
             host.contains("zee5") ||
             host.contains("toffee") ||
-            host.contains("willow")
+            host.contains("willow") ||
+            host.contains("gpcdn") ||
+            host.contains("vgcdn")
     }
 
     private fun requiresNativePlayerUserAgent(host: String): Boolean {
@@ -217,6 +265,7 @@ object PlayerPlaybackNetworking {
         OkHttpClient.Builder()
             .dispatcher(sharedPlaybackDispatcher)
             .connectionPool(sharedConnectionPool)
+            .cookieJar(sessionCookieJar)
             .dns(playbackDns)
             .connectTimeout(7, TimeUnit.SECONDS)
             .readTimeout(16, TimeUnit.SECONDS)
@@ -310,13 +359,27 @@ object PlayerPlaybackNetworking {
             .build()
     }
 
+    private fun canonicalHeaderName(rawKey: String): String {
+        return when (rawKey.trim().lowercase()) {
+            "user-agent", "user_agent" -> "User-Agent"
+            "referer", "referrer" -> "Referer"
+            "origin" -> "Origin"
+            "cookie" -> "Cookie"
+            "authorization" -> "Authorization"
+            "accept" -> "Accept"
+            "accept-language" -> "Accept-Language"
+            "range" -> "Range"
+            else -> rawKey.trim()
+        }
+    }
+
     fun parseUrlAndInlineHeaders(
         rawUrl: String,
         baseHeaders: Map<String, String> = emptyMap()
     ): Pair<String, Map<String, String>> {
         val merged = LinkedHashMap<String, String>(baseHeaders.size + 4)
         baseHeaders.forEach { (k, v) ->
-            if (k.isNotBlank() && v.isNotBlank()) merged[k.trim()] = v.trim()
+            if (k.isNotBlank() && v.isNotBlank()) merged[canonicalHeaderName(k)] = v.trim()
         }
         val pipeIdx = rawUrl.indexOf('|')
         if (pipeIdx <= 0) return rawUrl.trim() to merged
@@ -326,10 +389,12 @@ object PlayerPlaybackNetworking {
             headerPart.split('&').forEach { pair ->
                 val eq = pair.indexOf('=')
                 if (eq > 0) {
-                    val key = Uri.decode(pair.substring(0, eq)).trim()
-                    val value = Uri.decode(pair.substring(eq + 1)).trim()
+                    val key = runCatching { Uri.decode(pair.substring(0, eq)).trim() }
+                        .getOrDefault(pair.substring(0, eq).trim())
+                    val value = runCatching { Uri.decode(pair.substring(eq + 1)).trim() }
+                        .getOrDefault(pair.substring(eq + 1).trim())
                     if (key.isNotBlank() && value.isNotBlank()) {
-                        merged[key] = value
+                        merged[canonicalHeaderName(key)] = value
                     }
                 }
             }
@@ -339,19 +404,15 @@ object PlayerPlaybackNetworking {
 
     fun sanitizeOutboundHeaders(headers: Map<String, String>): Map<String, String> {
         val out = LinkedHashMap<String, String>(headers.size + 2)
-        var hasUa = false
-        var hasAccept = false
         headers.forEach { (k, v) ->
-            val key = k.trim()
+            val key = canonicalHeaderName(k)
             val value = v.trim()
             if (key.isNotBlank() && value.isNotBlank()) {
-                if (key.equals("user-agent", true)) hasUa = true
-                if (key.equals("accept", true)) hasAccept = true
                 out[key] = value
             }
         }
-        if (!hasUa) out["User-Agent"] = DEFAULT_MOBILE_USER_AGENT
-        if (!hasAccept) out["Accept"] = "*/*"
+        if (!out.containsKey("User-Agent")) out["User-Agent"] = DEFAULT_MOBILE_USER_AGENT
+        if (!out.containsKey("Accept")) out["Accept"] = "*/*"
         return out
     }
 }

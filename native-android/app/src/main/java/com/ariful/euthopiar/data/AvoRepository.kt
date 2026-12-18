@@ -1910,10 +1910,20 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private fun detectLiveStreamFormat(rawUrl: String, drm: LiveDrmConfig? = null): String {
         val cleanPath = rawUrl.substringBefore("?").substringBefore("|").lowercase()
-        if (cleanPath.endsWith(".mpd") || Regex("\\.mpd(\\b|\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
+        val lower = rawUrl.substringBefore("|").lowercase()
+        if (cleanPath.endsWith(".mpd") ||
+            Regex("\\.mpd(\\b|\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(lower) ||
+            lower.contains("format=dash") ||
+            lower.contains("/manifest.mpd")
+        ) {
             return "dash"
         }
-        if (cleanPath.endsWith(".m3u8") || Regex("\\.m3u8(\\b|\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
+        if (cleanPath.endsWith(".m3u8") ||
+            Regex("\\.m3u8(\\b|\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(lower) ||
+            lower.contains("chunklist") ||
+            lower.contains("format=hls") ||
+            lower.contains("format=m3u8")
+        ) {
             return "hls"
         }
         if (drm != null && !cleanPath.endsWith(".m3u8")) {
@@ -1955,6 +1965,17 @@ class AvoRepository(private val prefs: AppPreferences) {
         return if (pipeIdx > 0) rawUrl.substring(0, pipeIdx).trim() else rawUrl.trim()
     }
 
+    private fun normalizeLiveHeaderName(rawKey: String): String {
+        return when (rawKey.trim().lowercase()) {
+            "user-agent", "user_agent" -> "User-Agent"
+            "referer", "referrer" -> "Referer"
+            "origin" -> "Origin"
+            "cookie" -> "Cookie"
+            "authorization" -> "Authorization"
+            else -> rawKey.trim()
+        }
+    }
+
     private fun parseBehaviorHeaders(streamObj: JSONObject?, rawUrl: String = ""): Map<String, String> {
         val headersMap = linkedMapOf<String, String>()
         val hints = streamObj?.optJSONObject("behaviorHints")
@@ -1968,7 +1989,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 while (keys.hasNext()) {
                     val k = keys.next()
                     val v = hObj.optString(k).trim()
-                    if (k.isNotBlank() && v.isNotBlank()) headersMap[k.trim()] = v
+                    if (k.isNotBlank() && v.isNotBlank()) headersMap[normalizeLiveHeaderName(k)] = v
                 }
             }
         }
@@ -1980,7 +2001,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (eq > 0) {
                     val k = runCatching { Uri.decode(pair.substring(0, eq)).trim() }.getOrDefault(pair.substring(0, eq).trim())
                     val v = runCatching { Uri.decode(pair.substring(eq + 1)).trim() }.getOrDefault(pair.substring(eq + 1).trim())
-                    if (k.isNotBlank() && v.isNotBlank()) headersMap[k] = v
+                    if (k.isNotBlank() && v.isNotBlank()) headersMap[normalizeLiveHeaderName(k)] = v
                 }
             }
         }
@@ -2137,7 +2158,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             for (i in 0 until metas.length()) {
                 val m = metas.optJSONObject(i) ?: continue
                 val id = m.optString("id").ifBlank { "$addonName-$i" }
-                val name = cleanStremioLiveTitle(m.optString("name").ifBlank { "Live Channel" })
+                val rawMetaName = m.optString("name").trim()
+                val cleanedName = cleanStremioLiveTitle(rawMetaName)
                 val genres = m.optJSONArray("genres")
                 val group = genres?.optString(0)?.takeIf { it.isNotBlank() } ?: addonName.ifBlank { "Sports" }
                 val logo = cleanLiveLogoUrl(m.optString("logo").ifBlank { m.optString("poster") })
@@ -2153,7 +2175,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val rawUrl = st.optString("url").trim()
                         val stTitle = st.optString("title").ifBlank { st.optString("name") }
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
-                        if (isUnplayableLiveUrl(rawUrl, "$name $stTitle", group, drmCfg, st)) continue
+                        if (isUnplayableLiveUrl(rawUrl, "$cleanedName $stTitle", group, drmCfg, st)) continue
                         val hdrs = parseBehaviorHeaders(st, rawUrl)
                         val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
                         val feedVariants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
@@ -2164,6 +2186,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                         }
                     }
                 }
+
+                // Skip broken CricFy blank-name placeholder entries that have no inline streams (dead upstream scrapers)
+                if (rawMetaName.isBlank() && variants.isEmpty()) continue
+                val name = if (rawMetaName.isBlank()) "Live Channel" else cleanedName
 
                 if (variants.isNotEmpty()) {
                     val primary = variants.first()
@@ -2335,7 +2361,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                             val orderedGenres = (
                                                 allGenres.filter { cricfyPriorityRegex.containsMatchIn(it) } +
                                                     allGenres.filter { !cricfyPriorityRegex.containsMatchIn(it) }
-                                                ).distinct().take(48)
+                                                ).distinct().take(80)
                                             orderedGenres.forEach { genreVal ->
                                                 genreTasks.add(
                                                     "$cricfyBase/catalog/$cType/$cId/genre=${encode(genreVal)}.json" to genreVal
@@ -2358,7 +2384,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 listOf("$cricfyBase/catalog/tv/cricfy_catalog.json" to "CricFy Sports")
             }
 
-            val sem = Semaphore(16)
+            val sem = Semaphore(18)
             catalogTasks.distinctBy { it.first }.map { (catUrl, label) ->
                 async {
                     sem.withPermit {
@@ -2385,12 +2411,13 @@ class AvoRepository(private val prefs: AppPreferences) {
         allChannels.addAll(cricfyJob.await())
         allChannels.addAll(playfyJob.await())
 
-        // Group same-name + same-group mirrors so backup stream feeds preserve their own headers, format & ClearKey DRM
+        // Group same-name + same-group mirrors so backup stream feeds preserve their own headers, format, ClearKey DRM, and lazy fallbacks
         val grouped = allChannels
             .groupBy { it.name.lowercase().trim() to it.group.lowercase().trim() }
             .values
             .map { copies ->
                 val playableCopies = copies.filter { !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
+                val lazyCopies = copies.filter { it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
                 val primary = playableCopies.firstOrNull() ?: copies.first()
                 val bestLogo = copies.firstNotNullOfOrNull { it.logo } ?: primary.logo
                 val mergedVariants = mutableListOf<LiveFeedVariant>()
@@ -2400,7 +2427,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         mergedVariants.add(LiveFeedVariant(cp.streamUrl, cp.headers, cp.format, cp.drm))
                     }
                     cp.fallbackUrls.forEachIndexed { idx, fUrl ->
-                        if (fUrl.isNotBlank() && !fUrl.startsWith("stremio-lazy://", true) && seenUrls.add(fUrl)) {
+                        if (fUrl.isNotBlank() && seenUrls.add(fUrl)) {
                             mergedVariants.add(
                                 LiveFeedVariant(
                                     url = fUrl,
@@ -2412,9 +2439,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                         }
                     }
                 }
+                lazyCopies.forEach { lc ->
+                    if (lc.streamUrl.isNotBlank() && seenUrls.add(lc.streamUrl)) {
+                        mergedVariants.add(LiveFeedVariant(lc.streamUrl, lc.headers, lc.format, lc.drm))
+                    }
+                }
                 if (mergedVariants.isNotEmpty()) {
                     val firstVar = mergedVariants.first()
-                    val rest = mergedVariants.drop(1).take(10)
+                    val rest = mergedVariants.drop(1).take(14)
                     primary.copy(
                         logo = bestLogo,
                         streamUrl = firstVar.url,

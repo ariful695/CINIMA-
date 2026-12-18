@@ -245,6 +245,8 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private var streamUrl: String = ""
     private var providerDiscoveryJob: Job? = null
+    private var lazyResolveJob: Job? = null
+    private val lazyLiveRepository by lazy { AvoRepository(prefs) }
     private var providerDiscoveryMode: Boolean = false
     private var streamTitle: String = "AVOPLAY Player"
     private var streamFormatHint: String = ""
@@ -2485,12 +2487,166 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun warmUpFallbackCandidates() {
-        fallbackUrls.take(2).forEachIndexed { idx, rawFallbackUrl ->
+        fallbackUrls.take(3).forEachIndexed { idx, rawFallbackUrl ->
+            if (rawFallbackUrl.startsWith("stremio-lazy://", ignoreCase = true)) {
+                preResolveLazyMirrorInBackground(idx)
+                return@forEachIndexed
+            }
             val hdrs = mutableMapOf<String, String>()
             fallbackHeaderBundles.getOrNull(idx)?.let { b ->
                 b.keySet().forEach { k -> b.getString(k)?.let { hdrs[k] = it } }
             }
             StreamingPlaybackCacheManager.prebufferHeadAsync(rawFallbackUrl, hdrs)
+        }
+    }
+
+    private fun preResolveLazyMirrorInBackground(idx: Int) {
+        val rawLazy = fallbackUrls.getOrNull(idx)?.takeIf { it.startsWith("stremio-lazy://", ignoreCase = true) } ?: return
+        lifecycleScope.launch(Dispatchers.IO) {
+            val resolved = runCatching { lazyLiveRepository.resolveLiveStreams(rawLazy) }.getOrNull().orEmpty()
+            if (resolved.isEmpty() || isFinishing || isDestroyed) return@launch
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val currentIdx = fallbackUrls.indexOf(rawLazy)
+                if (currentIdx >= 0) {
+                    spliceResolvedLazyIntoFallbacks(currentIdx, resolved, autoPrebufferFirst = true)
+                }
+            }
+        }
+    }
+
+    private fun spliceResolvedLazyIntoFallbacks(
+        targetIdx: Int,
+        resolved: List<com.ariful.euthopiar.data.LiveChannel>,
+        autoPrebufferFirst: Boolean = false
+    ): Boolean {
+        if (targetIdx !in fallbackUrls.indices || resolved.isEmpty()) return false
+        val newUrls = ArrayList<String>(fallbackUrls.size + resolved.size * 2)
+        val newFormats = ArrayList<String>(fallbackFormatHints.size + resolved.size * 2)
+        val newNames = ArrayList<String>(fallbackProviderNames.size + resolved.size * 2)
+        val newBundles = ArrayList<Bundle>(fallbackHeaderBundles.size + resolved.size * 2)
+        val newDrms = ArrayList<LiveDrmConfig?>(fallbackDrms.size + resolved.size * 2)
+
+        val seen = HashSet<String>().apply {
+            if (streamUrl.isNotBlank()) add(streamUrl)
+            fallbackUrls.forEachIndexed { idx, u -> if (idx != targetIdx) add(u) }
+        }
+        val baseLabel = fallbackProviderNames.getOrNull(targetIdx).orEmpty().ifBlank { streamTitle }
+
+        for (i in 0 until targetIdx) {
+            newUrls.add(fallbackUrls[i])
+            newFormats.add(fallbackFormatHints.getOrNull(i).orEmpty())
+            newNames.add(fallbackProviderNames.getOrNull(i).orEmpty())
+            newBundles.add(fallbackHeaderBundles.getOrNull(i) ?: Bundle())
+            newDrms.add(fallbackDrms.getOrNull(i))
+        }
+
+        var insertedCount = 0
+        var firstHdrs: Map<String, String> = emptyMap()
+        var firstUrl = ""
+
+        fun appendCandidate(url: String, hdrs: Map<String, String>, fmt: String, drmCfg: LiveDrmConfig?, tag: String) {
+            val clean = url.trim()
+            if (clean.isBlank() || clean.startsWith("stremio-lazy://", true) || !seen.add(clean)) return
+            newUrls.add(clean)
+            newFormats.add(fmt)
+            newNames.add(tag)
+            newBundles.add(Bundle().apply { hdrs.forEach { (k, v) -> putString(k, v) } })
+            newDrms.add(drmCfg)
+            if (insertedCount == 0) {
+                firstUrl = clean
+                firstHdrs = hdrs
+            }
+            insertedCount++
+        }
+
+        resolved.forEachIndexed { chIdx, ch ->
+            val labelPrefix = ch.playlistName.ifBlank { baseLabel }
+            val modeTag = if (ch.streamUrl.contains("/api/stream-proxy", true)) "Relay" else "Direct"
+            appendCandidate(
+                ch.streamUrl,
+                ch.headers,
+                ch.format,
+                ch.drm,
+                if (resolved.size > 1) "$labelPrefix #${chIdx + 1} · $modeTag" else "$labelPrefix · $modeTag"
+            )
+            ch.fallbackUrls.forEachIndexed { fIdx, fUrl ->
+                val fHdrs = ch.fallbackHeaders.getOrNull(fIdx) ?: ch.headers
+                val fFmt = ch.fallbackFormats.getOrNull(fIdx) ?: ch.format
+                val fDrm = ch.fallbackDrms.getOrNull(fIdx)
+                val fTag = when {
+                    fUrl.contains("remux=1", true) -> "$labelPrefix · Remux"
+                    fUrl.contains("/api/stream-proxy", true) -> "$labelPrefix · Relay"
+                    else -> "$labelPrefix · Backup"
+                }
+                appendCandidate(fUrl, fHdrs, fFmt, fDrm, fTag)
+            }
+        }
+
+        for (i in (targetIdx + 1) until fallbackUrls.size) {
+            newUrls.add(fallbackUrls[i])
+            newFormats.add(fallbackFormatHints.getOrNull(i).orEmpty())
+            newNames.add(fallbackProviderNames.getOrNull(i).orEmpty())
+            newBundles.add(fallbackHeaderBundles.getOrNull(i) ?: Bundle())
+            newDrms.add(fallbackDrms.getOrNull(i))
+        }
+
+        if (insertedCount == 0) return false
+        fallbackUrls = newUrls
+        fallbackFormatHints = newFormats
+        fallbackProviderNames = newNames
+        fallbackHeaderBundles = newBundles
+        fallbackDrms = newDrms
+        if (currentFallbackIdx > targetIdx) {
+            currentFallbackIdx += (insertedCount - 1)
+        }
+        refreshUiMirrorInfo()
+        if (autoPrebufferFirst && firstUrl.isNotBlank()) {
+            StreamingPlaybackCacheManager.prebufferHeadAsync(firstUrl, firstHdrs)
+        }
+        return true
+    }
+
+    private fun resolveLazyMirrorAndPlay(rawLazyUrl: String) {
+        lazyResolveJob?.cancel()
+        uiErrorMsg = null
+        uiIsBuffering = true
+        lazyResolveJob = lifecycleScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching { lazyLiveRepository.resolveLiveStreams(rawLazyUrl) }.getOrNull().orEmpty()
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (resolved.isEmpty()) {
+                recordServerResult(rawLazyUrl, false)
+                advanceToNextFallbackOrError("Feed offline on this mirror.")
+                return@launch
+            }
+            val idx = currentFallbackIdx
+            if (idx in fallbackUrls.indices && spliceResolvedLazyIntoFallbacks(idx, resolved, autoPrebufferFirst = false)) {
+                resetPerServerRecoveryFlags()
+                streamFormatHint = fallbackFormatHints.getOrNull(idx).orEmpty()
+                customHeaders.clear()
+                fallbackHeaderBundles.getOrNull(idx)?.let { headers ->
+                    headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }
+                }
+                refreshUiMirrorInfo()
+                beginLoadUrl(fallbackUrls[idx])
+            } else {
+                val first = resolved.first()
+                streamUrl = first.streamUrl
+                streamFormatHint = first.format
+                primaryFormatHint = first.format
+                primaryDrm = first.drm
+                customHeaders.clear()
+                primaryHeaders.clear()
+                first.headers.forEach { (k, v) ->
+                    customHeaders[k] = v
+                    primaryHeaders[k] = v
+                }
+                resetPerServerRecoveryFlags()
+                refreshUiMirrorInfo()
+                beginLoadUrl(first.streamUrl)
+            }
         }
     }
 
@@ -2558,25 +2714,74 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         streamProbeExecutor.execute {
             var detectedMime: String? = null
+            var forceRemuxNeeded = false
+            var isDeadHtmlOrJson = false
             try {
                 val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
-                val reqBuilder = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-1023")
-                safeHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-                PlayerPlaybackNetworking.probeHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                fun readSample(res: okhttp3.Response): Pair<String, ByteArray> {
+                    val ct = res.header("Content-Type").orEmpty().lowercase()
+                    val stream = res.body?.byteStream() ?: return ct to ByteArray(0)
+                    val buf = ByteArray(2048)
+                    var total = 0
+                    while (total < buf.size) {
+                        val n = stream.read(buf, total, buf.size - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                    return ct to buf.copyOf(total)
+                }
+
+                val rangeReq = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-2047").apply {
+                    safeHeaders.forEach { (k, v) -> header(k, v) }
+                }.build()
+                var probeOutcome: Pair<String, ByteArray>? = null
+                PlayerPlaybackNetworking.probeHttpClient.newCall(rangeReq).execute().use { res ->
                     if (res.isSuccessful || res.code == 206) {
-                        val ct = res.header("Content-Type").orEmpty().lowercase()
-                        val bytes = res.body?.bytes() ?: ByteArray(0)
-                        val headStr = if (bytes.isNotEmpty()) String(bytes, 0, minOf(bytes.size, 256), Charsets.US_ASCII) else ""
+                        probeOutcome = readSample(res)
+                    } else if (res.code in listOf(405, 416, 501)) {
+                        val plainReq = Request.Builder().url(cleanUrl).get().apply {
+                            safeHeaders.forEach { (k, v) -> header(k, v) }
+                        }.build()
+                        PlayerPlaybackNetworking.probeHttpClient.newCall(plainReq).execute().use { res2 ->
+                            if (res2.isSuccessful || res2.code == 206) {
+                                probeOutcome = readSample(res2)
+                            }
+                        }
+                    } else if (res.code in listOf(401, 403, 404, 410, 451)) {
+                        isDeadHtmlOrJson = true
+                    }
+                }
+
+                probeOutcome?.let { (ct, bytes) ->
+                    val headStr = if (bytes.isNotEmpty()) {
+                        String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8)
+                            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                    } else ""
+                    val isHtmlOrJson = headStr.startsWith("<!doctype", true) ||
+                        headStr.startsWith("<html", true) ||
+                        headStr.startsWith("<head", true) ||
+                        headStr.startsWith("{\"error\"", true) ||
+                        ct.contains("application/json")
+                    if (isHtmlOrJson) {
+                        isDeadHtmlOrJson = true
+                    } else {
                         detectedMime = when {
-                            headStr.contains("#EXTM3U", true) || ct.contains("mpegurl", true) -> MimeTypes.APPLICATION_M3U8
-                            headStr.contains("<MPD", true) || ct.contains("dash+xml", true) -> MimeTypes.APPLICATION_MPD
-                            bytes.size >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" -> MimeTypes.VIDEO_MP4
-                            bytes.size >= 4 && bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() && bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte() -> MimeTypes.VIDEO_MATROSKA
-                            // Raw MPEG-TS starts with 0x47 sync bytes (not #EXTM3U); let proxy/failover handle if TsExtractor already rejected it
-                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> null
+                            headStr.startsWith("#EXTM3U", true) || headStr.contains("#EXTM3U", true) || ct.contains("mpegurl", true) ->
+                                MimeTypes.APPLICATION_M3U8
+                            headStr.contains("<MPD", true) || ct.contains("dash+xml", true) ->
+                                MimeTypes.APPLICATION_MPD
+                            bytes.size >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) in setOf("ftyp", "styp", "moof", "moov") ->
+                                MimeTypes.VIDEO_MP4
+                            bytes.size >= 4 && bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() && bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte() ->
+                                MimeTypes.VIDEO_MATROSKA
                             ct.startsWith("video/mp4") -> MimeTypes.VIDEO_MP4
                             ct.startsWith("video/webm") -> MimeTypes.VIDEO_WEBM
                             ct.contains("matroska") -> MimeTypes.VIDEO_MATROSKA
+                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> {
+                                // Raw MPEG-TS failed direct extractor -> route through FFmpeg remux relay when live & non-DRM
+                                forceRemuxNeeded = isLive && activeDrmConfig() == null
+                                null
+                            }
                             else -> null
                         }
                     }
@@ -2589,8 +2794,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (detectedMime != null) {
                     forcedMimeOverride = detectedMime
                     startPlaybackUrl(rawUrl)
-                } else if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format")) {
-                    // Proxy relay triggered
+                } else if (!isDeadHtmlOrJson && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format", forceRemux = forceRemuxNeeded)) {
+                    // Proxy relay or live remux relay triggered
                 } else {
                     recordServerResult(rawUrl, false)
                     if (prefs.getSettingBoolean("smart_failover", true)) {
@@ -2603,7 +2808,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun tryProxyRelayForCurrentServer(reason: String): Boolean {
+    private fun tryProxyRelayForCurrentServer(reason: String, forceRemux: Boolean = false): Boolean {
         val rawUrl = currentActiveUrl()
         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
         val serverBase = prefs.getServerBaseUrl().trimEnd('/')
@@ -2673,6 +2878,10 @@ class NativePlayerActivity : AppCompatActivity() {
         if (drm != null && drm.clearKeys.isNotEmpty()) {
             proxyBuilder.appendQueryParameter("ck", "1")
         }
+        if (forceRemux && drm == null) {
+            proxyBuilder.appendQueryParameter("remux", "1")
+            forcedMimeOverride = MimeTypes.VIDEO_MP4
+        }
         val proxiedUrl = proxyBuilder.build().toString()
         activePlaybackUrlOverride = proxiedUrl
         showFailoverPill("Retrying via Stream Relay ($reason)...")
@@ -2741,16 +2950,18 @@ class NativePlayerActivity : AppCompatActivity() {
                                     val stream = response.body?.byteStream()
                                     val buf = ByteArray(4096)
                                     val read = stream?.read(buf) ?: 0
-                                    if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart() else ""
+                                    if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
                                 } catch (_: Exception) {
                                     ""
                                 }
-                                val isBadBody = ct.contains("text/html") ||
-                                    ct.contains("application/json") ||
-                                    peekStr.startsWith("<!doctype", true) ||
-                                    peekStr.startsWith("<html", true) ||
-                                    peekStr.startsWith("{\"error\"", true) ||
-                                    (peekStr.contains("/test/segment_", true) && peekStr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
+                                val isPlaylistOrMpd = peekStr.startsWith("#EXTM3U", true) || peekStr.contains("<MPD", true)
+                                val isBadBody = !isPlaylistOrMpd && (
+                                    ct.contains("text/html") ||
+                                        ct.contains("application/json") ||
+                                        peekStr.startsWith("<!doctype", true) ||
+                                        peekStr.startsWith("<html", true) ||
+                                        peekStr.startsWith("{\"error\"", true)
+                                    ) || (peekStr.contains("/test/segment_", true) && peekStr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
 
                                 if (!isBadBody && peekStr.contains("#EXTM3U") && peekStr.contains("#EXT-X-STREAM-INF", true)) {
                                     val firstVariant = peekStr.lines()
@@ -2851,7 +3062,9 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun beginLoadUrl(url: String) {
         prebufferCancelFlag?.set(true)
-        if (url.contains("/api/torrent/stream", ignoreCase = true) || url.contains("infoHash=", ignoreCase = true)) {
+        if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
+            resolveLazyMirrorAndPlay(url)
+        } else if (url.contains("/api/torrent/stream", ignoreCase = true) || url.contains("infoHash=", ignoreCase = true)) {
             startP2PPrebufferAndPlay(url)
         } else {
             uiP2pVisible = false
@@ -3063,11 +3276,16 @@ class NativePlayerActivity : AppCompatActivity() {
             uiIsBuffering = true
             showFailoverPill("Switching to $nextLabel")
             if (nextIdx + 1 < fallbackUrls.size) {
-                val upcomingHdrs = mutableMapOf<String, String>()
-                fallbackHeaderBundles.getOrNull(nextIdx + 1)?.let { b ->
-                    b.keySet().forEach { k -> b.getString(k)?.let { upcomingHdrs[k] = it } }
+                val upcomingUrl = fallbackUrls[nextIdx + 1]
+                if (upcomingUrl.startsWith("stremio-lazy://", ignoreCase = true)) {
+                    preResolveLazyMirrorInBackground(nextIdx + 1)
+                } else {
+                    val upcomingHdrs = mutableMapOf<String, String>()
+                    fallbackHeaderBundles.getOrNull(nextIdx + 1)?.let { b ->
+                        b.keySet().forEach { k -> b.getString(k)?.let { upcomingHdrs[k] = it } }
+                    }
+                    StreamingPlaybackCacheManager.prebufferHeadAsync(upcomingUrl, upcomingHdrs)
                 }
-                StreamingPlaybackCacheManager.prebufferHeadAsync(fallbackUrls[nextIdx + 1], upcomingHdrs)
             }
             beginLoadUrl(nextUrl)
             return
@@ -3156,6 +3374,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         providerDiscoveryJob?.cancel()
+        lazyResolveJob?.cancel()
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()
         uiHandler.removeCallbacks(telemetryTicker)

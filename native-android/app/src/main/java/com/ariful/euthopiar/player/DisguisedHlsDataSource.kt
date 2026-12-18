@@ -133,16 +133,20 @@ class DisguisedHlsDataSource(
             val isRangeSeek = (currentDataSpec?.position ?: 0L) > 0L
             val uriStr = (currentDataSpec?.uri ?: upstream.uri)?.toString()?.lowercase().orEmpty()
             val path = (currentDataSpec?.uri ?: upstream.uri)?.path?.lowercase().orEmpty()
-            val isPlaylist = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
+            val isExplicitManifest = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
             val isM4sOrMp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
             val ct = upstream.responseHeaders.entries
                 .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
                 ?.value?.firstOrNull()?.lowercase().orEmpty()
-            val mightBeDisguised = !isRangeSeek && !isPlaylist && !isM4sOrMp4 && !ct.startsWith("video/") && (
+            val isKeyOrBinary = uriStr.contains("key=") ||
+                ct.contains("application/binary") ||
+                ct.contains("application/octet-stream")
+            val mightBeDisguised = !isRangeSeek && !isExplicitManifest && !isM4sOrMp4 && !isKeyOrBinary && !ct.startsWith("video/") && (
                 ct.startsWith("image/") ||
                     ct.startsWith("text/") ||
                     path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
-                    path.endsWith(".txt") || path.endsWith(".js") || path.endsWith(".webp")
+                    path.endsWith(".txt") || path.endsWith(".js") || path.endsWith(".webp") ||
+                    path.endsWith(".php")
                 )
             if (mightBeDisguised) {
                 val probeBuf = ByteArray(2048)
@@ -154,13 +158,24 @@ class DisguisedHlsDataSource(
                 }
                 if (bytesRead <= 0) return -1
                 val fourcc = if (bytesRead >= 8) String(probeBuf, 4, 4, Charsets.US_ASCII) else ""
+                val headStr = String(probeBuf, 0, minOf(bytesRead, 256), Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                 val isStandardTs = probeBuf[0] == 0x47.toByte() && (bytesRead < 189 || probeBuf[188] == 0x47.toByte())
                 val isPlaylistOrFmp4 =
-                    (bytesRead >= 7 && String(probeBuf, 0, 7, Charsets.US_ASCII).startsWith("#EXTM3U")) ||
+                    headStr.startsWith("#EXTM3U", ignoreCase = true) ||
+                        headStr.contains("<MPD", ignoreCase = true) ||
                         (fourcc in setOf("ftyp", "styp", "moof", "moov", "sidx", "emsg", "prft"))
+                val hasFakeWrapperMagic = bytesRead >= 4 && (
+                    (probeBuf[0] == 0x89.toByte() && probeBuf[1] == 0x50.toByte() && probeBuf[2] == 0x4E.toByte() && probeBuf[3] == 0x47.toByte()) ||
+                        (probeBuf[0] == 0xFF.toByte() && probeBuf[1] == 0xD8.toByte() && probeBuf[2] == 0xFF.toByte()) ||
+                        (probeBuf[0] == 0x47.toByte() && probeBuf[1] == 0x49.toByte() && probeBuf[2] == 0x46.toByte() && probeBuf[3] == 0x38.toByte()) ||
+                        (probeBuf[0] == 0x52.toByte() && probeBuf[1] == 0x49.toByte() && probeBuf[2] == 0x46.toByte() && probeBuf[3] == 0x46.toByte()) ||
+                        (probeBuf[0] == 0x42.toByte() && probeBuf[1] == 0x4D.toByte())
+                    )
+                // Only scan/strip fake wrapper preamble when real image wrapper magic or image/* Content-Type is present.
+                // Never strip arbitrary AES-128 ciphertext served with text/html (e.g. rolex.php?segment=...).
                 var syncOffset = 0
-                if (!isStandardTs && !isPlaylistOrFmp4 && bytesRead >= 188 * 2) {
-                    for (i in 0 until (bytesRead - 188)) {
+                if (!isStandardTs && !isPlaylistOrFmp4 && (ct.startsWith("image/") || hasFakeWrapperMagic) && bytesRead >= 188 * 2) {
+                    for (i in 1 until (bytesRead - 188)) {
                         if (probeBuf[i] == 0x47.toByte() && probeBuf[i + 188] == 0x47.toByte()) {
                             syncOffset = i
                             break
@@ -205,6 +220,7 @@ class DisguisedHlsDataSource(
             val rawContentType = headers["Content-Type"]?.firstOrNull()?.lowercase().orEmpty()
             val isDisguisedExt = path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
                 path.endsWith(".txt") || path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".webp") ||
+                path.endsWith(".php") ||
                 uriStr.contains(".png?") || uriStr.contains(".jpg?") || uriStr.contains(".jpeg?") ||
                 uriStr.contains(".txt?") || uriStr.contains(".js?")
             val isDisguisedMime = rawContentType.startsWith("image/") ||
@@ -214,9 +230,21 @@ class DisguisedHlsDataSource(
                 rawContentType.startsWith("text/html")
             if (isDisguisedExt || isDisguisedMime) {
                 val pBuf = prefixBuffer
-                val isExtM3u = pBuf != null && pBuf.size >= 7 && String(pBuf, 0, minOf(pBuf.size, 16), Charsets.US_ASCII).contains("#EXTM3U", true)
-                val assignedMime = if (isExtM3u) "application/vnd.apple.mpegurl" else "video/mp2t"
-                headers["Content-Type"] = listOf(assignedMime)
+                val peekText = if (pBuf != null && prefixLimit > 0) {
+                    String(pBuf, prefixOffset, minOf(prefixLimit - prefixOffset, 128), Charsets.UTF_8)
+                        .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                } else ""
+                val assignedMime = when {
+                    peekText.startsWith("#EXTM3U", ignoreCase = true) -> "application/vnd.apple.mpegurl"
+                    peekText.contains("<MPD", ignoreCase = true) -> "application/dash+xml"
+                    peekText.startsWith("<!doctype", ignoreCase = true) ||
+                        peekText.startsWith("<html", ignoreCase = true) ||
+                        peekText.startsWith("{\"error\"", ignoreCase = true) -> null
+                    else -> "video/mp2t"
+                }
+                if (assignedMime != null) {
+                    headers["Content-Type"] = listOf(assignedMime)
+                }
             }
         }
         return headers

@@ -51,7 +51,16 @@ class MasqueradedMimeDataSource(
             rawContentType.startsWith("video/") ||
             rawContentType.startsWith("audio/") ||
             rawContentType == "application/octet-stream"
-        if (isAlreadyLegitMediaMime) return originalHeaders
+        val isPlaylistOrDynamicEndpoint = path.endsWith(".m3u8") ||
+            path.endsWith(".m3u") ||
+            path.endsWith(".mpd") ||
+            path.endsWith(".php") ||
+            uriStr.contains(".m3u8") ||
+            uriStr.contains(".mpd") ||
+            uriStr.contains("chunks=") ||
+            uriStr.contains("playlist") ||
+            uriStr.contains("chunklist")
+        if (isAlreadyLegitMediaMime || isPlaylistOrDynamicEndpoint) return originalHeaders
 
         val isDisguisedMediaChunk = path.endsWith(".html") ||
             path.endsWith(".jpg") ||
@@ -59,8 +68,7 @@ class MasqueradedMimeDataSource(
             path.endsWith(".png") ||
             path == "/a" ||
             path == "/b" ||
-            rawContentType.startsWith("image/") ||
-            rawContentType.startsWith("text/html")
+            rawContentType.startsWith("image/")
 
         if (isDisguisedMediaChunk) {
             val modified = TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER)

@@ -719,7 +719,11 @@ private fun AvoPlayNativeApp(
             return
         }
         musicController.pauseForVideoPlayback()
-        fun describeLiveMirror(url: String, fmt: String, prefix: String): String {
+        fun describeLiveMirror(url: String, fmt: String, prefix: String, sourceHint: String = ""): String {
+            if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
+                val src = sourceHint.ifBlank { channel.playlistName.ifBlank { "CricFy" } }
+                return "${channel.name} ($src)"
+            }
             val tag = when {
                 url.contains("remux=1", ignoreCase = true) -> "Remux"
                 url.contains("/api/stream-proxy", ignoreCase = true) || url.contains("/api/proxy", ignoreCase = true) -> "Relay"
@@ -742,10 +746,13 @@ private fun AvoPlayNativeApp(
             if (clean.isBlank() || !seenUrls.add(clean)) return@forEachIndexed
             cleanFallbackUrls.add(clean)
             val hdrs = channel.fallbackHeaders.getOrNull(idx).orEmpty()
-            fallbackHeaderBundles.add(Bundle().apply { hdrs.forEach { (k, v) -> putString(k, v) } })
+            val sourceHint = hdrs["X-Source-Label"].orEmpty()
+            fallbackHeaderBundles.add(Bundle().apply {
+                hdrs.forEach { (k, v) -> if (!k.equals("X-Source-Label", true)) putString(k, v) }
+            })
             val fmt = channel.fallbackFormats.getOrNull(idx).orEmpty()
             fallbackFormats.add(fmt)
-            fallbackNames.add(describeLiveMirror(clean, fmt, "Mirror ${cleanFallbackUrls.size + 1}"))
+            fallbackNames.add(describeLiveMirror(clean, fmt, "Mirror ${cleanFallbackUrls.size + 1}", sourceHint))
             val d = channel.fallbackDrms.getOrNull(idx)
             fallbackDrmJsons.add(
                 if (d == null) "" else org.json.JSONObject().apply {

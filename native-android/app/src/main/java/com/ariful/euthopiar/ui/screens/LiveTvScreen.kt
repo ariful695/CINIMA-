@@ -214,7 +214,8 @@ private fun cleanChannelBaseName(rawName: String): String {
         base = base.substring(quoteComma + 2).trim()
     }
     base = base.replace(Regex("^\\S{1,120}(?:%7C|%2F)[^,]{0,200},", RegexOption.IGNORE_CASE), "").trim()
-    return base
+    base = base
+        .replace(Regex("[☰┃┆║★•]+"), " ")
         .replace(Regex("\\[[^\\]]*\\]"), " ")
         .replace(
             Regex(
@@ -225,6 +226,14 @@ private fun cleanChannelBaseName(rawName: String): String {
         )
         .replace(
             Regex(
+                "^(?:BD|IN|IND|PK|PAK|UK|US|USA|SL|NP|UAE|AU|SA|CA|SP|VIP|ENG|HIN|BNG|BEN|TAM|TEL)\\s*[:|\\-]\\s*",
+                RegexOption.IGNORE_CASE
+            ),
+            ""
+        )
+        .replace(Regex("_\\d+$"), "")
+        .replace(
+            Regex(
                 "\\b(4k|uhd|fhd|hd|sd|1080p|720p|480p|360p|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live)\\b",
                 RegexOption.IGNORE_CASE
             ),
@@ -233,6 +242,7 @@ private fun cleanChannelBaseName(rawName: String): String {
         .replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
+    return base
 }
 
 private fun scoreLiveSourceName(nameOrId: String): Int {
@@ -263,13 +273,18 @@ private fun getNormalizedSourceKey(ch: LiveChannel): String =
 
 private fun scoreLiveFeedPriority(ch: LiveChannel): Int {
     var score = 0
-    val isLazy = ch.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
+    val urlLow = ch.streamUrl.lowercase()
+    val isLazy = urlLow.startsWith("stremio-lazy://")
     if (!isLazy) score += 200
     score += scoreLiveSourceName(ch.playlistName)
     val nameLower = ch.name.lowercase()
     if (nameLower.contains("geo-blocked") || nameLower.contains("[geo")) score -= 120
     if (nameLower.contains("not 24/7")) score -= 40
-    if (!ch.streamUrl.contains("remux=1", ignoreCase = true)) score += 30
+    if (!urlLow.contains("remux=1")) score += 30
+    // Tokenless dish.slivcdn.com URLs return Akamai 403 Access Denied without hdnea/token auth
+    if (urlLow.contains("slivcdn.com") && !urlLow.contains("hdnea=") && !urlLow.contains("token=")) score -= 140
+    // Bangladesh GP-EDGE Akash Go feeds return 403 outside GP network
+    if (urlLow.contains("gpcdn.net") && urlLow.contains("/bpk-tv/")) score -= 60
     return score
 }
 
@@ -531,24 +546,27 @@ fun LiveTvScreen(
         overrideTitle: String? = null
     ) {
         val displayTitle = overrideTitle?.takeIf { it.isNotBlank() } ?: primary.name
-        val backupUrls = mutableListOf<String>()
-        val backupHeaders = mutableListOf<Map<String, String>>()
-        val backupFormats = mutableListOf<String>()
-        val backupDrms = mutableListOf<com.ariful.euthopiar.data.LiveDrmConfig?>()
+        val directBackups = mutableListOf<Triple<String, Map<String, String>, Pair<String, com.ariful.euthopiar.data.LiveDrmConfig?>>>()
+        val lazyBackups = mutableListOf<Triple<String, Map<String, String>, Pair<String, com.ariful.euthopiar.data.LiveDrmConfig?>>>()
         val seen = hashSetOf(primary.streamUrl)
 
         fun pushMirror(
             url: String,
             hdrs: Map<String, String>,
             fmt: String,
-            drmCfg: com.ariful.euthopiar.data.LiveDrmConfig?
+            drmCfg: com.ariful.euthopiar.data.LiveDrmConfig?,
+            sourceLabel: String = ""
         ) {
-            if (backupUrls.size >= 12) return
-            if (url.isBlank() || url.startsWith("stremio-lazy://", ignoreCase = true) || !seen.add(url)) return
-            backupUrls.add(url)
-            backupHeaders.add(hdrs)
-            backupFormats.add(fmt)
-            backupDrms.add(drmCfg)
+            if (url.isBlank() || !seen.add(url)) return
+            val enrichedHdrs = if (url.startsWith("stremio-lazy://", ignoreCase = true) && sourceLabel.isNotBlank()) {
+                hdrs + ("X-Source-Label" to sourceLabel)
+            } else hdrs
+            val entry = Triple(url, enrichedHdrs, fmt to drmCfg)
+            if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
+                if (lazyBackups.size < 8) lazyBackups.add(entry)
+            } else {
+                if (directBackups.size < 12) directBackups.add(entry)
+            }
         }
 
         primary.fallbackUrls.forEachIndexed { idx, fUrl ->
@@ -556,30 +574,33 @@ fun LiveTvScreen(
                 fUrl,
                 primary.fallbackHeaders.getOrNull(idx) ?: primary.headers,
                 primary.fallbackFormats.getOrNull(idx) ?: primary.format,
-                primary.fallbackDrms.getOrNull(idx)
+                primary.fallbackDrms.getOrNull(idx),
+                primary.playlistName
             )
         }
         siblingFeeds.forEach { sib ->
             if (sib.streamUrl != primary.streamUrl) {
-                pushMirror(sib.streamUrl, sib.headers, sib.format, sib.drm)
+                pushMirror(sib.streamUrl, sib.headers, sib.format, sib.drm, sib.playlistName)
             }
             sib.fallbackUrls.forEachIndexed { idx, fUrl ->
                 pushMirror(
                     fUrl,
                     sib.fallbackHeaders.getOrNull(idx) ?: sib.headers,
                     sib.fallbackFormats.getOrNull(idx) ?: sib.format,
-                    sib.fallbackDrms.getOrNull(idx)
+                    sib.fallbackDrms.getOrNull(idx),
+                    sib.playlistName
                 )
             }
         }
 
+        val allBackups = (directBackups + lazyBackups).take(16)
         onPlayLiveChannel(
             primary.copy(
                 name = displayTitle,
-                fallbackUrls = backupUrls,
-                fallbackHeaders = backupHeaders,
-                fallbackFormats = backupFormats,
-                fallbackDrms = backupDrms
+                fallbackUrls = allBackups.map { it.first },
+                fallbackHeaders = allBackups.map { it.second },
+                fallbackFormats = allBackups.map { it.third.first },
+                fallbackDrms = allBackups.map { it.third.second }
             )
         )
     }
@@ -643,10 +664,14 @@ fun LiveTvScreen(
         val directFeeds = allFeeds.filter {
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
+        val lazyFeeds = allFeeds.filter {
+            it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
+        }
         if (directFeeds.isNotEmpty()) {
+            // Keep direct feeds first for instant start, AND preserve CricFy lazy mirrors at the tail for automatic failover!
             launchChannelWithFailover(
                 primary = directFeeds.first(),
-                siblingFeeds = directFeeds.drop(1),
+                siblingFeeds = directFeeds.drop(1) + lazyFeeds,
                 overrideTitle = entry.displayName
             )
             return
@@ -654,7 +679,7 @@ fun LiveTvScreen(
         if (allFeeds.size > 1) {
             pickerTitle = entry.displayName
             pickerSubtitle = "Select broadcast feed (${allFeeds.size} available)"
-            pickerPendingSiblings = emptyList()
+            pickerPendingSiblings = allFeeds
             pickerFeeds = allFeeds
         } else {
             openChannelPlayback(entry.primary, overrideTitle = entry.displayName)
