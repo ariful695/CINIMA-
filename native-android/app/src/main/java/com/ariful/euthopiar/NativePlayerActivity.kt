@@ -3532,19 +3532,30 @@ class NativePlayerActivity : AppCompatActivity() {
         uiIsBuffering = false
         uiErrorMsg = null
         uiP2pVisible = true
-        uiP2pProgress = 0.06f
+        uiP2pProgress = 0.04f
         uiP2pStatus = "Connecting to BitTorrent swarm & peers..."
-        uiP2pStats = "Preparing metadata & initial video pieces..."
+        uiP2pStats = "Discovering DHT & tracker peers..."
 
+        // Trigger /api/torrent/prepare asynchronously so the status poll loop immediately surfaces live peer discovery & swarm speed
+        val prepareCompleted = AtomicBoolean(false)
+        val prepareError = AtomicBoolean(false)
         prebufferExecutor.execute {
-            val startedAt = System.currentTimeMillis()
             try {
                 val emptyBody = "{}".toRequestBody("application/json; charset=utf-8".toMediaType())
                 val req = Request.Builder().url(prepareUrl).post(emptyBody).build()
-                PlayerPlaybackNetworking.probeHttpClient.newCall(req).execute().use { /* prepare triggered */ }
+                PlayerPlaybackNetworking.probeHttpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful && res.code in 400..499) {
+                        prepareError.set(true)
+                    }
+                }
             } catch (_: Exception) {
+            } finally {
+                prepareCompleted.set(true)
             }
+        }
 
+        prebufferExecutor.execute {
+            val startedAt = System.currentTimeMillis()
             while (!cancelled.get() && !isDestroyed && !isFinishing) {
                 val elapsed = System.currentTimeMillis() - startedAt
                 var readyToPlay = false
@@ -3552,8 +3563,11 @@ class NativePlayerActivity : AppCompatActivity() {
                 var seeders = 0
                 var speedKbps = 0L
                 var prebufferedMb = 0.0
-                var targetMb = 3.0
-                var pct = 10
+                var targetMb = 4.0
+                var pct = 4
+                var headReady = false
+                var tailReady = true
+                var metadataReady = false
 
                 try {
                     val statusReq = Request.Builder().url(statusUrl).get().build()
@@ -3562,18 +3576,22 @@ class NativePlayerActivity : AppCompatActivity() {
                             val bodyStr = res.body?.string()
                             if (!bodyStr.isNullOrBlank()) {
                                 val j = JSONObject(bodyStr)
-                                val ready = j.optBoolean("ready", false)
-                                val headReady = j.optBoolean("headReady", false)
+                                metadataReady = j.optBoolean("ready", false)
+                                headReady = j.optBoolean("headReady", false)
+                                tailReady = j.optBoolean("tailReady", true)
                                 readyToPlay = j.optBoolean("readyToPlay", false)
                                 peers = j.optInt("peers", 0)
                                 seeders = j.optInt("seeders", 0)
                                 speedKbps = j.optLong("speedKbps", 0L)
                                 val bytes = j.optLong("prebufferedBytes", 0L)
-                                val targetBytes = j.optLong("targetBytes", 3L * 1024L * 1024L).coerceAtLeast(1L)
-                                prebufferedMb = bytes / (1024.0 * 1024.0)
+                                val contiguous = j.optLong("contiguousBufferedBytes", bytes)
+                                val displayBytes = maxOf(bytes, contiguous)
+                                val targetBytes = j.optLong("targetBytes", 4L * 1024L * 1024L).coerceAtLeast(1L)
+                                val minReady = j.optLong("minReadyBytes", 512L * 1024L).coerceAtLeast(256L * 1024L)
+                                prebufferedMb = displayBytes / (1024.0 * 1024.0)
                                 targetMb = targetBytes / (1024.0 * 1024.0)
-                                pct = j.optInt("launchProgressPct", ((bytes * 100) / targetBytes).toInt()).coerceIn(5, 100)
-                                if (ready && headReady && bytes >= 262_144L) {
+                                pct = j.optInt("launchProgressPct", ((displayBytes * 100) / minReady).toInt()).coerceIn(4, 100)
+                                if (metadataReady && headReady && tailReady && displayBytes >= minReady) {
                                     readyToPlay = true
                                 }
                             }
@@ -3584,25 +3602,33 @@ class NativePlayerActivity : AppCompatActivity() {
 
                 runOnUiThread {
                     if (!cancelled.get() && !isDestroyed) {
-                        uiP2pProgress = (pct / 100f).coerceIn(0.05f, 1f)
+                        val smoothProgress = (pct / 100f).coerceIn(0.04f, 1f)
+                        uiP2pProgress = maxOf(uiP2pProgress, smoothProgress)
                         uiP2pStatus = when {
-                            readyToPlay -> "Prebuffer ready! Launching player..."
-                            peers > 0 -> "Prebuffering initial video chunks ($pct%)..."
-                            else -> "Discovering swarm peers & trackers..."
+                            readyToPlay -> "Buffer locked! Launching playback..."
+                            headReady && !tailReady -> "Fetching MP4 index (moov)..."
+                            metadataReady && prebufferedMb > 0.01 -> "Prebuffering sequential chunks ($pct%)..."
+                            peers > 0 -> "Connected to $peers peers · fetching header..."
+                            else -> "Discovering BitTorrent peers & trackers..."
+                        }
+                        val speedLabel = if (speedKbps >= 1024L) {
+                            String.format(Locale.US, "%.1f MB/s", speedKbps / 1024.0)
+                        } else {
+                            "$speedKbps KB/s"
                         }
                         uiP2pStats = String.format(
                             Locale.US,
-                            "Peers: %d · Seeds: %d · %d KB/s · %.1f / %.1f MB",
+                            "Peers: %d · Seeds: %d · %s · %.2f / %.1f MB",
                             peers,
                             seeders,
-                            speedKbps,
+                            speedLabel,
                             prebufferedMb,
                             targetMb
                         )
                     }
                 }
 
-                if (readyToPlay || (elapsed >= 32_000L && prebufferedMb > 0.01)) {
+                if (readyToPlay || (metadataReady && headReady && elapsed >= 6_500L && prebufferedMb >= 0.25) || (elapsed >= 32_000L && prebufferedMb > 0.05)) {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
@@ -3612,17 +3638,24 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     break
                 }
-                if (elapsed >= 32_000L && !readyToPlay && prebufferedMb <= 0.01) {
+                if (prepareCompleted.get() && prepareError.get() && currentFallbackIdx + 1 < fallbackUrls.size) {
+                    cancelled.set(true)
+                    runOnUiThread {
+                        advanceToNextFallbackOrError("No matching video episode found inside torrent.")
+                    }
+                    break
+                }
+                if (elapsed >= 32_000L && !readyToPlay && prebufferedMb <= 0.05) {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
-                            advanceToNextFallbackOrError("P2P source did not deliver playable video data.")
+                            advanceToNextFallbackOrError("P2P swarm did not deliver playable video data in time.")
                         }
                     }
                     break
                 }
 
-                if (elapsed >= 13_000L && peers == 0 && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
+                if (elapsed >= 14_000L && peers == 0 && speedKbps == 0L && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
                     cancelled.set(true)
                     runOnUiThread {
                         advanceToNextFallbackOrError("No P2P swarm peers available.")
@@ -3631,7 +3664,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
 
                 try {
-                    Thread.sleep(if (elapsed < 6_000L) 200L else 400L)
+                    Thread.sleep(if (elapsed < 5_000L) 130L else 260L)
                 } catch (_: InterruptedException) {
                     break
                 }

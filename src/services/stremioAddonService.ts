@@ -955,14 +955,15 @@ export const stremioAddonService = {
               const isMkvOrUnsupported =
                 !isHls &&
                 !isDash &&
+                !isExplicitBrowserMp4 &&
                 (/\.(mkv|avi|flv|wmv|mov|m4v|ts)(\?|$)/i.test(lowerUrl) ||
                   /\.(mkv|avi|flv|wmv|mov|m4v|ts)$/i.test(filenameHint) ||
                   isKnownMkvHost ||
                   s.behaviorHints?.notWebReady === true ||
-                  /\b(\.mkv|x265|hevc|10bit|av1|dts|truehd|ddp|eac3|remux)\b/i.test(rawText));
-              const isHevc = /\b(x265|hevc|10bit|av1)\b/i.test(rawText);
+                  /(?<![a-z0-9])(\.mkv|dts|truehd|ddp|eac3|remux)(?![a-z0-9])/i.test(rawText));
+              const isHevc = /(?<![a-z0-9])(x265|hevc|10bit|av1)(?![a-z0-9])/i.test(rawText);
 
-              const maxAllowedGb = /\b(hindi|hin|hi|dual|multi)\b|🇮🇳/i.test(rawText) ? 35 : 12;
+              const maxAllowedGb = /(?<![a-z0-9])(hindi|hin|hi|dual|multi)(?![a-z0-9])|🇮🇳/i.test(rawText) ? 35 : 12;
               if (isMkvOrUnsupported && sizeGb !== undefined && sizeGb > maxAllowedGb) {
                 return;
               }
@@ -1113,7 +1114,7 @@ export const stremioAddonService = {
           });
 
           const isHindiOrDual = (item: StreamSource) =>
-            /\b(hindi|hin|hi)\b|🇮🇳/i.test(`${item.audioLanguage || ''} ${item.label}`);
+            /(?<![a-z0-9])(hindi|hin|hi)(?![a-z0-9])|🇮🇳/i.test(`${item.audioLanguage || ''} ${item.label}`);
 
           const getItemGb = (item: StreamSource): number | null => {
             const gbMatch = item.sizeLabel?.match(/^([\d.]+)GB$/i);
@@ -1146,9 +1147,12 @@ export const stremioAddonService = {
             : filteredByLang;
 
           const getSortTier = (item: StreamSource): number => {
-            if (isPlavioHdSource(item)) return item.isVerified ? -2 : 0.5;
+            if (isPlavioHdSource(item)) return item.isVerified ? -2 : 0.25;
             const u = (item.url || '').toLowerCase();
             if (u.includes('/api/torrent/stream')) return 4;
+            if (item.format === 'mp4' && item.isDirectPlayable !== false && !u.includes('remux=1')) {
+              return item.isVerified ? -1.5 : -0.5;
+            }
             if (item.format === 'hls') return item.isVerified ? -1 : 0;
             if (item.format === 'dash' || (item.isDirectPlayable !== false && !u.includes('remux=1'))) {
               return item.isVerified ? 0 : 1;

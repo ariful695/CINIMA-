@@ -114,6 +114,10 @@ interface NuvioRawStream {
   url?: string;
   quality?: string;
   language?: string;
+  behaviorHints?: {
+    filename?: string;
+    bingeGroup?: string;
+  };
   headers?: Record<string, string>;
   subtitles?: Array<{
     url?: string;
@@ -182,7 +186,7 @@ function isAllowedServerStreamLangs(langs: string[], textHint = ''): boolean {
   if (allLangs.some((l) => DISALLOWED_SERVER_LANGS.has(l))) {
     return false;
   }
-  if (/\b(dual|multi)[\s_-]?(audio)?\b|\+/i.test(combined)) {
+  if (/(?<![a-z0-9])(dual|multi)(?:[\s._-]?(?:audio|lang|language))?(?![a-z0-9])|\+/i.test(combined)) {
     return false;
   }
   return true;
@@ -1363,6 +1367,10 @@ function patchNuvioScraperCode(scraperId: string, rawCode: string): string {
   } else if (id === 'toonstream' || id === 'puretoons') {
     code = code
       .replace(
+        'const typeMatch = isTv ? searchJson.data.find((d) => d.type === "series") : searchJson.data.find((d) => d.type === "movie");',
+        'const typeMatch = isTv ? (searchJson.data.find((d) => /^(?:series|tv|anime|cartoon|show)$/i.test(String(d.type || ""))) || searchJson.data.find((d) => !/^movie$/i.test(String(d.type || "")))) : searchJson.data.find((d) => d.type === "movie");'
+      )
+      .replace(
         'const chosen = typeMatch || searchJson.data[0];',
         'const chosen = typeMatch || null;'
       )
@@ -1371,8 +1379,41 @@ function patchNuvioScraperCode(scraperId: string, rawCode: string): string {
         'const chosen = typeMatch || null;'
       )
       .replace(
+        'if (isTv && targetUrl) {',
+        `if (isTv && !targetUrl && meta && meta.title) {
+        const _tsSlug = String(meta.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        if (_tsSlug) targetUrl = BASE_URL + "/series/" + _tsSlug + "/";
+      }
+      if (isTv && targetUrl) {`
+      )
+      .replace(
         'if (epMatch) {\n            targetUrl = `${BASE_URL}${epMatch[1]}`;',
         'if (!epMatch) return [];\n          if (epMatch) {\n            targetUrl = `${BASE_URL}${epMatch[1]}`;'
+      );
+  } else if (id === 'animesalt') {
+    code = code
+      .replace(
+        'if (candidates.length === 0)\n        return [];\n      candidates.sort((a, b) => b.sim - a.sim);\n      const matched = candidates[0];',
+        `const pool = isSeries ? candidates.filter((c) => c.isSeries) : candidates.filter((c) => !c.isSeries);
+      let matched = null;
+      if (pool.length > 0) {
+        pool.sort((a, b) => b.sim - a.sim);
+        matched = pool[0];
+      } else if (isSeries) {
+        const _asSlug = String(mediaInfo.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        if (_asSlug) {
+          const _probeUrl = BASE_URL + "/series/" + _asSlug + "/";
+          const _probeRes = yield fetch(_probeUrl, { headers: DEFAULT_HEADERS }).catch(() => null);
+          if (_probeRes && _probeRes.ok) {
+            matched = { title: mediaInfo.title, url: _probeUrl, isSeries: true, sim: 1 };
+          }
+        }
+      } else if (candidates.length > 0) {
+        candidates.sort((a, b) => b.sim - a.sim);
+        matched = candidates[0];
+      }
+      if (!matched)
+        return [];`
       );
   }
 
@@ -1605,30 +1646,30 @@ function detectAllLanguagesInText(text: string): string[] {
     if (lang && !found.includes(lang)) found.push(lang);
   };
 
-  if (/\b(hindi|hin|bolly|bollywood|hindustani)\b|\bhi\b(?![\s-]?(?:fi|res|speed|def|end|hat|tech)\b)|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|🇮🇳/i.test(text)) add('Hindi');
-  if (/\b(bengali|bangla|ben)\b|🇧🇩/i.test(text)) add('Bengali');
-  if (/\b(tamil|tam)\b/i.test(text)) add('Tamil');
-  if (/\b(telugu|tel)\b/i.test(text)) add('Telugu');
-  if (/\b(malayalam|mal)\b/i.test(text)) add('Malayalam');
-  if (/\b(kannada|kan)\b/i.test(text)) add('Kannada');
-  if (/\b(marathi|mar)\b/i.test(text)) add('Marathi');
-  if (/\b(punjabi|pan)\b/i.test(text)) add('Punjabi');
-  if (/\b(english|eng)\b|🇬🇧|🇺🇸/i.test(text)) add('English');
-  if (/\b(truefrench|french|français|francais|vostfr|vf)\b|🇫🇷/i.test(text)) add('French');
-  if (/\b(japanese|jpn|jap)\b|🇯🇵/i.test(text)) add('Japanese');
-  if (/\b(korean|kor)\b|🇰🇷/i.test(text)) add('Korean');
-  if (/\b(spanish|esp|latino|castellano)\b|🇪🇸|🇲🇽/i.test(text)) add('Spanish');
-  if (/\b(italian|ita)\b|🇮🇹/i.test(text)) add('Italian');
-  if (/\b(portuguese|pt-br|dublado)\b|🇵🇹|🇧🇷/i.test(text)) add('Portuguese');
-  if (/\b(german|deutsch)\b|🇩🇪/i.test(text)) add('German');
-  if (/\b(russian|rus)\b|🇷🇺/i.test(text)) add('Russian');
-  if (/\b(ukrainian|ukr)\b|🇺🇦/i.test(text)) add('Ukrainian');
-  if (/\b(arabic|ara)\b|🇸🇦/i.test(text)) add('Arabic');
-  if (/\b(persian|farsi)\b|🇮🇷/i.test(text)) add('Persian');
-  if (/\b(thai)\b|🇹🇭/i.test(text)) add('Thai');
-  if (/\b(turkish|tur)\b|🇹🇷/i.test(text)) add('Turkish');
-  if (/\b(indonesian|indo)\b|🇮🇩/i.test(text)) add('Indonesian');
-  if (/\b(chinese|mandarin|cantonese)\b|🇨🇳/i.test(text)) add('Chinese');
+  if (/(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani)(?![a-z0-9])|(?<![a-z0-9])hi(?![a-z0-9])(?![\s-]?(?:fi|res|speed|def|end|hat|tech)(?![a-z0-9]))|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|🇮🇳/i.test(text)) add('Hindi');
+  if (/(?<![a-z0-9])(bengali|bangla|ben|bdix)(?![a-z0-9])|🇧🇩/i.test(text)) add('Bengali');
+  if (/(?<![a-z0-9])(tamil|tam)(?![a-z0-9])/i.test(text)) add('Tamil');
+  if (/(?<![a-z0-9])(telugu|tel)(?![a-z0-9])/i.test(text)) add('Telugu');
+  if (/(?<![a-z0-9])(malayalam|mal)(?![a-z0-9])/i.test(text)) add('Malayalam');
+  if (/(?<![a-z0-9])(kannada|kan)(?![a-z0-9])/i.test(text)) add('Kannada');
+  if (/(?<![a-z0-9])(marathi|mar)(?![a-z0-9])/i.test(text)) add('Marathi');
+  if (/(?<![a-z0-9])(punjabi|pan)(?![a-z0-9])/i.test(text)) add('Punjabi');
+  if (/(?<![a-z0-9])(english|eng)(?![a-z0-9])|🇬🇧|🇺🇸/i.test(text)) add('English');
+  if (/(?<![a-z0-9])(truefrench|french|français|francais|vostfr|vf)(?![a-z0-9])|🇫🇷/i.test(text)) add('French');
+  if (/(?<![a-z0-9])(japanese|jpn|jap)(?![a-z0-9])|🇯🇵/i.test(text)) add('Japanese');
+  if (/(?<![a-z0-9])(korean|kor)(?![a-z0-9])|🇰🇷/i.test(text)) add('Korean');
+  if (/(?<![a-z0-9])(spanish|esp|latino|castellano)(?![a-z0-9])|🇪🇸|🇲🇽/i.test(text)) add('Spanish');
+  if (/(?<![a-z0-9])(italian|ita)(?![a-z0-9])|🇮🇹/i.test(text)) add('Italian');
+  if (/(?<![a-z0-9])(portuguese|pt-br|dublado)(?![a-z0-9])|🇵🇹|🇧🇷/i.test(text)) add('Portuguese');
+  if (/(?<![a-z0-9])(german|deutsch)(?![a-z0-9])|🇩🇪/i.test(text)) add('German');
+  if (/(?<![a-z0-9])(russian|rus)(?![a-z0-9])|🇷🇺/i.test(text)) add('Russian');
+  if (/(?<![a-z0-9])(ukrainian|ukr)(?![a-z0-9])|🇺🇦/i.test(text)) add('Ukrainian');
+  if (/(?<![a-z0-9])(arabic|ara)(?![a-z0-9])|🇸🇦/i.test(text)) add('Arabic');
+  if (/(?<![a-z0-9])(persian|farsi)(?![a-z0-9])|🇮🇷/i.test(text)) add('Persian');
+  if (/(?<![a-z0-9])(thai)(?![a-z0-9])|🇹🇭/i.test(text)) add('Thai');
+  if (/(?<![a-z0-9])(turkish|tur)(?![a-z0-9])|🇹🇷/i.test(text)) add('Turkish');
+  if (/(?<![a-z0-9])(indonesian|indo)(?![a-z0-9])|🇮🇩/i.test(text)) add('Indonesian');
+  if (/(?<![a-z0-9])(chinese|mandarin|cantonese)(?![a-z0-9])|🇨🇳/i.test(text)) add('Chinese');
   // Fallback for standalone Indian flag when no regional word already matched
   if (found.length === 0 && /🇮🇳/.test(text)) add('Hindi');
 
@@ -1636,7 +1677,9 @@ function detectAllLanguagesInText(text: string): string[] {
 }
 
 function extractAudioLanguages(raw: NuvioRawStream & { _serverKey?: string }, scraper: NuvioScraperMeta): string[] {
-  const rawNameTitle = [raw.name, raw.title, raw.description].filter(Boolean).join(' ');
+  const hintFilename = raw.behaviorHints?.filename || '';
+  const hintBinge = raw.behaviorHints?.bingeGroup || '';
+  const rawNameTitle = [raw.name, raw.title, raw.description, hintFilename, hintBinge].filter(Boolean).join(' ');
   const scraperNameLower = scraper.name.toLowerCase();
   const scraperIdLower = scraper.id.toLowerCase();
 
@@ -1652,10 +1695,10 @@ function extractAudioLanguages(raw: NuvioRawStream & { _serverKey?: string }, sc
       ]
         .filter(Boolean)
         .join(' ')
-    : [raw.language, raw.name, raw.title, raw.description].filter(Boolean).join(' ');
+    : [raw.language, raw.name, raw.title, raw.description, hintFilename, hintBinge].filter(Boolean).join(' ');
 
   const lower = sanitizedRawText.toLowerCase();
-  const hasMultiHint = /\bdual[\s_-]?audio\b|\bmulti[\s_-]?(audio|lang|language)?\b/i.test(sanitizedRawText);
+  const hasMultiHint = /(?<![a-z0-9])(dual[\s._-]?audio|multi[\s._-]?(audio|lang|language)?)(?![a-z0-9])/i.test(sanitizedRawText);
   const detected = detectAllLanguagesInText(sanitizedRawText);
 
   if (detected.length > 0) {
@@ -1795,6 +1838,16 @@ const DEFAULT_TORRENT_TRACKERS = [
   'udp://tracker.internetwarriors.net:1337/announce',
   'http://tracker.mywaifu.best:6969/announce',
   'http://tracker.qu.ax:6969/announce',
+  'udp://tracker.tiny-vps.com:6969/announce',
+  'udp://retracker.lanta-net.ru:2710/announce',
+  'udp://tracker.bittor.pw:1337/announce',
+  'udp://tracker.cyberia.is:6969/announce',
+  'udp://p4p.arenabg.com:1337/announce',
+  'udp://tracker.moeking.me:6969/announce',
+  'https://tracker.tamersunion.org:443/announce',
+  'https://tracker.gbitt.info:443/announce',
+  'udp://9.rarbg.com:2810/announce',
+  'udp://tracker.openbittorrent.com:6969/announce',
 ];
 
 function normalizeTorrentInfoHash(raw: string): string {
@@ -1907,7 +1960,7 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
   const dirPath = path.join(TORRENT_TMP_ROOT, hash);
   fs.mkdirSync(dirPath, { recursive: true });
 
-  const trackers = Array.from(new Set([...extraTrackers, ...DEFAULT_TORRENT_TRACKERS])).slice(0, 28);
+  const trackers = Array.from(new Set([...extraTrackers, ...DEFAULT_TORRENT_TRACKERS])).slice(0, 32);
   const magnet =
     `magnet:?xt=urn:btih:${hash}&` +
     trackers.map((t) => `tr=${encodeURIComponent(t)}`).join('&');
@@ -1917,8 +1970,9 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
     tmp: TORRENT_TMP_ROOT,
     path: dirPath,
     trackers,
-    connections: 180,
-    uploads: 2,
+    connections: 220,
+    uploads: 4,
+    dht: true,
     verify: fs.existsSync(torrentCacheFile),
   } as Record<string, unknown>);
 
@@ -2092,13 +2146,15 @@ function expandTorrentPrebufferWindow(
   const engine = entry.engine;
   if (typeof engine.select !== 'function') return;
 
+  // High-priority sequential window for smooth startup + playback handoff (no mid-play starvation)
   if (state.preEndPiece > state.fileStartPiece) {
-    engine.select(state.fileStartPiece + 1, state.preEndPiece, 12);
+    engine.select(state.fileStartPiece + 1, state.preEndPiece, 16);
   }
-  // Only pre-select EOF tail for MP4/M4V/MOV containers (moov atom) AFTER piece #0 is already verified
+  // Pre-select EOF tail for MP4/M4V/MOV containers (moov atom) at high priority right after piece #0 verifies
   const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(state.fileName);
   if (needsTailMoov && state.tailStartPiece > state.preEndPiece) {
-    engine.select(state.tailStartPiece, state.fileEndPiece, 4);
+    engine.critical?.(state.fileEndPiece, 1);
+    engine.select(state.tailStartPiece, state.fileEndPiece, 18);
   }
 }
 
@@ -2109,7 +2165,7 @@ function prepareTorrentFile(
   isP2P: boolean,
   requestedPrebufferMb: number
 ): PreparedTorrentFileState {
-  const prebufferMb = Math.max(2, Math.min(30, Math.round(requestedPrebufferMb || 2)));
+  const prebufferMb = Math.max(2, Math.min(32, Math.round(requestedPrebufferMb || 4)));
   const existingState = entry.preparedFiles.get(fileIdx);
   if (existingState && existingState.prebufferMb >= prebufferMb) {
     if (isP2P && !existingState.expandedAfterHead && entry.engine.bitfield?.get(existingState.fileStartPiece)) {
@@ -2128,16 +2184,17 @@ function prepareTorrentFile(
     Math.floor((fileOffset + Math.max(1, fileLength) - 1) / pieceLength)
   );
 
-  // Header (~2 MB) + Tail (~1.5 MB for MP4 moov) + Sequential Pre-buffer (2-30 MB)
+  // Header (~2 MB) + Tail (~1.5 MB for MP4 moov) + Sequential Lookahead Pre-buffer (4-32 MB)
   const headPieces = Math.max(1, Math.ceil((2 * 1024 * 1024) / pieceLength));
   const headEndPiece = Math.min(fileEndPiece, fileStartPiece + headPieces - 1);
 
   const tailPieces = Math.max(1, Math.ceil((1.5 * 1024 * 1024) / pieceLength));
   const tailStartPiece = Math.max(fileStartPiece, fileEndPiece - tailPieces + 1);
 
-  const rawPrebufferBytes = prebufferMb * 1024 * 1024;
-  const targetBytes = Math.min(fileLength, rawPrebufferBytes);
-  const prePieces = Math.max(1, Math.ceil(targetBytes / pieceLength));
+  const effectiveInitialMb = Math.max(prebufferMb, 12);
+  const rawPrebufferBytes = effectiveInitialMb * 1024 * 1024;
+  const targetBytes = Math.min(fileLength, prebufferMb * 1024 * 1024);
+  const prePieces = Math.max(1, Math.ceil(Math.min(fileLength, rawPrebufferBytes) / pieceLength));
   const preEndPiece = Math.min(fileEndPiece, fileStartPiece + prePieces - 1);
 
   const headAlreadyReady = Boolean(engine.bitfield?.get(fileStartPiece));
@@ -2162,17 +2219,17 @@ function prepareTorrentFile(
 
   if (typeof engine.select === 'function') {
     if (isP2P) {
-      // Deselect any leftover low-priority whole-file selections on first setup so torrent-stream's backwards onvalidatewire never fetches EOF first
+      // Deselect any leftover low-priority whole-file selections on first setup so torrent-stream's backwards onvalidatewire never fetches EOF randomly
       if (!existingState && typeof file.deselect === 'function') {
         try {
           file.deselect();
         } catch {}
       }
-      // Phase 1: Pin 100% of peer bandwidth strictly onto piece #0 (+1 if tiny pieces) so onvalidatewire cannot waste initial peer slots on tail/later pieces
+      // Phase 1: Pin piece #0 (+1 if small pieces) critically & select EOF tail simultaneously for MP4 moov readiness
       const initialFocusEnd =
         pieceLength < 512 * 1024 ? Math.min(fileEndPiece, fileStartPiece + 1) : fileStartPiece;
       engine.critical?.(fileStartPiece, 1);
-      engine.select(fileStartPiece, initialFocusEnd, 20);
+      engine.select(fileStartPiece, initialFocusEnd, 24);
 
       if (headAlreadyReady) {
         expandTorrentPrebufferWindow(entry, state);
@@ -2199,10 +2256,18 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   const bitfield = entry.engine.bitfield;
   const totalPrePieces = Math.max(1, state.preEndPiece - state.fileStartPiece + 1);
   let completedPrePieces = 0;
+  let contiguousPieces = 0;
+  let contiguousBroken = false;
 
   if (bitfield) {
     for (let p = state.fileStartPiece; p <= state.preEndPiece; p += 1) {
-      if (bitfield.get(p)) completedPrePieces += 1;
+      const hasPiece = Boolean(bitfield.get(p));
+      if (hasPiece) {
+        completedPrePieces += 1;
+        if (!contiguousBroken) contiguousPieces += 1;
+      } else {
+        contiguousBroken = true;
+      }
     }
   }
 
@@ -2210,13 +2275,14 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   if (headReady && !state.expandedAfterHead) {
     expandTorrentPrebufferWindow(entry, state);
   }
-  const tailReady =
-    state.fileLength <= 3 * 1024 * 1024
-      ? headReady
-      : Boolean(bitfield?.get(state.fileEndPiece) || bitfield?.get(state.tailStartPiece));
+  const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(state.fileName) && state.fileLength > 3 * 1024 * 1024;
+  const tailReady = !needsTailMoov
+    ? true
+    : Boolean(bitfield?.get(state.fileEndPiece) || bitfield?.get(state.tailStartPiece));
 
+  const contiguousBufferedBytes = Math.min(state.fileLength, contiguousPieces * state.pieceLength);
   const downloadedBytesRaw = completedPrePieces * state.pieceLength;
-  const verifiedPrebufferedBytes = Math.min(state.targetBytes, downloadedBytesRaw);
+  const verifiedPrebufferedBytes = Math.min(state.targetBytes, Math.max(contiguousBufferedBytes, downloadedBytesRaw));
 
   const wires = entry.engine.swarm?.wires || [];
   const peers = wires.length;
@@ -2235,12 +2301,11 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   }
   const speedKbps = Math.round((speedBps / 1024) * 10) / 10;
 
-  // Instant startup: launch as soon as piece #0 (headReady) + >=256 KB are ready
-  const minRequiredBytes = Math.min(state.targetBytes, 256 * 1024);
+  // Smooth startup matching Euthopiar: wait for contiguous head + >=512 KB (or fast tail moov when MP4) before launching ExoPlayer
+  const minRequiredBytes = Math.min(state.targetBytes, 512 * 1024);
   const rawSwarmDownloaded = Number(
     (entry.engine.swarm as { downloaded?: number } | undefined)?.downloaded || 0
   );
-  // While the first piece is downloading blocks prior to SHA1 verification, surface live sub-piece progress
   const prebufferedBytes =
     verifiedPrebufferedBytes > 0
       ? verifiedPrebufferedBytes
@@ -2251,14 +2316,20 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
       ? Math.min(100, Math.round((prebufferedBytes / state.targetBytes) * 100))
       : 100;
 
-  const launchProgressPct = headReady
-    ? 100
-    : minRequiredBytes > 0
-    ? Math.min(94, Math.round((prebufferedBytes / minRequiredBytes) * 100))
-    : 100;
   const readyToPlay =
     headReady &&
-    (verifiedPrebufferedBytes >= minRequiredBytes || completedPrePieces >= totalPrePieces);
+    (tailReady || contiguousBufferedBytes >= 2 * 1024 * 1024) &&
+    (contiguousBufferedBytes >= minRequiredBytes ||
+      verifiedPrebufferedBytes >= minRequiredBytes ||
+      completedPrePieces >= totalPrePieces);
+
+  const launchProgressPct = readyToPlay
+    ? 100
+    : headReady && !tailReady
+    ? 92
+    : minRequiredBytes > 0
+    ? Math.min(90, Math.round((prebufferedBytes / minRequiredBytes) * 100))
+    : 100;
 
   return {
     infoHash: entry.infoHash,
@@ -2271,6 +2342,7 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
     speedKbps,
     prebufferMb: state.prebufferMb,
     prebufferedBytes,
+    contiguousBufferedBytes,
     targetBytes: state.targetBytes,
     minReadyBytes: minRequiredBytes,
     completedPrePieces,
@@ -2298,20 +2370,29 @@ function prioritizeTorrentSeek(
       Math.floor((state.fileOffset + Math.max(0, seekByteOffset)) / state.pieceLength)
     )
   );
-  const aheadCount = Math.max(2, Math.ceil((12 * 1024 * 1024) / state.pieceLength));
+  // Sliding 24 MB sequential lookahead window ahead of active cursor (matching Euthopiar's sustained buffer demand)
+  const aheadCount = Math.max(3, Math.ceil((24 * 1024 * 1024) / state.pieceLength));
   const seekEnd = Math.min(state.fileEndPiece, seekPiece + aheadCount - 1);
 
   if (
     state.activeSeekWindow &&
-    (state.activeSeekWindow.from !== seekPiece || state.activeSeekWindow.to !== seekEnd)
+    state.activeSeekWindow.from === seekPiece &&
+    state.activeSeekWindow.to === seekEnd
   ) {
+    return;
+  }
+
+  if (state.activeSeekWindow && state.activeSeekWindow.from < seekPiece) {
     try {
-      engine.deselect?.(state.activeSeekWindow.from, state.activeSeekWindow.to, 12);
+      const releaseEnd = Math.min(state.activeSeekWindow.to, seekPiece - 1);
+      if (releaseEnd >= state.activeSeekWindow.from) {
+        engine.deselect?.(state.activeSeekWindow.from, releaseEnd, 16);
+      }
     } catch {}
   }
 
-  engine.critical?.(seekPiece, 2);
-  engine.select(seekPiece, seekEnd, 12);
+  engine.critical?.(seekPiece, 3);
+  engine.select(seekPiece, seekEnd, 16);
   state.activeSeekWindow = { from: seekPiece, to: seekEnd };
 }
 
@@ -5998,7 +6079,10 @@ async function startServer() {
             return res.status(416).end();
           }
 
-          // Re-prioritize pieces immediately on seek / tail moov read
+          req.socket?.setNoDelay?.(true);
+          res.socket?.setNoDelay?.(true);
+
+          // Re-prioritize pieces immediately on seek / tail moov read + slide lookahead smoothly as bytes stream
           if (isP2P) {
             prioritizeTorrentSeek(entry, state, start);
           }
@@ -6008,6 +6092,17 @@ async function startServer() {
           res.setHeader('Content-Length', String(end - start + 1));
 
           const rs = targetFile.createReadStream({ start, end });
+          if (isP2P) {
+            let cursorBytes = start;
+            let lastShiftAt = start;
+            rs.on('data', (chunk: Buffer) => {
+              cursorBytes += chunk.length;
+              if (cursorBytes - lastShiftAt >= 2 * 1024 * 1024) {
+                lastShiftAt = cursorBytes;
+                prioritizeTorrentSeek(entry, state, cursorBytes);
+              }
+            });
+          }
           rs.on('error', () => {
             if (!res.writableEnded) res.end();
           });
@@ -6020,6 +6115,8 @@ async function startServer() {
         }
       }
 
+      req.socket?.setNoDelay?.(true);
+      res.socket?.setNoDelay?.(true);
       if (isP2P) {
         prioritizeTorrentSeek(entry, state, 0);
       }
@@ -6027,6 +6124,17 @@ async function startServer() {
       res.status(200);
       res.setHeader('Content-Length', String(fileSize));
       const rs = targetFile.createReadStream({ start: 0, end: fileSize - 1 });
+      if (isP2P) {
+        let cursorBytes = 0;
+        let lastShiftAt = 0;
+        rs.on('data', (chunk: Buffer) => {
+          cursorBytes += chunk.length;
+          if (cursorBytes - lastShiftAt >= 2 * 1024 * 1024) {
+            lastShiftAt = cursorBytes;
+            prioritizeTorrentSeek(entry, state, cursorBytes);
+          }
+        });
+      }
       rs.on('error', () => {
         if (!res.writableEnded) res.end();
       });
@@ -6146,8 +6254,12 @@ async function startServer() {
         .slice(-6) || 'def';
       const hasCbInList = manifestUrlList.some((u) => /cb-providers/i.test(u));
       const hasCbClaimed = claimedRepoUrls.some((u) => /cb-providers/i.test(u));
+      const hasExplicitCbReq = Boolean(
+        requestedIds &&
+          Array.from(requestedIds).some((rid) => rid.startsWith('cb-') || CB_HINDI_SCRAPER_IDS.has(rid))
+      );
       const shouldFetchCb =
-        !requestedIds && !skipCb && !hasCbInList && !hasCbClaimed;
+        (!requestedIds || hasExplicitCbReq) && !skipCb && !hasCbInList && !hasCbClaimed;
       const [manifestEntries, claimedEntries, fetchedTmdbMeta, cbManifest, episodeMapping] = await Promise.all([
         Promise.all(
           manifestUrlList.map(async (u) => {
@@ -6276,6 +6388,7 @@ async function startServer() {
         extraCbScrapers = cbManifest.scrapers
           .filter((s) => {
             if (!CB_HINDI_SCRAPER_IDS.has(s.id) || isLiveTvNuvioScraper(s)) return false;
+            if (requestedIds && !requestedIds.has(s.id) && !requestedIds.has(`cb-${s.id}`)) return false;
             if (BLOCKED_FOREIGN_SCRAPER_REGEX.test(s.id) || BLOCKED_FOREIGN_SCRAPER_REGEX.test(s.name || '')) return false;
             if (!isAnimationOrAnime && ANIME_CARTOON_SCRAPER_IDS.has(s.id)) return false;
             if (claimedCbIds.has(normalizeDedupScraperId(s.id))) return false;
@@ -6299,7 +6412,7 @@ async function startServer() {
           });
       }
 
-      // Fast-Lane holds responsive (<6s) Hindi, Anime-Hindi & direct scrapers; slower multi-hop scrapers (moviesdrive, moviebox, toonstream, moviesmod, uhdmovies) run in Wave 2 with 9s budget so they never die in Fast-Lane and get skipped
+      // Fast-Lane holds responsive Hindi, Anime-Hindi & direct scrapers (including toonstream & puretoons so Doraemon/Anime Hindi direct MP4s arrive immediately in Wave 1)
       const FAST_LANE_SCRAPER_IDS = new Set([
         'castle',
         'cb-castle',
@@ -6337,6 +6450,10 @@ async function startServer() {
         'cb-streamflix',
         'ls2allanimes',
         'cb-ls2allanimes',
+        'toonstream',
+        'cb-toonstream',
+        'puretoons',
+        'cb-puretoons',
         'toonhub',
         'animelok',
         'animeworld',
@@ -6516,17 +6633,18 @@ async function startServer() {
             const MAX_PER_SCRAPER = 16;
 
             const orderedRawStreams = [...rawStreams].sort((a, b) => {
-              const textA = `${a?.name || ''} ${a?.title || ''} ${a?.description || ''}`;
-              const textB = `${b?.name || ''} ${b?.title || ''} ${b?.description || ''}`;
+              const textA = `${a?.name || ''} ${a?.title || ''} ${a?.description || ''} ${a?.behaviorHints?.filename || ''}`;
+              const textB = `${b?.name || ''} ${b?.title || ''} ${b?.description || ''} ${b?.behaviorHints?.filename || ''}`;
               const fbA = /\[fallback\]/i.test(textA) ? 1 : 0;
               const fbB = /\[fallback\]/i.test(textB) ? 1 : 0;
               if (fbA !== fbB) return fbA - fbB;
-              const hiA = /\b(hindi|hin|dual|multi)\b|🇮🇳/i.test(textA) ? 0 : 1;
-              const hiB = /\b(hindi|hin|dual|multi)\b|🇮🇳/i.test(textB) ? 0 : 1;
+              const hiA = /(?<![a-z0-9])(hindi|hin|dual|multi)(?![a-z0-9])|🇮🇳/i.test(textA) ? 0 : 1;
+              const hiB = /(?<![a-z0-9])(hindi|hin|dual|multi)(?![a-z0-9])|🇮🇳/i.test(textB) ? 0 : 1;
               if (hiA !== hiB) return hiA - hiB;
-              const hlsA = /\.m3u8/i.test(a?.url || '') ? 0 : 1;
-              const hlsB = /\.m3u8/i.test(b?.url || '') ? 0 : 1;
-              return hlsA - hlsB;
+              // Direct MP4 first, then HLS
+              const fmtA = /\.m3u8/i.test(a?.url || '') ? 1 : 0;
+              const fmtB = /\.m3u8/i.test(b?.url || '') ? 1 : 0;
+              return fmtA - fmtB;
             });
 
             orderedRawStreams.forEach((raw, idx) => {
@@ -6567,7 +6685,9 @@ async function startServer() {
                 }
               }
 
-              const rawText = [raw.name, raw.title, raw.description, raw.quality]
+              const hintFilename = raw.behaviorHints?.filename || '';
+              const hintBinge = raw.behaviorHints?.bingeGroup || '';
+              const rawText = [raw.name, raw.title, raw.description, raw.quality, hintFilename, hintBinge]
                 .filter(Boolean)
                 .join(' ');
 
@@ -6602,25 +6722,31 @@ async function startServer() {
               }
               const primaryLang = detectedLangs[0] || 'Original';
               const cleanName = scraper.name.replace(/[^\p{L}\p{N}\s.\-_]/gu, '').trim() || scraper.name;
-              let firstLine = (raw.title || raw.name || `${cleanName} Stream`)
+              let firstLine = (raw.title || raw.name || hintFilename || `${cleanName} Stream`)
                 .split('\n')[0]
                 .replace(/[^\p{L}\p{N}\s.\-_|()[\]:/]/gu, '')
                 .trim();
               if (mediaType === 'movie') {
                 firstLine = firstLine.replace(/\bS0?1\s*E0?1\b/gi, '').replace(/\s{2,}/g, ' ').trim();
               }
-              firstLine = firstLine.slice(0, 90);
+              firstLine = firstLine.slice(0, 108);
 
               const isHls =
                 streamUrl.toLowerCase().includes('.m3u8') ||
-                rawText.toUpperCase().includes('HLS') ||
                 rawText.toUpperCase().includes('M3U8');
 
+              const isExplicitMp4Cdn =
+                /\.(mp4|m4v)(\?|$)/i.test(streamUrl) ||
+                /(?:pixeldrain\.|sssrr\.org|googleusercontent\.)/i.test(streamUrl) ||
+                /\.mp4(?![a-z0-9])/i.test(`${raw.name || ''} ${raw.title || ''} ${hintFilename}`);
+
+              const isHevc = /(?<![a-z0-9])(x265|hevc|10bit)(?![a-z0-9])/i.test(rawText);
+              // Android ExoPlayer plays H.264/HEVC MP4 hardware-natively; never wrap explicit MP4/PixelDrain/AnimeSalt/ToonStream CDNs into ffmpeg remux=1
               const isLikelyMkvOrUnsupportedCodec =
                 !isHls &&
+                !isExplicitMp4Cdn &&
                 (/\.(mkv|avi|flv|wmv|mov|m4v|ts)(\?|$)/i.test(streamUrl) ||
-                  /\b(\.mkv|x265|hevc|10bit|dts|truehd|ddp|eac3|remux)\b/i.test(rawText));
-              const isHevc = /\b(x265|hevc|10bit)\b/i.test(rawText);
+                  /(?<![a-z0-9])(\.mkv|mkv|dts|truehd|remux)(?![a-z0-9])/i.test(rawText));
 
               const proxiedUrl = buildProxyUrl(streamUrl, raw.headers, {
                 remux: isLikelyMkvOrUnsupportedCodec,
@@ -6653,7 +6779,7 @@ async function startServer() {
               }
 
               const hasMultiOrUntagged =
-                /\b(multi|dual[\s._-]?audio|multi[\s._-]?audio)\b/i.test(rawText) ||
+                /(?<![a-z0-9])(multi|dual[\s._-]?audio|multi[\s._-]?audio)(?![a-z0-9])/i.test(rawText) ||
                 detectedLangs.length === 0 ||
                 detectedLangs[0] === 'Original';
 
@@ -6692,20 +6818,25 @@ async function startServer() {
       );
 
       if (scrapersToRun.length > 0) {
-        const softDeadlineMs = isFastLane ? 5200 : 6800;
-        const hardDeadlineMs = isFastLane ? 7200 : 9200;
-        const minWaitMs = isFastLane ? 3000 : 4000;
+        const softDeadlineMs = isFastLane ? 5400 : 7200;
+        const hardDeadlineMs = isFastLane ? 7400 : 9400;
+        const minWaitMs = isFastLane ? 4200 : 4800;
         const batchStart = Date.now();
         await Promise.race([
           batchPromise,
           new Promise<void>((resolve) => {
             const interval = setInterval(() => {
               const elapsed = Date.now() - batchStart;
+              const directHindiReady = candidates.filter(
+                (c) =>
+                  !c._isMkv &&
+                  /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳/i.test(`${c.audioLanguage || ''} ${c.label}`)
+              ).length;
               if (elapsed >= hardDeadlineMs || (elapsed >= softDeadlineMs && candidates.length > 0)) {
                 clearInterval(interval);
                 resolve();
-              } else if (elapsed >= minWaitMs && candidates.length >= 6) {
-                // Early exit once ample verified streams are already ready and soft floor reached
+              } else if (elapsed >= minWaitMs && directHindiReady >= 2) {
+                // Only exit early once actual non-remux direct Hindi MP4/HLS streams have landed
                 clearInterval(interval);
                 resolve();
               }
@@ -6735,13 +6866,14 @@ async function startServer() {
         const aMkv = a._isMkv ? 1 : 0;
         const bMkv = b._isMkv ? 1 : 0;
         if (aMkv !== bMkv) return aMkv - bMkv;
-        return (a.format === 'hls' ? 0 : 1) - (b.format === 'hls' ? 0 : 1);
+        // Direct MP4 first (0), then HLS (1)
+        return (a.format === 'mp4' ? 0 : 1) - (b.format === 'mp4' ? 0 : 1);
       });
 
       // Round-robin select candidates across all scrapers so one verbose scraper never starves other providers
       // Prioritize Hindi candidate sources when present
       const isHindiSource = (c: CandidateSource) =>
-        /\b(hindi|hin)\b|🇮🇳/i.test(`${c.audioLanguage || ''} ${c.label}`);
+        /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳/i.test(`${c.audioLanguage || ''} ${c.label}`);
 
       const hindiCandidates = candidates.filter(isHindiSource);
       const otherCandidates = candidates.filter((c) => !isHindiSource(c));
@@ -6783,7 +6915,7 @@ async function startServer() {
       const timedOutFallbackOk = new Set<string>();
       const expectedRuntimeMins =
         mediaType === 'tv'
-          ? tmdbMeta?.episodeRuntimeMinutes || tmdbMeta?.runtimeMinutes || 45
+          ? tmdbMeta?.episodeRuntimeMinutes || tmdbMeta?.runtimeMinutes || (isAnimationOrAnime ? 22 : 45)
           : tmdbMeta?.runtimeMinutes || null;
 
       const minExpectedSeconds =
@@ -6793,6 +6925,8 @@ async function startServer() {
             : expectedRuntimeMins
             ? Math.max(32 * 60, Math.round(expectedRuntimeMins * 0.65 * 60))
             : 28 * 60
+          : isAnimationOrAnime
+          ? Math.max(5 * 60, Math.round((expectedRuntimeMins || 22) * 0.38 * 60))
           : expectedRuntimeMins && expectedRuntimeMins < 18
           ? Math.max(3 * 60, Math.round(expectedRuntimeMins * 0.5 * 60))
           : expectedRuntimeMins
@@ -6872,8 +7006,17 @@ async function startServer() {
           }
 
           const ct = (probeRes.headers.get('content-type') || '').toLowerCase();
+          const isSlowValidCdnHost =
+            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.)/i.test(
+              cand._rawUrl
+            ) || isHindiSource(cand);
           if (probeRes.status >= 400 || ct.includes('text/html') || ct.includes('application/json')) {
             void probeRes.body?.cancel().catch(() => {});
+            // Server-IP 403/429 WAF challenges on known Hindi direct CDNs (e.g. DesiFlix fyvio / AnimeSalt) still work from mobile client IPs
+            if ((probeRes.status === 403 || probeRes.status === 429) && isSlowValidCdnHost && isHindiSource(cand)) {
+              timedOutFallbackOk.add(cand.id);
+              return;
+            }
             rejectedUrls.add(cand.id);
             return;
           }
@@ -6910,7 +7053,7 @@ async function startServer() {
               probeRes = await fetch(cand._rawUrl, {
                 headers: fullHeaders,
                 redirect: 'follow',
-                signal: AbortSignal.timeout(isFastLane ? 2200 : 2800),
+                signal: AbortSignal.timeout(isFastLane ? 2400 : 3000),
               });
               if (probeRes.status >= 400) {
                 void probeRes.body?.cancel().catch(() => {});
@@ -6922,9 +7065,17 @@ async function startServer() {
           } else if (cand.format !== 'hls') {
             // Read only first 512 bytes (never buffer a 200 OK full video file!) and verify non-HTML + MKV magic bytes
             const buf = await readFirstBytes(probeRes, 512);
+            const isVideoHeader = ct.startsWith('video/') || ct.includes('octet-stream');
+            if (buf.length === 0) {
+              if (isVideoHeader && isSlowValidCdnHost) {
+                timedOutFallbackOk.add(cand.id);
+                return;
+              }
+              rejectedUrls.add(cand.id);
+              return;
+            }
             const headText = buf.subarray(0, 160).toString('utf8').trimStart().toLowerCase();
             if (
-              buf.length === 0 ||
               headText.startsWith('<!doctype') ||
               headText.startsWith('<html') ||
               headText.startsWith('{"error') ||
@@ -7106,11 +7257,11 @@ async function startServer() {
             (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
             /timeout|aborted|terminated|econnreset|etimedout/i.test(errMsg);
           const isSlowValidCdn =
-            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.)/i.test(
+            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.)/i.test(
               cand._rawUrl
             ) || isHindiSource(cand);
-          if (isTimeoutErr && isSlowValidCdn && cand.format !== 'hls') {
-            // Slow-TTFB Hindi/direct CDNs (e.g. G-Direct googleusercontent.com) can take >3s to start; do not hard-blacklist on probe timeout
+          if (isTimeoutErr && isSlowValidCdn) {
+            // Slow-TTFB Hindi/direct CDNs (e.g. G-Direct, AnimeSalt sssrr.org, Castle hscow) can exceed probe window under batch concurrency; do not drop them on timeout
             timedOutFallbackOk.add(cand.id);
           } else {
             rejectedUrls.add(cand.id);
@@ -7118,8 +7269,8 @@ async function startServer() {
         }
       };
 
-      const PROBE_BATCH = 48;
-      const probeDeadlineMs = isFastLane ? 2600 : 3400;
+      const PROBE_BATCH = 20;
+      const probeDeadlineMs = isFastLane ? 3500 : 4500;
       const attemptedProbeIds = new Set<string>();
       for (let i = 0; i < roundRobinPool.length; i += PROBE_BATCH) {
         if (Date.now() - probeStartTime > probeDeadlineMs) break;
@@ -7201,7 +7352,7 @@ async function startServer() {
           const aMkv = a._isMkv ? 1 : 0;
           const bMkv = b._isMkv ? 1 : 0;
           if (aMkv !== bMkv) return aMkv - bMkv;
-          return (a.format === 'hls' ? 0 : 1) - (b.format === 'hls' ? 0 : 1);
+          return (a.format === 'mp4' ? 0 : 1) - (b.format === 'mp4' ? 0 : 1);
         })
         .map(
           ({

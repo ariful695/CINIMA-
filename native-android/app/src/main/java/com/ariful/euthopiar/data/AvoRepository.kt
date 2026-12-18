@@ -176,13 +176,13 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         fun isAllowedStreamLanguage(source: StreamSource): Boolean {
-            val combined = "${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()}"
-            val hasHindi = Regex("\\bhindi\\b|\\bhin\\b|\\bbollywood\\b|desiflix|hindmovie", RegexOption.IGNORE_CASE).containsMatchIn(combined)
-            val hasBengali = Regex("\\bbengali\\b|\\bbangla\\b|\\bbn\\b|\\bbdix\\b|banglaplex|redowan", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+            val combined = "${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()} ${source.url}"
+            val hasHindi = Regex("(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani)(?![a-z0-9])|desiflix|hindmovie|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+            val hasBengali = Regex("(?<![a-z0-9])(bengali|bangla|ben|bn|bdix)(?![a-z0-9])|banglaplex|redowan", RegexOption.IGNORE_CASE).containsMatchIn(combined)
             if (hasHindi || hasBengali) return true
 
             val hasDisallowedLang = Regex(
-                "\\b(tamil|telugu|malayalam|kannada|punjabi|marathi|gujarati|bhojpuri|odia|assamese|korean|french|vostfr|truefrench|spanish|castellano|latino|italian|portuguese|german|deutsch|russian|ukrainian|arabic|turkish|indonesian|thai|vietnamese|polish|dutch|swedish|japanese|chinese|mandarin|cantonese)\\b",
+                "(?<![a-z0-9])(tamil|telugu|malayalam|kannada|punjabi|marathi|gujarati|bhojpuri|odia|assamese|korean|french|vostfr|truefrench|spanish|castellano|latino|italian|portuguese|german|deutsch|russian|ukrainian|arabic|turkish|indonesian|thai|vietnamese|polish|dutch|swedish|japanese|chinese|mandarin|cantonese)(?![a-z0-9])",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(combined)
             if (hasDisallowedLang) return false
@@ -192,7 +192,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 source.providerName.contains("PLAVIO", ignoreCase = true)
             if (isPlavio) return true
 
-            val hasDualOrMulti = Regex("\\bdual\\b|\\bmulti\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+            val hasDualOrMulti = Regex("(?<![a-z0-9])(dual|multi)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(combined)
             if (hasDualOrMulti) return false
 
             return true
@@ -733,24 +733,24 @@ class AvoRepository(private val prefs: AppPreferences) {
     private fun detectAudioLanguageLabel(text: String, providerName: String = ""): String {
         val primary = text.trim()
         val tags = mutableListOf<String>()
-        if (Regex("\\bhindi\\b|\\bhin\\b|\\bbollywood\\b|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Hindi")
-        if (Regex("\\bbengali\\b|\\bbangla\\b|\\bben\\b|\\bbn\\b|\\bbdix\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Bengali")
-        if (Regex("\\benglish\\b|\\beng\\b|🇬🇧|🇺🇸", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("English")
-        if (Regex("\\btamil\\b|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Tamil")
-        if (Regex("\\btelugu\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Telugu")
-        if (Regex("\\bmalayalam\\b|\\bmal\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Malayalam")
-        if (Regex("\\bkannada\\b|\\bkan\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Kannada")
-        if (Regex("\\bpunjabi\\b|\\bmarathi\\b|\\bgujarati\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Regional")
-        if (Regex("\\bjapanese\\b|\\bjpn\\b|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Japanese")
-        if (Regex("\\bkorean\\b|\\bkor\\b|🇰🇷", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Korean")
-        if (Regex("\\bfrench\\b|\\bvostfr\\b|\\btruefrench\\b|🇫🇷", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("French")
-        if (Regex("\\bspanish\\b|\\bcastellano\\b|\\blatino\\b|🇪🇸", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Spanish")
-        if (Regex("\\bitalian\\b|\\bita\\b|🇮🇹", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Italian")
-        if (Regex("\\bportuguese\\b|\\bpt-br\\b|🇧🇷|🇵🇹", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Portuguese")
-        if (Regex("\\bgerman\\b|\\bdeutsch\\b|🇩🇪", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("German")
-        if (Regex("\\brussian\\b|\\bukrainian\\b|🇷🇺|🇺🇦", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Russian")
-        if (Regex("\\barabic\\b|\\bturkish\\b|\\bindonesian\\b|\\bthai\\b|\\bchinese\\b|\\bmandarin\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Foreign")
-        val hasDualOrMultiHint = Regex("\\bdual\\s*audio\\b|\\bmulti\\s*audio\\b|\\bdual\\b|\\bmulti\\b", RegexOption.IGNORE_CASE).containsMatchIn(primary)
+        if (Regex("(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani)(?![a-z0-9])|hin[\\s._+-]+eng|eng[\\s._+-]+hin|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Hindi")
+        if (Regex("(?<![a-z0-9])(bengali|bangla|ben|bn|bdix)(?![a-z0-9])|🇧🇩", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Bengali")
+        if (Regex("(?<![a-z0-9])(english|eng)(?![a-z0-9])|🇬🇧|🇺🇸", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("English")
+        if (Regex("(?<![a-z0-9])(tamil|tam)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Tamil")
+        if (Regex("(?<![a-z0-9])(telugu|tel)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Telugu")
+        if (Regex("(?<![a-z0-9])(malayalam|mal)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Malayalam")
+        if (Regex("(?<![a-z0-9])(kannada|kan)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Kannada")
+        if (Regex("(?<![a-z0-9])(punjabi|marathi|gujarati)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Regional")
+        if (Regex("(?<![a-z0-9])(japanese|jpn|jap)(?![a-z0-9])|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Japanese")
+        if (Regex("(?<![a-z0-9])(korean|kor)(?![a-z0-9])|🇰🇷", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Korean")
+        if (Regex("(?<![a-z0-9])(french|vostfr|truefrench)(?![a-z0-9])|🇫🇷", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("French")
+        if (Regex("(?<![a-z0-9])(spanish|castellano|latino)(?![a-z0-9])|🇪🇸", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Spanish")
+        if (Regex("(?<![a-z0-9])(italian|ita)(?![a-z0-9])|🇮🇹", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Italian")
+        if (Regex("(?<![a-z0-9])(portuguese|pt-br)(?![a-z0-9])|🇧🇷|🇵🇹", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Portuguese")
+        if (Regex("(?<![a-z0-9])(german|deutsch)(?![a-z0-9])|🇩🇪", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("German")
+        if (Regex("(?<![a-z0-9])(russian|ukrainian)(?![a-z0-9])|🇷🇺|🇺🇦", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Russian")
+        if (Regex("(?<![a-z0-9])(arabic|turkish|indonesian|thai|chinese|mandarin)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Foreign")
+        val hasDualOrMultiHint = Regex("(?<![a-z0-9])(dual[\\s._-]*audio|multi[\\s._-]*audio|dual|multi)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)
         if (tags.size >= 2) return tags.take(2).joinToString(" / ")
         if (tags.size == 1) {
             if (hasDualOrMultiHint && tags.first() == "Hindi") return "Dual Audio (Hindi)"
@@ -1024,13 +1024,13 @@ class AvoRepository(private val prefs: AppPreferences) {
         fun selectCandidates(m: EpisodeMappingInfo): List<String> {
             val all = buildIdCandidates(m)
             return if (isPlavio) {
-                all.filter { it.startsWith("tt", true) }.ifEmpty { all.take(1) }
+                all.filter { it.startsWith("tt", true) || it.startsWith("tmdb:", true) }.take(4).ifEmpty { all.take(2) }
             } else {
-                all.take(3)
+                all.take(4)
             }
         }
 
-        val directTimeoutSec = 4L
+        val directTimeoutSec = 7L
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
             "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
@@ -1064,7 +1064,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val race = CompletableDeferred<String?>()
                         val remaining = java.util.concurrent.atomic.AtomicInteger(2)
                         val proxyJob = launch {
-                            val res = getText(proxyEndpoint, 6)
+                            val res = getText(proxyEndpoint, 8)
                             if (hasValidStreams(res)) {
                                 race.complete(res)
                             } else if (remaining.decrementAndGet() == 0) {
@@ -1080,7 +1080,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 race.complete(null)
                             }
                         }
-                        val winner = withTimeoutOrNull(6_000L) { race.await() }
+                        val winner = withTimeoutOrNull(7_500L) { race.await() }
                         proxyJob.cancel()
                         directJob.cancel()
                         if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
@@ -1092,7 +1092,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         var winner = withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
                         if (!hasValidStreams(winner)) {
                             if (directJob.isCompleted) {
-                                winner = getText(proxyEndpoint, 6)
+                                winner = getText(proxyEndpoint, 8)
                                 if (hasValidStreams(winner) && hostLower.isNotBlank()) {
                                     proxyPreferredStremioHosts.add(hostLower)
                                 }
@@ -1108,7 +1108,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     }
                                 }
                                 val proxyJob = launch {
-                                    val res = getText(proxyEndpoint, 6)
+                                    val res = getText(proxyEndpoint, 8)
                                     if (hasValidStreams(res)) {
                                         if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
                                         race.complete(res)
@@ -1116,7 +1116,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                         race.complete(null)
                                     }
                                 }
-                                winner = withTimeoutOrNull(6_000L) { race.await() }
+                                winner = withTimeoutOrNull(7_500L) { race.await() }
                                 dWatcher.cancel()
                                 proxyJob.cancel()
                                 directJob.cancel()
@@ -1129,7 +1129,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 } else {
                     val directBody = getText(endpointUrl, directTimeoutSec)
-                    val fetched = directBody ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 6)
+                    val fetched = directBody ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 8)
                     if (hasValidStreams(fetched)) {
                         sharedStremioBodyCache[endpointUrl] = now to fetched!!
                     }
@@ -1162,8 +1162,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val s = arr.optJSONObject(i) ?: continue
                     val name = s.optString("name")
                     val title = s.optString("title").ifBlank { s.optString("description") }
-                    val filename = s.optJSONObject("behaviorHints")?.optString("filename").orEmpty()
-                    val combined = "$name $title"
+                    val hintsObj = s.optJSONObject("behaviorHints")
+                    val filename = hintsObj?.optString("filename").orEmpty()
+                    val bingeGroup = hintsObj?.optString("bingeGroup").orEmpty()
+                    var rawUrl = s.optString("url").trim()
+                    val combined = listOf(name, title, filename, bingeGroup, rawUrl)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
                     val episodeProbe = "$filename $title $name"
 
                     if (target.item.mediaType == MediaType.TV) {
@@ -1179,8 +1184,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                             if (!matchesTargetEp) continue
                         }
                     }
-
-                    var rawUrl = s.optString("url").trim()
 
                     // Handle /extract/?url= redirect wrappers
                     Regex("/extract/\\?(?:[^#]*&)?url=([^&#]+)", RegexOption.IGNORE_CASE).find(rawUrl)?.let { m ->
@@ -1211,19 +1214,32 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val sizeMatch = Regex("(\\d+(?:\\.\\d+)?\\s*(?:GB|MB|GiB|MiB))", RegexOption.IGNORE_CASE)
                         .find(combined)?.groupValues?.getOrNull(1)
                     val isHevc = Regex("h\\.?265|hevc|x265|10\\s*-?bit", RegexOption.IGNORE_CASE).containsMatchIn(combined)
-                    val isMkv = rawUrl.contains(".mkv", true) ||
-                        s.optJSONObject("behaviorHints")?.optString("filename").orEmpty().endsWith(".mkv", true) ||
-                        combined.contains("mkv", true)
+                    val cleanUrlPath = rawUrl.substringBefore("?").lowercase()
+                    val isExplicitMp4 = cleanUrlPath.endsWith(".mp4") || cleanUrlPath.endsWith(".m4v") ||
+                        rawUrl.contains("pixeldrain.", true) ||
+                        (filename.endsWith(".mp4", true) && !cleanUrlPath.endsWith(".mkv"))
+                    val isMkv = !isExplicitMp4 && (
+                        cleanUrlPath.endsWith(".mkv") ||
+                            cleanUrlPath.endsWith(".avi") ||
+                            filename.endsWith(".mkv", true) ||
+                            (!rawUrl.contains(".m3u8", true) && Regex("(?<![a-z0-9])mkv(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn("$title $name $filename"))
+                        )
 
-                    val labelLine = (title.ifBlank { name }.ifBlank { "${addon.name} Stream" })
+                    val displayBase = title.ifBlank { filename }.ifBlank { name }.ifBlank { "${addon.name} Stream" }
                         .replace("\n", " · ")
-                        .take(86)
+                    val labelLine = if (displayBase.length <= 108) {
+                        displayBase
+                    } else if (!lang.equals("Original", true) && !displayBase.contains(lang.substringBefore(" "), ignoreCase = true)) {
+                        "${displayBase.take(86)} · $lang"
+                    } else {
+                        displayBase.take(108)
+                    }
 
                     if (hexHash.isNotBlank() && (rawUrl.isBlank() || rawUrl.startsWith("magnet:", true))) {
                         val fileIdx = s.optInt("fileIdx", -1)
                         val trackers = extractTrackersFromStream(s, rawUrl)
                         val p2pUrl = buildString {
-                            append("${baseUrl()}/api/torrent/stream?infoHash=$hexHash&p2p=1&prebufferMb=3")
+                            append("${baseUrl()}/api/torrent/stream?infoHash=$hexHash&p2p=1&prebufferMb=4")
                             if (fileIdx >= 0) append("&fileIdx=$fileIdx")
                             if (target.item.mediaType == MediaType.TV) {
                                 append("&season=$season&episode=$episode")
@@ -1233,7 +1249,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 }
                             }
                             if (trackers.isNotEmpty()) append("&tr=${encode(trackers.joinToString(","))}")
-                            if (isMkv || isHevc) append("&remux=1")
+                            if (isMkv) append("&remux=1")
                             if (isHevc) append("&hevc=1")
                             val firstLang = lang.split("/").firstOrNull()?.trim()
                             if (!firstLang.isNullOrBlank() && !firstLang.equals("Original", true)) {
@@ -1519,8 +1535,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val allNuvio = (DefaultProviders.NUVIO_REPOS + customProviders.filter { it.kind == ProviderKind.NUVIO })
             .filter { !disabledIds.contains(it.id) }
-        val hindiPriorityUrls = allNuvio.take(4).map { it.manifestUrl }
-        val generalUrls = allNuvio.drop(4).map { it.manifestUrl }
+        val hindiPriorityUrls = allNuvio.take(6).map { it.manifestUrl }
+        val generalUrls = allNuvio.drop(6).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
 
         val enabledCloudStream = (DefaultProviders.CLOUDSTREAM_REPOS + customProviders.filter { it.kind == ProviderKind.CLOUDSTREAM })
@@ -1621,7 +1637,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1: Fast-Lane Nuvio (Hindi/Bengali/English priority providers) at t=0ms without IMDb wait
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 6))
+                    val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 9))
                     if (fastRes.sources.isNotEmpty() || fastRes.subtitles.isNotEmpty()) {
                         emitBatch(fastRes.sources, fastRes.subtitles)
                     }

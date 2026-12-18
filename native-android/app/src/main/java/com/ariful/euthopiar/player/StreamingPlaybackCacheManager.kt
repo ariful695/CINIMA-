@@ -262,6 +262,30 @@ object StreamingPlaybackCacheManager {
         }
     }
 
+    fun prewarmTorrentAsync(torrentStreamUrl: String) {
+        val cleanUrl = torrentStreamUrl.trim()
+        if (!cleanUrl.contains("/api/torrent/stream", true)) return
+        val now = System.currentTimeMillis()
+        val prev = recentPrewarms[cleanUrl]
+        if (prev != null && now - prev < PREWARM_DEDUP_MS) return
+        recentPrewarms[cleanUrl] = now
+
+        prebufferWarmExecutor.execute {
+            runCatching {
+                val uri = Uri.parse(cleanUrl)
+                val auth = uri.authority ?: return@runCatching
+                val scheme = uri.scheme ?: "https"
+                val q = uri.encodedQuery.orEmpty()
+                val prepareUrl = "$scheme://$auth/api/torrent/prepare?$q"
+                val req = Request.Builder()
+                    .url(prepareUrl)
+                    .get()
+                    .build()
+                PlayerPlaybackNetworking.probeHttpClient.newCall(req).execute().close()
+            }
+        }
+    }
+
     fun isManifestPlaylistUrl(url: String): Boolean {
         val low = url.lowercase()
         return low.contains(".m3u8") || low.contains(".mpd") || low.contains("chunklist")

@@ -9,29 +9,29 @@ export function extractLanguageTags(audioLanguage?: string): string[] {
   const lower = raw.toLowerCase();
   const tags: string[] = [];
 
-  if (/\b(hindi|hin|bolly|bollywood|hindustani)\b|\bhi\b(?![\s-]?(?:fi|res|speed|def|end|hat|tech)\b)|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|🇮🇳/i.test(lower)) tags.push('Hindi');
-  if (/\b(bengali|bangla|ben)\b/.test(lower)) tags.push('Bengali');
-  if (/\b(tamil|tam)\b/.test(lower)) tags.push('Tamil');
-  if (/\b(telugu|tel)\b/.test(lower)) tags.push('Telugu');
-  if (/\b(malayalam|mal)\b/.test(lower)) tags.push('Malayalam');
-  if (/\b(kannada|kan)\b/.test(lower)) tags.push('Kannada');
-  if (/\b(marathi|mar)\b/.test(lower)) tags.push('Marathi');
-  if (/\b(punjabi|pan)\b/.test(lower)) tags.push('Punjabi');
-  if (/\b(english|eng)\b/.test(lower)) tags.push('English');
-  if (/\b(french|français|francais|vostfr)\b/.test(lower)) tags.push('French');
-  if (/\b(japanese|jpn)\b/.test(lower)) tags.push('Japanese');
-  if (/\b(korean|kor)\b/.test(lower)) tags.push('Korean');
-  if (/\b(spanish|spa|esp)\b/.test(lower)) tags.push('Spanish');
-  if (/\b(italian|ita)\b/.test(lower)) tags.push('Italian');
-  if (/\b(portuguese|por)\b/.test(lower)) tags.push('Portuguese');
-  if (/\b(german|deu|ger)\b/.test(lower)) tags.push('German');
-  if (/\b(russian|rus)\b/.test(lower)) tags.push('Russian');
-  if (/\b(ukrainian|ukr)\b/.test(lower)) tags.push('Ukrainian');
-  if (/\b(arabic|ara)\b/.test(lower)) tags.push('Arabic');
-  if (/\b(turkish|tur)\b/.test(lower)) tags.push('Turkish');
-  if (/\b(indonesian|indo)\b/.test(lower)) tags.push('Indonesian');
-  if (/\b(thai)\b/.test(lower)) tags.push('Thai');
-  if (/\b(chinese|mandarin|cantonese)\b/.test(lower)) tags.push('Chinese');
+  if (/(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani)(?![a-z0-9])|(?<![a-z0-9])hi(?![a-z0-9]|[\s-]?(?:fi|res|speed|def|end|hat|tech)\b)|\[hin(?:di)?\]|\(hin(?:di)?\)|\{hindi|hin[\s._+-]+eng|eng[\s._+-]+hin|🇮🇳/i.test(lower)) tags.push('Hindi');
+  if (/(?<![a-z0-9])(bengali|bangla|ben)(?![a-z0-9])/.test(lower)) tags.push('Bengali');
+  if (/(?<![a-z0-9])(tamil|tam)(?![a-z0-9])/.test(lower)) tags.push('Tamil');
+  if (/(?<![a-z0-9])(telugu|tel)(?![a-z0-9])/.test(lower)) tags.push('Telugu');
+  if (/(?<![a-z0-9])(malayalam|mal)(?![a-z0-9])/.test(lower)) tags.push('Malayalam');
+  if (/(?<![a-z0-9])(kannada|kan)(?![a-z0-9])/.test(lower)) tags.push('Kannada');
+  if (/(?<![a-z0-9])(marathi|mar)(?![a-z0-9])/.test(lower)) tags.push('Marathi');
+  if (/(?<![a-z0-9])(punjabi|pan)(?![a-z0-9])/.test(lower)) tags.push('Punjabi');
+  if (/(?<![a-z0-9])(english|eng)(?![a-z0-9])/.test(lower)) tags.push('English');
+  if (/(?<![a-z0-9])(french|français|francais|vostfr)(?![a-z0-9])/.test(lower)) tags.push('French');
+  if (/(?<![a-z0-9])(japanese|jpn)(?![a-z0-9])/.test(lower)) tags.push('Japanese');
+  if (/(?<![a-z0-9])(korean|kor)(?![a-z0-9])/.test(lower)) tags.push('Korean');
+  if (/(?<![a-z0-9])(spanish|spa|esp)(?![a-z0-9])/.test(lower)) tags.push('Spanish');
+  if (/(?<![a-z0-9])(italian|ita)(?![a-z0-9])/.test(lower)) tags.push('Italian');
+  if (/(?<![a-z0-9])(portuguese|por)(?![a-z0-9])/.test(lower)) tags.push('Portuguese');
+  if (/(?<![a-z0-9])(german|deu|ger)(?![a-z0-9])/.test(lower)) tags.push('German');
+  if (/(?<![a-z0-9])(russian|rus)(?![a-z0-9])/.test(lower)) tags.push('Russian');
+  if (/(?<![a-z0-9])(ukrainian|ukr)(?![a-z0-9])/.test(lower)) tags.push('Ukrainian');
+  if (/(?<![a-z0-9])(arabic|ara)(?![a-z0-9])/.test(lower)) tags.push('Arabic');
+  if (/(?<![a-z0-9])(turkish|tur)(?![a-z0-9])/.test(lower)) tags.push('Turkish');
+  if (/(?<![a-z0-9])(indonesian|indo)(?![a-z0-9])/.test(lower)) tags.push('Indonesian');
+  if (/(?<![a-z0-9])(thai)(?![a-z0-9])/.test(lower)) tags.push('Thai');
+  if (/(?<![a-z0-9])(chinese|mandarin|cantonese)(?![a-z0-9])/.test(lower)) tags.push('Chinese');
 
   if (tags.length === 0) {
     const cleaned = raw.replace(/\s*\(?(multi[\s_-]?audio|dual[\s_-]?audio)\)?/gi, '').trim();
@@ -86,7 +86,7 @@ export function isAllowedStreamLanguage(audioLanguage?: string, label?: string):
   }
 
   // Dual / Multi audio MUST include Hindi or Bengali
-  if (/\b(dual|multi)[\s_-]?(audio)?\b|\+/i.test(combined)) {
+  if (/(?<![a-z0-9])(dual|multi)[\s_-]?(audio)?(?![a-z0-9])|\+/i.test(combined)) {
     return false;
   }
 

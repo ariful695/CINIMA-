@@ -377,12 +377,14 @@ function rankSource(
       score += 5.0;
     }
   }
-  if (isDirectInstant && (s.format === 'hls' || s.url.includes('.m3u8'))) {
+  if (isDirectInstant && s.format === 'mp4') {
+    score -= 3.2;
+  } else if (isDirectInstant && (s.format === 'hls' || s.url.includes('.m3u8'))) {
     score -= 2.0;
   }
 
   const isStrictHindi =
-    /\b(hindi|hin)\b|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|cncverse|playimdb/i.test(meta);
+    /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|cncverse|playimdb|animesalt|toonstream|puretoons|animelok|animedekho/i.test(meta);
   if (isStrictHindi) {
     score -= isP2P ? 6.0 : 15.0; // Strictly prioritize Hindi streams first within direct & P2P tiers
   } else if (preferredRegex && preferredRegex.test(meta)) {
@@ -475,7 +477,11 @@ function mergeResults(
       rankSource(a, preferredRegex, originalRegex, params.mediaType) -
       rankSource(b, preferredRegex, originalRegex, params.mediaType);
     if (Math.abs(diff) > 0.01) return diff;
-    if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
+    if (a.format !== b.format) {
+      if (a.format === 'mp4') return -1;
+      if (b.format === 'mp4') return 1;
+      return a.format === 'hls' ? -1 : 1;
+    }
     return (b.seeders || 0) - (a.seeders || 0);
   });
 
