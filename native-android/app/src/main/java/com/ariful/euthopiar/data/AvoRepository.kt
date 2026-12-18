@@ -177,23 +177,40 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         fun isAllowedStreamLanguage(source: StreamSource): Boolean {
             val combined = "${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()} ${source.url}"
-            val hasHindi = Regex("(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani)(?![a-z0-9])|desiflix|hindmovie|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined)
-            val hasBengali = Regex("(?<![a-z0-9])(bengali|bangla|ben|bn|bdix)(?![a-z0-9])|banglaplex|redowan", RegexOption.IGNORE_CASE).containsMatchIn(combined)
-            if (hasHindi || hasBengali) return true
 
-            val hasDisallowedLang = Regex(
-                "(?<![a-z0-9])(tamil|telugu|malayalam|kannada|punjabi|marathi|gujarati|bhojpuri|odia|assamese|korean|french|vostfr|truefrench|spanish|castellano|latino|italian|portuguese|german|deutsch|russian|ukrainian|arabic|turkish|indonesian|thai|vietnamese|polish|dutch|swedish|japanese|chinese|mandarin|cantonese)(?![a-z0-9])",
+            // Trusted direct providers & PALVIO/CNCVerse/Anime streams are always allowed
+            val isDirectOrPriority = !source.isP2P && (
+                source.isDirectPlayable ||
+                source.id.contains("plavio", ignoreCase = true) ||
+                source.providerName.contains("PALVIO", ignoreCase = true) ||
+                source.providerName.contains("PLAVIO", ignoreCase = true) ||
+                source.providerName.contains("CNCVerse", ignoreCase = true) ||
+                source.providerName.contains("DesiFlix", ignoreCase = true) ||
+                source.providerName.contains("HdHub", ignoreCase = true) ||
+                source.providerName.contains("Raghav", ignoreCase = true) ||
+                source.providerName.contains("HiAnime", ignoreCase = true) ||
+                source.providerName.contains("Showbox", ignoreCase = true) ||
+                source.id.startsWith("cs-", ignoreCase = true) ||
+                source.note.orEmpty().contains("CloudStream", ignoreCase = true)
+            )
+            if (isDirectOrPriority) return true
+
+            val hasHindi = Regex(
+                "(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani|dual|multi)(?![a-z0-9])|desiflix|hindmovie|hdhub|cncverse|palvio|plavio|raghav|🇮🇳",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(combined)
-            if (hasDisallowedLang) return false
+            val hasBengali = Regex(
+                "(?<![a-z0-9])(bengali|bangla|ben|bn|bdix)(?![a-z0-9])|banglaplex|redowan",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(combined)
+            if (hasHindi || hasBengali) return true
 
-            val isPlavio = source.id.contains("plavio", ignoreCase = true) ||
-                source.providerName.contains("PALVIO", ignoreCase = true) ||
-                source.providerName.contains("PLAVIO", ignoreCase = true)
-            if (isPlavio) return true
-
-            val hasDualOrMulti = Regex("(?<![a-z0-9])(dual|multi)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(combined)
-            if (hasDualOrMulti) return false
+            // Exclude foreign language dubs that lack English, Hindi, Bengali, or Dual audio
+            val hasDisallowedLang = Regex(
+                "(?<![a-z0-9])(tamil|telugu|malayalam|kannada|punjabi|marathi|gujarati|bhojpuri|odia|assamese|korean|french|vostfr|truefrench|spanish|castellano|latino|italian|portuguese|german|deutsch|russian|ukrainian|arabic|turkish|indonesian|thai|vietnamese|polish|dutch|swedish)(?![a-z0-9])",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(combined)
+            if (hasDisallowedLang && !hasHindi && !hasBengali) return false
 
             return true
         }
@@ -892,7 +909,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                             if (v.isNotBlank()) headersMap[k] = v
                         }
                     }
-                    val isP2P = finalStreamUrl.contains("/api/torrent/stream", ignoreCase = true)
+                    val isP2P = finalStreamUrl.contains("/api/torrent/stream", ignoreCase = true) ||
+                        finalStreamUrl.contains("infoHash=", ignoreCase = true) ||
+                        rawStreamUrl.startsWith("magnet:", ignoreCase = true)
                     if (!isP2P && finalStreamUrl.contains("/api/stream-proxy", ignoreCase = true) && finalStreamUrl.contains("remux=1", ignoreCase = true)) {
                         try {
                             val proxyUri = Uri.parse(finalStreamUrl)
@@ -955,7 +974,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             format = resolvedFormat,
                             audioLanguage = rawLang,
                             sizeLabel = s.optString("sizeLabel").takeIf { it.isNotBlank() },
-                            isDirectPlayable = s.optBoolean("isDirectPlayable", true),
+                            isDirectPlayable = !isP2P && s.optBoolean("isDirectPlayable", true),
                             isVerified = s.optBoolean("isVerified", false),
                             headers = headersMap,
                             note = s.optString("note").takeIf { it.isNotBlank() },
@@ -1266,7 +1285,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 format = "mp4",
                                 audioLanguage = lang,
                                 sizeLabel = sizeMatch,
-                                isDirectPlayable = true,
+                                isDirectPlayable = false,
                                 isVerified = (seedersCount ?: 0) >= 10,
                                 note = "P2P · ${addon.name}",
                                 seeders = seedersCount,
@@ -1571,11 +1590,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val idx = priorityAddonOrder.indexOf(addon.id)
                 if (idx >= 0) idx else priorityAddonOrder.size
             }
-        val plavioAddon = enabledStremio.firstOrNull {
-            it.id.equals("stremio-plaviohd", true) || it.manifestUrl.contains("plavio", true)
+        val directStremioIds = setOf(
+            "stremio-plaviohd", "stremio-cncverse", "stremio-desiflix", "stremio-hdhub",
+            "stremio-raghav-sources", "stremio-showbox", "stremio-hianime",
+            "stremio-stremionet-nuvio-streams", "stremio-stremionet-webstreamr-mbg"
+        )
+        val directStremioAddons = enabledStremio.filter { addon ->
+            addon.id in directStremioIds ||
+                addon.manifestUrl.contains("plavio", true) ||
+                addon.manifestUrl.contains("cncverse", true) ||
+                addon.manifestUrl.contains("nuviostreams", true) ||
+                addon.manifestUrl.contains("webstreamr", true)
         }
-        val otherStremio = enabledStremio.filterNot { it.id == plavioAddon?.id }
-        val plavioCompleted = AtomicBoolean(plavioAddon == null)
+        val torrentStremioAddons = enabledStremio.filterNot { it in directStremioAddons }
+        val plavioCompleted = AtomicBoolean(directStremioAddons.isEmpty())
 
         val mutex = Mutex()
         val accumulatedSources = mutableListOf<StreamSource>()
@@ -1607,7 +1635,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         coroutineScope {
-            // Resolve IMDb ID immediately so PALVIO HD can fire without waiting for episode mapping
+            // Resolve IMDb ID immediately so PALVIO HD & Direct Providers fire without waiting for episode mapping
             val imdbJob = async { resolveImdbId(item) }
             val epMappingJob = if (item.mediaType == MediaType.TV) {
                 async {
@@ -1616,21 +1644,31 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             } else null
 
-            // Wave 0 (Highest Priority): PALVIO HD fires immediately (0ms delay if imdbId cached/present)
-            if (plavioAddon != null) {
+            // Wave 0 (Highest Priority): ALL Direct Stream Providers (PALVIO HD, CNCVerse, DesiFlix, HdHub, Raghav, HiAnime) fire immediately at t=0ms
+            if (directStremioAddons.isNotEmpty()) {
                 launch {
-                    try {
-                        val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
-                        val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
-                        val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
-                            { epMappingJob.await() }
-                        } else null
-                        val list = queryStremioAddon(plavioAddon, target, resolvedImdb, initialEpMap, lazyEpMap)
-                        plavioCompleted.set(true)
-                        emitBatch(list, emptyList(), forceEmit = true)
-                    } finally {
-                        plavioCompleted.set(true)
-                    }
+                    val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
+                    val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
+                    val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
+                        { epMappingJob.await() }
+                    } else null
+                    val directGate = Semaphore(8)
+                    directStremioAddons.map { addon ->
+                        async {
+                            directGate.withPermit {
+                                try {
+                                    val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, lazyEpMap)
+                                    if (list.isNotEmpty()) {
+                                        emitBatch(list, emptyList(), forceEmit = true)
+                                    }
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                    plavioCompleted.set(true)
+                    // Send final direct completion signal so UI knows direct wave has finished
+                    emitBatch(emptyList(), emptyList(), forceEmit = true)
                 }
             }
 
@@ -1692,8 +1730,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 3: Remaining Stremio Addons fire immediately on IMDb ID without blocking on epMappingJob
-            if (otherStremio.isNotEmpty()) {
+            // Wave 3: P2P Torrent Addons (Torrentio, TorrentsDB, TorrentClaw, etc.)
+            if (torrentStremioAddons.isNotEmpty()) {
                 launch {
                     val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
                     val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
@@ -1701,7 +1739,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         { epMappingJob.await() }
                     } else null
                     val stremioGate = Semaphore(12)
-                    otherStremio.map { addon ->
+                    torrentStremioAddons.map { addon ->
                         async {
                             stremioGate.withPermit {
                                 val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, lazyEpMap)

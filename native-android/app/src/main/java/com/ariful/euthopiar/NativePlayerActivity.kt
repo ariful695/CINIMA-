@@ -36,6 +36,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -112,11 +113,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -341,6 +345,10 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiP2pProgress by mutableFloatStateOf(0.08f)
     private var uiP2pStatus by mutableStateOf("Connecting to BitTorrent swarm & peers...")
     private var uiP2pStats by mutableStateOf("Peers: 0 · Seeds: 0 · Speed: 0 KB/s")
+    private var uiP2pPeers by mutableIntStateOf(0)
+    private var uiP2pSeeders by mutableIntStateOf(0)
+    private var uiP2pSpeed by mutableStateOf("0 KB/s")
+    private var uiP2pBufferMb by mutableStateOf("0.0 / 4.0 MB")
 
     private var uiCurrentFallbackIdx by mutableIntStateOf(-1)
     private var uiActiveProvider by mutableStateOf("")
@@ -1519,55 +1527,261 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
 
-            // P2P Swarm Prebuffer Smoked Glass Card
+            // Euthopiar-style P2P Swarm Prebuffer Radar & Glass HUD
             if (uiP2pVisible) {
+                val p2pAnim = rememberInfiniteTransition(label = "p2pEuthopiarPrebuffer")
+                val orbitAngle by p2pAnim.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 2200, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "p2pOrbit"
+                )
+                val pulseScale by p2pAnim.animateFloat(
+                    initialValue = 0.88f,
+                    targetValue = 1.08f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "p2pPulse"
+                )
+                val shimmerOffset by p2pAnim.animateFloat(
+                    initialValue = -0.35f,
+                    targetValue = 1.35f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1600, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "p2pShimmer"
+                )
+                val animatedProgress by animateFloatAsState(
+                    targetValue = uiP2pProgress.coerceIn(0.02f, 1f),
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
+                    label = "p2pProgressSmooth"
+                )
+                val pctDisplay = (animatedProgress * 100f).toInt().coerceIn(0, 100)
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xA605070C)),
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xD80A1220), Color(0xEC03050A))
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 400.dp)
-                            .fillMaxWidth(0.86f)
+                            .widthIn(max = 420.dp)
+                            .fillMaxWidth(0.88f)
                             .frostedGlass(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(28.dp),
                                 baseTint = PlayerGlassColors.GlassDrawer,
-                                sheenTopAlpha = 0.12f,
+                                sheenTopAlpha = 0.14f,
                                 borderAlpha = 0.24f
                             )
                     ) {
                         Column(
-                            modifier = Modifier.padding(22.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Material3ExpressiveLoader(size = 38.dp, color = glassAccent, containerColor = Color.Transparent)
+                            // Badge label
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0x1E38BDF8))
+                                    .border(1.dp, Color(0x4438BDF8), RoundedCornerShape(50))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .graphicsLayer {
+                                            scaleX = pulseScale
+                                            scaleY = pulseScale
+                                        }
+                                        .clip(CircleShape)
+                                        .background(glassAccent)
+                                )
+                                Text(
+                                    text = "P2P FAST PREBUFFER",
+                                    color = Color(0xFFE0F2FE),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp
+                                )
+                            }
+
+                            // Concentric radar sweep + glowing progress ring + live % readout
+                            Box(
+                                modifier = Modifier.size(116.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val strokePx = 7.dp.toPx()
+                                    val thinStrokePx = 2.dp.toPx()
+                                    val inset = strokePx / 2f + 6.dp.toPx()
+                                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                                    val topLeft = Offset(inset, inset)
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+
+                                    // Subtle breathing outer halo
+                                    drawCircle(
+                                        color = glassAccent.copy(alpha = 0.08f),
+                                        radius = (size.minDimension / 2f) * pulseScale.coerceAtMost(1f)
+                                    )
+                                    // Background ring track
+                                    drawArc(
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        startAngle = 0f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                    )
+                                    // Rotating radar sweep arc
+                                    rotate(degrees = orbitAngle, pivot = center) {
+                                        drawArc(
+                                            brush = Brush.sweepGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    glassAccent.copy(alpha = 0.18f),
+                                                    glassAccent.copy(alpha = 0.85f),
+                                                    Color.White.copy(alpha = 0.95f)
+                                                )
+                                            ),
+                                            startAngle = 0f,
+                                            sweepAngle = 115f,
+                                            useCenter = false,
+                                            topLeft = Offset(inset - 5.dp.toPx(), inset - 5.dp.toPx()),
+                                            size = Size(arcSize.width + 10.dp.toPx(), arcSize.height + 10.dp.toPx()),
+                                            style = Stroke(width = thinStrokePx, cap = StrokeCap.Round)
+                                        )
+                                    }
+                                    // Actual buffer completion arc
+                                    drawArc(
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color.White)
+                                        ),
+                                        startAngle = -90f,
+                                        sweepAngle = (animatedProgress * 360f).coerceIn(10f, 360f),
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "$pctDisplay%",
+                                        color = Color.White,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text(
+                                        text = if (pctDisplay >= 95) "READY" else "BUFFER",
+                                        color = glassAccent.copy(alpha = 0.9f),
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.2.sp
+                                    )
+                                }
+                            }
+
                             Text(
                                 text = uiP2pStatus,
                                 color = Color.White,
-                                fontSize = 14.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                maxLines = 2
                             )
-                            LinearProgressIndicator(
-                                progress = { uiP2pProgress.coerceIn(0f, 1f) },
-                                color = Color.White,
-                                trackColor = Color.White.copy(alpha = 0.18f),
-                                strokeCap = StrokeCap.Round,
+
+                            // Glowing animated horizontal bar with shimmer highlight
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(5.dp)
+                                    .height(6.dp)
                                     .clip(RoundedCornerShape(50))
-                            )
-                            Text(
-                                text = uiP2pStats,
-                                color = PlayerGlassColors.TextSecondary,
-                                fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                textAlign = TextAlign.Center
-                            )
+                                    .background(Color.White.copy(alpha = 0.14f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(animatedProgress.coerceIn(0.04f, 1f))
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(Color(0xFF0EA5E9), glassAccent, Color.White)
+                                            )
+                                        )
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colorStops = arrayOf(
+                                                    (shimmerOffset - 0.18f).coerceIn(0f, 1f) to Color.Transparent,
+                                                    shimmerOffset.coerceIn(0f, 1f) to Color.White.copy(alpha = 0.42f),
+                                                    (shimmerOffset + 0.18f).coerceIn(0f, 1f) to Color.Transparent
+                                                )
+                                            )
+                                        )
+                                )
+                            }
+
+                            // 4-tile live telemetry strip
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val tiles = listOf(
+                                    "PEERS" to uiP2pPeers.toString(),
+                                    "SEEDS" to uiP2pSeeders.toString(),
+                                    "SPEED" to uiP2pSpeed,
+                                    "CACHE" to uiP2pBufferMb.substringBefore(" / ")
+                                )
+                                tiles.forEach { (label, value) ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White.copy(alpha = 0.06f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = PlayerGlassColors.TextSecondary,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp
+                                        )
+                                        Text(
+                                            text = value,
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -3391,11 +3605,16 @@ class NativePlayerActivity : AppCompatActivity() {
                                 } else {
                                     reachable = !isBadBody
                                 }
-                            } else if (response.code in listOf(405, 416, 501)) {
+                            } else if (response.code in listOf(401, 403, 405, 416, 501)) {
+                                // Range-blocked or header-sensitive direct streams shouldn't be ranked behind P2P
                                 val headReq = Request.Builder().url(cleanUrl).head()
                                 safeHeaders.forEach { (k, v) -> headReq.header(k, v) }
-                                PlayerPlaybackNetworking.probeHttpClient.newCall(headReq.build()).execute().use { headRes ->
-                                    reachable = headRes.isSuccessful
+                                reachable = try {
+                                    PlayerPlaybackNetworking.probeHttpClient.newCall(headReq.build()).execute().use { headRes ->
+                                        headRes.isSuccessful || headRes.code in listOf(401, 403, 405, 416)
+                                    }
+                                } catch (_: Exception) {
+                                    true
                                 }
                             }
                         }
@@ -3408,7 +3627,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 val successes = streamHealthPrefs.getInt(key + "_ok", 0)
                 val failures = streamHealthPrefs.getInt(key + "_fail", 0)
                 val historyPenalty = if (successes + failures == 0) 0L else failures * 1_500L / (successes + failures)
-                val score = if (reachable) latencyMs + historyPenalty + originalIndex * 5L else 30_000L + historyPenalty + originalIndex * 5L
+                // Strictly keep ALL direct streams ahead of P2P torrents (unprobed P2P previously scored 1200ms and beat direct!)
+                val p2pPenalty = if (isP2P) 100_000L else 0L
+                val score = if (reachable) latencyMs + p2pPenalty + historyPenalty + originalIndex * 5L else 30_000L + p2pPenalty + historyPenalty + originalIndex * 5L
                 Triple(candidate, score, reachable)
             }.sortedBy { it.second }
 
@@ -3576,6 +3797,10 @@ class NativePlayerActivity : AppCompatActivity() {
         uiErrorMsg = null
         uiP2pVisible = true
         uiP2pProgress = 0.04f
+        uiP2pPeers = 0
+        uiP2pSeeders = 0
+        uiP2pSpeed = "0 KB/s"
+        uiP2pBufferMb = "0.0 / 4.0 MB"
         uiP2pStatus = "Connecting to BitTorrent swarm & peers..."
         uiP2pStats = "Discovering DHT & tracker peers..."
 
@@ -3607,6 +3832,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 var speedKbps = 0L
                 var prebufferedMb = 0.0
                 var targetMb = 4.0
+                var displayBytes = 0L
+                var minReady = 256L * 1024L
                 var pct = 4
                 var headReady = false
                 var tailReady = true
@@ -3628,9 +3855,9 @@ class NativePlayerActivity : AppCompatActivity() {
                                 speedKbps = j.optLong("speedKbps", 0L)
                                 val bytes = j.optLong("prebufferedBytes", 0L)
                                 val contiguous = j.optLong("contiguousBufferedBytes", bytes)
-                                val displayBytes = maxOf(bytes, contiguous)
+                                displayBytes = maxOf(bytes, contiguous)
                                 val targetBytes = j.optLong("targetBytes", 4L * 1024L * 1024L).coerceAtLeast(1L)
-                                val minReady = j.optLong("minReadyBytes", 512L * 1024L).coerceAtLeast(256L * 1024L)
+                                minReady = j.optLong("minReadyBytes", 256L * 1024L).coerceAtLeast(128L * 1024L)
                                 prebufferedMb = displayBytes / (1024.0 * 1024.0)
                                 targetMb = targetBytes / (1024.0 * 1024.0)
                                 pct = j.optInt("launchProgressPct", ((displayBytes * 100) / minReady).toInt()).coerceIn(4, 100)
@@ -3647,17 +3874,21 @@ class NativePlayerActivity : AppCompatActivity() {
                     if (!cancelled.get() && !isDestroyed) {
                         val smoothProgress = (pct / 100f).coerceIn(0.04f, 1f)
                         uiP2pProgress = maxOf(uiP2pProgress, smoothProgress)
+                        uiP2pPeers = peers
+                        uiP2pSeeders = seeders
+                        val speedLabel = if (speedKbps >= 1024L) {
+                            String.format(Locale.US, "%.1f MB/s", speedKbps / 1024.0)
+                        } else {
+                            "$speedKbps KB/s"
+                        }
+                        uiP2pSpeed = speedLabel
+                        uiP2pBufferMb = String.format(Locale.US, "%.2f / %.1f MB", prebufferedMb, targetMb)
                         uiP2pStatus = when {
                             readyToPlay -> "Buffer locked! Launching playback..."
                             headReady && !tailReady -> "Fetching MP4 index (moov)..."
                             metadataReady && prebufferedMb > 0.01 -> "Prebuffering sequential chunks ($pct%)..."
                             peers > 0 -> "Connected to $peers peers · fetching header..."
                             else -> "Discovering BitTorrent peers & trackers..."
-                        }
-                        val speedLabel = if (speedKbps >= 1024L) {
-                            String.format(Locale.US, "%.1f MB/s", speedKbps / 1024.0)
-                        } else {
-                            "$speedKbps KB/s"
                         }
                         uiP2pStats = String.format(
                             Locale.US,
@@ -3671,7 +3902,11 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                 }
 
-                if (readyToPlay || (metadataReady && headReady && elapsed >= 6_500L && prebufferedMb >= 0.25) || (elapsed >= 32_000L && prebufferedMb > 0.05)) {
+                val isP2pReady = readyToPlay ||
+                    (metadataReady && headReady && (displayBytes >= minReady || (elapsed >= 1_500L && displayBytes >= 256 * 1024L))) ||
+                    (elapsed >= 18_000L && displayBytes >= 64 * 1024L)
+
+                if (isP2pReady) {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
@@ -3707,7 +3942,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
 
                 try {
-                    Thread.sleep(if (elapsed < 5_000L) 130L else 260L)
+                    Thread.sleep(if (elapsed < 3_000L) 80L else 180L)
                 } catch (_: InterruptedException) {
                     break
                 }

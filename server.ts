@@ -1970,8 +1970,8 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
     tmp: TORRENT_TMP_ROOT,
     path: dirPath,
     trackers,
-    connections: 220,
-    uploads: 4,
+    connections: 300,
+    uploads: 2,
     dht: true,
     verify: fs.existsSync(torrentCacheFile),
   } as Record<string, unknown>);
@@ -2225,11 +2225,15 @@ function prepareTorrentFile(
           file.deselect();
         } catch {}
       }
-      // Phase 1: Pin piece #0 (+1 if small pieces) critically & select EOF tail simultaneously for MP4 moov readiness
-      const initialFocusEnd =
-        pieceLength < 512 * 1024 ? Math.min(fileEndPiece, fileStartPiece + 1) : fileStartPiece;
+      // Phase 1 (Parallel Fast-Start): Pin piece #0 critically AND fetch initial lookahead + EOF MP4 moov tail simultaneously
+      const initialFocusEnd = Math.min(fileEndPiece, fileStartPiece + Math.max(2, Math.min(4, Math.ceil((2 * 1024 * 1024) / pieceLength))));
       engine.critical?.(fileStartPiece, 1);
       engine.select(fileStartPiece, initialFocusEnd, 24);
+      const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(file.name);
+      if (needsTailMoov && tailStartPiece > initialFocusEnd) {
+        engine.critical?.(fileEndPiece, 1);
+        engine.select(tailStartPiece, fileEndPiece, 22);
+      }
 
       if (headAlreadyReady) {
         expandTorrentPrebufferWindow(entry, state);
@@ -2301,8 +2305,8 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   }
   const speedKbps = Math.round((speedBps / 1024) * 10) / 10;
 
-  // Smooth startup matching Euthopiar: wait for contiguous head + >=512 KB (or fast tail moov when MP4) before launching ExoPlayer
-  const minRequiredBytes = Math.min(state.targetBytes, 512 * 1024);
+  // Fast-start smooth startup: unlock as soon as piece #0 is ready with >=256 KB contiguous (+ tail moov for MP4)
+  const minRequiredBytes = Math.min(state.targetBytes, 256 * 1024);
   const rawSwarmDownloaded = Number(
     (entry.engine.swarm as { downloaded?: number } | undefined)?.downloaded || 0
   );
