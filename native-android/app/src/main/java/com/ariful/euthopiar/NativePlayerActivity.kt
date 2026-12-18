@@ -21,8 +21,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -1806,15 +1809,49 @@ class NativePlayerActivity : AppCompatActivity() {
                                 )
                             }
                         }
+                        val liveServerPulse by rememberInfiniteTransition(label = "playerSrvPulse").animateFloat(
+                            initialValue = 0.4f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                            label = "srvDotAlpha"
+                        )
+                        if (isLive) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x1F10B981))
+                                    .border(1.dp, Color(0x4410B981), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF34D399).copy(alpha = liveServerPulse))
+                                )
+                                Text(
+                                    text = "${options.size} live mirrors · Auto-failover active",
+                                    color = Color(0xFFA7F3D0),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            itemsIndexed(options) { _, opt ->
-                                GlassOptionRow(
-                                    title = opt.title,
-                                    subtitle = opt.format.uppercase().takeIf { it.isNotBlank() },
-                                    selected = opt.isActive,
+                            itemsIndexed(options) { rowIdx, opt ->
+                                GlassServerOptionRow(
+                                    index = rowIdx,
+                                    option = opt,
+                                    isLiveMode = isLive,
+                                    livePulse = liveServerPulse,
                                     onClick = {
                                         onDismiss()
                                         switchToMirror(opt.mirrorIndex)
@@ -2101,6 +2138,132 @@ class NativePlayerActivity : AppCompatActivity() {
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
                         tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun GlassServerOptionRow(
+        index: Int,
+        option: ServerOptionUi,
+        isLiveMode: Boolean,
+        livePulse: Float,
+        onClick: () -> Unit
+    ) {
+        val alphaAnim = remember { Animatable(0f) }
+        val slideAnim = remember { Animatable(24f) }
+        LaunchedEffect(Unit) {
+            delay((index.coerceAtMost(8)) * 24L)
+            launch { alphaAnim.animateTo(1f, tween(200, easing = FastOutSlowInEasing)) }
+            launch { slideAnim.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) }
+        }
+        val isLazyMirror = option.url.startsWith("stremio-lazy://", ignoreCase = true)
+        val fmtLabel = option.format.uppercase().ifBlank { if (isLazyMirror) "FAST RESOLVE" else "STREAM" }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    alpha = alphaAnim.value
+                    translationX = slideAnim.value
+                }
+                .frostedGlass(
+                    shape = RoundedCornerShape(14.dp),
+                    baseTint = if (option.isActive) PlayerGlassColors.GlassRowSelected else PlayerGlassColors.GlassRow,
+                    sheenTopAlpha = if (option.isActive) 0.16f else 0.06f,
+                    borderAlpha = if (option.isActive) 0.42f else 0.14f,
+                    highlighted = option.isActive
+                )
+                .clickable(onClick = onClick)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (option.isActive) Color(0x3310B981) else Color.White.copy(alpha = 0.08f)
+                        )
+                        .border(
+                            1.dp,
+                            if (option.isActive) Color(0xAA34D399) else Color.White.copy(alpha = 0.16f),
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (option.isActive && isLiveMode) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF34D399).copy(alpha = livePulse))
+                        )
+                    } else {
+                        Text(
+                            text = "${index + 1}",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = option.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = if (option.isActive) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (isLazyMirror) Color(0x2838BDF8) else Color.White.copy(alpha = 0.10f))
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                        ) {
+                            Text(
+                                text = if (isLazyMirror) "$fmtLabel · LAZY" else fmtLabel,
+                                color = if (isLazyMirror) Color(0xFF7DD3FC) else PlayerGlassColors.TextSecondary,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        if (option.hasDrm) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0x2AF59E0B))
+                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                            ) {
+                                Text(
+                                    text = "DRM",
+                                    color = Color(0xFFFCD34D),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                }
+                if (option.isActive) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = Color(0xFF34D399),
                         modifier = Modifier.size(18.dp)
                     )
                 }

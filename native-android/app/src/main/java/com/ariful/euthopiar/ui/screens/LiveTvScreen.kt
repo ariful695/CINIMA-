@@ -3,16 +3,24 @@ package com.ariful.euthopiar.ui.screens
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,13 +55,19 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
@@ -68,6 +83,7 @@ import androidx.compose.material.icons.rounded.SportsCricket
 import androidx.compose.material.icons.rounded.SportsMma
 import androidx.compose.material.icons.rounded.SportsMotorsports
 import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,6 +103,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -659,6 +676,18 @@ fun LiveTvScreen(
         }
     }
 
+    fun openGroupServerPicker(entry: GroupedChannelEntry) {
+        val allFeeds = (listOf(entry.primary) + entry.feeds.filter { it.id != entry.primary.id })
+        if (allFeeds.size <= 1) {
+            openChannelPlayback(entry.primary, overrideTitle = entry.displayName)
+            return
+        }
+        pickerTitle = entry.displayName
+        pickerSubtitle = "Choose broadcast server (${allFeeds.size} mirrors available)"
+        pickerPendingSiblings = allFeeds
+        pickerFeeds = allFeeds
+    }
+
     fun handlePlayGroup(entry: GroupedChannelEntry) {
         val allFeeds = (listOf(entry.primary) + entry.feeds.filter { it.id != entry.primary.id })
         val directFeeds = allFeeds.filter {
@@ -677,10 +706,7 @@ fun LiveTvScreen(
             return
         }
         if (allFeeds.size > 1) {
-            pickerTitle = entry.displayName
-            pickerSubtitle = "Select broadcast feed (${allFeeds.size} available)"
-            pickerPendingSiblings = allFeeds
-            pickerFeeds = allFeeds
+            openGroupServerPicker(entry)
         } else {
             openChannelPlayback(entry.primary, overrideTitle = entry.displayName)
         }
@@ -1125,11 +1151,30 @@ fun LiveTvScreen(
         else sportFilteredEvents.filter { it.status == selectedStatusFilter }
     }
 
-    val liveBadgePulse by rememberInfiniteTransition(label = "liveDotPulse").animateFloat(
+    val liveTransition = rememberInfiniteTransition(label = "liveSectionPulse")
+    val liveBadgePulse by liveTransition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(820, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulseAlpha"
+    )
+    val radarRipple by liveTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1750, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "radarRipple"
+    )
+    val ambientDrift by liveTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "ambientDrift"
+    )
+    val ctaSheenProgress by liveTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        label = "ctaSheen"
     )
 
     val activeHeaderTile = remember(selectedCategoryId, selectedNetworkId, categoryTiles, networkTiles, favoritesOnly) {
@@ -1147,29 +1192,55 @@ fun LiveTvScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF06080F))
+            .background(Color(0xFF05070E))
     ) {
-        Box(
+        // Animated atmospheric broadcast backdrop (subtle dual glow + subtle horizon grid)
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0x2AE50914),
-                            accent.copy(alpha = 0.08f),
-                            Color.Transparent
-                        )
-                    )
+                .height(270.dp)
+        ) {
+            val leftCenter = Offset(
+                x = size.width * (0.18f + 0.14f * ambientDrift),
+                y = size.height * 0.15f
+            )
+            val rightCenter = Offset(
+                x = size.width * (0.85f - 0.14f * ambientDrift),
+                y = size.height * 0.28f
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x36E50914), Color(0x14E50914), Color.Transparent),
+                    center = leftCenter,
+                    radius = size.width * 0.72f
                 )
-        )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = 0.22f), Color(0x1206B6D4), Color.Transparent),
+                    center = rightCenter,
+                    radius = size.width * 0.65f
+                )
+            )
+            val step = 28.dp.toPx()
+            var x = step
+            while (x < size.width) {
+                drawLine(Color.White.copy(alpha = 0.022f), Offset(x, 0f), Offset(x, size.height * 0.78f), strokeWidth = 1f)
+                x += step
+            }
+            var y = step
+            while (y < size.height * 0.78f) {
+                drawLine(Color.White.copy(alpha = 0.022f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                y += step
+            }
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Compact Webapp-Matched Top Header: "Live TV" + Favorites / Search / Refresh
+            // Enhanced Glass Broadcast Header: Radar LIVE Beacon + Title + Count + Action Orbs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1181,44 +1252,116 @@ fun LiveTvScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Live TV",
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    if (activeTab == "channels" && groupedChannels.isNotEmpty()) {
-                        Text(
-                            text = "${groupedChannels.size} ch",
-                            color = AvoColors.TextMuted,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace
+                    // Animated dual-ring radar beacon
+                    Box(
+                        modifier = Modifier.size(28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size((12f + 16f * radarRipple).dp)
+                                .clip(CircleShape)
+                                .border(
+                                    1.2.dp,
+                                    Color(0xFFFF2E55).copy(alpha = (1f - radarRipple) * 0.7f),
+                                    CircleShape
+                                )
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(Color(0xFFFF4D6D), Color(0xFFE50914))
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                        )
+                    }
+
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Live TV",
+                                color = Color.White,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.4).sp
+                            )
+                            AnimatedContent(
+                                targetState = when {
+                                    activeTab == "channels" && groupedChannels.isNotEmpty() -> "${groupedChannels.size} ch"
+                                    activeTab == "events" && liveCount > 0 -> "$liveCount live"
+                                    else -> ""
+                                },
+                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                                label = "headerCountBadge"
+                            ) { countLabel ->
+                                if (countLabel.isNotBlank()) {
+                                    val isLiveBadge = activeTab == "events"
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                if (isLiveBadge) Color(0x28FF2E55) else Color.White.copy(alpha = 0.08f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isLiveBadge) Color(0x66FF2E55) else Color.White.copy(alpha = 0.14f),
+                                                RoundedCornerShape(50)
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                    ) {
+                                        Text(
+                                            text = countLabel.uppercase(),
+                                            color = if (isLiveBadge) Color(0xFFFF7A93) else Color(0xFFCBD5E1),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val (favTap, _) = rememberLiveTapState(
+                        onClick = {
+                            val next = !favoritesOnly
+                            favoritesOnly = next
+                            if (next) {
+                                activeTab = "channels"
+                                selectedCategoryId = "Favorites"
+                                selectedNetworkId = null
+                            } else if (selectedCategoryId == "Favorites") {
+                                selectedCategoryId = null
+                            }
+                        },
+                        pressedScale = 0.88f
+                    )
+                    val favBg by animateColorAsState(
+                        targetValue = if (favoritesOnly) Color(0xFFE50914) else Color(0xCC111728),
+                        animationSpec = tween(220),
+                        label = "favOrbBg"
+                    )
+                    val favBorder by animateColorAsState(
+                        targetValue = if (favoritesOnly) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.16f),
+                        animationSpec = tween(220),
+                        label = "favOrbBorder"
+                    )
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(39.dp)
+                            .then(favTap)
                             .clip(CircleShape)
-                            .background(if (favoritesOnly) Color(0xFFE50914) else Color(0xFF101524))
-                            .border(
-                                1.dp,
-                                if (favoritesOnly) Color(0xFFE50914) else Color.White.copy(alpha = 0.14f),
-                                CircleShape
-                            )
-                            .clickable {
-                                val next = !favoritesOnly
-                                favoritesOnly = next
-                                if (next) {
-                                    activeTab = "channels"
-                                    selectedCategoryId = "Favorites"
-                                    selectedNetworkId = null
-                                } else if (selectedCategoryId == "Favorites") {
-                                    selectedCategoryId = null
-                                }
-                            },
+                            .background(favBg)
+                            .border(1.dp, favBorder, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1229,118 +1372,204 @@ fun LiveTvScreen(
                         )
                     }
 
+                    val (searchTap, _) = rememberLiveTapState(
+                        onClick = {
+                            showSearch = !showSearch
+                            if (!showSearch) searchQuery = ""
+                        },
+                        pressedScale = 0.88f
+                    )
+                    val searchBg by animateColorAsState(
+                        targetValue = if (showSearch) Color(0xFF2563EB) else Color(0xCC111728),
+                        animationSpec = tween(220),
+                        label = "searchOrbBg"
+                    )
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(39.dp)
+                            .then(searchTap)
                             .clip(CircleShape)
-                            .background(if (showSearch) Color.White.copy(alpha = 0.22f) else Color(0xFF101524))
+                            .background(searchBg)
                             .border(
                                 1.dp,
-                                if (showSearch) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.14f),
+                                if (showSearch) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.16f),
                                 CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
+                            targetState = showSearch,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                            label = "searchIcon"
+                        ) { open ->
+                            Icon(
+                                if (open) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "Search",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
                             )
-                            .clickable {
-                                showSearch = !showSearch
-                                if (!showSearch) searchQuery = ""
-                            },
+                        }
+                    }
+
+                    val (refreshTap, _) = rememberLiveTapState(
+                        onClick = { if (!refreshing) loadAll(true) },
+                        pressedScale = 0.88f
+                    )
+                    val refreshSpin by liveTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing), RepeatMode.Restart),
+                        label = "refreshSpin"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(39.dp)
+                            .then(refreshTap)
+                            .clip(CircleShape)
+                            .background(if (refreshing) Color(0xFF17223B) else Color(0xCC111728))
+                            .border(
+                                1.dp,
+                                if (refreshing) Color(0xFF38BDF8).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
+                                CircleShape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh",
+                            tint = if (refreshing) Color(0xFF7DD3FC) else Color.White,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer {
+                                    if (refreshing) rotationZ = refreshSpin
+                                }
                         )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF101524))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                            .clickable { if (!refreshing) loadAll(true) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (refreshing) {
-                            Material3ExpressiveLoader(size = 18.dp, color = Color.White)
-                        } else {
-                            Icon(Icons.Rounded.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
                     }
                 }
             }
 
-            // 2-Tab Mode Switcher matching Webapp: Live Events | TV Channels
+            // Frosted Glass 2-Tab Mode Switcher with Animated Color & Glow Transitions
             Row(
                 modifier = Modifier
                     .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0E1422))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xE6101728), Color(0xE60B101C))
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.06f))
+                        ),
+                        RoundedCornerShape(14.dp)
+                    )
                     .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 listOf(
                     Triple("events", "Live Events", Icons.Rounded.Radio),
                     Triple("channels", "TV Channels", Icons.Rounded.Tv)
                 ).forEach { (key, label, icon) ->
                     val selected = activeTab == key
-                    val pillBrush = when {
-                        selected && key == "events" -> Brush.horizontalGradient(listOf(Color(0xFF3B82F6), Color(0xFF06B6D4)))
-                        selected && key == "channels" -> Brush.horizontalGradient(listOf(Color(0xFFE50914), Color(0xFFE11D48)))
-                        else -> SolidColor(Color.Transparent)
-                    }
+                    val (tabTap, _) = rememberLiveTapState(
+                        onClick = {
+                            activeTab = key
+                            if (key == "events") {
+                                selectedCategoryId = null
+                                selectedNetworkId = null
+                                favoritesOnly = false
+                            }
+                        },
+                        pressedScale = 0.96f
+                    )
+                    val tabBgStart by animateColorAsState(
+                        targetValue = when {
+                            selected && key == "events" -> Color(0xFF2563EB)
+                            selected && key == "channels" -> Color(0xFFE50914)
+                            else -> Color.Transparent
+                        },
+                        animationSpec = tween(260),
+                        label = "tabBgStart"
+                    )
+                    val tabBgEnd by animateColorAsState(
+                        targetValue = when {
+                            selected && key == "events" -> Color(0xFF06B6D4)
+                            selected && key == "channels" -> Color(0xFFE11D48)
+                            else -> Color.Transparent
+                        },
+                        animationSpec = tween(260),
+                        label = "tabBgEnd"
+                    )
+                    val tabBorderColor by animateColorAsState(
+                        targetValue = if (selected) Color.White.copy(alpha = 0.28f) else Color.Transparent,
+                        animationSpec = tween(240),
+                        label = "tabBorder"
+                    )
+                    val tabTextColor by animateColorAsState(
+                        targetValue = if (selected) Color.White else Color(0xFF94A3B8),
+                        animationSpec = tween(200),
+                        label = "tabText"
+                    )
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(pillBrush)
-                            .clickable {
-                                activeTab = key
-                                if (key == "events") {
-                                    selectedCategoryId = null
-                                    selectedNetworkId = null
-                                    favoritesOnly = false
-                                }
-                            },
+                            .height(41.dp)
+                            .then(tabTap)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Brush.horizontalGradient(listOf(tabBgStart, tabBgEnd)))
+                            .border(1.dp, tabBorderColor, RoundedCornerShape(10.dp)),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (selected) Color.White else Color(0xFF94A3B8),
+                            tint = tabTextColor,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = label,
-                            color = if (selected) Color.White else Color(0xFFCBD5E1),
+                            color = tabTextColor,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                             maxLines = 1
                         )
                     }
                 }
             }
 
-            // Expandable Search Bar
-            AnimatedVisibility(visible = showSearch) {
+            // Smooth Expandable Glass Search Bar
+            AnimatedVisibility(
+                visible = showSearch,
+                enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)) + slideInVertically(tween(220)) { -it / 3 },
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(200)) + slideOutVertically(tween(180)) { -it / 3 }
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .height(44.dp)
+                        .height(45.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF101523))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp),
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xEB111829), Color(0xEB0C111E))
+                            )
+                        )
+                        .border(
+                            1.dp,
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF38BDF8).copy(alpha = 0.40f), Color.White.copy(alpha = 0.12f))
+                            ),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Search, null, tint = Color(0xFFCBD5E1), modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(Icons.Rounded.Search, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(9.dp))
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
@@ -1357,18 +1586,27 @@ fun LiveTvScreen(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                            cursorBrush = SolidColor(Color(0xFF3B82F6)),
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                            cursorBrush = SolidColor(Color(0xFF38BDF8)),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                     if (searchQuery.isNotEmpty()) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            "Clear",
-                            tint = AvoColors.TextMuted,
-                            modifier = Modifier.size(16.dp).clickable { searchQuery = "" }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable { searchQuery = "" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                "Clear",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1380,16 +1618,23 @@ fun LiveTvScreen(
                 ) {
                     items(EVENT_SPORT_FILTERS, key = { it.id }) { sf ->
                         val selected = selectedSportFilter == sf.id
+                        val (chipTap, _) = rememberLiveTapState(onClick = { selectedSportFilter = sf.id }, pressedScale = 0.94f)
+                        val chipBg by animateColorAsState(
+                            targetValue = if (selected) Color(0xFF1F2A44) else Color(0xB80C101C),
+                            animationSpec = tween(200),
+                            label = "sportChipBg"
+                        )
+                        val chipBorder by animateColorAsState(
+                            targetValue = if (selected) Color(0xFFFF2E55).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
+                            animationSpec = tween(200),
+                            label = "sportChipBorder"
+                        )
                         Row(
                             modifier = Modifier
+                                .then(chipTap)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) Color(0xFF1E293B) else Color(0xFF0C101B))
-                                .border(
-                                    1.dp,
-                                    if (selected) Color(0xFFFF2E55).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f),
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable { selectedSportFilter = sf.id }
+                                .background(chipBg)
+                                .border(1.dp, chipBorder, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1404,7 +1649,7 @@ fun LiveTvScreen(
                                 text = sf.label,
                                 color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                             )
                         }
                     }
@@ -1422,28 +1667,46 @@ fun LiveTvScreen(
                     )
                     items(statusItems, key = { it.first }) { (key, label, dotCol) ->
                         val selected = selectedStatusFilter == key
+                        val (statusTap, _) = rememberLiveTapState(onClick = { selectedStatusFilter = key }, pressedScale = 0.94f)
+                        val statusBg by animateColorAsState(
+                            targetValue = if (selected) Color(0xFF161F34) else Color(0xB80A0E18),
+                            animationSpec = tween(200),
+                            label = "statusChipBg"
+                        )
+                        val statusBorder by animateColorAsState(
+                            targetValue = if (selected) dotCol.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.13f),
+                            animationSpec = tween(200),
+                            label = "statusChipBorder"
+                        )
                         Row(
                             modifier = Modifier
+                                .then(statusTap)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) Color(0xFF151C2C) else Color(0xFF0A0E18))
-                                .border(
-                                    1.dp,
-                                    if (selected) dotCol.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable { selectedStatusFilter = key }
+                                .background(statusBg)
+                                .border(1.dp, statusBorder, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             when (key) {
-                                "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) Color.White else AvoColors.TextMuted, modifier = Modifier.size(14.dp))
+                                "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) dotCol else AvoColors.TextMuted, modifier = Modifier.size(14.dp))
                                 "live" -> Box(
-                                    modifier = Modifier
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(dotCol.copy(alpha = liveBadgePulse))
-                                )
+                                    modifier = Modifier.size(14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size((8f + 6f * radarRipple).dp)
+                                            .clip(CircleShape)
+                                            .background(dotCol.copy(alpha = (1f - radarRipple) * 0.45f))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dotCol.copy(alpha = liveBadgePulse))
+                                    )
+                                }
                                 "upcoming" -> Icon(Icons.Rounded.Event, null, tint = dotCol, modifier = Modifier.size(14.dp))
                                 else -> Icon(Icons.Rounded.Assignment, null, tint = dotCol, modifier = Modifier.size(14.dp))
                             }
@@ -1451,7 +1714,7 @@ fun LiveTvScreen(
                                 text = label,
                                 color = if (selected) Color.White else Color.White.copy(alpha = 0.80f),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                             )
                         }
                     }
@@ -1533,15 +1796,19 @@ fun LiveTvScreen(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            itemsIndexed(displayedEvents, key = { idx, ev -> "${idx}-${ev.id}" }) { _, ev ->
-                                LiveEventMatchCard(
-                                    event = ev,
-                                    nowMs = nowMs,
-                                    liveAlpha = liveBadgePulse,
-                                    resolving = resolvingEventId == ev.id,
-                                    serverBase = serverBase,
-                                    onWatch = { openEventPlayback(ev) }
-                                )
+                            itemsIndexed(displayedEvents, key = { idx, ev -> "${idx}-${ev.id}" }) { idx, ev ->
+                                Box(modifier = Modifier.liveStaggerEntrance(idx)) {
+                                    LiveEventMatchCard(
+                                        event = ev,
+                                        nowMs = nowMs,
+                                        liveAlpha = liveBadgePulse,
+                                        radarRipple = radarRipple,
+                                        sheenProgress = ctaSheenProgress,
+                                        resolving = resolvingEventId == ev.id,
+                                        serverBase = serverBase,
+                                        onWatch = { openEventPlayback(ev) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1592,7 +1859,9 @@ fun LiveTvScreen(
                             items(catRows.size, key = { "catrow-$it" }) { rowIdx ->
                                 val rowItems = catRows[rowIdx]
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .liveStaggerEntrance(rowIdx),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     rowItems.forEach { tile ->
@@ -1669,7 +1938,9 @@ fun LiveTvScreen(
                                 items(netRows.size, key = { "netrow-$it" }) { rowIdx ->
                                     val rowItems = netRows[rowIdx]
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .liveStaggerEntrance(rowIdx),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         rowItems.forEach { tile ->
@@ -1713,22 +1984,36 @@ fun LiveTvScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(16.dp))
-                                                .background(Color(0xFF0E1422))
-                                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(activeHeaderTile.glowColor.copy(alpha = 0.16f), Color(0xEB0E1422))
+                                                    )
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    Brush.horizontalGradient(
+                                                        listOf(activeHeaderTile.glowColor.copy(alpha = 0.36f), Color.White.copy(alpha = 0.10f))
+                                                    ),
+                                                    RoundedCornerShape(16.dp)
+                                                )
                                                 .padding(horizontal = 10.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
+                                            val (backTap, _) = rememberLiveTapState(
+                                                onClick = {
+                                                    selectedCategoryId = null
+                                                    selectedNetworkId = null
+                                                    favoritesOnly = false
+                                                },
+                                                pressedScale = 0.92f
+                                            )
                                             Row(
                                                 modifier = Modifier
+                                                    .then(backTap)
                                                     .clip(RoundedCornerShape(11.dp))
-                                                    .background(Color.White.copy(alpha = 0.07f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
-                                                    .clickable {
-                                                        selectedCategoryId = null
-                                                        selectedNetworkId = null
-                                                        favoritesOnly = false
-                                                    }
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(11.dp))
                                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1750,7 +2035,7 @@ fun LiveTvScreen(
                                                 )
                                                 Text(
                                                     text = "$subtitle · ${groupedChannels.size} channels",
-                                                    color = AvoColors.TextMuted,
+                                                    color = Color(0xFF94A3B8),
                                                     fontSize = 11.sp,
                                                     fontFamily = FontFamily.Monospace,
                                                     maxLines = 1
@@ -1758,27 +2043,37 @@ fun LiveTvScreen(
                                             }
                                         }
 
-                                        // Quick Horizontal Category Switcher matching webapp
+                                        // Quick Horizontal Category Switcher with animated color selection
                                         LazyRow(
                                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                                         ) {
                                             items(categoryTiles, key = { "catpill-${it.id}" }) { cat ->
                                                 val isSel = selectedNetworkId == null && selectedCategoryId == cat.id
+                                                val (pillTap, _) = rememberLiveTapState(
+                                                    onClick = {
+                                                        selectedNetworkId = null
+                                                        selectedCategoryId = cat.id
+                                                        favoritesOnly = cat.id == "Favorites"
+                                                    },
+                                                    pressedScale = 0.93f
+                                                )
+                                                val pillBg by animateColorAsState(
+                                                    targetValue = if (isSel) Color(0xFFE50914) else Color.White.copy(alpha = 0.06f),
+                                                    animationSpec = tween(200),
+                                                    label = "catPillBg"
+                                                )
+                                                val pillBorder by animateColorAsState(
+                                                    targetValue = if (isSel) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.11f),
+                                                    animationSpec = tween(200),
+                                                    label = "catPillBorder"
+                                                )
                                                 Row(
                                                     modifier = Modifier
                                                         .height(38.dp)
+                                                        .then(pillTap)
                                                         .clip(RoundedCornerShape(11.dp))
-                                                        .background(if (isSel) Color(0xFFE50914) else Color.White.copy(alpha = 0.05f))
-                                                        .border(
-                                                            1.dp,
-                                                            if (isSel) Color(0xFFE50914) else Color.White.copy(alpha = 0.10f),
-                                                            RoundedCornerShape(11.dp)
-                                                        )
-                                                        .clickable {
-                                                            selectedNetworkId = null
-                                                            selectedCategoryId = cat.id
-                                                            favoritesOnly = cat.id == "Favorites"
-                                                        }
+                                                        .background(pillBg)
+                                                        .border(1.dp, pillBorder, RoundedCornerShape(11.dp))
                                                         .padding(horizontal = 12.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1786,14 +2081,14 @@ fun LiveTvScreen(
                                                     Icon(
                                                         imageVector = cat.icon,
                                                         contentDescription = null,
-                                                        tint = if (isSel) Color.White else AvoColors.TextMuted,
+                                                        tint = if (isSel) Color.White else cat.glowColor,
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                     Text(
                                                         text = cat.label,
                                                         color = if (isSel) Color.White else Color(0xFFCBD5E1),
                                                         fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold
+                                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold
                                                     )
                                                 }
                                             }
@@ -1813,13 +2108,20 @@ fun LiveTvScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(18.dp))
+                                            .liveStaggerEntrance(0)
+                                            .clip(RoundedCornerShape(20.dp))
                                             .background(
                                                 Brush.linearGradient(
-                                                    listOf(Color(0x30E50914), Color(0x223B82F6), Color(0xEB0D121E))
+                                                    listOf(Color(0x38E50914), Color(0x262563EB), Color(0xF00B101D))
                                                 )
                                             )
-                                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                                            .border(
+                                                1.dp,
+                                                Brush.verticalGradient(
+                                                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
+                                                ),
+                                                RoundedCornerShape(20.dp)
+                                            )
                                             .padding(14.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
@@ -1827,25 +2129,37 @@ fun LiveTvScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Box(modifier = Modifier.width(116.dp)) {
+                                            Box(modifier = Modifier.width(118.dp)) {
                                                 ChannelPreviewThumbnail(
                                                     channel = spotlightEntry.primary,
                                                     serverBase = serverBase,
-                                                    compact = true
+                                                    compact = true,
+                                                    sheenProgress = ctaSheenProgress
                                                 )
                                             }
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                Text(
-                                                    text = "FEATURED BROADCAST · LIVE NOW",
-                                                    color = Color(0xFFFB7185),
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    letterSpacing = 0.7.sp
-                                                )
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFFFF2E55).copy(alpha = liveBadgePulse))
+                                                    )
+                                                    Text(
+                                                        text = "FEATURED BROADCAST · LIVE NOW",
+                                                        color = Color(0xFFFF7A93),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        letterSpacing = 0.7.sp
+                                                    )
+                                                }
                                                 Text(
                                                     text = spotlightEntry.displayName,
                                                     color = Color.White,
-                                                    fontSize = 16.sp,
+                                                    fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -1867,51 +2181,95 @@ fun LiveTvScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Row(
+                                            val (watchSpotTap, _) = rememberLiveTapState(
+                                                onClick = { handlePlayGroup(spotlightEntry) },
+                                                pressedScale = 0.96f
+                                            )
+                                            Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .height(40.dp)
-                                                    .clip(RoundedCornerShape(11.dp))
-                                                    .background(Color(0xFFE50914))
-                                                    .clickable { handlePlayGroup(spotlightEntry) },
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center
-                                            ) {
-                                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text("Watch Live", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                            }
-
-                                            Box(
-                                                modifier = Modifier
-                                                    .height(40.dp)
-                                                    .clip(RoundedCornerShape(11.dp))
-                                                    .background(Color.White.copy(alpha = 0.08f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
-                                                    .clickable {
-                                                        selectedNetworkId = null
-                                                        selectedCategoryId = "Cricket"
-                                                    }
-                                                    .padding(horizontal = 14.dp),
+                                                    .height(41.dp)
+                                                    .then(watchSpotTap)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(
+                                                        Brush.horizontalGradient(
+                                                            listOf(Color(0xFFFF0E3A), Color(0xFFD90429))
+                                                        )
+                                                    )
+                                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp)),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text("Cricket", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                                    val xStart = size.width * ctaSheenProgress
+                                                    drawRect(
+                                                        brush = Brush.horizontalGradient(
+                                                            listOf(Color.Transparent, Color.White.copy(alpha = 0.18f), Color.Transparent),
+                                                            startX = xStart - size.width * 0.28f,
+                                                            endX = xStart + size.width * 0.28f
+                                                        )
+                                                    )
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text("Watch Live", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                                }
                                             }
 
-                                            Box(
-                                                modifier = Modifier
-                                                    .height(40.dp)
-                                                    .clip(RoundedCornerShape(11.dp))
-                                                    .background(Color.White.copy(alpha = 0.08f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
-                                                    .clickable {
-                                                        selectedNetworkId = null
-                                                        selectedCategoryId = "Football"
-                                                    }
-                                                    .padding(horizontal = 14.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text("Football", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            if (spotlightEntry.feeds.size > 1) {
+                                                val (spotSrvTap, _) = rememberLiveTapState(
+                                                    onClick = { openGroupServerPicker(spotlightEntry) },
+                                                    pressedScale = 0.94f
+                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .height(41.dp)
+                                                        .then(spotSrvTap)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color(0x2838BDF8))
+                                                        .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(12.dp))
+                                                        .padding(horizontal = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Dns, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(14.dp))
+                                                    Text("${spotlightEntry.feeds.size} Servers", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .height(41.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color.White.copy(alpha = 0.08f))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            selectedNetworkId = null
+                                                            selectedCategoryId = "Cricket"
+                                                        }
+                                                        .padding(horizontal = 14.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text("Cricket", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .height(41.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color.White.copy(alpha = 0.08f))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            selectedNetworkId = null
+                                                            selectedCategoryId = "Football"
+                                                        }
+                                                        .padding(horizontal = 14.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text("Football", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                }
                                             }
                                         }
                                     }
@@ -1989,7 +2347,9 @@ fun LiveTvScreen(
                                 items(cardRows.size, key = { "chgrid-$it" }) { rowIdx ->
                                     val pair = cardRows[rowIdx]
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .liveStaggerEntrance(rowIdx),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         pair.forEach { entry ->
@@ -2003,6 +2363,7 @@ fun LiveTvScreen(
                                                 isFav = isFav,
                                                 resolving = resolvingChannelId == entry.primary.id,
                                                 serverBase = serverBase,
+                                                liveAlpha = liveBadgePulse,
                                                 modifier = Modifier.weight(1f),
                                                 onToggleFav = {
                                                     if (isFav) {
@@ -2011,6 +2372,7 @@ fun LiveTvScreen(
                                                         onToggleFavoriteChannel(entry.primary.id)
                                                     }
                                                 },
+                                                onOpenServerPicker = { openGroupServerPicker(entry) },
                                                 onPlay = { handlePlayGroup(entry) }
                                             )
                                         }
@@ -2051,92 +2413,398 @@ fun LiveTvScreen(
             }
         }
 
-    // Multi-Feed Stream Picker Sheet
+    // Enhanced Glassmorphic Multi-Feed Live TV Server Picker Sheet
     if (pickerFeeds.isNotEmpty()) {
-        ModalBottomSheet(
-            onDismissRequest = { pickerFeeds = emptyList() },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF0D111D),
-            contentColor = Color.White
-        ) {
+        LiveTvServerPickerSheet(
+            title = pickerTitle,
+            subtitle = pickerSubtitle,
+            feeds = pickerFeeds,
+            resolvingChannelId = resolvingChannelId,
+            serverBase = serverBase,
+            liveAlpha = liveBadgePulse,
+            onDismiss = {
+                pickerFeeds = emptyList()
+                pickerPendingSiblings = emptyList()
+            },
+            onSelectFeed = { chosen ->
+                val pendingSiblings = pickerPendingSiblings
+                val siblings = (pickerFeeds + pendingSiblings).filter { it.streamUrl != chosen.streamUrl }
+                pickerFeeds = emptyList()
+                pickerPendingSiblings = emptyList()
+                openChannelPlayback(chosen, overrideTitle = pickerTitle, siblingFeeds = siblings)
+            }
+        )
+    }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LiveTvServerPickerSheet(
+    title: String,
+    subtitle: String,
+    feeds: List<LiveChannel>,
+    resolvingChannelId: String?,
+    serverBase: String,
+    liveAlpha: Float,
+    onDismiss: () -> Unit,
+    onSelectFeed: (LiveChannel) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val firstLogo = remember(feeds) { feeds.firstOrNull { !it.logo.isNullOrBlank() }?.logo }
+    val logoCandidates = remember(firstLogo, serverBase) { buildLogoCandidates(firstLogo, serverBase) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF090D18),
+        contentColor = Color.White,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.24f))
+            )
+        }
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Subtle top ambient glass glow inside the picker sheet
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(130.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0x24E50914), Color(0x1438BDF8), Color.Transparent)
+                        )
+                    )
+            )
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = pickerTitle,
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = pickerSubtitle.ifBlank { "Select broadcast feed (${pickerFeeds.size} available)" },
-                    color = AvoColors.TextMuted,
-                    fontSize = 12.sp
-                )
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                // Header Row: Emblem + Title + Server Count + Glass Close Orb
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    itemsIndexed(pickerFeeds, key = { idx, feed -> "${idx}-${feed.id}-${feed.streamUrl}" }) { _, feed ->
-                        val isResolvingThis = resolvingChannelId == feed.id
-                        val isLazy = feed.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    Brush.horizontalGradient(listOf(Color(0xFF151C2E), Color(0xFF111726)))
-                                )
-                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-                                .clickable(enabled = resolvingChannelId == null) {
-                                    val chosen = feed
-                                    val pendingSiblings = pickerPendingSiblings
-                                    val siblings = (pickerFeeds + pendingSiblings).filter { it.streamUrl != chosen.streamUrl }
-                                    pickerFeeds = emptyList()
-                                    pickerPendingSiblings = emptyList()
-                                    openChannelPlayback(chosen, overrideTitle = pickerTitle, siblingFeeds = siblings)
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.linearGradient(listOf(Color(0xFF172036), Color(0xFF0F1524)))
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (logoCandidates.isNotEmpty()) {
+                            ResilientUrlImage(
+                                urls = logoCandidates,
+                                contentDescription = title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(6.dp),
+                                fallbackContent = {
+                                    Icon(Icons.Rounded.Dns, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(22.dp))
                                 }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Dns, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(22.dp))
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFF0E3A).copy(alpha = 0.18f))
-                                    .border(1.dp, Color(0xFFFF2E55).copy(alpha = 0.4f), CircleShape),
+                                    .background(Color(0xFF10B981).copy(alpha = liveAlpha))
+                            )
+                            Text(
+                                text = subtitle.ifBlank { "Select broadcast feed (${feeds.size} servers)" },
+                                color = Color(0xFF94A3B8),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    val (closeTap, _) = rememberLiveTapState(onClick = onDismiss, pressedScale = 0.88f)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .then(closeTap)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                // Auto-Failover Info Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0x1E10B981), Color(0x1838BDF8))
+                            )
+                        )
+                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Bolt, null, tint = Color(0xFF34D399), modifier = Modifier.size(15.dp))
+                    Text(
+                        text = "Auto-failover enabled · Best broadcast servers ranked first",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    itemsIndexed(feeds, key = { idx, feed -> "${idx}-${feed.id}-${feed.streamUrl}" }) { idx, feed ->
+                        val isResolvingThis = resolvingChannelId == feed.id
+                        val isLazy = feed.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
+                        val isPrimaryBest = idx == 0
+                        val formatTag = when {
+                            feed.format.equals("dash", true) || feed.streamUrl.contains(".mpd", true) -> "DASH"
+                            feed.format.equals("ts", true) || feed.streamUrl.contains(".ts", true) -> "MPEG-TS"
+                            feed.format.equals("hls", true) || feed.streamUrl.contains("m3u8", true) -> "HLS"
+                            isLazy -> "LIVE FEED"
+                            else -> "STREAM"
+                        }
+                        val sourceName = sanitizeSourceDisplayName(feed.playlistName, "Broadcast")
+                        val totalFallbacks = feed.fallbackUrls.size + 1
+                        val (rowTap, pressed) = rememberLiveTapState(
+                            onClick = { if (resolvingChannelId == null) onSelectFeed(feed) },
+                            pressedScale = 0.975f
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liveStaggerEntrance(idx)
+                                .then(rowTap)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    when {
+                                        pressed -> Brush.horizontalGradient(listOf(Color(0xFF1D2742), Color(0xFF141C30)))
+                                        isPrimaryBest -> Brush.horizontalGradient(listOf(Color(0x2AE50914), Color(0xFF12192C), Color(0xFF0E1422)))
+                                        else -> Brush.horizontalGradient(listOf(Color(0xFF121829), Color(0xFF0D1220)))
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    when {
+                                        isPrimaryBest -> Color(0xFFFF2E55).copy(alpha = 0.45f)
+                                        isResolvingThis -> Color(0xFF38BDF8).copy(alpha = 0.6f)
+                                        else -> Color.White.copy(alpha = 0.11f)
+                                    },
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .padding(horizontal = 13.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Server Index / Play Orb
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isPrimaryBest) {
+                                            Brush.linearGradient(listOf(Color(0xFFFF2E55), Color(0xFFE50914)))
+                                        } else {
+                                            Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF131B2E)))
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isPrimaryBest) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f),
+                                        CircleShape
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isResolvingThis) {
-                                    Material3ExpressiveLoader(size = 18.dp, color = Color(0xFFFF2E55))
+                                    Material3ExpressiveLoader(size = 18.dp, color = Color.White)
                                 } else {
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(feed.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val feedCountLabel = if (isLazy) "Lazy resolve · Live stream" else "${feed.fallbackUrls.size + 1} auto-fallback streams"
-                                Text(
-                                    text = "${feed.playlistName} · $feedCountLabel",
-                                    color = AvoColors.TextMuted,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = feed.name,
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isPrimaryBest) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0x33FF2E55))
+                                                .border(1.dp, Color(0x77FF2E55), RoundedCornerShape(5.dp))
+                                                .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                        ) {
+                                            Text(
+                                                text = "BEST",
+                                                color = Color(0xFFFF8CA0),
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = 0.5.sp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    // Source pill
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.White.copy(alpha = 0.07f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = sourceName,
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    // Protocol / mode pill
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isLazy) Color(0x2238BDF8) else Color(0x2210B981))
+                                            .border(
+                                                1.dp,
+                                                if (isLazy) Color(0x5538BDF8) else Color(0x5510B981),
+                                                RoundedCornerShape(6.dp)
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isLazy) "$formatTag · Fast Resolve" else "$formatTag · Direct ($totalFallbacks)",
+                                            color = if (isLazy) Color(0xFF7DD3FC) else Color(0xFF6EE7B7),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
+
+                            // 4-Bar Animated Signal Strength Indicator
+                            LiveSignalBars(
+                                activeBars = when {
+                                    isPrimaryBest -> 4
+                                    !isLazy -> 3
+                                    else -> 3
+                                },
+                                tint = if (isPrimaryBest) Color(0xFF34D399) else Color(0xFF38BDF8)
+                            )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }
+}
+
+@Composable
+private fun LiveSignalBars(activeBars: Int, tint: Color) {
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        modifier = Modifier.padding(start = 2.dp)
+    ) {
+        val heights = listOf(6.dp, 9.dp, 12.dp, 15.dp)
+        heights.forEachIndexed { idx, h ->
+            val lit = idx < activeBars
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (lit) tint else Color.White.copy(alpha = 0.16f))
+            )
+        }
+    }
+}
+
+@Composable
+private fun Modifier.liveStaggerEntrance(index: Int): Modifier {
+    val cappedIndex = index.coerceIn(0, 8)
+    val alpha = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(24f) }
+    val scale = remember { Animatable(0.965f) }
+
+    LaunchedEffect(Unit) {
+        delay(cappedIndex * 26L)
+        launch { alpha.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
+        launch { offsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) }
+        launch { scale.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) }
+    }
+
+    return this.graphicsLayer {
+        this.alpha = alpha.value
+        this.translationY = offsetY.value
+        this.scaleX = scale.value
+        this.scaleY = scale.value
     }
 }
 
@@ -2156,27 +2824,43 @@ private fun LiveHubGlassTile(
             .clip(RoundedCornerShape(22.dp))
             .background(
                 if (pressed || isActive) {
-                    Brush.verticalGradient(listOf(tile.glowColor.copy(alpha = 0.24f), Color(0xFF0E1422)))
+                    Brush.verticalGradient(listOf(tile.glowColor.copy(alpha = 0.28f), Color(0xFF0E1422)))
                 } else {
-                    Brush.verticalGradient(listOf(Color(0xFF101625), Color(0xFF0A0F1A)))
+                    Brush.verticalGradient(listOf(tile.glowColor.copy(alpha = 0.09f), Color(0xFF0E1422), Color(0xFF080C16)))
                 }
             )
             .border(
                 1.dp,
-                if (isActive) tile.glowColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.11f),
+                if (isActive || pressed) {
+                    Brush.verticalGradient(listOf(tile.glowColor.copy(alpha = 0.75f), tile.glowColor.copy(alpha = 0.20f)))
+                } else {
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f)))
+                },
                 RoundedCornerShape(22.dp)
             )
             .padding(horizontal = 8.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        LiveCategoryOrb(tile = tile, sizeDp = 54, serverBase = serverBase)
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(tile.glowColor.copy(alpha = 0.34f), Color.Transparent)
+                        )
+                    )
+            )
+            LiveCategoryOrb(tile = tile, sizeDp = 54, serverBase = serverBase)
+        }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = tile.label,
                 color = Color.White,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2184,7 +2868,7 @@ private fun LiveHubGlassTile(
             if (showCount) {
                 Text(
                     text = "${tile.count} ch",
-                    color = AvoColors.TextMuted,
+                    color = Color(0xFF94A3B8),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace
                 )
@@ -2197,7 +2881,8 @@ private fun LiveHubGlassTile(
 private fun ChannelPreviewThumbnail(
     channel: LiveChannel,
     serverBase: String,
-    compact: Boolean = false
+    compact: Boolean = false,
+    sheenProgress: Float = -1f
 ) {
     val (glowPrimary, glowSecondary) = remember(channel.group, channel.name) {
         resolvePreviewAccent(channel.group, channel.name)
@@ -2218,7 +2903,7 @@ private fun ChannelPreviewThumbnail(
             .aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF060911))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -2226,14 +2911,14 @@ private fun ChannelPreviewThumbnail(
                 brush = Brush.radialGradient(
                     colors = listOf(glowPrimary, Color.Transparent),
                     center = Offset(size.width * 0.8f, size.height * 0.2f),
-                    radius = size.maxDimension * 0.8f
+                    radius = size.maxDimension * 0.85f
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(glowSecondary, Color.Transparent),
                     center = Offset(size.width * 0.18f, size.height * 0.85f),
-                    radius = size.maxDimension * 0.7f
+                    radius = size.maxDimension * 0.75f
                 )
             )
             val step = 22.dp.toPx()
@@ -2246,6 +2931,16 @@ private fun ChannelPreviewThumbnail(
             while (y < size.height) {
                 drawLine(Color.White.copy(alpha = 0.04f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                 y += step
+            }
+            if (sheenProgress in -0.5f..1.5f) {
+                val xStart = size.width * sheenProgress
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent),
+                        startX = xStart - size.width * 0.30f,
+                        endX = xStart + size.width * 0.30f
+                    )
+                )
             }
         }
 
@@ -2277,8 +2972,8 @@ private fun ChannelInitialsFallback(initials: String, group: String, compact: Bo
             modifier = Modifier
                 .size(if (compact) 36.dp else 44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                .background(Color.White.copy(alpha = 0.09f))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -2307,35 +3002,88 @@ private fun LiveChannelGridCard(
     isFav: Boolean,
     resolving: Boolean,
     serverBase: String,
+    liveAlpha: Float,
     modifier: Modifier = Modifier,
     onToggleFav: () -> Unit,
+    onOpenServerPicker: () -> Unit,
     onPlay: () -> Unit
 ) {
     val channel = entry.primary
-    val (tapMod, pressed) = rememberLiveTapState(onClick = onPlay, pressedScale = 0.97f)
+    val (tapMod, pressed) = rememberLiveTapState(onClick = onPlay, pressedScale = 0.965f)
+    val favScale by animateFloatAsState(
+        targetValue = if (isFav) 1.12f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "favHeartBounce"
+    )
+
     Column(
         modifier = modifier
             .then(tapMod)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (pressed) Color(0xFF161F34) else Color(0xD90F1524))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(17.dp))
+            .background(
+                if (pressed) {
+                    Brush.verticalGradient(listOf(Color(0xFF1A233A), Color(0xFF101727)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xEB111829), Color(0xEB0A0F1A)))
+                }
+            )
+            .border(
+                1.dp,
+                if (pressed) {
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)))
+                } else {
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f)))
+                },
+                RoundedCornerShape(17.dp)
+            )
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             ChannelPreviewThumbnail(channel = channel, serverBase = serverBase)
 
-            // Favorite overlay button
+            // LIVE micro corner badge
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF2E55).copy(alpha = liveAlpha))
+                )
+                Text(
+                    text = "LIVE",
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.5.sp
+                )
+            }
+
+            // Favorite overlay button with spring pop
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
                     .size(30.dp)
+                    .graphicsLayer {
+                        scaleX = favScale
+                        scaleY = favScale
+                    }
                     .clip(CircleShape)
                     .background(if (isFav) Color(0xFFE50914) else Color.Black.copy(alpha = 0.72f))
                     .border(
                         1.dp,
-                        if (isFav) Color(0xFFE50914) else Color.White.copy(alpha = 0.20f),
+                        if (isFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.20f),
                         CircleShape
                     )
                     .clickable { onToggleFav() },
@@ -2369,7 +3117,7 @@ private fun LiveChannelGridCard(
                 text = entry.displayName,
                 color = Color.White,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2386,7 +3134,7 @@ private fun LiveChannelGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.White.copy(alpha = 0.07f))
+                .background(Color.White.copy(alpha = 0.08f))
         )
 
         Row(
@@ -2406,18 +3154,36 @@ private fun LiveChannelGridCard(
                 )
                 Text(
                     text = "Ready",
-                    color = Color(0xFF94A3B8),
+                    color = Color(0xFFA7F3D0),
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
             if (entry.feeds.size > 1) {
-                Text(
-                    text = "${entry.feeds.size} feeds",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0x2238BDF8))
+                        .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(7.dp))
+                        .clickable { onOpenServerPicker() }
+                        .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "${entry.feeds.size} feeds",
+                        color = Color(0xFF7DD3FC),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Choose server",
+                        tint = Color(0xFF7DD3FC),
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             }
         }
     }
@@ -2428,12 +3194,15 @@ private fun LiveEventMatchCard(
     event: LiveEventItem,
     nowMs: Long,
     liveAlpha: Float,
+    radarRipple: Float,
+    sheenProgress: Float,
     resolving: Boolean,
     serverBase: String,
     onWatch: () -> Unit
 ) {
     val (tapMod, pressed) = rememberLiveTapState(onClick = onWatch, pressedScale = 0.985f)
     val isTeamMatch = event.teamA.isNotBlank() && event.teamB.isNotBlank()
+    val isLive = event.status == "live"
 
     val statusTimerText = remember(event.id, event.status, event.startTimeMs, event.endTimeMs, event.statusText, nowMs) {
         when (event.status) {
@@ -2459,22 +3228,35 @@ private fun LiveEventMatchCard(
         }
     }
 
-    val cardBorderColor = when (event.status) {
-        "live" -> Color(0xFFFF2E55).copy(alpha = 0.28f)
-        "upcoming" -> Color(0xFF3B82F6).copy(alpha = 0.22f)
-        else -> Color.White.copy(alpha = 0.10f)
+    val cardBorderBrush = when (event.status) {
+        "live" -> Brush.linearGradient(
+            listOf(
+                Color(0xFFFF2E55).copy(alpha = 0.25f + 0.30f * liveAlpha),
+                Color(0xFF38BDF8).copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.10f)
+            )
+        )
+        "upcoming" -> Brush.linearGradient(
+            listOf(Color(0xFF3B82F6).copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f))
+        )
+        else -> Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f))
+        )
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(tapMod)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(
-                if (pressed) SolidColor(Color(0xFF101626))
-                else Brush.verticalGradient(listOf(Color(0xFF0E1422), Color(0xFF090D16)))
+                when {
+                    pressed -> Brush.verticalGradient(listOf(Color(0xFF151E33), Color(0xFF0C1220)))
+                    isLive -> Brush.verticalGradient(listOf(Color(0x22E50914), Color(0xFF0F1627), Color(0xFF090D16)))
+                    else -> Brush.verticalGradient(listOf(Color(0xFF101626), Color(0xFF090D16)))
+                }
             )
-            .border(1.dp, cardBorderColor, RoundedCornerShape(18.dp))
+            .border(1.dp, cardBorderBrush, RoundedCornerShape(20.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -2489,19 +3271,36 @@ private fun LiveEventMatchCard(
                 modifier = Modifier.weight(1f)
             ) {
                 val dotColor = when (event.status) {
-                    "live" -> Color(0xFFFF2E55).copy(alpha = liveAlpha)
+                    "live" -> Color(0xFFFF2E55)
                     "upcoming" -> Color(0xFF3B82F6)
                     else -> Color(0xFF64748B)
                 }
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
+                if (isLive) {
+                    Box(modifier = Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size((7f + 7f * radarRipple).dp)
+                                .clip(CircleShape)
+                                .background(dotColor.copy(alpha = (1f - radarRipple) * 0.48f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor.copy(alpha = liveAlpha))
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
                 Text(
                     text = statusTimerText,
-                    color = if (event.status == "live") Color(0xFFF8FAFC) else Color(0xFFCBD5E1),
+                    color = if (isLive) Color(0xFFF8FAFC) else Color(0xFFCBD5E1),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
@@ -2512,14 +3311,14 @@ private fun LiveEventMatchCard(
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(7.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = event.matchType.ifBlank { event.category }.uppercase(),
-                    color = Color(0xFF94A3B8),
+                    color = Color(0xFFCBD5E1),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.7.sp
@@ -2543,8 +3342,9 @@ private fun LiveEventMatchCard(
                     TeamCircularEmblem(
                         imageUrl = event.teamAFlag ?: event.imageUrl,
                         fallbackLabel = event.teamA,
-                        sizeDp = 42,
-                        serverBase = serverBase
+                        sizeDp = 44,
+                        serverBase = serverBase,
+                        liveHalo = isLive
                     )
                     Text(
                         text = event.teamA,
@@ -2558,19 +3358,29 @@ private fun LiveEventMatchCard(
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier.padding(horizontal = 8.dp)
                 ) {
-                    Text(
-                        text = "vs",
-                        color = Color(0xFF64748B),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "VS",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
                     if (event.score.isNotBlank()) {
                         Text(
                             text = event.score,
                             color = Color(0xFF8DE084),
-                            fontSize = 10.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
@@ -2603,8 +3413,9 @@ private fun LiveEventMatchCard(
                     TeamCircularEmblem(
                         imageUrl = event.teamBFlag ?: event.imageUrl,
                         fallbackLabel = event.teamB,
-                        sizeDp = 42,
-                        serverBase = serverBase
+                        sizeDp = 44,
+                        serverBase = serverBase,
+                        liveHalo = isLive
                     )
                 }
             }
@@ -2619,9 +3430,10 @@ private fun LiveEventMatchCard(
                 TeamCircularEmblem(
                     imageUrl = event.imageUrl ?: event.teamAFlag,
                     fallbackLabel = event.title,
-                    sizeDp = 46,
+                    sizeDp = 48,
                     serverBase = serverBase,
-                    darkRing = true
+                    darkRing = true,
+                    liveHalo = isLive
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(horizontalAlignment = Alignment.Start) {
@@ -2660,37 +3472,53 @@ private fun LiveEventMatchCard(
             else -> "Watch Event"
         }
 
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(45.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(13.dp))
                 .background(ctaBrush)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(13.dp))
                 .clickable(enabled = !resolving) { onWatch() },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            contentAlignment = Alignment.Center
         ) {
-            if (resolving) {
-                Material3ExpressiveLoader(size = 20.dp, color = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Loading Streams...", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-            } else {
-                Icon(
-                    imageVector = if (isUpcomingNoStream) Icons.Rounded.Event else Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(if (isUpcomingNoStream) 18.dp else 20.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = ctaLabel,
-                    color = Color.White,
-                    fontSize = if (isUpcomingNoStream) 13.sp else 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (isLive && !resolving) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val xStart = size.width * sheenProgress
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, Color.White.copy(alpha = 0.17f), Color.Transparent),
+                            startX = xStart - size.width * 0.28f,
+                            endX = xStart + size.width * 0.28f
+                        )
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (resolving) {
+                    Material3ExpressiveLoader(size = 20.dp, color = Color.White)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Loading Streams...", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(
+                        imageVector = if (isUpcomingNoStream) Icons.Rounded.Event else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isUpcomingNoStream) 18.dp else 20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = ctaLabel,
+                        color = Color.White,
+                        fontSize = if (isUpcomingNoStream) 13.sp else 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -2702,19 +3530,25 @@ private fun TeamCircularEmblem(
     fallbackLabel: String,
     sizeDp: Int,
     serverBase: String,
-    darkRing: Boolean = false
+    darkRing: Boolean = false,
+    liveHalo: Boolean = false
 ) {
     val initials = remember(fallbackLabel) {
         fallbackLabel.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")
             .ifBlank { "TV" }
     }
     val urls = remember(imageUrl, serverBase) { buildLogoCandidates(imageUrl, serverBase) }
+    val ringBorder = if (liveHalo) {
+        Brush.linearGradient(listOf(Color(0xFFFF4D6D).copy(alpha = 0.72f), Color(0xFF38BDF8).copy(alpha = 0.55f)))
+    } else {
+        SolidColor(Color.White.copy(alpha = 0.25f))
+    }
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
             .background(if (darkRing) Color(0xFF101624) else Color.White)
-            .border(1.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+            .border(if (liveHalo) 2.dp else 1.5.dp, ringBorder, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (urls.isNotEmpty()) {
