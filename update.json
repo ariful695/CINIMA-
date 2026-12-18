@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.333",
-  "latestVersionCode": 333,
+  "latestVersion": "1.2.334",
+  "latestVersionCode": 334,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.333-333/AVOPLAY.apk",
-  "sha256": "873e89ba0060fbbefbd4589654d73f89909835668555b6ecd88c9751a3d7fbd2",
-  "fileSizeBytes": 20966535,
-  "releaseNotes": "• feat(player): enhance DRM support and stream proxy routing\n• feat: improve torrent prewarming and stream language filtering\n• feat(player): enhance playback position and metadata tracking",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.334-334/AVOPLAY.apk",
+  "sha256": "66d514f9a70e161181c39434a5d32e7ebea995d1384105cf3bf61f7593c5df18",
+  "fileSizeBytes": 20982919,
+  "releaseNotes": "• feat(streams): optimize stream filtering and torrent fast-start playback\n• feat(player): enhance DRM support and stream proxy routing\n• feat: improve torrent prewarming and stream language filtering",
   "forceUpdate": false,
-  "updatedAt": "2026-12-18T13:56:50.488Z"
+  "updatedAt": "2026-12-18T16:21:52.699Z"
 }
