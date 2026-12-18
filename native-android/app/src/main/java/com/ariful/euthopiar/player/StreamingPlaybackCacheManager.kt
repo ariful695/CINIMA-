@@ -13,17 +13,21 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Euthopiar-inspired prebuffering, disk SimpleCache & RAM-aware ExoPlayer LoadControl manager:
- * - Persistent LRU stream_cache (64MB-350MB) for instant scrub-back & segment caching
- * - RAM-aware DefaultLoadControl scaled from device memoryClass & user buffer preference
- * - Asynchronous background prebuffering (TLS+TCP socket + initial 384KB head warmup)
- * - Live download throughput estimator (KB/s) via Media3 TransferListener
+ * Prebuffering, disk SimpleCache, shared BandwidthMeter & RAM-aware ExoPlayer LoadControl manager:
+ * - Persistent LRU stream_cache (64MB-350MB) initialized off main thread for zero-jank launch
+ * - Shared DefaultBandwidthMeter so HLS/DASH starts on the optimal bitrate immediately
+ * - Fast-start DefaultLoadControl (450ms VOD / 250ms Live) with deep sustained buffer
+ * - Recursive HLS prewarming (master -> variant -> first segment CDN host TLS+DNS warmup)
  */
 @OptIn(UnstableApi::class)
 object StreamingPlaybackCacheManager {
@@ -31,6 +35,7 @@ object StreamingPlaybackCacheManager {
     private const val MIN_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
     private const val MAX_CACHE_SIZE_BYTES = 350L * 1024L * 1024L
     private const val DEFAULT_CACHE_SIZE_BYTES = 160L * 1024L * 1024L
+    private const val PREWARM_DEDUP_MS = 30_000L
 
     @Volatile
     private var configuredMaxCacheSizeBytes: Long = DEFAULT_CACHE_SIZE_BYTES
@@ -41,7 +46,11 @@ object StreamingPlaybackCacheManager {
     @Volatile
     private var databaseProvider: StandaloneDatabaseProvider? = null
 
-    private val prebufferWarmExecutor = Executors.newFixedThreadPool(2)
+    @Volatile
+    private var sharedBandwidthMeter: DefaultBandwidthMeter? = null
+
+    private val prebufferWarmExecutor = Executors.newFixedThreadPool(4)
+    private val recentPrewarms = ConcurrentHashMap<String, Long>()
     private val lastTransferBytes = AtomicLong(0L)
     private val lastTransferWindowMs = AtomicLong(System.currentTimeMillis())
 
@@ -66,6 +75,25 @@ object StreamingPlaybackCacheManager {
         }
     }
 
+    @Synchronized
+    fun getBandwidthMeter(context: Context): DefaultBandwidthMeter {
+        return sharedBandwidthMeter ?: DefaultBandwidthMeter.Builder(context.applicationContext)
+            .setResetOnNetworkTypeChange(true)
+            .build()
+            .also { sharedBandwidthMeter = it }
+    }
+
+    /** Pre-initializes SimpleCache & BandwidthMeter off the main UI thread so player startup has zero disk I/O stall. */
+    fun warmCacheAsync(context: Context) {
+        val appCtx = context.applicationContext
+        prebufferWarmExecutor.execute {
+            runCatching {
+                getCache(appCtx)
+                getBandwidthMeter(appCtx)
+            }
+        }
+    }
+
     fun createCacheDataSourceFactory(
         context: Context,
         upstreamFactory: DataSource.Factory
@@ -81,7 +109,7 @@ object StreamingPlaybackCacheManager {
         context: Context,
         bufferMbPref: Int,
         isLive: Boolean,
-        startupPrebufferSeconds: Int = 2
+        startupPrebufferSeconds: Int = 1
     ): DefaultLoadControl {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
@@ -102,11 +130,11 @@ object StreamingPlaybackCacheManager {
         }
         val maxBufferMs = when {
             isLive -> 12_000
-            else -> (bufferMbPref * 1_000).coerceIn(25_000, 90_000)
+            else -> (bufferMbPref * 1_000).coerceIn(28_000, 90_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 2) 850 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 350 else startupMs
-        val rebufferMs = if (isLive) 1_000 else (playStartMs + 950).coerceAtMost(4_500)
+        val startupMs = if (startupPrebufferSeconds <= 2) 450 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 250 else startupMs
+        val rebufferMs = if (isLive) 850 else (playStartMs + 700).coerceAtMost(3_500)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
@@ -142,35 +170,92 @@ object StreamingPlaybackCacheManager {
         }
     }
 
+    private fun extractFirstHlsFollowUpUrl(playlistText: String, basePlaylistUrl: String): Pair<String, Boolean>? {
+        val lines = playlistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        var isMaster = false
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                isMaster = true
+                continue
+            }
+            if (!line.startsWith("#") && isMaster) {
+                val resolved = runCatching { URL(URL(basePlaylistUrl), line).toString() }.getOrNull()
+                if (!resolved.isNullOrBlank()) return resolved to true
+            }
+            if (line.startsWith("#EXT-X-MAP:", ignoreCase = true)) {
+                val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1)
+                if (!uriMatch.isNullOrBlank()) {
+                    val resolved = runCatching { URL(URL(basePlaylistUrl), uriMatch).toString() }.getOrNull()
+                    if (!resolved.isNullOrBlank()) return resolved to false
+                }
+            }
+        }
+        val firstMedia = lines.firstOrNull { !it.startsWith("#") } ?: return null
+        val resolved = runCatching { URL(URL(basePlaylistUrl), firstMedia).toString() }.getOrNull() ?: return null
+        return resolved to false
+    }
+
+    private fun warmHttpHead(url: String, safeHeaders: Map<String, String>, maxBytes: Int): ByteArray? {
+        return try {
+            val reqBuilder = Request.Builder()
+                .url(url.substringBefore('#'))
+                .get()
+                .header("Range", "bytes=0-${maxBytes - 1}")
+            safeHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+            PlayerPlaybackNetworking.probeHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                if (!res.isSuccessful && res.code != 206) return null
+                val buf = ByteArray(16 * 1024)
+                val out = ByteArrayOutputStream()
+                var readTotal = 0
+                res.body?.byteStream()?.use { stream ->
+                    while (readTotal < maxBytes) {
+                        val r = stream.read(buf)
+                        if (r <= 0) break
+                        val take = minOf(r, maxBytes - readTotal)
+                        out.write(buf, 0, take)
+                        readTotal += take
+                    }
+                }
+                out.toByteArray()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     /**
-     * Background prebuffer warm-up: opens TCP/TLS sockets via shared ConnectionPool
-     * and prefetches manifest or first 384KB range for rapid startup & instant fallback switching.
+     * Background prebuffer warm-up: opens TCP/TLS sockets & DNS entries via shared ConnectionPool,
+     * prefetches initial 256KB head, and follows HLS master -> variant -> first segment CDN host
+     * so ExoPlayer sees 0ms connection setup on both manifest and video CDN.
      */
     fun prebufferHeadAsync(rawUrl: String, headers: Map<String, String> = emptyMap()) {
         val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
         if (!cleanUrl.startsWith("http", true)) return
         if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("remux=1", true)) return
 
+        val now = System.currentTimeMillis()
+        val prev = recentPrewarms[cleanUrl]
+        if (prev != null && now - prev < PREWARM_DEDUP_MS) return
+        recentPrewarms[cleanUrl] = now
+
         prebufferWarmExecutor.execute {
             try {
                 val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(merged)
-                val reqBuilder = Request.Builder()
-                    .url(cleanUrl.substringBefore('#'))
-                    .get()
-                    .header("Range", "bytes=0-393215")
-                safeHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-                PlayerPlaybackNetworking.probeHttpClient.newCall(reqBuilder.build()).execute().use { res ->
-                    if (res.isSuccessful || res.code == 206) {
-                        val buf = ByteArray(16 * 1024)
-                        var readTotal = 0
-                        res.body?.byteStream()?.use { stream ->
-                            while (readTotal < 384 * 1024) {
-                                val r = stream.read(buf)
-                                if (r <= 0) break
-                                readTotal += r
-                            }
-                        }
-                    }
+                val headBytes = warmHttpHead(cleanUrl, safeHeaders, 256 * 1024) ?: return@execute
+                if (headBytes.size < 7) return@execute
+                val headPrefix = String(headBytes, 0, minOf(headBytes.size, 32), Charsets.US_ASCII)
+                if (!headPrefix.contains("#EXTM3U", ignoreCase = true)) return@execute
+
+                // Follow HLS playlist up to 2 hops (Master -> Variant -> First segment / init)
+                val playlistText = String(headBytes, Charsets.UTF_8)
+                val firstHop = extractFirstHlsFollowUpUrl(playlistText, cleanUrl) ?: return@execute
+                if (firstHop.second) {
+                    val variantBytes = warmHttpHead(firstHop.first, safeHeaders, 128 * 1024) ?: return@execute
+                    val variantText = String(variantBytes, Charsets.UTF_8)
+                    val segHop = extractFirstHlsFollowUpUrl(variantText, firstHop.first) ?: return@execute
+                    warmHttpHead(segHop.first, safeHeaders, 192 * 1024)
+                } else {
+                    warmHttpHead(firstHop.first, safeHeaders, 192 * 1024)
                 }
             } catch (_: Throwable) {
             }
@@ -190,5 +275,6 @@ object StreamingPlaybackCacheManager {
         }
         simpleCache = null
         databaseProvider = null
+        sharedBandwidthMeter = null
     }
 }

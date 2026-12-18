@@ -443,9 +443,9 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 6_500L,
-    directFallbackTimeoutMs: Long = 1_500L,
-    initialSourceTimeoutMs: Long = 8_000L
+    plavioWaitTimeoutMs: Long = 2_800L,
+    directFallbackTimeoutMs: Long = 750L,
+    initialSourceTimeoutMs: Long = 6_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -504,9 +504,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 6_500L,
-    directFallbackTimeoutMs: Long = 1_500L,
-    initialSourceTimeoutMs: Long = 8_000L
+    plavioWaitTimeoutMs: Long = 2_800L,
+    directFallbackTimeoutMs: Long = 750L,
+    initialSourceTimeoutMs: Long = 6_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -536,8 +536,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val now = System.currentTimeMillis()
             val deadline = when {
                 allowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
+                !latest.plavioCompleted && !hasOtherDirect -> startedAt + maxOf(plavioWaitTimeoutMs, 4_200L)
                 !latest.plavioCompleted -> startedAt + plavioWaitTimeoutMs
-                else -> minOf(startedAt + 5_500L, (firstSourceAt ?: startedAt) + directFallbackTimeoutMs)
+                else -> minOf(startedAt + 4_500L, (firstSourceAt ?: startedAt) + directFallbackTimeoutMs)
             }
             val remaining = deadline - now
             if (remaining <= 0L) break

@@ -80,11 +80,19 @@ class AvoRepository(private val prefs: AppPreferences) {
         @Volatile
         var tmdbApiDirectBlocked: Boolean = false
 
+        private val sharedDispatcher: okhttp3.Dispatcher by lazy {
+            okhttp3.Dispatcher().apply {
+                maxRequests = 96
+                maxRequestsPerHost = 24
+            }
+        }
+
         private val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .dispatcher(sharedDispatcher)
                 .connectionPool(PlayerPlaybackNetworking.sharedConnectionPool)
                 .dns(PlayerPlaybackNetworking.playbackDns)
-                .connectTimeout(7, TimeUnit.SECONDS)
+                .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(22, TimeUnit.SECONDS)
                 .writeTimeout(12, TimeUnit.SECONDS)
                 .followRedirects(true)
@@ -93,6 +101,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                 .build()
         }
 
+        private val clientTimeout3s by lazy { sharedHttpClient.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build() }
+        private val clientTimeout5s by lazy { sharedHttpClient.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build() }
+        private val clientTimeout7s by lazy { sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).build() }
+        private val clientTimeout10s by lazy { sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
+        private val clientTimeout12s by lazy { sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build() }
+
+        private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
@@ -192,13 +207,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                 .header("Accept", "application/json, text/plain, */*")
                 .header("User-Agent", "AVOPLAY-Android/1.2 (Linux; Android)")
                 .build()
-            val customClient = if (timeoutReadSec != 22L) {
-                client.newBuilder()
-                    .connectTimeout(minOf(timeoutReadSec, 6L), TimeUnit.SECONDS)
+            val customClient = when (timeoutReadSec) {
+                22L -> client
+                3L -> clientTimeout3s
+                4L, 5L -> clientTimeout5s
+                6L, 7L -> clientTimeout7s
+                8L, 9L, 10L -> clientTimeout10s
+                11L, 12L -> clientTimeout12s
+                else -> client.newBuilder()
+                    .connectTimeout(minOf(timeoutReadSec, 5L), TimeUnit.SECONDS)
                     .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
                     .build()
-            } else {
-                client
             }
             customClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@withContext null
@@ -245,8 +264,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         val proxyUrl = "${baseUrl()}/api/tmdb$cleanEndpoint?language=en-US$suffix"
 
         if (!tmdbApiDirectBlocked) {
-            // 1. Direct TMDB API first with short 4s timeout so ISP blocks fail fast
-            getText(directUrl, 4)?.let { body ->
+            // 1. Direct TMDB API first with short 3s timeout so ISP blocks fail fast
+            getText(directUrl, 3)?.let { body ->
                 try {
                     return JSONObject(body)
                 } catch (_: Exception) {
@@ -1000,7 +1019,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        val directTimeoutSec = if (isPlavio) 5L else 5L
+        val directTimeoutSec = 4L
+        val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
+        val isFastPriorityDirect = isPlavio || addon.id in setOf(
+            "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
+            "stremio-showbox", "stremio-raghav-sources", "stremio-hianime"
+        )
         var activeMapping = initialMapping
         val attemptedSegs = HashSet<String>()
         var body: String? = null
@@ -1023,40 +1047,64 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val cached = sharedStremioBodyCache[endpointUrl]
                 val candidateBody = if (cached != null && now - cached.first < STREMIO_CACHE_TTL_MS) {
                     cached.second
-                } else if (isPlavio) {
-                    // Race PALVIO HD direct vs backend proxy after a short 1.6s direct head-start
-                    // so ISP blocks never stall playback for 10+ seconds
-                    val directJob = async { getText(endpointUrl, directTimeoutSec) }
-                    var winner: String? = kotlinx.coroutines.withTimeoutOrNull(1_650L) {
-                        directJob.await()
-                    }
-                    if (!hasValidStreams(winner)) {
-                        val proxyJob = async { getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 7) }
-                        if (directJob.isCompleted) {
-                            winner = proxyJob.await()
+                } else if (isFastPriorityDirect) {
+                    val proxyEndpoint = "${baseUrl()}/api/proxy?url=${encode(endpointUrl)}"
+                    if (hostLower.isNotBlank() && hostLower in proxyPreferredStremioHosts) {
+                        val proxyJob = async { getText(proxyEndpoint, 6) }
+                        val directJob = async { getText(endpointUrl, directTimeoutSec) }
+                        val proxyRes = kotlinx.coroutines.withTimeoutOrNull(1_600L) { proxyJob.await() }
+                        val winner = if (hasValidStreams(proxyRes)) {
+                            directJob.cancel()
+                            proxyRes
                         } else {
-                            val earlyDirect = kotlinx.coroutines.withTimeoutOrNull(1_200L) { directJob.await() }
-                            if (hasValidStreams(earlyDirect)) {
+                            val dRes = directJob.await()
+                            if (hasValidStreams(dRes)) {
+                                proxyPreferredStremioHosts.remove(hostLower)
                                 proxyJob.cancel()
-                                winner = earlyDirect
+                                dRes
                             } else {
-                                val proxyVal = proxyJob.await()
-                                winner = if (hasValidStreams(proxyVal)) {
-                                    directJob.cancel()
-                                    proxyVal
+                                proxyJob.await()
+                            }
+                        }
+                        if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
+                        winner
+                    } else {
+                        // Hedge direct vs backend proxy after a tiny 750ms (PALVIO HD) / 1000ms (direct addons) head start
+                        val hedgeDelayMs = if (isPlavio) 750L else 1_000L
+                        val directJob = async { getText(endpointUrl, directTimeoutSec) }
+                        var winner = kotlinx.coroutines.withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
+                        if (!hasValidStreams(winner)) {
+                            val proxyJob = async { getText(proxyEndpoint, 6) }
+                            if (directJob.isCompleted) {
+                                winner = proxyJob.await()
+                                if (hasValidStreams(winner) && hostLower.isNotBlank()) {
+                                    proxyPreferredStremioHosts.add(hostLower)
+                                }
+                            } else {
+                                val earlyDirect = kotlinx.coroutines.withTimeoutOrNull(1_100L) { directJob.await() }
+                                if (hasValidStreams(earlyDirect)) {
+                                    proxyJob.cancel()
+                                    winner = earlyDirect
                                 } else {
-                                    directJob.await()
+                                    val proxyVal = proxyJob.await()
+                                    if (hasValidStreams(proxyVal)) {
+                                        if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
+                                        directJob.cancel()
+                                        winner = proxyVal
+                                    } else {
+                                        winner = directJob.await()
+                                    }
                                 }
                             }
                         }
+                        if (hasValidStreams(winner)) {
+                            sharedStremioBodyCache[endpointUrl] = now to winner!!
+                        }
+                        winner
                     }
-                    if (hasValidStreams(winner)) {
-                        sharedStremioBodyCache[endpointUrl] = now to winner!!
-                    }
-                    winner
                 } else {
                     val directBody = getText(endpointUrl, directTimeoutSec)
-                    val fetched = directBody ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 7)
+                    val fetched = directBody ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 6)
                     if (hasValidStreams(fetched)) {
                         sharedStremioBodyCache[endpointUrl] = now to fetched!!
                     }
@@ -1527,6 +1575,34 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             } else null
 
+            // Wave 0 (Highest Priority): PALVIO HD fires immediately (0ms delay if imdbId cached/present)
+            if (plavioAddon != null) {
+                launch {
+                    try {
+                        val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
+                        val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
+                        val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
+                            { epMappingJob.await() }
+                        } else null
+                        val list = queryStremioAddon(plavioAddon, target, resolvedImdb, initialEpMap, lazyEpMap)
+                        plavioCompleted.set(true)
+                        emitBatch(list, emptyList(), forceEmit = true)
+                    } finally {
+                        plavioCompleted.set(true)
+                    }
+                }
+            }
+
+            // Wave 1: Fast-Lane Nuvio (Hindi/Bengali/English priority providers) at t=0ms without IMDb wait
+            if (hindiPriorityUrls.isNotEmpty()) {
+                launch {
+                    val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 6))
+                    if (fastRes.sources.isNotEmpty() || fastRes.subtitles.isNotEmpty()) {
+                        emitBatch(fastRes.sources, fastRes.subtitles)
+                    }
+                }
+            }
+
             // Wave CS: CloudStream backend execution across ALL enabled CloudStream repositories
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
@@ -1578,7 +1654,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 3: Remaining Stremio Addons fire immediately on IMDb ID without blocking on epMappingJob
             if (otherStremio.isNotEmpty()) {
                 launch {
-                    val resolvedImdb = imdbJob.await()
+                    val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
                     val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
                     val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
                         { epMappingJob.await() }

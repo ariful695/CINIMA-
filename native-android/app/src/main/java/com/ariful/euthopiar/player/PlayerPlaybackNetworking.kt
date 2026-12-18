@@ -29,18 +29,26 @@ object PlayerPlaybackNetworking {
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     const val NATIVE_PLAYER_USER_AGENT = "libmpv"
 
-    val sharedConnectionPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+    val sharedConnectionPool = ConnectionPool(20, 5, TimeUnit.MINUTES)
+
+    val sharedPlaybackDispatcher: okhttp3.Dispatcher by lazy {
+        okhttp3.Dispatcher().apply {
+            maxRequests = 96
+            maxRequestsPerHost = 24
+        }
+    }
 
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val timestampMs: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
-    private const val DNS_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val DNS_CACHE_TTL_MS = 15 * 60 * 1000L
 
     private val nativeUaPreferredHosts = ConcurrentHashMap.newKeySet<String>()
 
     private val dohBootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
+            .connectTimeout(1800, TimeUnit.MILLISECONDS)
+            .readTimeout(1800, TimeUnit.MILLISECONDS)
+            .callTimeout(2400, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -75,17 +83,17 @@ object PlayerPlaybackNetworking {
         }
 
         private fun resolveViaCloudflareDoh(hostname: String): List<InetAddress> {
-            val out = mutableListOf<InetAddress>()
-            for (qType in listOf("A", "AAAA")) {
+            fun queryType(qType: String): List<InetAddress> {
+                val out = mutableListOf<InetAddress>()
                 try {
                     val req = Request.Builder()
                         .url("https://1.1.1.1/dns-query?name=$hostname&type=$qType")
                         .header("Accept", "application/dns-json")
                         .build()
                     dohBootstrapClient.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) return@use
+                        if (!res.isSuccessful) return emptyList()
                         val body = res.body?.string().orEmpty()
-                        val ans = JSONObject(body).optJSONArray("Answer") ?: return@use
+                        val ans = JSONObject(body).optJSONArray("Answer") ?: return emptyList()
                         for (i in 0 until ans.length()) {
                             val data = ans.optJSONObject(i)?.optString("data").orEmpty().trim()
                             if (data.isNotBlank()) {
@@ -97,8 +105,11 @@ object PlayerPlaybackNetworking {
                     }
                 } catch (_: Throwable) {
                 }
+                return out
             }
-            return out
+            // Query IPv4 A records first; only pay the round-trip for AAAA if no IPv4 exists
+            val v4 = queryType("A")
+            return v4.ifEmpty { queryType("AAAA") }
         }
 
         private fun interleaveIpv4First(addresses: List<InetAddress>): List<InetAddress> {
@@ -204,11 +215,12 @@ object PlayerPlaybackNetworking {
 
     val playbackHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dispatcher(sharedPlaybackDispatcher)
             .connectionPool(sharedConnectionPool)
             .dns(playbackDns)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(42, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -292,9 +304,9 @@ object PlayerPlaybackNetworking {
 
     val probeHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
             .build()
     }
 

@@ -533,6 +533,7 @@ class NativePlayerActivity : AppCompatActivity() {
         refreshUiMirrorInfo()
 
         buildLayout()
+        ensurePlayerInitialized()
         if (providerDiscoveryMode && streamUrl.isBlank()) {
             beginProviderDiscovery()
         } else {
@@ -2359,13 +2360,11 @@ class NativePlayerActivity : AppCompatActivity() {
         return builder.build()
     }
 
-    private fun initPlayer() {
-        if (streamUrl.isBlank()) {
-            showPlaybackError("No stream URL provided")
-            return
-        }
+    private fun ensurePlayerInitialized(): ExoPlayer {
+        player?.let { return it }
 
         val throughputListener = StreamingPlaybackCacheManager.createThroughputListener()
+        val bandwidthMeter = StreamingPlaybackCacheManager.getBandwidthMeter(this)
         val okHttpFactory = OkHttpDataSource.Factory(PlayerPlaybackNetworking.playbackHttpClient)
             .setTransferListener(throughputListener)
             .setDefaultRequestProperties(PlayerPlaybackNetworking.sanitizeOutboundHeaders(customHeaders))
@@ -2399,6 +2398,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
+            .setBandwidthMeter(bandwidthMeter)
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
@@ -2419,7 +2419,12 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> {
                         uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
-                        val stallTimeoutMs = if (isLive) 9_000L else 15_000L
+                        val hasBackup = !proxyRelayAttempted || currentFallbackIdx + 1 < fallbackUrls.size
+                        val stallTimeoutMs = when {
+                            isLive -> 9_000L
+                            hasBackup -> 10_500L
+                            else -> 15_000L
+                        }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
                             uiIsBuffering = true
@@ -2452,6 +2457,17 @@ class NativePlayerActivity : AppCompatActivity() {
                 handleRecoverableOrFailoverError(error)
             }
         })
+
+        return exo
+    }
+
+    private fun initPlayer() {
+        if (streamUrl.isBlank()) {
+            showPlaybackError("No stream URL provided")
+            return
+        }
+
+        val exo = ensurePlayerInitialized()
 
         val preferredAudio = prefs.getPreferredAudioLanguages()
         if (preferredAudio.isNotEmpty()) {
@@ -3015,7 +3031,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
 
                 try {
-                    Thread.sleep(450L)
+                    Thread.sleep(if (elapsed < 6_000L) 200L else 400L)
                 } catch (_: InterruptedException) {
                     break
                 }

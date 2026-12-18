@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
         )
 
         prefs = AppPreferences(this)
+        com.ariful.euthopiar.player.StreamingPlaybackCacheManager.warmCacheAsync(applicationContext)
         repository = AvoRepository(prefs)
         musicController = MusicPlayerController(this, repository, prefs)
         updateManager = UpdateManager(this)
