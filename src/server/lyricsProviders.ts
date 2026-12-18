@@ -24,6 +24,7 @@ export interface WordTiming {
   text: string;
   time: number; // in seconds
   endTime?: number;
+  spaceBefore?: boolean;
 }
 
 export interface SyncedLyricLine {
@@ -95,29 +96,55 @@ export function parseTtmlLyrics(ttml: string): { lines: SyncedLyricLine[]; hasWo
     const spanRegex = /<span\b([^>]*)>([\s\S]*?)<\/span>/gi;
     const words: WordTiming[] = [];
     let sMatch: RegExpExecArray | null;
+    let prevEndIdx = 0;
 
     while ((sMatch = spanRegex.exec(pBody)) !== null) {
       const sAttrs = sMatch[1];
-      const sText = sMatch[2].replace(/<[^>]+>/g, '').trim();
+      const rawInner = sMatch[2].replace(/<[^>]+>/g, '');
+      const sText = rawInner.trim();
       const sBegin = sAttrs.match(/begin=["']([^"']+)["']/i);
       const sEnd = sAttrs.match(/end=["']([^"']+)["']/i);
+      const between = pBody.slice(prevEndIdx, sMatch.index).replace(/<[^>]+>/g, '');
+      const hasSpaceBefore =
+        words.length > 0 &&
+        (/\s/.test(between) || /^\s/.test(rawInner) || (words[words.length - 1] as any)._trailingSpace === true);
+      prevEndIdx = sMatch.index + sMatch[0].length;
       if (sText) {
-        words.push({
+        const w: WordTiming & { _trailingSpace?: boolean } = {
           text: sText,
           time: parseSeconds(sBegin ? sBegin[1] : lineStart),
           endTime: parseSeconds(sEnd ? sEnd[1] : lineEnd),
-        });
+          spaceBefore: words.length === 0 ? false : hasSpaceBefore,
+        };
+        if (/\s$/.test(rawInner)) {
+          w._trailingSpace = true;
+        }
+        words.push(w);
       }
     }
 
-    const cleanText = pBody.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    // Strip internal helper flag
+    const cleanWords: WordTiming[] = words.map(({ text, time, endTime, spaceBefore }) => ({
+      text,
+      time,
+      endTime,
+      spaceBefore,
+    }));
+
+    const cleanText = cleanWords.length > 0
+      ? cleanWords
+          .map((w, idx) => (idx > 0 && w.spaceBefore !== false ? ` ${w.text}` : w.text))
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : pBody.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
     if (cleanText) {
-      if (words.length > 0) hasWordSync = true;
+      if (cleanWords.length > 0) hasWordSync = true;
       lines.push({
         time: lineStart,
         endTime: lineEnd > lineStart ? lineEnd : undefined,
         text: cleanText,
-        words: words.length > 0 ? words : undefined,
+        words: cleanWords.length > 0 ? cleanWords : undefined,
         singer,
         isBackground: pAttrs.includes('role="background"') || pAttrs.includes('itunes:key="x"'),
       });
@@ -151,22 +178,32 @@ export function parseLrcLyrics(lrcText: string): { lines: SyncedLyricLine[]; has
     if (!body) continue;
 
     // Check for word timestamps: <mm:ss.xx>word
-    const wordMatches = Array.from(body.matchAll(/<(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?>\s*([^<]+)/g));
+    const wordMatches = Array.from(body.matchAll(/<(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?>([^<]+)/g));
     if (wordMatches.length > 0) {
       hasWordSync = true;
-      const words: WordTiming[] = wordMatches.map((m) => {
+      const words: WordTiming[] = [];
+      let prevHadTrailingSpace = false;
+      for (const m of wordMatches) {
         const wMin = parseInt(m[1], 10);
         const wSec = parseInt(m[2], 10);
         const wMs = m[3] ? parseFloat('0.' + m[3]) : 0;
         const wTime = Math.round((wMin * 60 + wSec + wMs) * 1000) / 1000;
-        return { text: m[4].trim(), time: wTime };
-      });
+        const rawText = m[4];
+        const trimmedWord = rawText.trim();
+        if (!trimmedWord) {
+          if (/\s/.test(rawText)) prevHadTrailingSpace = true;
+          continue;
+        }
+        const spaceBefore = words.length > 0 && (prevHadTrailingSpace || /^\s/.test(rawText));
+        words.push({ text: trimmedWord, time: wTime, spaceBefore });
+        prevHadTrailingSpace = /\s$/.test(rawText);
+      }
 
       const cleanText = body.replace(/<\d{1,3}:\d{2}(?:\.\d{2,3})?>/g, '').replace(/\s+/g, ' ').trim();
       lines.push({
         time: lineTime,
         text: cleanText,
-        words,
+        words: words.length > 0 ? words : undefined,
       });
     } else {
       lines.push({

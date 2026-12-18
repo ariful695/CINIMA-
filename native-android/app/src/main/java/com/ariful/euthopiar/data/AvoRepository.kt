@@ -1602,7 +1602,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                 addon.manifestUrl.contains("nuviostreams", true) ||
                 addon.manifestUrl.contains("webstreamr", true)
         }
-        val torrentStremioAddons = enabledStremio.filterNot { it in directStremioAddons }
+        val allowP2p = prefs.getSettingBoolean("allow_p2p", true)
+        val hasActiveDebrid = prefs.getSettingBoolean("debrid_enabled", false) && (
+            prefs.getSettingString("debrid_rd_key", "").isNotBlank() ||
+                prefs.getSettingString("debrid_ad_key", "").isNotBlank() ||
+                prefs.getSettingString("debrid_tb_key", "").isNotBlank()
+            )
+        val allowTorrentSources = allowP2p || hasActiveDebrid
+        val torrentStremioAddons = if (allowTorrentSources) {
+            enabledStremio.filterNot { it in directStremioAddons }
+        } else {
+            emptyList()
+        }
         val plavioCompleted = AtomicBoolean(directStremioAddons.isEmpty())
 
         val mutex = Mutex()
@@ -1610,7 +1621,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         val accumulatedSubs = mutableListOf<SubtitleTrack>()
 
         suspend fun emitBatch(newSources: List<StreamSource>, newSubs: List<SubtitleTrack>, forceEmit: Boolean = false) {
-            val allowedSources = newSources.filter { isAllowedStreamLanguage(it) }
+            val allowedSources = newSources.filter {
+                isAllowedStreamLanguage(it) && (allowTorrentSources || !it.isP2P)
+            }
             if (!forceEmit && allowedSources.isEmpty() && newSubs.isEmpty()) return
             val snapshot = mutex.withLock {
                 val existingKeys = accumulatedSources.map { "${it.id}::${it.url}::${it.audioLanguage}" }.toSet()
@@ -3263,9 +3276,35 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     suspend fun searchMusicSuggestions(query: String): MusicSearchSuggestions {
         val clean = query.trim()
-        if (clean.length < 2) return MusicSearchSuggestions()
-        return runCatching { YouTubeMusicSearchClient.suggestions(clean) }
-            .getOrDefault(MusicSearchSuggestions())
+        if (clean.isEmpty()) return MusicSearchSuggestions()
+        val local = if (clean.length >= 2) {
+            runCatching { YouTubeMusicSearchClient.suggestions(clean) }
+                .getOrDefault(MusicSearchSuggestions())
+        } else {
+            MusicSearchSuggestions()
+        }
+        if (local.queries.isNotEmpty()) return local
+
+        val body = getText("${baseUrl()}/api/music/suggestions?q=${encode(clean)}", 8) ?: return local
+        return try {
+            val json = JSONObject(body)
+            val arr = json.optJSONArray("queries")
+            val queries = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotBlank()) add(s)
+                    }
+                }
+            }.distinct()
+            val tracks = parseMusicTracks(json.optJSONArray("recommendedTracks"))
+            MusicSearchSuggestions(
+                queries = queries.ifEmpty { local.queries },
+                recommendedTracks = tracks.ifEmpty { local.recommendedTracks }
+            )
+        } catch (_: Exception) {
+            local
+        }
     }
 
     private fun parseServerSearchPayload(body: String?): MusicSearchPayload {
@@ -3536,7 +3575,8 @@ class AvoRepository(private val prefs: AppPreferences) {
     suspend fun resolveMusicStream(
         track: MusicTrack,
         audioQuality: String = "MAX",
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        skipYoutube: Boolean = false
     ): ResolvedMusicStream? {
         val exactAudioUrl = track.audioUrl.trim()
         val isLocalFile = exactAudioUrl.startsWith("content://", ignoreCase = true) ||
@@ -3549,6 +3589,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         }
         if (!forceRefresh &&
+            !skipYoutube &&
             isPlayableMusicUrl(exactAudioUrl) &&
             YouTubePlayerExtractor.extractVideoId(exactAudioUrl) == null
         ) {
@@ -3559,23 +3600,50 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         }
 
-        // 1. On-device Metrolist-style YouTube InnerTube extractor (supports Music tracks & YouTube videos, audio-only)
-        val extracted = YouTubePlayerExtractor.resolveByMetadata(
-            track = track,
-            audioQuality = audioQuality,
-            forceRefresh = forceRefresh
-        )
-        if (extracted != null) {
-            return extracted
+        // 1. On-device Metrolist-style YouTube InnerTube extractor (unless skipped after playback error)
+        if (!skipYoutube) {
+            val extracted = YouTubePlayerExtractor.resolveByMetadata(
+                track = track,
+                audioQuality = audioQuality,
+                forceRefresh = forceRefresh
+            )
+            if (extracted != null) {
+                return extracted
+            }
         }
 
-        // 2. Fallback to backend resolve-stream (JioSaavn / Audius / YouTube ID lookup)
-        val url = "${baseUrl()}/api/music/resolve-stream?title=${encode(track.title)}&artist=${encode(track.artist)}&duration=${track.durationSec.coerceAtLeast(0)}"
-        val body = getText(url, 15)
+        // 2. Backend resolve-stream (YouTube InnerTube -> JioSaavn 320kbps AAC -> Audius)
+        val ytHintId = YouTubePlayerExtractor.extractVideoId(track.id)
+            ?: YouTubePlayerExtractor.extractVideoId(exactAudioUrl)
+            ?: ""
+        val url = buildString {
+            append("${baseUrl()}/api/music/resolve-stream")
+            append("?title=${encode(track.title)}")
+            append("&artist=${encode(track.artist)}")
+            append("&duration=${track.durationSec.coerceAtLeast(0)}")
+            append("&quality=${encode(audioQuality)}")
+            if (ytHintId.isNotBlank()) append("&videoId=${encode(ytHintId)}")
+            if (forceRefresh) append("&forceRefresh=1")
+            if (skipYoutube) append("&skipYoutube=1")
+        }
+        val body = getText(url, 16)
         if (!body.isNullOrBlank()) {
             try {
                 val json = JSONObject(body)
                 val serverDur = json.optInt("duration", 0).coerceAtLeast(track.durationSec)
+                val serverMime = json.optString("mimeType", "").substringBefore(';').trim()
+                val serverSource = json.optString("sourceType", "server").ifBlank { "server" }
+                val serverHeaders = buildMap<String, String> {
+                    val hObj = json.optJSONObject("headers")
+                    if (hObj != null) {
+                        val keys = hObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = hObj.optString(k)
+                            if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                        }
+                    }
+                }
                 val direct = json.optString("audioUrl320").ifBlank {
                     json.optString("directAudioUrl").ifBlank {
                         json.optString("mediaUrl").ifBlank {
@@ -3589,29 +3657,159 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (isPlayableMusicUrl(resolved)) {
                     return ResolvedMusicStream(
                         url = resolved,
+                        mimeType = serverMime,
                         durationSec = serverDur,
-                        sourceType = "server"
+                        sourceType = serverSource,
+                        headers = serverHeaders
                     )
                 }
-                val ytIds = json.optJSONArray("youtubeIds")
-                val ytCandidate = ytIds?.optString(0)?.takeIf { it.isNotBlank() }
-                    ?: YouTubePlayerExtractor.extractVideoId(direct)
-                if (!ytCandidate.isNullOrBlank()) {
-                    YouTubePlayerExtractor.resolveDirectAudio(
-                        videoId = ytCandidate,
-                        audioQuality = audioQuality,
-                        preferVideoClients = track.isVideo,
-                        forceRefresh = forceRefresh
-                    )?.let { stream ->
-                        return if (stream.durationSec > 0) stream else stream.copy(durationSec = serverDur)
+                if (!skipYoutube) {
+                    val ytIds = json.optJSONArray("youtubeIds")
+                    val ytCandidate = ytIds?.optString(0)?.takeIf { it.isNotBlank() }
+                        ?: YouTubePlayerExtractor.extractVideoId(direct)
+                    if (!ytCandidate.isNullOrBlank()) {
+                        YouTubePlayerExtractor.resolveDirectAudio(
+                            videoId = ytCandidate,
+                            audioQuality = audioQuality,
+                            preferVideoClients = track.isVideo,
+                            forceRefresh = forceRefresh
+                        )?.let { stream ->
+                            return if (stream.durationSec > 0) stream else stream.copy(durationSec = serverDur)
+                        }
                     }
                 }
             } catch (_: Exception) {}
         }
 
+        // 3. Direct on-device JioSaavn 320kbps AAC fallback (works even if backend server is offline)
+        resolveJioSaavnOnDevice(track, audioQuality)?.let { return it }
+
         return exactAudioUrl.takeIf { isPlayableMusicUrl(it) }?.let {
             ResolvedMusicStream(url = it, durationSec = track.durationSec, sourceType = "fallback")
         }
+    }
+
+    private suspend fun resolveJioSaavnOnDevice(
+        track: MusicTrack,
+        audioQuality: String
+    ): ResolvedMusicStream? = withContext(Dispatchers.IO) {
+        val cleanTitle = track.title
+            .replace(Regex("""\s*[\(\[]\s*(?:feat|ft|official|lyric|video|audio|remix|version|live|remaster|from|soundtrack|explicit|clean)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+[-–—]\s+(?:official|lyric|audio|video|from|remaster).*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { track.title }
+        val primaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty().trim()
+        val queries = listOf("$cleanTitle $primaryArtist".trim(), cleanTitle).filter { it.isNotBlank() }.distinct()
+        val badTerms = listOf(
+            "karaoke", "instrumental", "nightcore", "slowed", "reverb",
+            "8d", "ringtone", "tribute", "originally performed", "cover", "lofi", "lo-fi"
+        )
+        val wantFull = "${track.title} ${track.artist}".lowercase(Locale.ROOT)
+        val wt = cleanTitle.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val wa = primaryArtist.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val ua = PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT
+
+        var bestEnc = ""
+        var bestDur = 0
+        var bestScore = Int.MIN_VALUE
+
+        for (q in queries) {
+            try {
+                val req = Request.Builder()
+                    .url("https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=10&q=${encode(q)}")
+                    .header("User-Agent", ua)
+                    .header("Accept", "application/json")
+                    .build()
+                val body = client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) null else res.body?.string()
+                } ?: continue
+                val results = JSONObject(body).optJSONArray("results") ?: continue
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val more = item.optJSONObject("more_info") ?: continue
+                    val enc = more.optString("encrypted_media_url").trim()
+                    if (enc.isBlank()) continue
+                    val cTitleRaw = item.optString("title")
+                        .replace("&quot;", "\"")
+                        .replace("&#039;", "'")
+                        .replace("&amp;", "&")
+                    val cSubRaw = item.optString("subtitle")
+                    val cFull = "$cTitleRaw $cSubRaw".lowercase(Locale.ROOT)
+                    val ct = cTitleRaw.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+                    val ca = cSubRaw.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+                    val cDur = more.optString("duration").toIntOrNull() ?: 0
+
+                    var score = 0
+                    if (wt.isNotBlank() && ct == wt) score += 100
+                    else if (wt.isNotBlank() && ct.startsWith(wt)) score += 75
+                    else if (wt.isNotBlank() && ct.contains(wt)) score += 55
+                    else {
+                        val tokens = wt.split(' ').filter { it.length > 1 }
+                        val cSet = ca.split(' ').toSet() + ct.split(' ').toSet()
+                        if (tokens.isNotEmpty()) score += (tokens.count { it in cSet } * 45) / tokens.size
+                    }
+                    if (wa.isNotBlank() && ca.contains(wa)) score += 45
+                    if (track.durationSec > 20 && cDur > 20) {
+                        val diff = kotlin.math.abs(track.durationSec - cDur)
+                        if (diff <= 4) score += 30
+                        else if (diff <= 12) score += 18
+                        else if (diff > 60) score -= 35
+                    }
+                    for (bad in badTerms) {
+                        if (cFull.contains(bad) && !wantFull.contains(bad)) score -= 80
+                    }
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestEnc = enc
+                        bestDur = cDur
+                    }
+                }
+                if (bestScore >= 120) break
+            } catch (_: Exception) {
+            }
+        }
+
+        if (bestEnc.isBlank() || bestScore < 30) return@withContext null
+
+        val decrypted = runCatching {
+            val cipher = javax.crypto.Cipher.getInstance("DES/ECB/PKCS5Padding")
+            val keySpec = javax.crypto.spec.SecretKeySpec("38346591".toByteArray(StandardCharsets.UTF_8), "DES")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, keySpec)
+            val decoded = Base64.decode(bestEnc, Base64.DEFAULT)
+            String(cipher.doFinal(decoded), StandardCharsets.UTF_8).trim()
+        }.getOrNull()?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@withContext null
+
+        val qUpper = audioQuality.uppercase(Locale.ROOT)
+        val suffixOrder = when (qUpper) {
+            "LOW" -> listOf("_96.mp4", "_160.mp4")
+            "MED" -> listOf("_160.mp4", "_96.mp4", "_320.mp4")
+            else -> listOf("_320.mp4", "_160.mp4", "_96.mp4")
+        }
+        val candidates = (suffixOrder.map { decrypted.replace(Regex("_(96|160|320)\\.mp4", RegexOption.IGNORE_CASE), it) } + decrypted).distinct()
+        val headers = mapOf("User-Agent" to ua)
+        for (candUrl in candidates) {
+            val ok = runCatching {
+                val probe = Request.Builder()
+                    .url(candUrl)
+                    .header("User-Agent", ua)
+                    .header("Range", "bytes=0-1023")
+                    .build()
+                client.newCall(probe).execute().use { res ->
+                    val ct = res.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                    (res.code == 200 || res.code == 206) && !ct.contains("text/html")
+                }
+            }.getOrDefault(false)
+            if (ok) {
+                return@withContext ResolvedMusicStream(
+                    url = candUrl,
+                    mimeType = "audio/mp4",
+                    durationSec = bestDur.coerceAtLeast(track.durationSec),
+                    sourceType = "jiosaavn-device",
+                    headers = headers
+                )
+            }
+        }
+        null
     }
 
     suspend fun resolveMusicAudioUrl(track: MusicTrack): String? =
@@ -3657,11 +3855,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     if (wText.isBlank()) continue
                                     val wtSec = wObj.optDouble("time", tSec)
                                     val wEndSec = if (wObj.has("endTime") && !wObj.isNull("endTime")) wObj.optDouble("endTime", -1.0) else -1.0
+                                    val spaceBefore = if (wObj.has("spaceBefore") && !wObj.isNull("spaceBefore")) {
+                                        wObj.optBoolean("spaceBefore", true)
+                                    } else {
+                                        wIdx > 0
+                                    }
                                     add(
                                         LyricWord(
                                             text = wText,
                                             timeMs = (wtSec * 1000.0).toLong().coerceAtLeast(0L),
-                                            endTimeMs = if (wEndSec > wtSec) (wEndSec * 1000.0).toLong() else null
+                                            endTimeMs = if (wEndSec > wtSec) (wEndSec * 1000.0).toLong() else null,
+                                            spaceBefore = if (wIdx == 0) false else spaceBefore
                                         )
                                     )
                                 }

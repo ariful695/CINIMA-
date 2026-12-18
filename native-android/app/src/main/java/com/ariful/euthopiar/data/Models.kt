@@ -225,7 +225,8 @@ data class LiveEventItem(
 data class LyricWord(
     val text: String,
     val timeMs: Long,
-    val endTimeMs: Long? = null
+    val endTimeMs: Long? = null,
+    val spaceBefore: Boolean = true
 )
 
 data class SyncedLyricLine(
@@ -336,7 +337,8 @@ data class MusicPlaylist(
 
 data class DownloadedMusicTrack(
     val track: MusicTrack,
-    val downloadId: Long
+    val downloadId: Long,
+    val localPath: String = ""
 )
 
 data class DownloadedVideo(

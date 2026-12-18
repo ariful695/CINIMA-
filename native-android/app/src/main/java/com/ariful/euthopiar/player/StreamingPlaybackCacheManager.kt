@@ -33,8 +33,8 @@ import java.util.concurrent.atomic.AtomicLong
 object StreamingPlaybackCacheManager {
 
     private const val MIN_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
-    private const val MAX_CACHE_SIZE_BYTES = 350L * 1024L * 1024L
-    private const val DEFAULT_CACHE_SIZE_BYTES = 160L * 1024L * 1024L
+    private const val MAX_CACHE_SIZE_BYTES = 2048L * 1024L * 1024L
+    private const val DEFAULT_CACHE_SIZE_BYTES = 500L * 1024L * 1024L
     private const val PREWARM_DEDUP_MS = 30_000L
 
     @Volatile
@@ -289,6 +289,64 @@ object StreamingPlaybackCacheManager {
     fun isManifestPlaylistUrl(url: String): Boolean {
         val low = url.lowercase()
         return low.contains(".m3u8") || low.contains(".mpd") || low.contains("chunklist")
+    }
+
+    fun clearP2pTempCache(context: Context) {
+        val cacheRoot = context.applicationContext.cacheDir
+        listOf("p2p_cache", "torrent_cache", "p2p_temp").forEach { name ->
+            runCatching {
+                val dir = File(cacheRoot, name)
+                if (dir.exists()) dir.deleteRecursively()
+            }
+        }
+    }
+
+    fun runMaintenanceCleanup(
+        context: Context,
+        autoCleanup: Boolean,
+        retentionDays: Int,
+        maxCacheLimitMb: Int
+    ) {
+        val appCtx = context.applicationContext
+        val maxBytes = maxCacheLimitMb.coerceIn(250, 2048) * 1024L * 1024L
+        configureMaxSizeBytes(maxBytes)
+        if (!autoCleanup) return
+
+        prebufferWarmExecutor.execute {
+            runCatching {
+                val now = System.currentTimeMillis()
+                val cutoffMs = now - (retentionDays.coerceIn(1, 90) * 24L * 60L * 60L * 1000L)
+                val targetDirs = listOf("image_cache", "http_cache", "p2p_cache", "torrent_cache", "stream_cache")
+                    .map { File(appCtx.cacheDir, it) }
+                    .filter { it.exists() && it.isDirectory }
+
+                // 1) Delete expired files older than retentionDays (never touch SimpleCache db/index files)
+                val candidateFiles = mutableListOf<File>()
+                targetDirs.forEach { dir ->
+                    dir.walkBottomUp().forEach { f ->
+                        if (f.isFile && !f.name.endsWith(".uid") && !f.name.endsWith(".exi") && !f.name.endsWith(".db")) {
+                            if (f.lastModified() in 1L until cutoffMs && dir.name != "stream_cache") {
+                                runCatching { f.delete() }
+                            } else if (dir.name != "stream_cache") {
+                                candidateFiles.add(f)
+                            }
+                        }
+                    }
+                }
+
+                // 2) Enforce max cache limit across non-SimpleCache temp directories (oldest first)
+                var totalBytes = candidateFiles.sumOf { it.length().coerceAtLeast(0L) }
+                if (totalBytes > maxBytes) {
+                    candidateFiles.sortedBy { it.lastModified() }.forEach { f ->
+                        if (totalBytes <= maxBytes) return@forEach
+                        val len = f.length().coerceAtLeast(0L)
+                        if (runCatching { f.delete() }.getOrDefault(false)) {
+                            totalBytes -= len
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Synchronized

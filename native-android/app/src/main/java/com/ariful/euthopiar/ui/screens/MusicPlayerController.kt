@@ -56,7 +56,6 @@ class MusicPlayerController(
     private var pendingRestorePositionMs: Long? = null
     private var pendingRestoreTrackId: String? = null
     private var pendingRestoreWasPlaying: Boolean = false
-    private var lastSnapshotWriteAtMs: Long = 0L
 
     // Metrolist Automix state & lightweight play/skip tracking
     private var automixContinuation: String? = null
@@ -136,6 +135,9 @@ class MusicPlayerController(
         get() = sleepAfterCurrentSong || sleepTimerRemainingMs > 0L
 
     init {
+        // Never keep or restore an old mini player session across app exits.
+        prefs?.clearMusicPlaybackSnapshot()
+
         MusicPlaybackService.onSkipNextRequested = {
             scope.launch { playNext() }
         }
@@ -157,7 +159,7 @@ class MusicPlayerController(
                     controller.setMediaItem(item)
                     controller.prepare()
                     controller.play()
-                } ?: restoreSavedPlayback()
+                }
             } catch (_: Exception) {
             }
         }, ContextCompat.getMainExecutor(appContext))
@@ -198,10 +200,6 @@ class MusicPlayerController(
                     } else {
                         sleepAccumMs = 0L
                     }
-                    if (now - lastSnapshotWriteAtMs >= 1_000L) {
-                        persistPlaybackSnapshot()
-                        lastSnapshotWriteAtMs = now
-                    }
                 }
                 delay(if (mc?.isPlaying == true) 50L else 200L)
             }
@@ -223,7 +221,12 @@ class MusicPlayerController(
                 val track = currentTrack ?: return
                 if (retriedStreamErrorForTrackId != track.id) {
                     retriedStreamErrorForTrackId = track.id
-                    startResolveAndPlay(track = track, forceRefresh = true, autoPlayWhenReady = true)
+                    startResolveAndPlay(
+                        track = track,
+                        forceRefresh = true,
+                        autoPlayWhenReady = true,
+                        skipYoutube = true
+                    )
                 } else {
                     isBuffering = false
                     errorMessage = "Stream error for ${track.title}. Trying next track…"
@@ -383,34 +386,42 @@ class MusicPlayerController(
         visualizerHasSignal = false
     }
 
-    private fun restoreSavedPlayback() {
-        val saved = prefs?.getMusicPlaybackSnapshot() ?: return
-        val track = saved.queue.firstOrNull { it.id == saved.currentTrackId } ?: return
-        queue = saved.queue
-        isShuffled = saved.isShuffled
-        repeatMode = saved.repeatMode
-        audioQuality = saved.audioQuality
-        pendingRestorePositionMs = saved.positionMs
-        pendingRestoreTrackId = track.id
-        // Never auto-start music playback when launching the app cold.
-        pendingRestoreWasPlaying = false
-        playTrackInternal(track = track, contextQueue = saved.queue, isRestore = true)
+    private fun persistPlaybackSnapshot() {
+        // Intentionally disabled: mini player and last session must not persist after exiting the app.
     }
 
-    private fun persistPlaybackSnapshot() {
-        val track = currentTrack ?: return
-        if (queue.isEmpty()) return
-        prefs?.saveMusicPlaybackSnapshot(
-            MusicPlaybackSnapshot(
-                queue = queue,
-                currentTrackId = track.id,
-                positionMs = currentPosMs,
-                wasPlaying = mediaController?.isPlaying == true,
-                isShuffled = isShuffled,
-                repeatMode = repeatMode,
-                audioQuality = audioQuality
-            )
-        )
+    fun stopAndClearSession() {
+        resolveJob?.cancel()
+        radioJob?.cancel()
+        stopAudioVisualizer()
+        pendingMediaItem = null
+        pendingRestorePositionMs = null
+        pendingRestoreTrackId = null
+        pendingRestoreWasPlaying = false
+        retriedStreamErrorForTrackId = null
+        runCatching {
+            mediaController?.let { mc ->
+                mc.playWhenReady = false
+                mc.stop()
+                mc.clearMediaItems()
+            }
+        }
+        MusicPlaybackService.streamHeaders = emptyMap()
+        currentTrack = null
+        queue = emptyList()
+        userQueuedTracks = emptyList()
+        automixQueue = emptyList()
+        upNextTracks = emptyList()
+        isPlaying = false
+        isBuffering = false
+        currentPosMs = 0L
+        playbackSnapshotPosMs = 0L
+        playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
+        durationMs = 0L
+        lyricsData = null
+        lyricsLoading = false
+        errorMessage = null
+        prefs?.clearMusicPlaybackSnapshot()
     }
 
     fun reloadProfileHistory() {
@@ -515,7 +526,8 @@ class MusicPlayerController(
     private fun startResolveAndPlay(
         track: MusicTrack,
         forceRefresh: Boolean,
-        autoPlayWhenReady: Boolean
+        autoPlayWhenReady: Boolean,
+        skipYoutube: Boolean = false
     ) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
@@ -531,7 +543,8 @@ class MusicPlayerController(
             val resolved = repository.resolveMusicStream(
                 track = track,
                 audioQuality = audioQuality,
-                forceRefresh = forceRefresh
+                forceRefresh = forceRefresh,
+                skipYoutube = skipYoutube
             )
             if (resolved == null || resolved.url.isBlank()) {
                 isBuffering = false
@@ -560,12 +573,14 @@ class MusicPlayerController(
                 }
             }
 
-            MusicPlaybackService.streamHeaders = resolved.headers
+            val isLocalUri = resolved.url.startsWith("file://", ignoreCase = true) ||
+                resolved.url.startsWith("content://", ignoreCase = true)
+            MusicPlaybackService.streamHeaders = if (isLocalUri) emptyMap() else resolved.headers
 
             val metadata = MediaMetadata.Builder()
                 .setTitle(updatedTrack.title)
                 .setArtist(updatedTrack.artist)
-                .setAlbumTitle(updatedTrack.album.ifBlank { "Metrolist Music" })
+                .setAlbumTitle(updatedTrack.album.ifBlank { "AVOPLAY Music" })
                 .apply {
                     if (updatedTrack.coverUrl.startsWith("http", ignoreCase = true)) {
                         setArtworkUri(Uri.parse(updatedTrack.coverUrl))
@@ -573,9 +588,15 @@ class MusicPlayerController(
                 }
                 .build()
 
+            val cleanMime = resolved.mimeType.substringBefore(';').trim()
             val mediaItem = MediaItem.Builder()
                 .setMediaId(updatedTrack.id)
                 .setUri(resolved.url)
+                .apply {
+                    if (cleanMime.startsWith("audio/") || cleanMime == "application/x-mpegURL") {
+                        setMimeType(cleanMime)
+                    }
+                }
                 .setMediaMetadata(metadata)
                 .build()
 
@@ -980,7 +1001,6 @@ class MusicPlayerController(
     }
 
     fun release() {
-        persistPlaybackSnapshot()
         stopAudioVisualizer()
         progressJob?.cancel()
         resolveJob?.cancel()

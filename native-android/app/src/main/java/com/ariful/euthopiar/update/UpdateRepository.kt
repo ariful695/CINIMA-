@@ -19,6 +19,7 @@ class UpdateRepository(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("avoplay_update_prefs", Context.MODE_PRIVATE)
+    private val appPrefs = com.ariful.euthopiar.data.AppPreferences(context.applicationContext)
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -143,6 +144,12 @@ class UpdateRepository(context: Context) {
                 !downloadUrl.startsWith("https://", ignoreCase = true) ||
                 !Regex("^[a-f0-9]{64}$").matches(sha256)
             ) {
+                return null
+            }
+            val includePreReleases = appPrefs.getSettingBoolean("prerelease_updates", false)
+            val isPreRelease = json.optBoolean("preRelease", false) ||
+                Regex("(alpha|beta|rc\\d*)", RegexOption.IGNORE_CASE).containsMatchIn(latestVersion)
+            if (isPreRelease && !includePreReleases) {
                 return null
             }
             UpdateConfig(

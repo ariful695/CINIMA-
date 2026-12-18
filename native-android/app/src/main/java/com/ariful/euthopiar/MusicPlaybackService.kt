@@ -38,20 +38,19 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(18_000)
-
         val dynamicHttpFactory = DataSource.Factory {
             val headersCopy = HashMap(streamHeaders)
             val customUa = headersCopy.remove("User-Agent") ?: headersCopy.remove("user-agent")
-            httpDataSourceFactory.setUserAgent(
-                customUa?.takeIf { it.isNotBlank() }
-                    ?: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
-            )
-            httpDataSourceFactory.setDefaultRequestProperties(headersCopy)
-            httpDataSourceFactory.createDataSource()
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(12_000)
+                .setReadTimeoutMs(18_000)
+                .setUserAgent(
+                    customUa?.takeIf { it.isNotBlank() }
+                        ?: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
+                .setDefaultRequestProperties(headersCopy)
+                .createDataSource()
         }
 
         val mediaSourceFactory = DefaultMediaSourceFactory(
@@ -135,10 +134,12 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
-            stopSelf()
+        mediaSession?.player?.let { player ->
+            player.playWhenReady = false
+            player.stop()
+            player.clearMediaItems()
         }
+        stopSelf()
     }
 
     override fun onDestroy() {

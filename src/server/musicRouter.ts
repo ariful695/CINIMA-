@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import CryptoJS from 'crypto-js';
 import {
   searchYtm,
   getYtmSuggestions,
@@ -167,6 +168,288 @@ async function resolveInnerTubeDirectAudio(videoId: string): Promise<InnerTubeSt
   return {};
 }
 
+interface ExternalAudioResult {
+  url: string;
+  mimeType: string;
+  duration?: number;
+  sourceType: 'jiosaavn' | 'audius';
+  headers?: Record<string, string>;
+}
+
+const SAAVN_DES_KEY = CryptoJS.enc.Utf8.parse('38346591');
+const BAD_VERSION_TERMS = [
+  'karaoke',
+  'instrumental',
+  'nightcore',
+  'slowed',
+  'reverb',
+  '8d',
+  'ringtone',
+  'tribute',
+  'originally performed',
+  'cover',
+  'lofi',
+  'lo-fi',
+  'bass boosted',
+  'sped up',
+  'mashup',
+  'dj mix',
+];
+
+function decodeHtmlEntities(input: string): string {
+  return (input || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+function normalizeMatchText(input: string): string {
+  return decodeHtmlEntities(input)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function decryptSaavnMediaUrl(encryptedUrl: string): string {
+  try {
+    const decrypted = CryptoJS.DES.decrypt(
+      { ciphertext: CryptoJS.enc.Base64.parse(encryptedUrl) } as any,
+      SAAVN_DES_KEY,
+      {
+        mode: CryptoJS.mode.ECB,
+        padding: CryptoJS.pad.Pkcs7,
+      }
+    );
+    const url = decrypted.toString(CryptoJS.enc.Utf8).trim();
+    return url.startsWith('http') ? url : '';
+  } catch {
+    return '';
+  }
+}
+
+async function probeAudioUrlPlayable(url: string, headers: Record<string, string> = {}): Promise<boolean> {
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': DEFAULT_UA,
+        Range: 'bytes=0-1023',
+        ...headers,
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status !== 200 && res.status !== 206) return false;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    return !ct.includes('text/html');
+  } catch {
+    return false;
+  }
+}
+
+function scoreTrackCandidate(
+  wantTitle: string,
+  wantArtist: string,
+  wantDurationSec: number,
+  candTitleRaw: string,
+  candArtistRaw: string,
+  candDurationSec: number
+): number {
+  const wt = normalizeMatchText(stripTrackSuffixes(wantTitle));
+  const wa = normalizeMatchText(wantArtist.split(',')[0] || wantArtist);
+  const ct = normalizeMatchText(candTitleRaw);
+  const ca = normalizeMatchText(candArtistRaw);
+  const fullWant = `${wantTitle} ${wantArtist}`.toLowerCase();
+  const fullCand = `${candTitleRaw} ${candArtistRaw}`.toLowerCase();
+
+  let score = 0;
+
+  // Title matching
+  if (wt && ct === wt) score += 100;
+  else if (wt && ct.startsWith(wt)) score += 75;
+  else if (wt && ct.includes(wt)) score += 55;
+  else {
+    const wantTokens = wt.split(' ').filter((t) => t.length > 1);
+    const candTokens = new Set(ct.split(' '));
+    const overlap = wantTokens.filter((t) => candTokens.has(t)).length;
+    if (wantTokens.length > 0) {
+      score += Math.round((overlap / wantTokens.length) * 50);
+    }
+  }
+
+  // Artist matching
+  if (wa) {
+    if (ca.includes(wa)) score += 45;
+    else {
+      const aTokens = wa.split(' ').filter((t) => t.length > 1);
+      const overlap = aTokens.filter((t) => ca.includes(t)).length;
+      if (aTokens.length > 0) score += Math.round((overlap / aTokens.length) * 30);
+    }
+  }
+
+  // Duration closeness
+  if (wantDurationSec > 20 && candDurationSec > 20) {
+    const diff = Math.abs(wantDurationSec - candDurationSec);
+    if (diff <= 4) score += 30;
+    else if (diff <= 12) score += 18;
+    else if (diff <= 25) score += 6;
+    else if (diff > 60) score -= 35;
+  }
+
+  // Penalize undesired variants unless user explicitly searched for them
+  for (const bad of BAD_VERSION_TERMS) {
+    if (fullCand.includes(bad) && !fullWant.includes(bad)) {
+      score -= 80;
+    }
+  }
+
+  return score;
+}
+
+async function resolveJioSaavnAudio(
+  title: string,
+  artist: string,
+  durationHint: number,
+  quality: string
+): Promise<ExternalAudioResult | null> {
+  const cleanTitle = stripTrackSuffixes(title) || title;
+  const primaryArtist = artist.split(/[,&]/)[0]?.trim() || '';
+  const queries = Array.from(
+    new Set([`${cleanTitle} ${primaryArtist}`.trim(), cleanTitle.trim()].filter(Boolean))
+  );
+
+  const candidates: Array<{ item: any; score: number }> = [];
+  const seenIds = new Set<string>();
+
+  for (const q of queries) {
+    try {
+      const res = await fetch(
+        `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=10&q=${encodeURIComponent(q)}`,
+        {
+          headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
+          signal: AbortSignal.timeout(4500),
+        }
+      );
+      if (!res.ok) continue;
+      const json: any = await res.json();
+      const results: any[] = Array.isArray(json?.results) ? json.results : [];
+      for (const item of results) {
+        const id = String(item?.id || '');
+        const enc = item?.more_info?.encrypted_media_url;
+        if (!id || !enc || seenIds.has(id)) continue;
+        seenIds.add(id);
+
+        const candTitle = decodeHtmlEntities(String(item?.title || ''));
+        const candArtist = decodeHtmlEntities(
+          String(
+            item?.more_info?.artistMap?.primary_artists?.map((a: any) => a?.name).filter(Boolean).join(', ') ||
+              item?.subtitle ||
+              ''
+          )
+        );
+        const candDur = Number(item?.more_info?.duration || 0);
+        const score = scoreTrackCandidate(title, artist, durationHint, candTitle, candArtist, candDur);
+        candidates.push({ item, score });
+      }
+      if (candidates.some((c) => c.score >= 120)) break;
+    } catch {
+      // try next query
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const topCandidates = candidates.filter((c) => c.score >= 30).slice(0, 3);
+  if (topCandidates.length === 0) return null;
+
+  const qUpper = (quality || 'MAX').toUpperCase();
+  const bitrates =
+    qUpper === 'LOW'
+      ? ['_96.mp4', '_160.mp4']
+      : qUpper === 'MED'
+        ? ['_160.mp4', '_96.mp4', '_320.mp4']
+        : ['_320.mp4', '_160.mp4', '_96.mp4'];
+
+  for (const { item } of topCandidates) {
+    const base = decryptSaavnMediaUrl(String(item?.more_info?.encrypted_media_url || ''));
+    if (!base) continue;
+
+    const urlsToTry = Array.from(
+      new Set(bitrates.map((br) => base.replace(/_(96|160|320)\.mp4/i, br)).concat(base))
+    );
+    for (const candidateUrl of urlsToTry) {
+      const ok = await probeAudioUrlPlayable(candidateUrl);
+      if (ok) {
+        const dur = Number(item?.more_info?.duration || 0);
+        return {
+          url: candidateUrl,
+          mimeType: 'audio/mp4',
+          duration: dur > 0 ? dur : undefined,
+          sourceType: 'jiosaavn',
+          headers: { 'User-Agent': DEFAULT_UA },
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+async function resolveAudiusAudio(
+  title: string,
+  artist: string,
+  durationHint: number
+): Promise<ExternalAudioResult | null> {
+  const cleanTitle = stripTrackSuffixes(title) || title;
+  const query = `${cleanTitle} ${artist.split(/[,&]/)[0] || ''}`.trim();
+  if (!query) return null;
+  try {
+    const res = await fetch(
+      `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=AVOPLAY`,
+      {
+        headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(4500),
+      }
+    );
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const list: any[] = Array.isArray(json?.data) ? json.data : [];
+    const scored = list
+      .filter((t) => t?.id && !t?.is_stream_gated)
+      .map((t) => ({
+        t,
+        score: scoreTrackCandidate(
+          title,
+          artist,
+          durationHint,
+          String(t?.title || ''),
+          String(t?.user?.name || ''),
+          Number(t?.duration || 0)
+        ),
+      }))
+      .filter((x) => x.score >= 45)
+      .sort((a, b) => b.score - a.score);
+
+    const best = scored[0]?.t;
+    if (!best?.id) return null;
+
+    const streamUrl = `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(best.id)}/stream?app_name=AVOPLAY`;
+    const ok = await probeAudioUrlPlayable(streamUrl);
+    if (!ok) return null;
+
+    const dur = Number(best?.duration || 0);
+    return {
+      url: streamUrl,
+      mimeType: 'audio/mpeg',
+      duration: dur > 0 ? dur : undefined,
+      sourceType: 'audius',
+      headers: { 'User-Agent': DEFAULT_UA },
+    };
+  } catch {
+    return null;
+  }
+}
+
 function parseLrcLines(syncedLyrics: string): Array<{ time: number; text: string }> {
   const lines: Array<{ time: number; text: string }> = [];
   for (const line of syncedLyrics.split('\n')) {
@@ -275,19 +558,22 @@ musicRouter.get('/details', async (req: Request, res: Response) => {
   }
 });
 
-// 4. Resolve Stream (Pure YouTube Music videoId + optional InnerTube direct audio)
+// 4. Resolve Stream (YouTube Music InnerTube -> JioSaavn 320kbps AAC -> Audius fallback)
 musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
   const title = String(req.query.title || '').trim();
   const artist = String(req.query.artist || '').trim();
   const requestedId = String(req.query.videoId || req.query.id || '').trim();
   const durationHint = Number(req.query.duration || 0);
+  const quality = String(req.query.quality || 'MAX').trim().toUpperCase();
+  const forceRefresh = req.query.forceRefresh === '1' || req.query.forceRefresh === 'true';
+  const skipYoutube = req.query.skipYoutube === '1' || req.query.skipYoutube === 'true';
 
   if (!requestedId && !title) {
     return res.status(400).json({ error: 'Missing title or videoId' });
   }
 
-  const cacheKey = requestedId || `${title.toLowerCase()}::${artist.toLowerCase()}`;
-  const cached = streamCache.get(cacheKey);
+  const cacheKey = `${requestedId || `${title.toLowerCase()}::${artist.toLowerCase()}`}::${quality}::${skipYoutube ? 'noyt' : 'yt'}`;
+  const cached = !forceRefresh ? streamCache.get(cacheKey) : undefined;
   if (cached && Date.now() - cached.timestamp < 1000 * 60 * 5) {
     return res.json(cached.data);
   }
@@ -296,39 +582,88 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
     let youtubeId = VIDEO_ID_RE.test(requestedId) ? requestedId : '';
     let youtubeIds: string[] = youtubeId ? [youtubeId] : [];
     let resolvedDuration = durationHint > 0 ? durationHint : undefined;
+    let resolvedTitle = title;
+    let resolvedArtist = artist;
 
     if (!youtubeId && title) {
       const q = `${stripTrackSuffixes(title)} ${artist}`.trim();
-      const found = await searchYtm(q);
-      const candidates = [...found.songs, ...found.videos];
-      youtubeIds = candidates.map((c) => c.youtubeId).filter((v): v is string => Boolean(v)).slice(0, 5);
-      youtubeId = youtubeIds[0] || '';
-      if (!resolvedDuration && candidates[0]?.duration) {
-        resolvedDuration = candidates[0].duration;
+      try {
+        const found = await searchYtm(q);
+        const candidates = [...found.songs, ...found.videos];
+        youtubeIds = candidates.map((c) => c.youtubeId).filter((v): v is string => Boolean(v)).slice(0, 5);
+        youtubeId = youtubeIds[0] || '';
+        if (!resolvedDuration && candidates[0]?.duration) {
+          resolvedDuration = candidates[0].duration;
+        }
+      } catch {
+        // continue to external audio providers
       }
     }
 
     let directAudioUrl: string | undefined;
-    if (youtubeId) {
+    let mimeType = 'audio/mp4';
+    let sourceType = 'youtube';
+    let headers: Record<string, string> | undefined;
+
+    // 1. Try YouTube InnerTube direct audio first (unless skipped after client error)
+    if (!skipYoutube && youtubeId) {
       const inner = await resolveInnerTubeDirectAudio(youtubeId);
       if (inner.directAudioUrl) {
         directAudioUrl = `/api/music/stream-proxy?url=${encodeURIComponent(inner.directAudioUrl)}`;
+        mimeType = inner.mimeType || 'audio/mp4';
+        sourceType = 'youtube';
       }
       if (inner.duration) {
         resolvedDuration = inner.duration;
       }
     }
 
+    // 2. Fallback to JioSaavn 320kbps AAC/M4A (reliable, fast, zero bot-check)
+    if (!directAudioUrl && resolvedTitle) {
+      const saavn = await resolveJioSaavnAudio(
+        resolvedTitle,
+        resolvedArtist,
+        resolvedDuration || durationHint,
+        quality
+      );
+      if (saavn?.url) {
+        directAudioUrl = saavn.url;
+        mimeType = saavn.mimeType;
+        sourceType = saavn.sourceType;
+        headers = saavn.headers;
+        if (!resolvedDuration && saavn.duration) resolvedDuration = saavn.duration;
+      }
+    }
+
+    // 3. Fallback to Audius API
+    if (!directAudioUrl && resolvedTitle) {
+      const audius = await resolveAudiusAudio(
+        resolvedTitle,
+        resolvedArtist,
+        resolvedDuration || durationHint
+      );
+      if (audius?.url) {
+        directAudioUrl = audius.url;
+        mimeType = audius.mimeType;
+        sourceType = audius.sourceType;
+        headers = audius.headers;
+        if (!resolvedDuration && audius.duration) resolvedDuration = audius.duration;
+      }
+    }
+
     const payload = {
-      sourceType: 'youtube' as const,
+      sourceType,
       youtubeId: youtubeId || undefined,
       youtubeIds,
       directAudioUrl,
       audioUrl: directAudioUrl,
+      audioUrl320: sourceType === 'jiosaavn' ? directAudioUrl : undefined,
+      mimeType: directAudioUrl ? mimeType : undefined,
+      headers,
       duration: resolvedDuration,
     };
 
-    if (youtubeId) {
+    if (directAudioUrl) {
       streamCache.set(cacheKey, { data: payload, timestamp: Date.now() });
     }
     res.json(payload);
@@ -512,26 +847,42 @@ musicRouter.get('/lyrics', async (req: Request, res: Response) => {
   }
 });
 
-// 10. SSRF-safe Stream Proxy for YouTube CDN adaptive audio URLs
+// 10. SSRF-safe Stream Proxy for adaptive & CDN audio URLs
 musicRouter.get('/stream-proxy', async (req: Request, res: Response) => {
   const streamUrl = String(req.query.url || '').trim();
   if (!streamUrl || !isAllowedAudioStreamUrl(streamUrl)) {
-    return res.status(400).json({ error: 'Invalid or disallowed audio URL' });
+    return res.status(400).send('Invalid or disallowed audio URL');
   }
 
+  const controller = new AbortController();
+  const onClose = () => controller.abort();
+  req.on('close', onClose);
+
   try {
+    let host = '';
+    try {
+      host = new URL(streamUrl).hostname.toLowerCase();
+    } catch {
+      host = '';
+    }
+    const isYouTubeCdn = host.includes('googlevideo.com') || host.includes('youtube.com');
+
     const fetchHeaders: Record<string, string> = {
       'User-Agent': DEFAULT_UA,
-      Referer: 'https://music.youtube.com/',
-      Origin: 'https://music.youtube.com',
     };
+    if (isYouTubeCdn) {
+      fetchHeaders.Referer = 'https://music.youtube.com/';
+      fetchHeaders.Origin = 'https://music.youtube.com';
+    }
     if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
       fetchHeaders.Range = req.headers.range.trim();
     }
 
     const audioRes = await fetch(streamUrl, {
       headers: fetchHeaders,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.any
+        ? AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])
+        : controller.signal,
     });
 
     if (!audioRes.ok && audioRes.status !== 206) {
@@ -551,19 +902,29 @@ musicRouter.get('/stream-proxy', async (req: Request, res: Response) => {
     if (!audioRes.body) return res.end();
     const reader = audioRes.body.getReader();
     const pump = async () => {
-      while (true) {
+      while (!res.destroyed && !controller.signal.aborted) {
         const { done, value } = await reader.read();
         if (done) {
-          res.end();
+          if (!res.writableEnded) res.end();
           break;
         }
-        res.write(value);
+        if (value) {
+          res.write(value);
+        }
       }
     };
-    pump().catch(() => res.end());
+    pump().catch(() => {
+      if (!res.writableEnded) res.end();
+    });
   } catch (err) {
-    console.error('[MusicRouter] Stream proxy error:', err);
-    res.status(502).send('Failed to stream audio');
+    if (!controller.signal.aborted && !res.headersSent) {
+      console.error('[MusicRouter] Stream proxy error:', err);
+      res.status(502).send('Failed to stream audio');
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  } finally {
+    req.off('close', onClose);
   }
 });
 

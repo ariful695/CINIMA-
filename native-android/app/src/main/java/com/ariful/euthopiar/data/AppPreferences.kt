@@ -652,7 +652,7 @@ class AppPreferences(context: Context) {
                     val item = arr.optJSONObject(i) ?: continue
                     val trackJson = item.optJSONObject("track") ?: continue
                     val parsed = parseTrackJsonList(JSONArray().put(trackJson).toString()).firstOrNull() ?: continue
-                    add(DownloadedMusicTrack(parsed, item.optLong("downloadId")))
+                    add(DownloadedMusicTrack(parsed, item.optLong("downloadId"), item.optString("localPath", "")))
                 }
             }
         } catch (_: Exception) { emptyList() }
@@ -662,7 +662,12 @@ class AppPreferences(context: Context) {
         val arr = JSONArray()
         items.distinctBy { it.track.id }.take(500).forEach { item ->
             val trackArray = JSONArray(serializeTrackJsonList(listOf(item.track), 1))
-            arr.put(JSONObject().put("downloadId", item.downloadId).put("track", trackArray.optJSONObject(0)))
+            arr.put(
+                JSONObject()
+                    .put("downloadId", item.downloadId)
+                    .put("localPath", item.localPath)
+                    .put("track", trackArray.optJSONObject(0))
+            )
         }
         prefs.edit().putString(profileKey("downloaded_music_tracks_json"), arr.toString()).apply()
     }
@@ -739,6 +744,10 @@ class AppPreferences(context: Context) {
         }
     }
 
+    fun clearMusicPlaybackSnapshot() {
+        prefs.edit().remove(profileKey("music_playback_snapshot")).apply()
+    }
+
     fun getRecentMusicTracks(): List<MusicTrack> = parseTrackJsonList(prefs.getString(profileKey("recent_music_tracks_json"), null))
 
     fun addRecentMusicTrack(track: MusicTrack): List<MusicTrack> {
@@ -811,5 +820,241 @@ class AppPreferences(context: Context) {
         trimmed.forEach { (k, v) -> obj.put(k, v) }
         prefs.edit().putString(profileKey("music_search_clicks_json"), obj.toString()).apply()
         return trimmed.associate { it.key to it.value }
+    }
+
+    data class ConfigBackupSummary(
+        val preferencesCount: Int = 0,
+        val profilesCount: Int = 0,
+        val providersCount: Int = 0,
+        val watchlistCount: Int = 0,
+        val historyCount: Int = 0,
+        val playlistsCount: Int = 0
+    )
+
+    fun exportConfigJson(): String {
+        val root = JSONObject()
+        root.put("app", "Euthopiar")
+        root.put("schemaVersion", 1)
+        root.put("exportedAt", System.currentTimeMillis())
+
+        val settingsObj = JSONObject()
+        prefs.all.forEach { (k, v) ->
+            val isExportable = k.startsWith("setting_") || k in setOf(
+                "theme_accent", "theme_style", "preferred_quality", "download_quality",
+                "player_buffer_mb", "startup_prebuffer_seconds", "player_loading_animation",
+                "preferred_audio_languages", "server_base_url"
+            )
+            if (isExportable && v != null) {
+                when (v) {
+                    is Boolean -> settingsObj.put(k, v)
+                    is Int -> settingsObj.put(k, v)
+                    is Long -> settingsObj.put(k, v)
+                    is Float -> settingsObj.put(k, v.toDouble())
+                    is String -> settingsObj.put(k, v)
+                }
+            }
+        }
+        root.put("settings", settingsObj)
+
+        val profilesArr = JSONArray()
+        getProfiles().forEach { p ->
+            profilesArr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("avatar", p.avatar)
+            })
+        }
+        root.put("profiles", profilesArr)
+
+        val disabledArr = JSONArray()
+        getDisabledProviderIds().forEach { disabledArr.put(it) }
+        root.put("disabledProviderIds", disabledArr)
+
+        val customArr = JSONArray()
+        getCustomProviders().forEach { p ->
+            customArr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("author", p.author)
+                put("description", p.description)
+                put("manifestUrl", p.manifestUrl)
+                put("kind", p.kind.name)
+            })
+        }
+        root.put("customProviders", customArr)
+
+        root.put("watchlist", JSONArray(prefs.getString(profileKey("watchlist_json"), "[]") ?: "[]"))
+        root.put("continueWatching", JSONArray(prefs.getString(profileKey("continue_watching_json"), "[]") ?: "[]"))
+        root.put("musicPlaylists", JSONArray(prefs.getString(profileKey("music_playlists_json"), "[]") ?: "[]"))
+        return root.toString(2)
+    }
+
+    fun importConfigJson(raw: String): ConfigBackupSummary {
+        val root = JSONObject(raw)
+        var prefCount = 0
+        val editor = prefs.edit()
+        val settingsObj = root.optJSONObject("settings")
+        if (settingsObj != null) {
+            val keys = settingsObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = settingsObj.opt(k) ?: continue
+                val allowed = k.startsWith("setting_") || k in setOf(
+                    "theme_accent", "theme_style", "preferred_quality", "download_quality",
+                    "player_buffer_mb", "startup_prebuffer_seconds", "player_loading_animation",
+                    "preferred_audio_languages", "server_base_url"
+                )
+                if (!allowed) continue
+                when (v) {
+                    is Boolean -> { editor.putBoolean(k, v); prefCount++ }
+                    is Int -> { editor.putInt(k, v); prefCount++ }
+                    is Long -> {
+                        if (k == "player_buffer_mb" || k == "startup_prebuffer_seconds") {
+                            editor.putInt(k, v.toInt())
+                        } else {
+                            editor.putLong(k, v)
+                        }
+                        prefCount++
+                    }
+                    is Double -> { editor.putFloat(k, v.toFloat()); prefCount++ }
+                    is String -> { editor.putString(k, v); prefCount++ }
+                }
+            }
+        }
+        root.optJSONArray("disabledProviderIds")?.let { arr ->
+            val set = buildSet {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+            editor.putStringSet("disabled_provider_ids", set)
+        }
+        editor.apply()
+
+        var profilesCount = 0
+        root.optJSONArray("profiles")?.let { arr ->
+            val restored = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    val name = o.optString("name").trim()
+                    if (id.isNotBlank() && name.isNotBlank()) {
+                        add(AvoUserProfile(id, name, o.optString("avatar", "🎬")))
+                    }
+                }
+            }.distinctBy { it.id }.take(6)
+            if (restored.isNotEmpty()) {
+                saveProfilesInternal(restored)
+                profilesCount = restored.size
+            }
+        }
+
+        var providersCount = 0
+        root.optJSONArray("customProviders")?.let { arr ->
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val url = o.optString("manifestUrl").trim()
+                    if (url.isBlank()) continue
+                    val kindRaw = o.optString("kind", "STREMIO")
+                    val kind = ProviderKind.entries.firstOrNull { it.name.equals(kindRaw, true) } ?: ProviderKind.STREMIO
+                    add(
+                        ProviderConfig(
+                            id = o.optString("id").ifBlank { "custom-$i" },
+                            name = o.optString("name").ifBlank { "Custom Provider" },
+                            author = o.optString("author", "Custom"),
+                            description = o.optString("description", url),
+                            manifestUrl = url,
+                            kind = kind,
+                            tags = listOf("Custom"),
+                            pluginCount = 1
+                        )
+                    )
+                }
+            }
+            saveCustomProviders(list)
+            providersCount = list.size
+        }
+
+        var wlCount = 0
+        root.optJSONArray("watchlist")?.let { arr ->
+            prefs.edit().putString(profileKey("watchlist_json"), arr.toString()).apply()
+            wlCount = arr.length()
+        }
+        var histCount = 0
+        root.optJSONArray("continueWatching")?.let { arr ->
+            prefs.edit().putString(profileKey("continue_watching_json"), arr.toString()).apply()
+            histCount = arr.length()
+        }
+        var plCount = 0
+        root.optJSONArray("musicPlaylists")?.let { arr ->
+            prefs.edit().putString(profileKey("music_playlists_json"), arr.toString()).apply()
+            plCount = arr.length()
+        }
+        return ConfigBackupSummary(
+            preferencesCount = prefCount,
+            profilesCount = profilesCount,
+            providersCount = providersCount,
+            watchlistCount = wlCount,
+            historyCount = histCount,
+            playlistsCount = plCount
+        )
+    }
+
+    fun resetAppearanceDefaults() {
+        prefs.edit()
+            .putBoolean("setting_true_black", true)
+            .putBoolean("setting_reduce_motion", false)
+            .putBoolean("setting_ui_blur_enabled", true)
+            .putString("setting_card_scale_mode", "flagship")
+            .putString("setting_section_label_style", "accent_bar")
+            .putString("setting_top10_style", "poster_tinted")
+            .putString("setting_glass_style", "liquid")
+            .putString("setting_navbar_style", "floating")
+            .putString("setting_long_press_style", "glass_menu")
+            .putBoolean("setting_extra_content_enabled", false)
+            .putString("setting_catalog_regions", "global")
+            .putString("setting_app_language_tag", "")
+            .apply()
+    }
+
+    fun resetPlaybackDefaults() {
+        setPreferredQuality("Auto")
+        setPlayerBufferMb(50)
+        setStartupPrebufferSeconds(5)
+        setPlayerLoadingAnimationEnabled(true)
+        setDownloadQuality("Auto")
+        prefs.edit()
+            .putBoolean("setting_hardware_accel", true)
+            .putString("setting_player_decoder_mode", "AUTO")
+            .putString("setting_player_aspect_ratio", "FIT")
+            .putBoolean("setting_smart_failover", true)
+            .putBoolean("setting_audio_passthrough", false)
+            .putBoolean("setting_allow_p2p", true)
+            .putBoolean("setting_p2p_enable_upload", true)
+            .putBoolean("setting_p2p_hide_torrent_stats", false)
+            .putString("setting_p2p_torrent_profile", "BALANCED")
+            .putString("setting_p2p_cache_size", "MB_512")
+            .putBoolean("setting_auto_play_next", true)
+            .putInt("setting_next_episode_countdown", 8)
+            .putBoolean("setting_auto_skip_intro", false)
+            .putInt("setting_intro_duration_sec", 85)
+            .putInt("setting_outro_duration_sec", 30)
+            .putInt("setting_seek_seconds", 10)
+            .putInt("setting_subtitle_size", 18)
+            .putString("setting_subtitle_color", "WHITE")
+            .putString("setting_subtitle_font", "SANS")
+            .putBoolean("setting_subtitle_bold", true)
+            .putBoolean("setting_subtitle_outline", true)
+            .putString("setting_subtitle_edge", "DROP_SHADOW")
+            .putBoolean("setting_subtitle_background_enabled", false)
+            .putString("setting_subtitle_bg_style", "NONE")
+            .putInt("setting_subtitle_bg_opacity", 60)
+            .putString("setting_subtitle_animation", "FADE")
+            .putString("setting_subtitle_v_pos", "BOTTOM")
+            .putInt("setting_subtitle_vertical_offset_pct", 6)
+            .putString("setting_subtitle_h_align", "CENTER")
+            .putBoolean("setting_external_subtitles", true)
+            .apply()
     }
 }

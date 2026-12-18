@@ -447,11 +447,15 @@ class NativePlayerActivity : AppCompatActivity() {
                     uiIsPlaying = active.isPlaying
                     uiThroughputKbps = StreamingPlaybackCacheManager.currentThroughputKbps
                     val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
+                    val introSec = prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240) * 1_000L
+                    val outroSec = prefs.getSettingInt("outro_duration_sec", 30).coerceIn(10, 120) * 1_000L
+                    val inIntroWindow = uiCurrentPosMs in 20_000L..(20_000L + introSec + 45_000L)
+                    val inOutroWindow = uiDurationMs > 300_000L && uiCurrentPosMs >= (uiDurationMs - outroSec - 15_000L)
                     uiShowSkipIntro = prefs.getSettingBoolean("auto_skip_intro", false) &&
                         isEpisode &&
                         !skipIntroDismissed &&
                         !uiPipMode &&
-                        uiCurrentPosMs in 30_000L..180_000L
+                        (inIntroWindow || inOutroWindow)
                 }
                 uiHandler.postDelayed(this, 350L)
             }
@@ -473,6 +477,33 @@ class NativePlayerActivity : AppCompatActivity() {
         prefs = AppPreferences(this)
         subtitleScale = (prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32) / 18f)
         uiSubtitleScaleState = subtitleScale
+        subtitleForeground = when (prefs.getSettingString("subtitle_color", "WHITE").uppercase()) {
+            "WARM_CREAM", "CREAM" -> AndroidColor.parseColor("#FFF4D6")
+            "YELLOW" -> AndroidColor.parseColor("#FACC15")
+            "CYAN" -> AndroidColor.parseColor("#38BDF8")
+            "GREEN" -> AndroidColor.parseColor("#4ADE80")
+            "ROSE", "PINK" -> AndroidColor.parseColor("#FFB8CE")
+            else -> AndroidColor.WHITE
+        }
+        uiSubtitleColorState = subtitleForeground
+        val savedBgEnabled = prefs.getSettingBoolean("subtitle_background_enabled", false)
+        val savedBgStyle = prefs.getSettingString("subtitle_bg_style", "NONE").uppercase()
+        val savedBgOpacity = prefs.getSettingInt("subtitle_bg_opacity", 60).coerceIn(15, 95)
+        val effectiveBgStyle = if (savedBgStyle != "NONE") savedBgStyle else if (savedBgEnabled) "SOFT_PILL" else "NONE"
+        subtitleBackground = when (effectiveBgStyle) {
+            "SOFT_PILL", "GLASS_PILL", "SOLID_BOX" -> {
+                val alpha = ((savedBgOpacity / 100f) * 255f).toInt().coerceIn(38, 245)
+                AndroidColor.argb(alpha, 10, 10, 14)
+            }
+            else -> AndroidColor.TRANSPARENT
+        }
+        uiSubtitleBgDarkState = effectiveBgStyle != "NONE"
+        val offsetFraction = prefs.getSettingInt("subtitle_vertical_offset_pct", 6).coerceIn(0, 25) / 100f
+        subtitleBottomPadding = when (prefs.getSettingString("subtitle_v_pos", "BOTTOM").uppercase()) {
+            "TOP" -> (0.80f - offsetFraction * 0.4f).coerceIn(0.60f, 0.88f)
+            "LOWER_THIRD" -> (0.20f + offsetFraction * 0.5f).coerceIn(0.14f, 0.42f)
+            else -> offsetFraction.coerceIn(0.03f, 0.28f)
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -662,7 +693,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 customHeaders[k] = v
                 primaryHeaders[k] = v
             }
-            if (subtitleConfigs.isEmpty() && selection.subtitles.isNotEmpty()) {
+            if (prefs.getSettingBoolean("external_subtitles", true) && subtitleConfigs.isEmpty() && selection.subtitles.isNotEmpty()) {
                 subtitleConfigs = selection.subtitles.mapIndexedNotNull { idx, sub ->
                     if (sub.url.isBlank()) return@mapIndexedNotNull null
                     val mime = when {
@@ -834,9 +865,18 @@ class NativePlayerActivity : AppCompatActivity() {
             setBackgroundColor(AndroidColor.BLACK)
         }
 
+        val savedAspect = prefs.getSettingString("player_aspect_ratio", "FIT").uppercase()
+        val initialResizeMode = when (savedAspect) {
+            "FILL" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            "ZOOM" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            "FIXED_WIDTH", "16:9" -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
+            "FIXED_HEIGHT", "4:3" -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        uiResizeIdx = resizeModes.indexOfFirst { it.first == initialResizeMode }.coerceAtLeast(0)
         playerView = PlayerView(this).apply {
             useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            resizeMode = initialResizeMode
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -1024,17 +1064,26 @@ class NativePlayerActivity : AppCompatActivity() {
 
             // Minimal centered smoked-glass loading indicator
             if ((uiProviderDiscovery || (uiIsBuffering && !uiP2pVisible)) && uiErrorMsg == null) {
+                val animateLoader = remember { prefs.getPlayerLoadingAnimationEnabled() }
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .frostedGlass(CircleShape, baseTint = PlayerGlassColors.GlassElevated, sheenTopAlpha = 0.12f, borderAlpha = 0.24f)
                         .padding(10.dp)
                 ) {
-                    Material3ExpressiveLoader(
-                        size = 42.dp,
-                        color = Color.White,
-                        containerColor = Color.Transparent
-                    )
+                    if (animateLoader) {
+                        Material3ExpressiveLoader(
+                            size = 42.dp,
+                            color = Color.White,
+                            containerColor = Color.Transparent
+                        )
+                    } else {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(34.dp),
+                            color = Color.White,
+                            strokeWidth = 3.dp
+                        )
+                    }
                 }
             }
 
@@ -1515,7 +1564,8 @@ class NativePlayerActivity : AppCompatActivity() {
                         .clickable {
                             if (player == null) return@clickable
                             val dur = effectiveSeekDurationMs()
-                            val req = currentPlaybackPositionMs() + 85_000L
+                            val skipSec = prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240)
+                            val req = currentPlaybackPositionMs() + skipSec * 1_000L
                             val target = if (dur > 0L) req.coerceAtMost(dur) else req
                             performSeekToPositionMs(target)
                             skipIntroDismissed = true
@@ -1740,44 +1790,47 @@ class NativePlayerActivity : AppCompatActivity() {
                                 )
                             }
 
-                            // 4-tile live telemetry strip
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                val tiles = listOf(
-                                    "PEERS" to uiP2pPeers.toString(),
-                                    "SEEDS" to uiP2pSeeders.toString(),
-                                    "SPEED" to uiP2pSpeed,
-                                    "CACHE" to uiP2pBufferMb.substringBefore(" / ")
-                                )
-                                tiles.forEach { (label, value) ->
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White.copy(alpha = 0.06f))
-                                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                                            .padding(vertical = 7.dp, horizontal = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            color = PlayerGlassColors.TextSecondary,
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp
-                                        )
-                                        Text(
-                                            text = value,
-                                            color = Color.White,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontFamily = FontFamily.Monospace,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                            val hideTorrentStats = remember { prefs.getSettingBoolean("p2p_hide_torrent_stats", false) }
+                            if (!hideTorrentStats) {
+                                // 4-tile live telemetry strip
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val tiles = listOf(
+                                        "PEERS" to uiP2pPeers.toString(),
+                                        "SEEDS" to uiP2pSeeders.toString(),
+                                        "SPEED" to uiP2pSpeed,
+                                        "CACHE" to uiP2pBufferMb.substringBefore(" / ")
+                                    )
+                                    tiles.forEach { (label, value) ->
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.06f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                color = PlayerGlassColors.TextSecondary,
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.8.sp
+                                            )
+                                            Text(
+                                                text = value,
+                                                color = Color.White,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFamily = FontFamily.Monospace,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2946,14 +2999,23 @@ class NativePlayerActivity : AppCompatActivity() {
 
         cachedDataSourceFactory = StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
 
+        val hwAccelEnabled = prefs.getSettingBoolean("hardware_accel", true)
+        val decoderMode = prefs.getSettingString("player_decoder_mode", if (hwAccelEnabled) "AUTO" else "SOFTWARE").uppercase()
         val renderersFactory = DefaultRenderersFactory(this)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setExtensionRendererMode(
+                when (decoderMode) {
+                    "SOFTWARE" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                    "HARDWARE" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                    else -> if (hwAccelEnabled) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                }
+            )
             .setEnableDecoderFallback(true)
 
         val loadControl = StreamingPlaybackCacheManager.buildAdaptiveLoadControl(
             context = this,
             bufferMbPref = prefs.getPlayerBufferMb(),
-            isLive = isLive
+            isLive = isLive,
+            startupPrebufferSeconds = prefs.getStartupPrebufferSeconds()
         )
 
         val defaultFactory = DefaultMediaSourceFactory(disguisedFactory, sharedExtractorsFactory!!)
@@ -3080,11 +3142,22 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = ensurePlayerInitialized()
 
         val preferredAudio = prefs.getPreferredAudioLanguages()
+        val audioPassthrough = prefs.getSettingBoolean("audio_passthrough", false)
+        val paramsBuilder = exo.trackSelectionParameters.buildUpon()
         if (preferredAudio.isNotEmpty()) {
-            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-                .setPreferredAudioLanguages(*preferredAudio.toTypedArray())
-                .build()
+            paramsBuilder.setPreferredAudioLanguages(*preferredAudio.toTypedArray())
         }
+        val offloadPrefs = androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(
+                if (audioPassthrough) {
+                    androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                } else {
+                    androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+                }
+            )
+            .build()
+        paramsBuilder.setAudioOffloadPreferences(offloadPrefs)
+        exo.trackSelectionParameters = paramsBuilder.build()
 
         if (respectUserSelection) {
             beginLoadUrl(streamUrl)
@@ -3992,15 +4065,33 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun applySubtitleStyle() {
+        val isBold = prefs.getSettingBoolean("subtitle_bold", true)
+        val typeface = when (prefs.getSettingString("subtitle_font", "SANS").uppercase()) {
+            "SERIF" -> Typeface.create(Typeface.SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+            "MONO" -> Typeface.create(Typeface.MONOSPACE, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+            "CONDENSED" -> Typeface.create("sans-serif-condensed", if (isBold) Typeface.BOLD else Typeface.NORMAL)
+            else -> Typeface.create(Typeface.SANS_SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+        }
+        val outlineEnabled = prefs.getSettingBoolean("subtitle_outline", true)
+        val edgeType = if (!outlineEnabled) {
+            CaptionStyleCompat.EDGE_TYPE_NONE
+        } else {
+            when (prefs.getSettingString("subtitle_edge", "DROP_SHADOW").uppercase()) {
+                "NONE" -> CaptionStyleCompat.EDGE_TYPE_NONE
+                "DROP_SHADOW" -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                "SOFT_GLOW" -> CaptionStyleCompat.EDGE_TYPE_RAISED
+                else -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            }
+        }
         playerView.subtitleView?.apply {
             setStyle(
                 CaptionStyleCompat(
                     subtitleForeground,
                     subtitleBackground,
                     AndroidColor.TRANSPARENT,
-                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    edgeType,
                     AndroidColor.BLACK,
-                    Typeface.DEFAULT_BOLD
+                    typeface
                 )
             )
             setFractionalTextSize(0.0533f * subtitleScale, true)
@@ -4085,6 +4176,9 @@ class NativePlayerActivity : AppCompatActivity() {
         failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }
         streamProbeExecutor.shutdownNow()
         saveCurrentProgress()
+        if (prefs.getSettingBoolean("auto_clear_p2p_exit", true)) {
+            StreamingPlaybackCacheManager.clearP2pTempCache(this)
+        }
         super.onDestroy()
         player?.release()
         player = null

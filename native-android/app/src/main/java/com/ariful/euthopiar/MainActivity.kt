@@ -108,13 +108,18 @@ import com.ariful.euthopiar.update.UpdateAvailableBanner
 import com.ariful.euthopiar.update.UpdateDialog
 import com.ariful.euthopiar.update.UpdateManager
 import com.ariful.euthopiar.update.UpdatePhase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 private fun downloadQualityRank(value: String): Int = when {
@@ -211,6 +216,15 @@ class MainActivity : ComponentActivity() {
         )
 
         prefs = AppPreferences(this)
+        com.ariful.euthopiar.player.PlayerPlaybackNetworking.configureDohProvider(
+            prefs.getSettingString("doh_provider", "CLOUDFLARE")
+        )
+        com.ariful.euthopiar.player.StreamingPlaybackCacheManager.runMaintenanceCleanup(
+            context = applicationContext,
+            autoCleanup = prefs.getSettingBoolean("auto_cache_cleanup", true),
+            retentionDays = prefs.getSettingInt("cache_retention_days", 7),
+            maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 500)
+        )
         com.ariful.euthopiar.player.StreamingPlaybackCacheManager.warmCacheAsync(applicationContext)
         repository = AvoRepository(prefs)
         musicController = MusicPlayerController(this, repository, prefs)
@@ -237,7 +251,10 @@ class MainActivity : ComponentActivity() {
                         currentAccent = next
                         prefs.setThemeAccent(next)
                     },
-                    onExitApp = { finish() }
+                    onExitApp = {
+                        musicController.stopAndClearSession()
+                        finish()
+                    }
                 )
             }
         }
@@ -252,6 +269,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing && ::musicController.isInitialized) {
+            musicController.stopAndClearSession()
+        }
         super.onDestroy()
         if (::updateManager.isInitialized) {
             updateManager.release()
@@ -306,9 +326,18 @@ private fun AvoPlayNativeApp(
     var nowPlayingInitialView by remember { mutableStateOf("player") }
     var lastBackTapMs by remember { mutableLongStateOf(0L) }
 
-    // Check remote update.json automatically on app launch
+    var showWalkthrough by remember { mutableStateOf(prefs.getSettingInt("walkthrough_completed_version", 1) == 0) }
+    var walkthroughStep by remember { mutableIntStateOf(0) }
+    var liveTrueBlack by remember { mutableStateOf(prefs.getSettingBoolean("true_black", true)) }
+    var liveNavbarStyle by remember { mutableStateOf(prefs.getSettingString("navbar_style", "floating")) }
+    var liveGlassStyle by remember { mutableStateOf(prefs.getSettingString("glass_style", "liquid")) }
+    var liveUiBlur by remember { mutableStateOf(prefs.getSettingBoolean("ui_blur_enabled", true)) }
+
+    // Check remote update.json automatically on app launch only if enabled in Settings
     LaunchedEffect(Unit) {
-        updateManager.checkOnLaunch(serverUrl)
+        if (prefs.getSettingBoolean("auto_update_check", true)) {
+            updateManager.checkOnLaunch(serverUrl)
+        }
     }
 
     // Brief branded launch cover while the first screen initializes.
@@ -317,9 +346,16 @@ private fun AvoPlayNativeApp(
         showLaunchSplash = false
     }
 
-    // Refresh watch progress whenever user returns from NativePlayerActivity
-    LaunchedEffect(resumeTick) {
+    // Refresh watch progress and appearance/walkthrough prefs whenever returning from player or changing tab
+    LaunchedEffect(resumeTick, activeTab) {
         continueWatching = prefs.getContinueWatching()
+        liveTrueBlack = prefs.getSettingBoolean("true_black", true)
+        liveNavbarStyle = prefs.getSettingString("navbar_style", "floating")
+        liveGlassStyle = prefs.getSettingString("glass_style", "liquid")
+        liveUiBlur = prefs.getSettingBoolean("ui_blur_enabled", true)
+        if (prefs.getSettingInt("walkthrough_completed_version", 1) == 0) {
+            showWalkthrough = true
+        }
     }
 
     // Per-tab scroll states so scrolling & positions feel smooth and natural
@@ -399,58 +435,123 @@ private fun AvoPlayNativeApp(
 
 
     fun downloadMusicTrack(track: MusicTrack) {
-        if (downloadedMusicTracks.any { it.track.id == track.id }) {
-            Toast.makeText(context, "This song is already in Downloads.", Toast.LENGTH_SHORT).show()
-            return
+        val existing = downloadedMusicTracks.firstOrNull { it.track.id == track.id }
+        if (existing != null) {
+            val existsLocally = existing.localPath.isNotBlank() && File(existing.localPath).let { it.exists() && it.length() > 0L }
+            if (existsLocally || existing.localPath.isBlank()) {
+                Toast.makeText(context, "Already saved inside app.", Toast.LENGTH_SHORT).show()
+                return
+            }
         }
-        Toast.makeText(context, "Preparing download: ${track.title}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Saving inside app: ${track.title}", Toast.LENGTH_SHORT).show()
         appScope.launch {
             val resolved = runCatching {
                 repository.resolveMusicStream(track, musicController.audioQuality)
+            }.getOrNull() ?: runCatching {
+                repository.resolveMusicStream(track, musicController.audioQuality, forceRefresh = true, skipYoutube = true)
             }.getOrNull()
             val downloadUrl = resolved?.url?.takeIf { it.isNotBlank() } ?: track.audioUrl.trim()
             if (downloadUrl.isBlank() ||
                 downloadUrl.contains("youtube.com/embed", ignoreCase = true) ||
                 downloadUrl.contains("m3u8", ignoreCase = true)
             ) {
-                Toast.makeText(context, "Unable to find a downloadable audio file for ${track.title}.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Unable to save audio for ${track.title}.", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            runCatching {
-                val safeName = track.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "AVOPLAY_Track" }
-                val mime = resolved?.mimeType.orEmpty()
-                val ext = when {
-                    mime.contains("webm", ignoreCase = true) || downloadUrl.contains("mime=audio%2Fwebm", true) -> "webm"
-                    mime.contains("mp4", ignoreCase = true) || downloadUrl.contains("mime=audio%2Fmp4", true) || downloadUrl.contains(".m4a", true) -> "m4a"
-                    else -> "mp3"
-                }
-                val request = DownloadManager.Request(Uri.parse(downloadUrl))
-                    .setTitle(track.title)
-                    .setDescription("Downloading ${track.artist} · AVOPLAY")
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setAllowedOverMetered(true)
-                    .setAllowedOverRoaming(false)
-                    .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MUSIC, "AVOPLAY_$safeName.$ext")
-                resolved?.headers?.forEach { (key, value) ->
-                    if (key.isNotBlank() && value.isNotBlank()) {
-                        request.addRequestHeader(key, value)
+
+            val savedFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val privateDir = File(context.filesDir, "offline_music").apply {
+                        if (!exists()) mkdirs()
+                        val noMedia = File(this, ".nomedia")
+                        if (!noMedia.exists()) runCatching { noMedia.createNewFile() }
                     }
-                }
-                val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
-                val downloadId = manager.enqueue(request)
-                val updatedTrack = if (resolved != null && resolved.durationSec > 0 && track.durationSec <= 0) {
-                    track.copy(
-                        durationSec = resolved.durationSec,
-                        durationFormatted = "%d:%02d".format(resolved.durationSec / 60, resolved.durationSec % 60)
-                    )
-                } else track
-                val next = listOf(DownloadedMusicTrack(updatedTrack, downloadId)) + downloadedMusicTracks
-                downloadedMusicTracks = next
-                prefs.saveDownloadedMusicTracks(next)
-                Toast.makeText(context, "Download started: ${track.title}", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
+                    val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "track_${System.currentTimeMillis()}" }
+                    val mime = resolved?.mimeType.orEmpty()
+                    val ext = when {
+                        mime.contains("webm", ignoreCase = true) || downloadUrl.contains("mime=audio%2Fwebm", true) -> "webm"
+                        mime.contains("mpeg", ignoreCase = true) || downloadUrl.endsWith(".mp3", true) -> "mp3"
+                        else -> "m4a"
+                    }
+                    val destFile = File(privateDir, "$safeId.$ext")
+                    val partFile = File(privateDir, "$safeId.$ext.part")
+
+                    val dlClient = OkHttpClient.Builder()
+                        .connectTimeout(15, TimeUnit.SECONDS)
+                        .readTimeout(45, TimeUnit.SECONDS)
+                        .callTimeout(180, TimeUnit.SECONDS)
+                        .followRedirects(true)
+                        .followSslRedirects(true)
+                        .build()
+                    val reqBuilder = Request.Builder().url(downloadUrl)
+                    var hasUa = false
+                    resolved?.headers?.forEach { (key, value) ->
+                        if (key.isNotBlank() && value.isNotBlank()) {
+                            if (key.equals("User-Agent", ignoreCase = true)) hasUa = true
+                            reqBuilder.header(key, value)
+                        }
+                    }
+                    if (!hasUa) {
+                        reqBuilder.header(
+                            "User-Agent",
+                            com.ariful.euthopiar.player.PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT
+                        )
+                    }
+
+                    dlClient.newCall(reqBuilder.build()).execute().use { res ->
+                        if (!res.isSuccessful) error("HTTP ${res.code}")
+                        val body = res.body ?: error("Empty response")
+                        val ct = res.header("Content-Type").orEmpty().lowercase()
+                        if (ct.contains("text/html")) error("Invalid audio response")
+                        if (partFile.exists()) partFile.delete()
+                        FileOutputStream(partFile).use { out ->
+                            body.byteStream().use { input ->
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    val read = input.read(buf)
+                                    if (read <= 0) break
+                                    out.write(buf, 0, read)
+                                }
+                                out.flush()
+                            }
+                        }
+                    }
+                    if (!partFile.exists() || partFile.length() < 1024L) {
+                        partFile.delete()
+                        error("Incomplete file")
+                    }
+                    if (destFile.exists()) destFile.delete()
+                    if (!partFile.renameTo(destFile)) {
+                        partFile.copyTo(destFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    destFile
+                }.getOrNull()
             }
+
+            if (savedFile == null || !savedFile.exists() || savedFile.length() <= 0L) {
+                Toast.makeText(context, "Download failed for ${track.title}.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            val updatedTrack = if (resolved != null && resolved.durationSec > 0 && track.durationSec <= 0) {
+                track.copy(
+                    durationSec = resolved.durationSec,
+                    durationFormatted = "%d:%02d".format(resolved.durationSec / 60, resolved.durationSec % 60),
+                    audioUrl = ""
+                )
+            } else {
+                track.copy(audioUrl = "")
+            }
+            val entry = DownloadedMusicTrack(
+                track = updatedTrack,
+                downloadId = System.currentTimeMillis(),
+                localPath = savedFile.absolutePath
+            )
+            val next = listOf(entry) + downloadedMusicTracks.filterNot { it.track.id == track.id }
+            downloadedMusicTracks = next
+            prefs.saveDownloadedMusicTracks(next)
+            Toast.makeText(context, "Saved offline inside app: ${track.title}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -483,12 +584,13 @@ private fun AvoPlayNativeApp(
             url.contains(".mkv", ignoreCase = true) -> "mkv"
             else -> "mp4"
         }
+        val wifiOnly = prefs.getSettingBoolean("wifi_only_downloads", true)
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(target.item.title + seasonLabel.replace("_", " "))
             .setDescription("Offline viewing · AVOPLAY")
             .setMimeType("video/$extension")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setAllowedOverMetered(true)
+            .setAllowedOverMetered(!wifiOnly)
             .setAllowedOverRoaming(false)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "AVOPLAY_$safeName.$extension")
         selectedSource.headers.forEach { (key, value) ->
@@ -554,9 +656,13 @@ private fun AvoPlayNativeApp(
     }
 
     fun removeMusicDownload(item: DownloadedMusicTrack) {
-        runCatching {
-            val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
-            manager.remove(item.downloadId)
+        if (item.localPath.isNotBlank()) {
+            runCatching { File(item.localPath).delete() }
+        } else {
+            runCatching {
+                val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
+                manager.remove(item.downloadId)
+            }
         }
         val next = downloadedMusicTracks.filterNot { it.track.id == item.track.id }
         downloadedMusicTracks = next
@@ -564,16 +670,25 @@ private fun AvoPlayNativeApp(
     }
 
     fun playDownloadedMusic(item: DownloadedMusicTrack, queue: List<MusicTrack>) {
-        val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
-        val localUri = runCatching { manager.getUriForDownloadedFile(item.downloadId) }.getOrNull()
+        fun resolveOfflineUri(entry: DownloadedMusicTrack): Uri? {
+            if (entry.localPath.isNotBlank()) {
+                val f = File(entry.localPath)
+                if (f.exists() && f.length() > 0L) return Uri.fromFile(f)
+                return null
+            }
+            val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
+            return runCatching { manager.getUriForDownloadedFile(entry.downloadId) }.getOrNull()
+        }
+
+        val localUri = resolveOfflineUri(item)
         if (localUri == null) {
-            Toast.makeText(context, "This download is not finished yet.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Offline file unavailable. Please download it again.", Toast.LENGTH_SHORT).show()
             return
         }
         val localTrack = item.track.copy(audioUrl = localUri.toString())
         val localQueue = queue.map { candidate ->
             val saved = downloadedMusicTracks.firstOrNull { it.track.id == candidate.id }
-            val uri = saved?.let { runCatching { manager.getUriForDownloadedFile(it.downloadId) }.getOrNull() }
+            val uri = saved?.let(::resolveOfflineUri)
             if (uri != null) candidate.copy(audioUrl = uri.toString()) else candidate
         }
         musicController.playTrack(localTrack, listOf(localTrack) + localQueue.filterNot { it.id == localTrack.id })
@@ -839,7 +954,7 @@ private fun AvoPlayNativeApp(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AvoColors.VoidBlack)
+            .background(if (liveTrueBlack) Color.Black else Color(0xFF0A0B10))
     ) {
         // Primary Tab Content with smooth crossfade
         AnimatedContent(
@@ -1080,7 +1195,10 @@ private fun AvoPlayNativeApp(
                 FloatingBottomDock(
                     visible = dockVisible,
                     activeTab = activeTab,
-                    onSelectTab = { activeTab = it }
+                    onSelectTab = { activeTab = it },
+                    navbarStyle = liveNavbarStyle,
+                    glassStyle = liveGlassStyle,
+                    uiBlurEnabled = liveUiBlur
                 )
             }
         }
@@ -1171,6 +1289,47 @@ private fun AvoPlayNativeApp(
             onDismissLater = { updateManager.dismissOptionalUpdate() },
             onPermissionReturned = { updateManager.onHostResumed() }
         )
+
+        if (showWalkthrough && !showLaunchSplash) {
+            val steps = listOf(
+                "1. Pick Your Catalog & Language" to "Open Settings → Appearance to choose up to 4 regional cinema catalogs, your App Language, Card Scale, and Navigation Bar style.",
+                "2. Direct-First & Fast Prebuffering" to "Streams automatically prefer direct HTTPS/HLS servers with adaptive memory buffering, smart failover, and encrypted DoH DNS.",
+                "3. Caption Studio & Offline Vault" to "Customize live subtitle presets, font, outline, and offset %. Downloaded music always stays safely inside app-private storage."
+            )
+            val safeIdx = walkthroughStep.coerceIn(0, steps.lastIndex)
+            AlertDialog(
+                onDismissRequest = {
+                    prefs.setSettingInt("walkthrough_completed_version", 1)
+                    showWalkthrough = false
+                    walkthroughStep = 0
+                },
+                containerColor = Color(0xFF121217),
+                title = { Text(steps[safeIdx].first, color = Color.White) },
+                text = { Text(steps[safeIdx].second, color = Color.White.copy(alpha = 0.78f)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (safeIdx < steps.lastIndex) {
+                            walkthroughStep = safeIdx + 1
+                        } else {
+                            prefs.setSettingInt("walkthrough_completed_version", 1)
+                            showWalkthrough = false
+                            walkthroughStep = 0
+                        }
+                    }) {
+                        Text(if (safeIdx < steps.lastIndex) "Next (${safeIdx + 1}/3)" else "Get Started")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        prefs.setSettingInt("walkthrough_completed_version", 1)
+                        showWalkthrough = false
+                        walkthroughStep = 0
+                    }) {
+                        Text("Skip")
+                    }
+                }
+            )
+        }
 
         androidx.compose.animation.AnimatedVisibility(
             visible = showLaunchSplash,

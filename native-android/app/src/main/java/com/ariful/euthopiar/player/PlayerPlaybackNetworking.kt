@@ -52,6 +52,26 @@ object PlayerPlaybackNetworking {
             .build()
     }
 
+    @Volatile
+    var configuredDohProvider: String = "CLOUDFLARE"
+        private set
+
+    fun configureDohProvider(provider: String) {
+        val normalized = provider.trim().uppercase().ifBlank { "CLOUDFLARE" }
+        if (configuredDohProvider != normalized) {
+            configuredDohProvider = normalized
+            dnsCache.clear()
+        }
+    }
+
+    private fun dohEndpointFor(provider: String): String? = when (provider.uppercase()) {
+        "OFF", "NONE", "SYSTEM" -> null
+        "GOOGLE" -> "https://dns.google/resolve"
+        "QUAD9" -> "https://dns.quad9.net:5053/dns-query"
+        "ADGUARD" -> "https://dns.adguard-dns.com/resolve"
+        else -> "https://1.1.1.1/dns-query"
+    }
+
     private class SplitHorizonDns : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val now = System.currentTimeMillis()
@@ -65,29 +85,30 @@ object PlayerPlaybackNetworking {
                 dnsCache[hostname] = CachedDnsEntry(loopback, now)
                 return loopback
             }
+            val dohUrl = dohEndpointFor(configuredDohProvider)
             val resolved: List<InetAddress> = try {
                 val sys = Dns.SYSTEM.lookup(hostname)
-                if (sys.isEmpty() || sys.all { it.isLoopbackAddress || it.isAnyLocalAddress }) {
-                    resolveViaCloudflareDoh(hostname).ifEmpty { sys }
+                if (dohUrl != null && (sys.isEmpty() || sys.all { it.isLoopbackAddress || it.isAnyLocalAddress })) {
+                    resolveViaDoh(hostname, dohUrl).ifEmpty { sys }
                 } else {
                     sys
                 }
             } catch (e: UnknownHostException) {
-                resolveViaCloudflareDoh(hostname).ifEmpty { throw e }
+                if (dohUrl != null) resolveViaDoh(hostname, dohUrl).ifEmpty { throw e } else throw e
             } catch (t: Throwable) {
-                resolveViaCloudflareDoh(hostname).ifEmpty { throw t }
+                if (dohUrl != null) resolveViaDoh(hostname, dohUrl).ifEmpty { throw t } else throw t
             }
             val ordered = interleaveIpv4First(resolved)
             if (ordered.isNotEmpty()) dnsCache[hostname] = CachedDnsEntry(ordered, now)
             return ordered
         }
 
-        private fun resolveViaCloudflareDoh(hostname: String): List<InetAddress> {
+        private fun resolveViaDoh(hostname: String, endpoint: String): List<InetAddress> {
             fun queryType(qType: String): List<InetAddress> {
                 val out = mutableListOf<InetAddress>()
                 try {
                     val req = Request.Builder()
-                        .url("https://1.1.1.1/dns-query?name=$hostname&type=$qType")
+                        .url("$endpoint?name=$hostname&type=$qType")
                         .header("Accept", "application/dns-json")
                         .build()
                     dohBootstrapClient.newCall(req).execute().use { res ->

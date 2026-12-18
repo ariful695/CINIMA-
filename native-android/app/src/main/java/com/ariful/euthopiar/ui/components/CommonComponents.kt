@@ -720,10 +720,19 @@ fun PosterMediaCard(
     width: Dp = 142.dp
 ) {
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
+    val scaleContext = androidx.compose.ui.platform.LocalContext.current
+    val cardScaleMode = remember(scaleContext) {
+        com.ariful.euthopiar.data.AppPreferences(scaleContext).getSettingString("card_scale_mode", "flagship")
+    }
+    val effectiveWidth = when (cardScaleMode) {
+        "compact" -> width * 0.80f
+        "balanced" -> width * 0.91f
+        else -> width
+    }
 
     Box(
         modifier = Modifier
-            .width(width)
+            .width(effectiveWidth)
             .aspectRatio(2f / 3f)
             .then(tapMod)
             .shadow(10.dp, MaterialTheme.shapes.medium, spotColor = Color.Black)
@@ -1078,8 +1087,23 @@ fun FloatingBottomDock(
     visible: Boolean,
     activeTab: NavTab,
     onSelectTab: (NavTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    navbarStyle: String = "floating",
+    glassStyle: String = "liquid",
+    uiBlurEnabled: Boolean = true
 ) {
+    val isDocked = navbarStyle.equals("docked", ignoreCase = true)
+    val dockShape = if (isDocked) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp)
+    val dockBg = when {
+        !uiBlurEnabled -> Color(0xFF0E1016)
+        glassStyle.equals("frosted", ignoreCase = true) -> Color(0xDF14161F)
+        else -> AvoColors.DockBg
+    }
+    val borderColor = if (glassStyle.equals("frosted", ignoreCase = true)) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.White.copy(alpha = 0.24f)
+    }
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
@@ -1096,13 +1120,13 @@ fun FloatingBottomDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = if (isDocked) 0.dp else 12.dp, vertical = if (isDocked) 0.dp else 8.dp)
                 .height(62.dp)
-                .shadow(18.dp, RoundedCornerShape(18.dp), spotColor = Color.Black)
-                .clip(RoundedCornerShape(18.dp))
-                .background(AvoColors.DockBg)
-                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
-                .padding(horizontal = 10.dp),
+                .shadow(if (isDocked) 8.dp else 18.dp, dockShape, spotColor = Color.Black)
+                .clip(dockShape)
+                .background(dockBg)
+                .border(1.dp, borderColor, dockShape)
+                .padding(horizontal = if (isDocked) 14.dp else 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

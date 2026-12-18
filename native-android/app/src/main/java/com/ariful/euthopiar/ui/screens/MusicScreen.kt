@@ -11,6 +11,10 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -22,12 +26,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -130,6 +138,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -148,11 +157,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -161,16 +174,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -189,12 +207,15 @@ import com.ariful.euthopiar.data.MusicArtist
 import com.ariful.euthopiar.data.MusicArtistDetails
 import com.ariful.euthopiar.data.MusicPlaylist
 import com.ariful.euthopiar.data.MusicTrack
+import com.ariful.euthopiar.data.SyncedLyricLine
 import com.ariful.euthopiar.music.search.MusicSearchEngine
 import com.ariful.euthopiar.music.search.TopSearchResult
 import com.ariful.euthopiar.music.search.UnifiedSearchResults
 import com.ariful.euthopiar.ui.components.EqualizerBars
+import com.ariful.euthopiar.ui.components.EuthopiarMotionTokens
 import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.components.ShimmerBox
+import com.ariful.euthopiar.ui.components.gpuStaggeredEntrance
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
@@ -271,6 +292,7 @@ fun MusicScreen(
     var searchCommitted by remember { mutableStateOf(false) }
     var searchFilter by remember { mutableStateOf("All") } // All | Tracks | Videos | Albums | Artists | Playlists
     var searchSuggestions by remember { mutableStateOf(AvoRepository.MusicSearchSuggestions()) }
+    var searchSuggestionsLoading by remember { mutableStateOf(false) }
     var remoteSearchPayload by remember { mutableStateOf(AvoRepository.MusicSearchPayload()) }
     var searchLoading by remember { mutableStateOf(false) }
 
@@ -357,25 +379,43 @@ fun MusicScreen(
         }
     }
 
-    // Live suggestions & instant debounced multi-source search
-    LaunchedEffect(searchQuery, musicSubView) {
+    // Stage 1 (typing): ONLY fetch lightweight YouTube Music suggestions — never fetch songs yet!
+    LaunchedEffect(searchQuery, searchCommitted, musicSubView) {
         if (musicSubView != "search") return@LaunchedEffect
         val q = searchQuery.trim()
         if (q.isBlank()) {
             searchSuggestions = AvoRepository.MusicSearchSuggestions()
+            searchSuggestionsLoading = false
             remoteSearchPayload = AvoRepository.MusicSearchPayload()
             searchLoading = false
             return@LaunchedEffect
         }
-        delay(180L)
-        searchLoading = true
-        coroutineScope {
-            val sugDef = async { repository.searchMusicSuggestions(q) }
-            val catDef = async { repository.searchMusicCatalog(q) }
-            searchSuggestions = sugDef.await()
-            remoteSearchPayload = catDef.await()
+        if (searchCommitted) {
+            searchSuggestionsLoading = false
+            return@LaunchedEffect
         }
-        searchLoading = false
+        searchSuggestionsLoading = true
+        delay(120L)
+        val fetched = runCatching { repository.searchMusicSuggestions(q) }
+            .getOrDefault(AvoRepository.MusicSearchSuggestions())
+        if (!searchCommitted && searchQuery.trim() == q) {
+            searchSuggestions = fetched
+            searchSuggestionsLoading = false
+        }
+    }
+
+    // Stage 2 (committed): ONLY fetch full catalog songs/videos/albums/artists after clicking a suggestion or pressing Search!
+    LaunchedEffect(searchQuery, searchCommitted, musicSubView) {
+        if (musicSubView != "search" || !searchCommitted) return@LaunchedEffect
+        val q = searchQuery.trim()
+        if (q.isBlank()) return@LaunchedEffect
+        searchLoading = true
+        val fetched = runCatching { repository.searchMusicCatalog(q) }
+            .getOrDefault(AvoRepository.MusicSearchPayload())
+        if (searchCommitted && searchQuery.trim() == q) {
+            remoteSearchPayload = fetched
+            searchLoading = false
+        }
     }
 
     LaunchedEffect(detailAlbumTarget, musicSubView) {
@@ -441,6 +481,7 @@ fun MusicScreen(
     val likedIds = remember(likedTracks) { likedTracks.map { it.id }.toSet() }
     val unifiedResults: UnifiedSearchResults = remember(
         searchQuery,
+        searchCommitted,
         remoteSearchPayload,
         localCatalogTracks,
         albums,
@@ -450,7 +491,7 @@ fun MusicScreen(
         likedIds,
         controller.excludedTasteIds
     ) {
-        if (searchQuery.isBlank()) {
+        if (!searchCommitted || searchQuery.isBlank()) {
             UnifiedSearchResults()
         } else {
             MusicSearchEngine.rankUnified(
@@ -476,12 +517,36 @@ fun MusicScreen(
         (controller.recentTracks + serverRecent + songs).distinctBy { it.id }.take(12)
     }
 
-    if (musicSubView == "search") {
-        Material3MusicSearchScreen(
+    AnimatedContent(
+        targetState = musicSubView == "search",
+        transitionSpec = {
+            if (targetState) {
+                (fadeIn(tween(220, easing = EuthopiarMotionTokens.EaseOutQuint)) +
+                    slideInVertically(tween(280, easing = EuthopiarMotionTokens.EaseOutQuint)) { it / 16 } +
+                    scaleIn(tween(280, easing = EuthopiarMotionTokens.EaseOutQuint), initialScale = 0.96f))
+                    .togetherWith(
+                        fadeOut(tween(150)) +
+                            scaleOut(tween(200), targetScale = 0.98f)
+                    )
+            } else {
+                (fadeIn(tween(200, easing = EuthopiarMotionTokens.EaseOutQuint)) +
+                    scaleIn(tween(240, easing = EuthopiarMotionTokens.EaseOutQuint), initialScale = 0.98f))
+                    .togetherWith(
+                        fadeOut(tween(160)) +
+                            slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 18 } +
+                            scaleOut(tween(200), targetScale = 0.96f)
+                    )
+            }.using(SizeTransform(clip = false))
+        },
+        label = "musicSearchScreenTransition"
+    ) { isSearchView ->
+        if (isSearchView) {
+            Material3MusicSearchScreen(
             query = searchQuery,
             committed = searchCommitted,
             activeFilter = searchFilter,
             isLoading = searchLoading,
+            isSuggestionsLoading = searchSuggestionsLoading,
             suggestions = searchSuggestions,
             recentSearches = recentMusicSearches,
             recentTracks = recentlyPlayedList,
@@ -493,13 +558,25 @@ fun MusicScreen(
             downloadedTracks = downloadedTracks,
             excludedTasteIds = controller.excludedTasteIds,
             onQueryChange = { next ->
+                val changed = next != searchQuery
                 searchQuery = next
-                searchCommitted = false
+                if (changed) {
+                    searchCommitted = false
+                    remoteSearchPayload = AvoRepository.MusicSearchPayload()
+                    searchLoading = false
+                    if (next.isBlank()) {
+                        searchSuggestions = AvoRepository.MusicSearchSuggestions()
+                        searchSuggestionsLoading = false
+                    }
+                }
             },
             onSubmitQuery = { q ->
                 val clean = q.trim()
                 if (clean.isNotBlank()) {
                     searchQuery = clean
+                    searchFilter = "All"
+                    remoteSearchPayload = AvoRepository.MusicSearchPayload()
+                    searchLoading = true
                     searchCommitted = true
                     onAddRecentMusicSearch(clean)
                     keyboardController?.hide()
@@ -513,6 +590,11 @@ fun MusicScreen(
             onClearQuery = {
                 searchQuery = ""
                 searchCommitted = false
+                searchFilter = "All"
+                searchSuggestions = AvoRepository.MusicSearchSuggestions()
+                searchSuggestionsLoading = false
+                remoteSearchPayload = AvoRepository.MusicSearchPayload()
+                searchLoading = false
             },
             onClearRecent = onClearRecentMusicSearches,
             onOpenCurrentLyrics = onOpenLyrics,
@@ -550,7 +632,7 @@ fun MusicScreen(
                 musicSubView = "detail"
             }
         )
-    } else {
+        } else {
         val detailPalette = rememberMetrolistArtworkPalette(detailImageUrl.ifBlank { controller.currentTrack?.coverUrl })
         val topPlayedTracks = remember(controller.recentTracks, songs, likedTracks, controller.getPlayCounts()) {
             val counts = controller.getPlayCounts()
@@ -2061,6 +2143,7 @@ fun MusicScreen(
                 }
             }
         }
+        }
     }
 
     // Metrolist Pure-Black Audio Quality Sheet
@@ -2662,7 +2745,10 @@ fun MusicNowPlayingSheet(
     val lyricsLines = lyricsData?.lines.orEmpty()
     val lyricsListState = rememberLazyListState()
 
-    var displayLyricPosMs by remember(track.id) {
+    // Deferred lyric clock: NEVER read .longValue in MusicNowPlayingSheet root!
+    // Only derivedStateOf(activeLineIdx) and active-word draw/graphicsLayer phases read it,
+    // eliminating 99% of per-frame recompositions for locked 60/120fps animations.
+    val lyricClockState = remember(track.id) {
         mutableLongStateOf((controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L))
     }
     LaunchedEffect(track.id, controller.isPlaying, activeModalView, lyricsLines.size) {
@@ -2670,26 +2756,37 @@ fun MusicNowPlayingSheet(
             while (true) {
                 withFrameNanos {
                     val nowElapsed = SystemClock.elapsedRealtime()
-                    val delta = (nowElapsed - controller.playbackSnapshotElapsedMs).coerceAtLeast(0L)
+                    val delta = (nowElapsed - controller.playbackSnapshotElapsedMs).coerceIn(0L, 2_500L)
                     val continuousPos = controller.playbackSnapshotPosMs + (delta * controller.playbackSpeed).toLong()
-                    displayLyricPosMs = (continuousPos + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
+                    lyricClockState.longValue = (continuousPos + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
                 }
             }
         } else {
-            displayLyricPosMs = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
+            lyricClockState.longValue = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
         }
     }
 
     LaunchedEffect(controller.currentPosMs, controller.lyricsSyncOffsetMs, controller.isPlaying) {
         if (!controller.isPlaying) {
-            displayLyricPosMs = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
+            lyricClockState.longValue = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
         }
     }
 
-    val effectiveLyricPosMs = displayLyricPosMs
-    val activeLineIdx = remember(lyricsLines, effectiveLyricPosMs) {
-        if (lyricsLines.isEmpty()) -1
-        else lyricsLines.indexOfLast { effectiveLyricPosMs + 100L >= it.timeMs }
+    val activeLineIdx by remember(lyricsLines) {
+        derivedStateOf {
+            if (lyricsLines.isEmpty()) -1
+            else {
+                val pos = lyricClockState.longValue + 120L
+                lyricsLines.indexOfLast { pos >= it.timeMs }
+            }
+        }
+    }
+
+    val showIntroDots by remember(lyricsLines) {
+        derivedStateOf {
+            val firstStart = lyricsLines.firstOrNull()?.timeMs ?: return@derivedStateOf false
+            firstStart > 1_800L && lyricClockState.longValue < firstStart - 450L
+        }
     }
 
     var manualLyricsHoldUntilMs by remember(track.id) { mutableLongStateOf(0L) }
@@ -2711,7 +2808,7 @@ fun MusicNowPlayingSheet(
                     val itemH = lyricsListState.layoutInfo.visibleItemsInfo
                         .firstOrNull { it.index == activeLineIdx }?.size ?: 96
                     val centerOffset = if (viewportH > 0) {
-                        ((viewportH * 0.42f) - (itemH / 2f)).roundToInt().coerceAtLeast(0)
+                        ((viewportH * 0.38f) - (itemH / 2f)).roundToInt().coerceAtLeast(0)
                     } else {
                         0
                     }
@@ -3104,7 +3201,7 @@ fun MusicNowPlayingSheet(
                             }
 
                             "lyrics" -> {
-                                // Inline Metrolist Synced Word-Highlighted Lyrics matching Screenshot 23-04-21-913
+                                // Smooth 60/120fps Metrolist-style word-by-word lyrics (GPU draw-phase wipe, zero lag)
                                 Box(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
@@ -3128,170 +3225,189 @@ fun MusicNowPlayingSheet(
                                         }
 
                                         lyricsLines.isNotEmpty() -> {
-                                            Box(modifier = Modifier.fillMaxSize()) {
-                                                LazyColumn(
-                                                    state = lyricsListState,
+                                            val activeWordAccent = remember(palette.accentContainer) {
+                                                palette.accentContainer.mixWith(Color.White, 0.35f)
+                                            }
+                                            val glowColor = remember(palette.accentContainer) {
+                                                palette.accentContainer.copy(alpha = 0.55f)
+                                            }
+
+                                            Column(modifier = Modifier.fillMaxSize()) {
+                                                // Subtle provider badge row
+                                                Row(
                                                     modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .graphicsLayer {
-                                                            compositingStrategy = CompositingStrategy.Offscreen
-                                                        }
-                                                        .drawWithContent {
-                                                            drawContent()
-                                                            drawRect(
-                                                                brush = Brush.verticalGradient(
-                                                                    0f to Color.Transparent,
-                                                                    0.13f to Color.Black,
-                                                                    0.85f to Color.Black,
-                                                                    1f to Color.Transparent
-                                                                ),
-                                                                blendMode = BlendMode.DstIn
-                                                            )
-                                                        },
-                                                    contentPadding = PaddingValues(vertical = 84.dp, horizontal = 10.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(24.dp)
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    itemsIndexed(lyricsLines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
-                                                        val isActive = idx == activeLineIdx
-                                                        val dist = if (activeLineIdx >= 0) abs(idx - activeLineIdx) else 2
-                                                        val lineAlpha by animateFloatAsState(
-                                                            targetValue = when {
-                                                                isActive -> 1f
-                                                                dist == 1 -> 0.48f
-                                                                dist == 2 -> 0.30f
-                                                                else -> 0.22f
-                                                            },
-                                                            animationSpec = tween(280, easing = FastOutSlowInEasing),
-                                                            label = "mlLyricAlpha"
+                                                    val sourceLabel = buildString {
+                                                        append(lyricsData?.provider?.takeIf { it.isNotBlank() } ?: "Synced")
+                                                        if (lyricsData?.hasWordSync == true) append(" · Word Sync")
+                                                    }
+                                                    Text(
+                                                        text = sourceLabel,
+                                                        color = Color.White.copy(alpha = 0.50f),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "−0.2s",
+                                                            color = Color.White.copy(alpha = 0.56f),
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .background(Color.White.copy(alpha = 0.08f))
+                                                                .clickable { controller.adjustLyricsSync(-200L) }
+                                                                .padding(horizontal = 7.dp, vertical = 3.dp)
                                                         )
-                                                        val lineScale by animateFloatAsState(
-                                                            targetValue = when {
-                                                                isActive -> 1.06f
-                                                                dist == 1 -> 0.97f
-                                                                else -> 0.94f
-                                                            },
-                                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 250f),
-                                                            label = "mlLyricScale"
-                                                        )
-                                                        val lineBlur by animateDpAsState(
-                                                            targetValue = when {
-                                                                isActive -> 0.dp
-                                                                dist == 1 -> 0.4.dp
-                                                                else -> 1.dp
-                                                            },
-                                                            animationSpec = tween(280),
-                                                            label = "mlLyricBlur"
-                                                        )
-
-                                                         val annotatedLine = remember(line, isActive, effectiveLyricPosMs) {
-                                                            if (!isActive) {
-                                                                AnnotatedString(line.text)
-                                                            } else if (line.words.isNotEmpty()) {
-                                                                buildAnnotatedString {
-                                                                    line.words.forEachIndexed { wIdx, word ->
-                                                                        if (wIdx > 0) append(" ")
-                                                                        val wStart = word.timeMs
-                                                                        val wEnd = word.endTimeMs ?: (line.words.getOrNull(wIdx + 1)?.timeMs ?: (wStart + 380L))
-                                                                        when {
-                                                                            effectiveLyricPosMs >= wEnd -> {
-                                                                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                                                                                    append(word.text)
-                                                                                }
-                                                                            }
-                                                                            effectiveLyricPosMs >= wStart -> {
-                                                                                val wordDuration = (wEnd - wStart).coerceAtLeast(80L)
-                                                                                val wordProg = ((effectiveLyricPosMs - wStart).toFloat() / wordDuration.toFloat()).coerceIn(0f, 1f)
-                                                                                val cut = (word.text.length * wordProg).roundToInt().coerceIn(0, word.text.length)
-                                                                                if (cut > 0) {
-                                                                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
-                                                                                        append(word.text.substring(0, cut))
-                                                                                    }
-                                                                                }
-                                                                                if (cut < word.text.length) {
-                                                                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.52f), fontWeight = FontWeight.SemiBold)) {
-                                                                                        append(word.text.substring(cut))
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                            else -> {
-                                                                                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.38f))) {
-                                                                                    append(word.text)
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            } else if (line.text.isNotEmpty()) {
-                                                                val words = line.text.split(" ").filter { it.isNotEmpty() }
-                                                                val nextTimeMs = line.endTimeMs ?: lyricsLines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 3800L)
-                                                                val lineSpan = (nextTimeMs - line.timeMs).coerceIn(600L, 10_000L)
-                                                                val wordSpan = (lineSpan / words.size.coerceAtLeast(1)).coerceAtLeast(100L)
-                                                                buildAnnotatedString {
-                                                                    words.forEachIndexed { wIdx, w ->
-                                                                        if (wIdx > 0) append(" ")
-                                                                        val wStart = line.timeMs + (wIdx * wordSpan)
-                                                                        val wEnd = wStart + wordSpan
-                                                                        when {
-                                                                            effectiveLyricPosMs >= wEnd -> {
-                                                                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                                                                                    append(w)
-                                                                                }
-                                                                            }
-                                                                            effectiveLyricPosMs >= wStart -> {
-                                                                                val prog = ((effectiveLyricPosMs - wStart).toFloat() / wordSpan.toFloat()).coerceIn(0f, 1f)
-                                                                                val cut = (w.length * prog).roundToInt().coerceIn(0, w.length)
-                                                                                if (cut > 0) {
-                                                                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                                                                                        append(w.substring(0, cut))
-                                                                                    }
-                                                                                }
-                                                                                if (cut < w.length) {
-                                                                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.50f))) {
-                                                                                        append(w.substring(cut))
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                            else -> {
-                                                                                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.38f))) {
-                                                                                    append(w)
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            } else {
-                                                                AnnotatedString(line.text)
-                                                            }
+                                                        if (controller.lyricsSyncOffsetMs != 0L) {
+                                                            Text(
+                                                                text = "%+.1fs".format(controller.lyricsSyncOffsetMs / 1000f),
+                                                                color = activeWordAccent,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(8.dp))
+                                                                    .clickable { controller.resetLyricsSync() }
+                                                                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                                                            )
                                                         }
+                                                        Text(
+                                                            text = "+0.2s",
+                                                            color = Color.White.copy(alpha = 0.56f),
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .background(Color.White.copy(alpha = 0.08f))
+                                                                .clickable { controller.adjustLyricsSync(200L) }
+                                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                }
 
+                                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                                    if (showIntroDots) {
                                                         Box(
                                                             modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .graphicsLayer {
-                                                                    scaleX = lineScale
-                                                                    scaleY = lineScale
-                                                                    alpha = lineAlpha
-                                                                }
-                                                                .then(if (lineBlur > 0.1.dp) Modifier.blur(lineBlur) else Modifier)
-                                                                .clip(RoundedCornerShape(14.dp))
-                                                                .clickable {
-                                                                    manualLyricsHoldUntilMs = 0L
-                                                                    controller.seekTo((line.timeMs - controller.lyricsSyncOffsetMs).coerceAtLeast(0L))
-                                                                }
-                                                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                                                            contentAlignment = Alignment.Center
+                                                                .align(Alignment.TopCenter)
+                                                                .padding(top = 18.dp)
                                                         ) {
-                                                            Text(
-                                                                text = annotatedLine,
-                                                                color = Color.White,
-                                                                fontSize = 23.sp,
-                                                                fontFamily = FontFamily.Serif,
-                                                                fontWeight = FontWeight.Bold,
-                                                                lineHeight = 31.sp,
-                                                                textAlign = TextAlign.Center
+                                                            MetrolistInterludeDots(
+                                                                color = activeWordAccent,
+                                                                isPlaying = controller.isPlaying
                                                             )
                                                         }
                                                     }
+
+                                                    LazyColumn(
+                                                        state = lyricsListState,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentPadding = PaddingValues(top = 92.dp, bottom = 128.dp, start = 10.dp, end = 10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(26.dp)
+                                                    ) {
+                                                        itemsIndexed(lyricsLines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
+                                                            val isActive = idx == activeLineIdx
+                                                            val isPast = activeLineIdx >= 0 && idx < activeLineIdx
+                                                            val dist = if (activeLineIdx >= 0) abs(idx - activeLineIdx) else 2
+                                                            val lineAlpha by animateFloatAsState(
+                                                                targetValue = when {
+                                                                    isActive -> 1f
+                                                                    dist == 1 -> if (isPast) 0.34f else 0.44f
+                                                                    dist == 2 -> if (isPast) 0.22f else 0.28f
+                                                                    else -> 0.16f
+                                                                },
+                                                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                                                label = "mlLyricAlpha"
+                                                            )
+                                                            val lineScale by animateFloatAsState(
+                                                                targetValue = when {
+                                                                    isActive -> if (line.isBackground) 0.96f else 1.04f
+                                                                    dist == 1 -> 0.96f
+                                                                    else -> 0.92f
+                                                                },
+                                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+                                                                label = "mlLyricScale"
+                                                            )
+
+                                                            val nextLineTimeMs = remember(lyricsLines, idx, line) {
+                                                                line.endTimeMs
+                                                                    ?: lyricsLines.getOrNull(idx + 1)?.timeMs
+                                                                    ?: (line.timeMs + 4_000L)
+                                                            }
+                                                            val timedWords = remember(line, nextLineTimeMs) {
+                                                                buildTimedLyricTokens(line, nextLineTimeMs)
+                                                            }
+
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .graphicsLayer {
+                                                                        scaleX = lineScale
+                                                                        scaleY = lineScale
+                                                                        alpha = lineAlpha
+                                                                    }
+                                                                    .clip(RoundedCornerShape(14.dp))
+                                                                    .clickable {
+                                                                        manualLyricsHoldUntilMs = 0L
+                                                                        controller.seekTo((line.timeMs - controller.lyricsSyncOffsetMs).coerceAtLeast(0L))
+                                                                    }
+                                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                if (isActive && timedWords.isNotEmpty()) {
+                                                                    MetrolistActiveWordLine(
+                                                                        tokens = timedWords,
+                                                                        posProvider = { lyricClockState.longValue },
+                                                                        highlightColor = activeWordAccent,
+                                                                        glowColor = glowColor,
+                                                                        isBackground = line.isBackground
+                                                                    )
+                                                                } else {
+                                                                    Text(
+                                                                        text = line.text,
+                                                                        color = if (isPast) Color.White.copy(alpha = 0.88f) else Color.White,
+                                                                        fontSize = if (line.isBackground) 18.sp else 23.sp,
+                                                                        fontFamily = FontFamily.SansSerif,
+                                                                        fontStyle = if (line.isBackground) FontStyle.Italic else FontStyle.Normal,
+                                                                        fontWeight = if (line.isBackground) FontWeight.SemiBold else FontWeight.Bold,
+                                                                        lineHeight = if (line.isBackground) 25.sp else 31.sp,
+                                                                        textAlign = TextAlign.Center
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Lightweight edge fade scrims (replaces laggy full-list Offscreen DstIn layer)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(54.dp)
+                                                            .align(Alignment.TopCenter)
+                                                            .background(
+                                                                Brush.verticalGradient(
+                                                                    0f to dynamicGradientTop.mixWith(palette.gradientMid, 0.25f),
+                                                                    1f to Color.Transparent
+                                                                )
+                                                            )
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(64.dp)
+                                                            .align(Alignment.BottomCenter)
+                                                            .background(
+                                                                Brush.verticalGradient(
+                                                                    0f to Color.Transparent,
+                                                                    1f to palette.gradientMid.mixWith(palette.gradientBottom, 0.45f)
+                                                                )
+                                                            )
+                                                    )
                                                 }
                                             }
                                         }
@@ -3316,7 +3432,7 @@ fun MusicNowPlayingSheet(
                                                     text = lyricsData?.plainLyrics ?: "Lyrics are not available for this track yet.",
                                                     color = Color.White.copy(alpha = 0.84f),
                                                     fontSize = 18.sp,
-                                                    fontFamily = FontFamily.Serif,
+                                                    fontFamily = FontFamily.SansSerif,
                                                     fontWeight = FontWeight.Medium,
                                                     lineHeight = 27.sp,
                                                     textAlign = TextAlign.Center
@@ -4238,6 +4354,7 @@ private fun Material3MusicSearchScreen(
     committed: Boolean,
     activeFilter: String,
     isLoading: Boolean,
+    isSuggestionsLoading: Boolean,
     suggestions: AvoRepository.MusicSearchSuggestions,
     recentSearches: List<String>,
     recentTracks: List<MusicTrack>,
@@ -4289,6 +4406,62 @@ private fun Material3MusicSearchScreen(
         unifiedResults.artists.isNotEmpty() ||
         unifiedResults.playlists.isNotEmpty()
 
+    val focusRequester = remember { FocusRequester() }
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var fieldValue by remember {
+        mutableStateOf(TextFieldValue(text = query, selection = TextRange(query.length)))
+    }
+    LaunchedEffect(query) {
+        if (fieldValue.text != query) {
+            fieldValue = TextFieldValue(text = query, selection = TextRange(query.length))
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (!committed) {
+            delay(80L)
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
+    val isTypingFocused = isSearchFocused && !committed
+    val barBorderColor by animateColorAsState(
+        targetValue = if (isTypingFocused) accentBg.copy(alpha = 0.65f) else dividerColor,
+        animationSpec = tween(220, easing = EuthopiarMotionTokens.EaseOutQuint),
+        label = "searchBarBorderColor"
+    )
+    val barBorderWidth by animateDpAsState(
+        targetValue = if (isTypingFocused) 1.5.dp else 1.dp,
+        animationSpec = tween(200, easing = EuthopiarMotionTokens.EaseOutQuint),
+        label = "searchBarBorderWidth"
+    )
+    val animatedBarSurface by animateColorAsState(
+        targetValue = if (isTypingFocused) {
+            palette.tonalContainer.mixWith(Color(0xFF1A1A22), 0.72f)
+        } else {
+            barSurface
+        },
+        animationSpec = tween(240, easing = EuthopiarMotionTokens.EaseOutQuint),
+        label = "searchBarSurface"
+    )
+    val barScale by animateFloatAsState(
+        targetValue = if (isTypingFocused) 1.012f else 1f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+        label = "searchBarScale"
+    )
+    val backIconTint by animateColorAsState(
+        targetValue = if (isTypingFocused) accentBg else textPrimary,
+        animationSpec = tween(200),
+        label = "searchBackTint"
+    )
+
+    val searchStage = when {
+        query.isBlank() -> "blank"
+        !committed -> "suggestions"
+        isLoading && !hasResults -> "loading"
+        !hasResults -> "empty"
+        else -> "results"
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -4299,90 +4472,171 @@ private fun Material3MusicSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Metrolist Dark Material You Pill Search Bar
+            // Metrolist Dark Material You Pill Search Bar (animated focus lift, glow border, clear icon)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .height(52.dp)
+                    .graphicsLayer {
+                        scaleX = barScale
+                        scaleY = barScale
+                    }
                     .clip(RoundedCornerShape(50))
-                    .background(barSurface)
-                    .border(1.dp, dividerColor, RoundedCornerShape(50))
+                    .background(animatedBarSurface)
+                    .border(barBorderWidth, barBorderColor, RoundedCornerShape(50))
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = textPrimary,
+                Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
-                        .clickable { onBack() }
-                        .padding(2.dp)
-                )
+                        .then(rememberSpringTapModifier(onClick = onBack, scaleDown = 0.86f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = backIconTint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
+                    value = fieldValue,
+                    onValueChange = { next ->
+                        fieldValue = next
+                        onQueryChange(next.text)
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSubmitQuery(query) }),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitQuery(fieldValue.text) }),
                     cursorBrush = SolidColor(accentBg),
                     textStyle = TextStyle(
                         color = textPrimary,
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.Normal
+                        fontWeight = FontWeight.Medium
                     ),
                     decorationBox = { inner ->
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search songs, artists, videos...",
-                                color = textSecondary,
-                                fontSize = 15.5.sp
-                            )
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = fieldValue.text.isEmpty(),
+                                enter = fadeIn(tween(150)) + slideInHorizontally(tween(180)) { -12 },
+                                exit = fadeOut(tween(100)) + slideOutHorizontally(tween(140)) { 12 }
+                            ) {
+                                Text(
+                                    text = "Search songs, artists, albums...",
+                                    color = textSecondary,
+                                    fontSize = 15.5.sp
+                                )
+                            }
+                            inner()
                         }
-                        inner()
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { isSearchFocused = it.isFocused }
                 )
-                if (query.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Clear",
-                        tint = textPrimary,
+                AnimatedVisibility(
+                    visible = fieldValue.text.isNotEmpty(),
+                    enter = fadeIn(tween(150)) + scaleIn(
+                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+                        initialScale = 0.45f
+                    ),
+                    exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.45f)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
-                            .clickable { onClearQuery() }
-                            .padding(2.dp)
-                    )
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .then(
+                                rememberSpringTapModifier(
+                                    onClick = {
+                                        fieldValue = TextFieldValue("")
+                                        onClearQuery()
+                                        runCatching { focusRequester.requestFocus() }
+                                    },
+                                    scaleDown = 0.84f
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear",
+                            tint = textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
-            // Horizontal Filter Chips when query is active
-            if (query.isNotBlank()) {
+            // Show filter chips ONLY after user clicks a suggestion or submits search (smooth expand/collapse)
+            AnimatedVisibility(
+                visible = committed && query.isNotBlank(),
+                enter = fadeIn(tween(220, easing = EuthopiarMotionTokens.EaseOutQuint)) +
+                    expandVertically(
+                        animationSpec = tween(260, easing = EuthopiarMotionTokens.EaseOutQuint),
+                        expandFrom = Alignment.Top
+                    ) +
+                    slideInVertically(tween(240, easing = EuthopiarMotionTokens.EaseOutQuint)) { -it / 3 },
+                exit = fadeOut(tween(150)) +
+                    shrinkVertically(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        shrinkTowards = Alignment.Top
+                    ) +
+                    slideOutVertically(tween(180)) { -it / 3 }
+            ) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filters) { label ->
+                    itemsIndexed(filters, key = { _, label -> label }) { chipIdx, label ->
                         val selected = activeFilter == label
+                        val chipBg by animateColorAsState(
+                            targetValue = if (selected) accentBg else chipUnselectedBg,
+                            animationSpec = tween(200, easing = EuthopiarMotionTokens.EaseOutQuint),
+                            label = "chipBg-$label"
+                        )
+                        val chipBorder by animateColorAsState(
+                            targetValue = if (selected) accentBg else dividerColor,
+                            animationSpec = tween(200, easing = EuthopiarMotionTokens.EaseOutQuint),
+                            label = "chipBorder-$label"
+                        )
+                        val chipBorderWidth by animateDpAsState(
+                            targetValue = if (selected) 1.5.dp else 1.dp,
+                            animationSpec = tween(180),
+                            label = "chipBorderWidth-$label"
+                        )
+                        val chipTextColor by animateColorAsState(
+                            targetValue = if (selected) onAccentText else textPrimary,
+                            animationSpec = tween(180),
+                            label = "chipText-$label"
+                        )
                         Box(
                             modifier = Modifier
+                                .gpuStaggeredEntrance(chipIdx, maxStagger = 6)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (selected) accentBg else chipUnselectedBg)
+                                .background(chipBg)
                                 .border(
-                                    width = 1.dp,
-                                    color = if (selected) accentBg else dividerColor,
+                                    width = chipBorderWidth,
+                                    color = chipBorder,
                                     shape = RoundedCornerShape(50)
                                 )
-                                .clickable { onSelectFilter(label) }
+                                .then(
+                                    rememberSpringTapModifier(
+                                        onClick = { onSelectFilter(label) },
+                                        scaleDown = 0.92f
+                                    )
+                                )
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 text = label,
-                                color = if (selected) onAccentText else textPrimary,
+                                color = chipTextColor,
                                 fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -4391,12 +4645,42 @@ private fun Material3MusicSearchScreen(
                 }
             }
 
-            LazyColumn(
+            // Smooth GPU-composited stage transitions: blank <-> suggestions <-> loading <-> empty <-> results
+            AnimatedContent(
+                targetState = searchStage,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 185.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (query.isBlank()) {
+                transitionSpec = {
+                    val stageOrder = mapOf(
+                        "blank" to 0,
+                        "suggestions" to 1,
+                        "loading" to 2,
+                        "empty" to 3,
+                        "results" to 4
+                    )
+                    val from = stageOrder[initialState] ?: 0
+                    val to = stageOrder[targetState] ?: 0
+                    val forward = to >= from
+                    (fadeIn(tween(240, easing = EuthopiarMotionTokens.EaseOutQuint)) +
+                        slideInVertically(tween(260, easing = EuthopiarMotionTokens.EaseOutQuint)) {
+                            if (forward) it / 24 else -it / 24
+                        } +
+                        scaleIn(tween(240, easing = EuthopiarMotionTokens.EaseOutQuint), initialScale = 0.985f))
+                        .togetherWith(
+                            fadeOut(tween(150)) +
+                                slideOutVertically(tween(190, easing = FastOutSlowInEasing)) {
+                                    if (forward) -it / 30 else it / 30
+                                }
+                        )
+                        .using(SizeTransform(clip = false))
+                },
+                label = "searchStageContent"
+            ) { stage ->
+                when (stage) {
+                    "blank" -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 185.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                     if (recentTracks.isNotEmpty()) {
                         item(key = "m3FromRecentHeader") {
                             Row(
@@ -4433,13 +4717,19 @@ private fun Material3MusicSearchScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(recentTracks, key = { "rec-track-${it.id}" }) { track ->
+                                itemsIndexed(recentTracks, key = { _, it -> "rec-track-${it.id}" }) { rIdx, track ->
                                     val isCurrent = currentTrack?.id == track.id
                                     Column(
                                         modifier = Modifier
                                             .width(132.dp)
+                                            .gpuStaggeredEntrance(rIdx, maxStagger = 6)
                                             .clip(RoundedCornerShape(14.dp))
-                                            .clickable { onPlayTrack(track, recentTracks) },
+                                            .then(
+                                                rememberSpringTapModifier(
+                                                    onClick = { onPlayTrack(track, recentTracks) },
+                                                    scaleDown = 0.95f
+                                                )
+                                            ),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Box(
@@ -4454,10 +4744,14 @@ private fun Material3MusicSearchScreen(
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
                                             )
-                                            if (isCurrent) {
+                                            androidx.compose.animation.AnimatedVisibility(
+                                                visible = isCurrent,
+                                                modifier = Modifier.align(Alignment.BottomEnd),
+                                                enter = fadeIn(tween(180)) + scaleIn(spring(0.65f, 450f), initialScale = 0.6f),
+                                                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.6f)
+                                            ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
                                                         .padding(8.dp)
                                                         .clip(RoundedCornerShape(50))
                                                         .background(Color.Black.copy(alpha = 0.65f))
@@ -4500,7 +4794,8 @@ private fun Material3MusicSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(0),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -4511,23 +4806,33 @@ private fun Material3MusicSearchScreen(
                                     fontFamily = FontFamily.Serif,
                                     fontWeight = FontWeight.Medium
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear search history",
-                                    tint = textSecondary,
+                                Box(
                                     modifier = Modifier
                                         .size(28.dp)
                                         .clip(CircleShape)
-                                        .clickable { onClearRecent() }
-                                        .padding(4.dp)
-                                )
+                                        .then(rememberSpringTapModifier(onClick = onClearRecent, scaleDown = 0.85f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear search history",
+                                        tint = textSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
-                        items(recentSearches, key = { "rec-$it" }) { recent ->
+                        itemsIndexed(recentSearches, key = { _, it -> "rec-$it" }) { hIdx, recent ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSubmitQuery(recent) }
+                                    .gpuStaggeredEntrance(hIdx + 1, maxStagger = 8)
+                                    .then(
+                                        rememberSpringTapModifier(
+                                            onClick = { onSubmitQuery(recent) },
+                                            scaleDown = 0.98f
+                                        )
+                                    )
                                     .padding(horizontal = 18.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -4547,16 +4852,28 @@ private fun Material3MusicSearchScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.NorthWest,
-                                    contentDescription = "Fill search",
-                                    tint = textSecondary,
+                                Box(
                                     modifier = Modifier
-                                        .size(24.dp)
+                                        .size(28.dp)
                                         .clip(CircleShape)
-                                        .clickable { onQueryChange(recent) }
-                                        .padding(2.dp)
-                                )
+                                        .then(
+                                            rememberSpringTapModifier(
+                                                onClick = {
+                                                    onQueryChange(recent)
+                                                    runCatching { focusRequester.requestFocus() }
+                                                },
+                                                scaleDown = 0.82f
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NorthWest,
+                                        contentDescription = "Fill search",
+                                        tint = textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -4569,10 +4886,12 @@ private fun Material3MusicSearchScreen(
                                 fontSize = 22.sp,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                                modifier = Modifier
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(0)
                             )
                         }
-                        items(recommendedFallback, key = { "rec-empty-${it.id}" }) { track ->
+                        itemsIndexed(recommendedFallback, key = { _, it -> "rec-empty-${it.id}" }) { rIdx, track ->
                             M3RecommendedRow(
                                 track = track,
                                 highlightQuery = "",
@@ -4582,109 +4901,391 @@ private fun Material3MusicSearchScreen(
                                 textPrimary = textPrimary,
                                 textSecondary = textSecondary,
                                 accentColor = accentBg,
+                                modifier = Modifier.gpuStaggeredEntrance(rIdx + 1, maxStagger = 8),
                                 onClick = { onPlayTrack(track, recommendedFallback) }
                             )
                         }
                     }
-                } else if (!committed && query.trim().length <= 5 && (suggestions.queries.isNotEmpty() || suggestions.recommendedTracks.isNotEmpty())) {
-                    if (suggestions.queries.isNotEmpty()) {
-                        item(key = "m3SuggestionsHeader") {
+                    }
+
+                    "suggestions" -> {
+                        // Metrolist Typing Mode: show ONLY grouped Suggestions (no songs, no recommended, no filter chips)
+                        val trimmedQ = query.trim()
+                        val matchingHistory = recentSearches
+                            .filter { it.contains(trimmedQ, ignoreCase = true) && !it.equals(trimmedQ, ignoreCase = true) }
+                            .take(3)
+                        val historySet = matchingHistory.map { it.lowercase() }.toSet()
+                        val liveQueries = suggestions.queries
+                            .filterNot { it.lowercase() in historySet || it.equals(trimmedQ, ignoreCase = true) }
+                            .distinctBy { it.lowercase() }
+                            .take(9)
+
+                        val combinedSuggestions: List<Pair<String, Boolean>> = buildList {
+                            matchingHistory.forEach { add(it to true) }
+                            liveQueries.forEach { add(it to false) }
+                            if (none { it.first.equals(trimmedQ, ignoreCase = true) }) {
+                                add(trimmedQ to false)
+                            }
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 185.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                    item(key = "m3SuggestionsHeader") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
                                 text = "Suggestions",
                                 color = textPrimary,
-                                fontSize = 22.sp,
+                                fontSize = 23.sp,
                                 fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                                fontWeight = FontWeight.Medium
                             )
-                        }
-                        items(suggestions.queries.take(6), key = { "sug-$it" }) { sug ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSubmitQuery(sug) }
-                                    .padding(horizontal = 18.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            AnimatedVisibility(
+                                visible = isSuggestionsLoading,
+                                enter = fadeIn(tween(180)) + scaleIn(spring(0.68f, 450f), initialScale = 0.5f),
+                                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.5f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = MusicSearchEngine.highlightMatches(sug, query, accentBg),
-                                    color = textPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.NorthWest,
-                                    contentDescription = "Use suggestion",
-                                    tint = textSecondary,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onQueryChange(sug) }
-                                        .padding(2.dp)
-                                )
+                                Material3ExpressiveLoader(size = 18.dp, color = accentBg)
                             }
                         }
                     }
 
-                    val recList = suggestions.recommendedTracks.ifEmpty { unifiedResults.songs.take(5) }
-                    if (recList.isNotEmpty()) {
-                        item(key = "m3RecLiveHeader") {
-                            Text(
-                                text = "Recommended",
-                                color = textPrimary,
-                                fontSize = 22.sp,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
-                            )
-                        }
-                        items(recList, key = { "sug-rec-${it.id}" }) { track ->
-                            M3RecommendedRow(
-                                track = track,
-                                highlightQuery = query,
-                                isCurrent = currentTrack?.id == track.id,
-                                cardBg = cardSurface,
-                                thumbBg = barSurface,
-                                textPrimary = textPrimary,
-                                textSecondary = textSecondary,
-                                accentColor = accentBg,
-                                onClick = { onPlayTrack(track, recList) }
-                            )
+                    item(key = "m3SuggestionsBody") {
+                        AnimatedContent(
+                            targetState = isSuggestionsLoading && combinedSuggestions.size <= 1,
+                            transitionSpec = {
+                                (fadeIn(tween(220, easing = EuthopiarMotionTokens.EaseOutQuint)) +
+                                    slideInVertically(tween(240, easing = EuthopiarMotionTokens.EaseOutQuint)) { it / 20 })
+                                    .togetherWith(fadeOut(tween(130)))
+                                    .using(SizeTransform(clip = false))
+                            },
+                            label = "suggestionsShimmerSwap"
+                        ) { showShimmer ->
+                            if (showShimmer) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.5.dp)
+                                ) {
+                                    repeat(5) { sIdx ->
+                                        val topR = if (sIdx == 0) 20.dp else 6.dp
+                                        val botR = if (sIdx == 4) 20.dp else 6.dp
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .gpuStaggeredEntrance(sIdx, maxStagger = 6)
+                                                .clip(
+                                                    RoundedCornerShape(
+                                                        topStart = topR,
+                                                        topEnd = topR,
+                                                        bottomStart = botR,
+                                                        bottomEnd = botR
+                                                    )
+                                                )
+                                                .background(cardSurface)
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            ShimmerBox(
+                                                modifier = Modifier.size(34.dp),
+                                                shape = CircleShape
+                                            )
+                                            ShimmerBox(
+                                                modifier = Modifier
+                                                    .height(15.dp)
+                                                    .fillMaxWidth(if (sIdx % 2 == 0) 0.58f else 0.42f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .animateContentSize(
+                                            animationSpec = spring(
+                                                dampingRatio = 0.84f,
+                                                stiffness = 380f
+                                            )
+                                        ),
+                                    verticalArrangement = Arrangement.spacedBy(2.5.dp)
+                                ) {
+                                    combinedSuggestions.forEachIndexed { idx, (sug, isHistory) ->
+                                        val topR = if (idx == 0) 20.dp else 6.dp
+                                        val botR = if (idx == combinedSuggestions.lastIndex) 20.dp else 6.dp
+                                        val isDirectQueryFallback = idx == combinedSuggestions.lastIndex &&
+                                            combinedSuggestions.size > 1 &&
+                                            sug.equals(trimmedQ, ignoreCase = true)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .gpuStaggeredEntrance(idx, maxStagger = 10)
+                                                .clip(
+                                                    RoundedCornerShape(
+                                                        topStart = topR,
+                                                        topEnd = topR,
+                                                        bottomStart = botR,
+                                                        bottomEnd = botR
+                                                    )
+                                                )
+                                                .background(cardSurface)
+                                                .then(
+                                                    rememberSpringTapModifier(
+                                                        onClick = { onSubmitQuery(sug) },
+                                                        scaleDown = 0.985f
+                                                    )
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(barSurface),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isHistory) Icons.Rounded.History else Icons.Rounded.Search,
+                                                    contentDescription = null,
+                                                    tint = if (isHistory) accentBg else textSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (isDirectQueryFallback) {
+                                                    AnnotatedString("Search \"$sug\"")
+                                                } else {
+                                                    MusicSearchEngine.highlightMatches(sug, query, accentBg)
+                                                },
+                                                color = if (isDirectQueryFallback) textSecondary else textPrimary,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = if (isDirectQueryFallback) FontWeight.Medium else FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!isDirectQueryFallback) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .clip(CircleShape)
+                                                        .then(
+                                                            rememberSpringTapModifier(
+                                                                onClick = {
+                                                                    fieldValue = TextFieldValue(
+                                                                        text = sug,
+                                                                        selection = TextRange(sug.length)
+                                                                    )
+                                                                    onQueryChange(sug)
+                                                                    runCatching { focusRequester.requestFocus() }
+                                                                },
+                                                                scaleDown = 0.80f
+                                                            )
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.NorthWest,
+                                                        contentDescription = "Fill suggestion",
+                                                        tint = textSecondary,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                } else if (isLoading && !hasResults) {
-                    item(key = "m3LoadingBar") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(28.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        }
+                    }
+
+                    "loading" -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item(key = "m3LoadingHeader") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(0),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Material3ExpressiveLoader(size = 22.dp, color = accentBg)
+                                Text(
+                                    text = "Searching \"$query\"…",
+                                    color = textSecondary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        item(key = "m3LoadingTopCardSkeleton") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .gpuStaggeredEntrance(1)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(cardSurface)
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    ShimmerBox(modifier = Modifier.size(84.dp), shape = RoundedCornerShape(14.dp))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ShimmerBox(
+                                            modifier = Modifier.height(18.dp).fillMaxWidth(0.75f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        ShimmerBox(
+                                            modifier = Modifier.height(13.dp).fillMaxWidth(0.52f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    ShimmerBox(
+                                        modifier = Modifier.weight(1f).height(42.dp),
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                    ShimmerBox(
+                                        modifier = Modifier.weight(1f).height(42.dp),
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                }
+                            }
+                        }
+                        items(5, key = { "m3-skel-$it" }) { sIdx ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .gpuStaggeredEntrance(sIdx + 2, maxStagger = 8)
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                ShimmerBox(modifier = Modifier.size(54.dp), shape = RoundedCornerShape(10.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    ShimmerBox(
+                                        modifier = Modifier.height(15.dp).fillMaxWidth(if (sIdx % 2 == 0) 0.68f else 0.54f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    ShimmerBox(
+                                        modifier = Modifier.height(12.dp).fillMaxWidth(if (sIdx % 2 == 0) 0.42f else 0.36f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    "empty" -> Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .gpuStaggeredEntrance(0)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(cardSurface)
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Material3ExpressiveLoader(size = 28.dp, color = accentBg)
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(barSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = accentBg,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Text(
+                                text = "No results found",
+                                color = textPrimary,
+                                fontSize = 20.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "No matching tracks, videos, artists, or albums found for \"$query\".",
+                                color = textSecondary,
+                                fontSize = 13.5.sp,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
-                } else if (!hasResults) {
-                    item(key = "m3EmptyResults") {
-                        Text(
-                            text = "No matching tracks, videos, artists, or albums found for \"$query\".",
-                            color = textSecondary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)
-                        )
-                    }
-                } else {
+
+                    else -> AnimatedContent(
+                        targetState = activeFilter,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val fromIdx = filters.indexOf(initialState).coerceAtLeast(0)
+                            val toIdx = filters.indexOf(targetState).coerceAtLeast(0)
+                            val forward = toIdx >= fromIdx
+                            (fadeIn(tween(220, easing = EuthopiarMotionTokens.EaseOutQuint)) +
+                                slideInHorizontally(tween(260, easing = EuthopiarMotionTokens.EaseOutQuint)) {
+                                    if (forward) it / 10 else -it / 10
+                                })
+                                .togetherWith(
+                                    fadeOut(tween(150)) +
+                                        slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) {
+                                            if (forward) -it / 12 else it / 12
+                                        }
+                                )
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "searchFilterTabContent"
+                    ) { currentFilter ->
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 185.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                     // Top results card (in All view) — exact Metrolist elevated card, Serif title, ⋮ menu, 50/50 pills
                     val top = unifiedResults.topResult
-                    if (activeFilter == "All" && top != null) {
+                    if (currentFilter == "All" && top != null) {
                         item(key = "m3TopResultHeader") {
                             Text(
                                 text = "Top results",
@@ -4692,7 +5293,9 @@ private fun Material3MusicSearchScreen(
                                 fontSize = 23.sp,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                                modifier = Modifier
+                                    .padding(horizontal = 18.dp, vertical = 4.dp)
+                                    .gpuStaggeredEntrance(0)
                             )
                         }
                         item(key = "m3TopResultCard") {
@@ -4719,16 +5322,22 @@ private fun Material3MusicSearchScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp)
+                                    .gpuStaggeredEntrance(1)
                                     .clip(RoundedCornerShape(22.dp))
                                     .background(cardSurface)
-                                    .clickable {
-                                        when (top) {
-                                            is TopSearchResult.Song -> onPlayTrack(top.track, unifiedResults.songs.ifEmpty { listOf(top.track) })
-                                            is TopSearchResult.Album -> onOpenAlbum(top.album)
-                                            is TopSearchResult.Artist -> onOpenArtist(top.artist)
-                                            is TopSearchResult.Playlist -> onOpenPlaylist(top.playlist)
-                                        }
-                                    }
+                                    .then(
+                                        rememberSpringTapModifier(
+                                            onClick = {
+                                                when (top) {
+                                                    is TopSearchResult.Song -> onPlayTrack(top.track, unifiedResults.songs.ifEmpty { listOf(top.track) })
+                                                    is TopSearchResult.Album -> onOpenAlbum(top.album)
+                                                    is TopSearchResult.Artist -> onOpenArtist(top.artist)
+                                                    is TopSearchResult.Playlist -> onOpenPlaylist(top.playlist)
+                                                }
+                                            },
+                                            scaleDown = 0.985f
+                                        )
+                                    )
                                     .padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
@@ -4822,14 +5431,19 @@ private fun Material3MusicSearchScreen(
                                             .height(42.dp)
                                             .clip(RoundedCornerShape(50))
                                             .background(accentBg)
-                                            .clickable {
-                                                when (top) {
-                                                    is TopSearchResult.Song -> onPlayTrack(top.track, unifiedResults.songs.ifEmpty { listOf(top.track) })
-                                                    is TopSearchResult.Album -> onOpenAlbum(top.album)
-                                                    is TopSearchResult.Artist -> onOpenArtist(top.artist)
-                                                    is TopSearchResult.Playlist -> onOpenPlaylist(top.playlist)
-                                                }
-                                            },
+                                            .then(
+                                                rememberSpringTapModifier(
+                                                    onClick = {
+                                                        when (top) {
+                                                            is TopSearchResult.Song -> onPlayTrack(top.track, unifiedResults.songs.ifEmpty { listOf(top.track) })
+                                                            is TopSearchResult.Album -> onOpenAlbum(top.album)
+                                                            is TopSearchResult.Artist -> onOpenArtist(top.artist)
+                                                            is TopSearchResult.Playlist -> onOpenPlaylist(top.playlist)
+                                                        }
+                                                    },
+                                                    scaleDown = 0.94f
+                                                )
+                                            ),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
@@ -4837,40 +5451,65 @@ private fun Material3MusicSearchScreen(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Play", color = onAccentText, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                                     }
+                                    val saveBtnBg by animateColorAsState(
+                                        targetValue = if (isTopSaved) accentBg.copy(alpha = 0.24f) else tonalBg,
+                                        animationSpec = tween(220),
+                                        label = "topSaveBg"
+                                    )
+                                    val saveBtnFg by animateColorAsState(
+                                        targetValue = if (isTopSaved) accentBg else onTonalText,
+                                        animationSpec = tween(220),
+                                        label = "topSaveFg"
+                                    )
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(42.dp)
                                             .clip(RoundedCornerShape(50))
-                                            .background(tonalBg)
-                                            .clickable {
-                                                when (top) {
-                                                    is TopSearchResult.Song -> onToggleLike(top.track)
-                                                    is TopSearchResult.Album -> onOpenAlbum(top.album)
-                                                    is TopSearchResult.Artist -> onOpenArtist(top.artist)
-                                                    is TopSearchResult.Playlist -> onOpenPlaylist(top.playlist)
-                                                }
-                                            },
+                                            .background(saveBtnBg)
+                                            .then(
+                                                rememberSpringTapModifier(
+                                                    onClick = {
+                                                        when (top) {
+                                                            is TopSearchResult.Song -> onToggleLike(top.track)
+                                                            is TopSearchResult.Album -> onOpenAlbum(top.album)
+                                                            is TopSearchResult.Artist -> onOpenArtist(top.artist)
+                                                            is TopSearchResult.Playlist -> onOpenPlaylist(top.playlist)
+                                                        }
+                                                    },
+                                                    scaleDown = 0.94f
+                                                )
+                                            ),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
-                                        Icon(
-                                            imageVector = when {
-                                                isTopSaved -> Icons.Rounded.Check
-                                                top is TopSearchResult.Song -> Icons.Rounded.PlaylistAdd
-                                                else -> Icons.Rounded.PlaylistAdd
+                                        AnimatedContent(
+                                            targetState = isTopSaved,
+                                            transitionSpec = {
+                                                (fadeIn(tween(180)) + scaleIn(spring(0.62f, 460f), initialScale = 0.65f))
+                                                    .togetherWith(fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.65f))
                                             },
-                                            contentDescription = null,
-                                            tint = onTonalText,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isTopSaved) "Saved" else "Save",
-                                            color = onTonalText,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                            label = "topSaveMorph"
+                                        ) { saved ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (saved) Icons.Rounded.Check else Icons.Rounded.PlaylistAdd,
+                                                    contentDescription = null,
+                                                    tint = saveBtnFg,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (saved) "Saved" else "Save",
+                                                    color = saveBtnFg,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -4878,12 +5517,13 @@ private fun Material3MusicSearchScreen(
                     }
 
                     // Tracks section
-                    if ((activeFilter == "All" || activeFilter == "Tracks") && unifiedResults.songs.isNotEmpty()) {
+                    if ((currentFilter == "All" || currentFilter == "Tracks") && unifiedResults.songs.isNotEmpty()) {
                         item(key = "m3TracksHeading") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(1),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -4894,7 +5534,7 @@ private fun Material3MusicSearchScreen(
                                     fontFamily = FontFamily.Serif,
                                     fontWeight = FontWeight.Medium
                                 )
-                                if (activeFilter == "All" && unifiedResults.songs.size > 5) {
+                                if (currentFilter == "All" && unifiedResults.songs.size > 5) {
                                     Text(
                                         text = "More",
                                         color = textSecondary,
@@ -4902,14 +5542,14 @@ private fun Material3MusicSearchScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onSelectFilter("Tracks") }
+                                            .then(rememberSpringTapModifier(onClick = { onSelectFilter("Tracks") }, scaleDown = 0.9f))
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
-                        val trackSlice = if (activeFilter == "All") unifiedResults.songs.take(5) else unifiedResults.songs
-                        items(trackSlice, key = { "m3-tr-${it.id}" }) { track ->
+                        val trackSlice = if (currentFilter == "All") unifiedResults.songs.take(5) else unifiedResults.songs
+                        itemsIndexed(trackSlice, key = { _, it -> "m3-tr-${it.id}" }) { tIdx, track ->
                             val currentId = currentTrack?.id
                             M3SearchTrackRow(
                                 track = track,
@@ -4926,6 +5566,7 @@ private fun Material3MusicSearchScreen(
                                 textSecondary = textSecondary,
                                 accentColor = accentBg,
                                 dividerColor = dividerColor,
+                                modifier = Modifier.gpuStaggeredEntrance(tIdx + 2, maxStagger = 10),
                                 onClick = { onPlayTrack(track, trackSlice) },
                                 onPlayNext = { onPlayNext(track) },
                                 onAddToQueue = { onAddToQueue(track) },
@@ -4939,12 +5580,13 @@ private fun Material3MusicSearchScreen(
                     }
 
                     // Videos (16:9 wide thumbnails matching Metrolist)
-                    if ((activeFilter == "All" || activeFilter == "Videos") && unifiedResults.videos.isNotEmpty()) {
+                    if ((currentFilter == "All" || currentFilter == "Videos") && unifiedResults.videos.isNotEmpty()) {
                         item(key = "m3VideosHeading") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(1),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -4955,7 +5597,7 @@ private fun Material3MusicSearchScreen(
                                     fontFamily = FontFamily.Serif,
                                     fontWeight = FontWeight.Medium
                                 )
-                                if (activeFilter == "All" && unifiedResults.videos.size > 4) {
+                                if (currentFilter == "All" && unifiedResults.videos.size > 4) {
                                     Text(
                                         text = "More",
                                         color = textSecondary,
@@ -4963,14 +5605,14 @@ private fun Material3MusicSearchScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onSelectFilter("Videos") }
+                                            .then(rememberSpringTapModifier(onClick = { onSelectFilter("Videos") }, scaleDown = 0.9f))
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
-                        val videoSlice = if (activeFilter == "All") unifiedResults.videos.take(4) else unifiedResults.videos
-                        items(videoSlice, key = { "m3-vid-${it.id}" }) { track ->
+                        val videoSlice = if (currentFilter == "All") unifiedResults.videos.take(4) else unifiedResults.videos
+                        itemsIndexed(videoSlice, key = { _, it -> "m3-vid-${it.id}" }) { vIdx, track ->
                             val currentId = currentTrack?.id
                             M3SearchTrackRow(
                                 track = track,
@@ -4987,6 +5629,7 @@ private fun Material3MusicSearchScreen(
                                 textSecondary = textSecondary,
                                 accentColor = accentBg,
                                 dividerColor = dividerColor,
+                                modifier = Modifier.gpuStaggeredEntrance(vIdx + 2, maxStagger = 8),
                                 onClick = { onPlayTrack(track, videoSlice) },
                                 onPlayNext = { onPlayNext(track) },
                                 onAddToQueue = { onAddToQueue(track) },
@@ -5000,12 +5643,13 @@ private fun Material3MusicSearchScreen(
                     }
 
                     // Albums section
-                    if ((activeFilter == "All" || activeFilter == "Albums") && unifiedResults.albums.isNotEmpty()) {
+                    if ((currentFilter == "All" || currentFilter == "Albums") && unifiedResults.albums.isNotEmpty()) {
                         item(key = "m3AlbumsHeading") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(1),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5016,7 +5660,7 @@ private fun Material3MusicSearchScreen(
                                     fontFamily = FontFamily.Serif,
                                     fontWeight = FontWeight.Medium
                                 )
-                                if (activeFilter == "All" && unifiedResults.albums.size > 4) {
+                                if (currentFilter == "All" && unifiedResults.albums.size > 4) {
                                     Text(
                                         text = "More",
                                         color = textSecondary,
@@ -5024,19 +5668,20 @@ private fun Material3MusicSearchScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onSelectFilter("Albums") }
+                                            .then(rememberSpringTapModifier(onClick = { onSelectFilter("Albums") }, scaleDown = 0.9f))
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
-                        val albumSlice = if (activeFilter == "All") unifiedResults.albums.take(4) else unifiedResults.albums
-                        items(albumSlice, key = { "m3-alb-${it.id}" }) { album ->
+                        val albumSlice = if (currentFilter == "All") unifiedResults.albums.take(4) else unifiedResults.albums
+                        itemsIndexed(albumSlice, key = { _, it -> "m3-alb-${it.id}" }) { aIdx, album ->
                             var showMenu by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenAlbum(album) }
+                                    .gpuStaggeredEntrance(aIdx + 2, maxStagger = 8)
+                                    .then(rememberSpringTapModifier(onClick = { onOpenAlbum(album) }, scaleDown = 0.98f))
                                     .padding(horizontal = 16.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -5092,12 +5737,13 @@ private fun Material3MusicSearchScreen(
                     }
 
                     // Artists section
-                    if ((activeFilter == "All" || activeFilter == "Artists") && unifiedResults.artists.isNotEmpty()) {
+                    if ((currentFilter == "All" || currentFilter == "Artists") && unifiedResults.artists.isNotEmpty()) {
                         item(key = "m3ArtistsHeading") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(1),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5108,7 +5754,7 @@ private fun Material3MusicSearchScreen(
                                     fontFamily = FontFamily.Serif,
                                     fontWeight = FontWeight.Medium
                                 )
-                                if (activeFilter == "All" && unifiedResults.artists.size > 4) {
+                                if (currentFilter == "All" && unifiedResults.artists.size > 4) {
                                     Text(
                                         text = "More",
                                         color = textSecondary,
@@ -5116,19 +5762,20 @@ private fun Material3MusicSearchScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onSelectFilter("Artists") }
+                                            .then(rememberSpringTapModifier(onClick = { onSelectFilter("Artists") }, scaleDown = 0.9f))
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
-                        val artistSlice = if (activeFilter == "All") unifiedResults.artists.take(4) else unifiedResults.artists
-                        items(artistSlice, key = { "m3-art-${it.id}" }) { artist ->
+                        val artistSlice = if (currentFilter == "All") unifiedResults.artists.take(4) else unifiedResults.artists
+                        itemsIndexed(artistSlice, key = { _, it -> "m3-art-${it.id}" }) { arIdx, artist ->
                             var showMenu by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenArtist(artist) }
+                                    .gpuStaggeredEntrance(arIdx + 2, maxStagger = 8)
+                                    .then(rememberSpringTapModifier(onClick = { onOpenArtist(artist) }, scaleDown = 0.98f))
                                     .padding(horizontal = 16.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -5178,12 +5825,13 @@ private fun Material3MusicSearchScreen(
                     }
 
                     // Playlists section
-                    if ((activeFilter == "All" || activeFilter == "Playlists") && unifiedResults.playlists.isNotEmpty()) {
+                    if ((currentFilter == "All" || currentFilter == "Playlists") && unifiedResults.playlists.isNotEmpty()) {
                         item(key = "m3PlaylistsHeading") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .gpuStaggeredEntrance(1),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5194,7 +5842,7 @@ private fun Material3MusicSearchScreen(
                                     fontFamily = FontFamily.Serif,
                                     fontWeight = FontWeight.Medium
                                 )
-                                if (activeFilter == "All" && unifiedResults.playlists.size > 4) {
+                                if (currentFilter == "All" && unifiedResults.playlists.size > 4) {
                                     Text(
                                         text = "More",
                                         color = textSecondary,
@@ -5202,19 +5850,20 @@ private fun Material3MusicSearchScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onSelectFilter("Playlists") }
+                                            .then(rememberSpringTapModifier(onClick = { onSelectFilter("Playlists") }, scaleDown = 0.9f))
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
-                        val playlistSlice = if (activeFilter == "All") unifiedResults.playlists.take(4) else unifiedResults.playlists
-                        items(playlistSlice, key = { "m3-pl-${it.id}" }) { playlist ->
+                        val playlistSlice = if (currentFilter == "All") unifiedResults.playlists.take(4) else unifiedResults.playlists
+                        itemsIndexed(playlistSlice, key = { _, it -> "m3-pl-${it.id}" }) { pIdx, playlist ->
                             var showMenu by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenPlaylist(playlist) }
+                                    .gpuStaggeredEntrance(pIdx + 2, maxStagger = 8)
+                                    .then(rememberSpringTapModifier(onClick = { onOpenPlaylist(playlist) }, scaleDown = 0.98f))
                                     .padding(horizontal = 16.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -5268,23 +5917,33 @@ private fun Material3MusicSearchScreen(
                             }
                         }
                     }
+                        }
+                    }
                 }
             }
         }
 
-        // Metrolist Floating Rounded-Square Lyrics Quick-Access FAB (above Mini Player)
-        if (currentTrack != null && query.isBlank()) {
+        // Metrolist Floating Rounded-Square Lyrics Quick-Access FAB (animated spring pop)
+        AnimatedVisibility(
+            visible = currentTrack != null && query.isBlank(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 18.dp, bottom = 92.dp),
+            enter = fadeIn(tween(200)) + scaleIn(
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+                initialScale = 0.65f
+            ),
+            exit = fadeOut(tween(140)) + scaleOut(tween(150), targetScale = 0.65f)
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 18.dp, bottom = 92.dp)
                     .size(54.dp)
                     .shadow(8.dp, RoundedCornerShape(16.dp), clip = false)
                     .clip(RoundedCornerShape(16.dp))
                     .background(tonalBg)
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                    .clickable { onOpenCurrentLyrics() },
+                    .then(rememberSpringTapModifier(onClick = onOpenCurrentLyrics, scaleDown = 0.90f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -5308,16 +5967,17 @@ private fun M3RecommendedRow(
     textPrimary: Color,
     textSecondary: Color,
     accentColor: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(cardBg)
-            .clickable { onClick() }
+            .then(rememberSpringTapModifier(onClick = onClick, scaleDown = 0.98f))
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -5377,6 +6037,7 @@ private fun M3SearchTrackRow(
     textSecondary: Color,
     accentColor: Color,
     dividerColor: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
@@ -5388,10 +6049,15 @@ private fun M3SearchTrackRow(
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
+    val titleColor by animateColorAsState(
+        targetValue = if (isCurrent) accentColor else textPrimary,
+        animationSpec = tween(220),
+        label = "searchTrackTitleColor"
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .then(rememberSpringTapModifier(onClick = onClick, scaleDown = 0.98f))
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -5409,7 +6075,7 @@ private fun M3SearchTrackRow(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = track.title,
-                color = if (isCurrent) accentColor else textPrimary,
+                color = titleColor,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -5446,7 +6112,11 @@ private fun M3SearchTrackRow(
                 )
             }
         }
-        if (isPlaying) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isPlaying,
+            enter = fadeIn(tween(180)) + scaleIn(spring(0.65f, 460f), initialScale = 0.55f),
+            exit = fadeOut(tween(130)) + scaleOut(tween(140), targetScale = 0.55f)
+        ) {
             EqualizerBars(color = accentColor)
         }
         Box {
@@ -5508,3 +6178,308 @@ private fun formatAudioMs(ms: Long, showPlaceholderWhenZero: Boolean = false): S
     val s = totalSec % 60L
     return "$m:${s.toString().padStart(2, '0')}"
 }
+
+private data class TimedLyricToken(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val spaceBefore: Boolean
+)
+
+private fun buildTimedLyricTokens(
+    line: SyncedLyricLine,
+    nextLineTimeMs: Long
+): List<TimedLyricToken> {
+    if (line.words.isNotEmpty()) {
+        return line.words.mapIndexed { idx, w ->
+            val start = w.timeMs.coerceAtLeast(0L)
+            val fallbackEnd = line.words.getOrNull(idx + 1)?.timeMs
+                ?: max(nextLineTimeMs, start + 420L)
+            val end = (w.endTimeMs ?: fallbackEnd).coerceAtLeast(start + 70L)
+            TimedLyricToken(
+                text = w.text,
+                startMs = start,
+                endMs = end,
+                spaceBefore = if (idx == 0) false else w.spaceBefore
+            )
+        }
+    }
+
+    val rawWords = line.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (rawWords.isEmpty()) return emptyList()
+    val spanMs = (nextLineTimeMs - line.timeMs).coerceIn(550L, 9_000L)
+    val usableMs = (spanMs * 0.90f).toLong().coerceAtLeast(420L)
+    val weights = rawWords.map { w ->
+        val pause = when (w.lastOrNull()) {
+            ',', ';', ':' -> 1.2f
+            '.', '!', '?' -> 1.8f
+            else -> 0f
+        }
+        w.length.coerceAtLeast(1).toFloat() + pause
+    }
+    val totalWeight = weights.sum().coerceAtLeast(1f)
+    var cursor = line.timeMs.toFloat()
+    return rawWords.mapIndexed { idx, w ->
+        val slice = (weights[idx] / totalWeight) * usableMs
+        val start = cursor.toLong()
+        cursor += slice
+        val end = cursor.toLong().coerceAtLeast(start + 80L)
+        TimedLyricToken(
+            text = w,
+            startMs = start,
+            endMs = end,
+            spaceBefore = idx > 0
+        )
+    }
+}
+
+private fun computeLyricWordProgress(posMs: Long, startMs: Long, endMs: Long): Float {
+    val dur = (endMs - startMs).coerceAtLeast(60L)
+    return ((posMs - startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+}
+
+@Composable
+private fun MetrolistActiveWordLine(
+    tokens: List<TimedLyricToken>,
+    posProvider: () -> Long,
+    highlightColor: Color,
+    glowColor: Color,
+    isBackground: Boolean
+) {
+    val fontSize = if (isBackground) 18.sp else 24.sp
+    val lineHeight = if (isBackground) 25.sp else 33.sp
+    val fontStyle = if (isBackground) FontStyle.Italic else FontStyle.Normal
+    val baseStyle = TextStyle(
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        fontFamily = FontFamily.SansSerif,
+        fontStyle = fontStyle,
+        fontWeight = if (isBackground) FontWeight.SemiBold else FontWeight.ExtraBold
+    )
+    val activeStyle = baseStyle.copy(
+        color = highlightColor,
+        shadow = Shadow(
+            color = glowColor,
+            offset = Offset.Zero,
+            blurRadius = 14f
+        )
+    )
+    val dimStyle = baseStyle.copy(color = Color.White.copy(alpha = 0.34f))
+
+    // Group tokens that belong to the same syllable cluster so split words (e.g. "e" + "nough") never wrap apart.
+    val clusters = remember(tokens) {
+        buildList<List<TimedLyricToken>> {
+            val current = mutableListOf<TimedLyricToken>()
+            tokens.forEachIndexed { idx, token ->
+                if (idx > 0 && token.spaceBefore && current.isNotEmpty()) {
+                    add(current.toList())
+                    current.clear()
+                }
+                current.add(token)
+            }
+            if (current.isNotEmpty()) add(current.toList())
+        }
+    }
+
+    MetrolistCenteredWordFlow(
+        wordSpacing = if (isBackground) 5.dp else 7.dp,
+        lineSpacing = if (isBackground) 4.dp else 6.dp
+    ) {
+        clusters.forEach { cluster ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                cluster.forEach { token ->
+                    MetrolistAnimatedWord(
+                        text = token.text,
+                        startMs = token.startMs,
+                        endMs = token.endMs,
+                        posProvider = posProvider,
+                        dimStyle = dimStyle,
+                        activeStyle = activeStyle
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetrolistAnimatedWord(
+    text: String,
+    startMs: Long,
+    endMs: Long,
+    posProvider: () -> Long,
+    dimStyle: TextStyle,
+    activeStyle: TextStyle
+) {
+    Box(
+        modifier = Modifier.graphicsLayer {
+            val p = computeLyricWordProgress(posProvider(), startMs, endMs)
+            // Soft arch lift peaking mid-word (pure GPU transform, zero recomposition)
+            val liftCurve = if (p > 0f && p < 1f) sin(p * PI).toFloat() else 0f
+            translationY = -2.8.dp.toPx() * liftCurve
+            val scale = 1f + (0.055f * liftCurve)
+            scaleX = scale
+            scaleY = scale
+        }
+    ) {
+        Text(
+            text = text,
+            style = dimStyle,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = text,
+            style = activeStyle,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .graphicsLayer {
+                    val p = computeLyricWordProgress(posProvider(), startMs, endMs)
+                    compositingStrategy = if (p > 0f && p < 1f) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                    alpha = if (p <= 0f) 0f else 1f
+                }
+                .drawWithContent {
+                    val p = computeLyricWordProgress(posProvider(), startMs, endMs)
+                    if (p <= 0f) return@drawWithContent
+                    if (p >= 0.999f) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    drawContent()
+                    val feather = 0.18f
+                    val edgeStart = (p * (1f + feather) - feather).coerceIn(0f, 0.998f)
+                    val edgeEnd = (edgeStart + feather).coerceIn(edgeStart + 0.001f, 1f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Black,
+                                edgeStart to Color.Black,
+                                edgeEnd to Color.Transparent,
+                                1f to Color.Transparent
+                            )
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+        )
+    }
+}
+
+@Composable
+private fun MetrolistCenteredWordFlow(
+    wordSpacing: androidx.compose.ui.unit.Dp,
+    lineSpacing: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val wordGapPx = wordSpacing.roundToPx()
+        val lineGapPx = lineSpacing.roundToPx()
+        val maxWidth = if (constraints.maxWidth == androidx.compose.ui.unit.Constraints.Infinity) {
+            Int.MAX_VALUE
+        } else {
+            constraints.maxWidth
+        }
+
+        val itemConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val rows = mutableListOf<MutableList<Placeable>>()
+        val rowWidths = mutableListOf<Int>()
+        val rowHeights = mutableListOf<Int>()
+
+        var currentRow = mutableListOf<Placeable>()
+        var currentWidth = 0
+        var currentHeight = 0
+
+        measurables.forEach { measurable ->
+            val placeable = measurable.measure(itemConstraints)
+            val neededWidth = if (currentRow.isEmpty()) placeable.width else currentWidth + wordGapPx + placeable.width
+            if (currentRow.isNotEmpty() && neededWidth > maxWidth) {
+                rows.add(currentRow)
+                rowWidths.add(currentWidth)
+                rowHeights.add(currentHeight)
+                currentRow = mutableListOf(placeable)
+                currentWidth = placeable.width
+                currentHeight = placeable.height
+            } else {
+                currentRow.add(placeable)
+                currentWidth = neededWidth
+                currentHeight = max(currentHeight, placeable.height)
+            }
+        }
+        if (currentRow.isNotEmpty()) {
+            rows.add(currentRow)
+            rowWidths.add(currentWidth)
+            rowHeights.add(currentHeight)
+        }
+
+        val totalWidth = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
+        } else {
+            (rowWidths.maxOrNull() ?: 0).coerceIn(constraints.minWidth, maxWidth)
+        }
+        val totalHeight = (rowHeights.sum() + lineGapPx * (rows.size - 1).coerceAtLeast(0))
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+
+        layout(totalWidth, totalHeight) {
+            var y = 0
+            rows.forEachIndexed { rIdx, row ->
+                val rWidth = rowWidths[rIdx]
+                val rHeight = rowHeights[rIdx]
+                var x = ((totalWidth - rWidth) / 2).coerceAtLeast(0)
+                row.forEach { placeable ->
+                    val yOffset = (rHeight - placeable.height) / 2
+                    placeable.placeRelative(x, y + yOffset)
+                    x += placeable.width + wordGapPx
+                }
+                y += rHeight + lineGapPx
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetrolistInterludeDots(
+    color: Color,
+    isPlaying: Boolean
+) {
+    val transition = rememberInfiniteTransition(label = "mlInterlude")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "mlInterludePhase"
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        repeat(3) { idx ->
+            val wave = if (isPlaying) {
+                ((sin((phase * 2f * PI - idx * 0.9f)).toFloat() + 1f) * 0.5f)
+            } else {
+                0.25f
+            }
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .graphicsLayer {
+                        val s = 0.78f + wave * 0.34f
+                        scaleX = s
+                        scaleY = s
+                        alpha = 0.28f + wave * 0.68f
+                    }
+                    .clip(CircleShape)
+                    .background(color)
+            )
+        }
+    }
+}
+
