@@ -677,7 +677,8 @@ fun LiveTvScreen(
     }
 
     fun openGroupServerPicker(entry: GroupedChannelEntry) {
-        val allFeeds = (listOf(entry.primary) + entry.feeds.filter { it.id != entry.primary.id })
+        val allFeeds = (listOf(entry.primary) + entry.feeds)
+            .distinctBy { it.streamUrl.trim() }
         if (allFeeds.size <= 1) {
             openChannelPlayback(entry.primary, overrideTitle = entry.displayName)
             return
@@ -689,7 +690,8 @@ fun LiveTvScreen(
     }
 
     fun handlePlayGroup(entry: GroupedChannelEntry) {
-        val allFeeds = (listOf(entry.primary) + entry.feeds.filter { it.id != entry.primary.id })
+        val allFeeds = (listOf(entry.primary) + entry.feeds)
+            .distinctBy { it.streamUrl.trim() }
         val directFeeds = allFeeds.filter {
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
@@ -1071,6 +1073,20 @@ fun LiveTvScreen(
         val q = searchQuery.trim().lowercase()
         val terms = if (q.isNotBlank()) q.split(Regex("\\s+")).filter { it.isNotBlank() } else emptyList()
 
+        // 1. Build a global dictionary of mirrors across ALL channels in the library
+        val globalMirrorsMap = mutableMapOf<String, MutableList<LiveChannel>>()
+        for (ch in channels) {
+            val cleanName = cleanChannelBaseName(ch.name).ifBlank { ch.name.trim() }
+            val key = cleanName.lowercase()
+            if (key.isNotBlank()) {
+                val list = globalMirrorsMap.getOrPut(key) { mutableListOf() }
+                if (list.none { it.streamUrl.trim().equals(ch.streamUrl.trim(), ignoreCase = true) }) {
+                    list.add(ch)
+                }
+            }
+        }
+
+        // 2. Filter channels matching active category / network / search terms
         val filtered = channels.filter { ch ->
             if (selectedNetworkId != null && getNormalizedSourceKey(ch) != selectedNetworkId) return@filter false
             val matchesCat = if (terms.isNotEmpty() || selectedCategoryId == null || selectedCategoryId == "Favorites") {
@@ -1094,15 +1110,20 @@ fun LiveTvScreen(
             }
         }
 
-        groupMap.entries.mapNotNull { (key, feeds) ->
-            if (favoritesOnly && feeds.none { favoriteChannelIds.contains(it.id) }) return@mapNotNull null
-            val sorted = feeds.sortedByDescending { scoreLiveFeedPriority(it) }
-            val primary = sorted.first()
+        groupMap.entries.mapNotNull { (key, localFeeds) ->
+            if (favoritesOnly && localFeeds.none { favoriteChannelIds.contains(it.id) }) return@mapNotNull null
+            // Enrich with global mirrors of this channel from other playlists/categories
+            val globalFeeds = globalMirrorsMap[key].orEmpty()
+            val combinedFeeds = (localFeeds + globalFeeds).distinctBy { it.streamUrl.trim() }
+            val sorted = combinedFeeds.sortedByDescending { scoreLiveFeedPriority(it) }
+            val primary = localFeeds.maxByOrNull { scoreLiveFeedPriority(it) } ?: sorted.first()
+            val reorderedFeeds = listOf(primary) + sorted.filter { it.streamUrl.trim() != primary.streamUrl.trim() }
+
             GroupedChannelEntry(
                 key = key,
                 displayName = cleanChannelBaseName(primary.name).ifBlank { primary.name.trim() },
                 primary = primary,
-                feeds = sorted
+                feeds = reorderedFeeds
             )
         }.sortedWith(
             compareByDescending<GroupedChannelEntry> { entry ->

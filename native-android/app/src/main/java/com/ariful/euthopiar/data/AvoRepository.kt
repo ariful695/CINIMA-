@@ -114,7 +114,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
 
-        private const val LIVE_CHANNELS_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val LIVE_CHANNELS_CACHE_TTL_MS = 2 * 60 * 1000L
         private const val LIVE_EVENTS_CACHE_TTL_MS = 90 * 1000L
 
         @Volatile
@@ -1928,12 +1928,28 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val rawType = drmObj?.optString("type").orEmpty().trim()
-        val rawLic = drmObj?.optString("licenseUrl").orEmpty().trim()
-        val licenseUrl = if (rawLic.isNotBlank() &&
-            !Regex("/license[^/?#]*\\?(?:[^&#=]+=?)$", RegexOption.IGNORE_CASE).containsMatchIn(rawLic) &&
-            !Regex("[?&](?:id|key|kid|token)=?$", RegexOption.IGNORE_CASE).containsMatchIn(rawLic)
+        val rawLicOrig = drmObj?.optString("licenseUrl").orEmpty().trim()
+        val repairedLic = if (rawLicOrig.isNotBlank() &&
+            Regex("[?&]([a-zA-Z0-9_]+)=?$", RegexOption.IGNORE_CASE).containsMatchIn(rawLicOrig)
         ) {
-            resolveServerUrl(rawLic)
+            val paramName = Regex("[?&]([a-zA-Z0-9_]+)=?$", RegexOption.IGNORE_CASE)
+                .find(rawLicOrig)?.groupValues?.getOrNull(1).orEmpty()
+            val urlParamVal = if (paramName.isNotBlank() && rawUrl.startsWith("http", true)) {
+                runCatching { Uri.parse(rawUrl.substringBefore("|").trim()).getQueryParameter(paramName) }.getOrNull().orEmpty()
+            } else ""
+            if (urlParamVal.isNotBlank()) {
+                if (rawLicOrig.endsWith("=")) "$rawLicOrig$urlParamVal" else "$rawLicOrig=$urlParamVal"
+            } else {
+                rawLicOrig
+            }
+        } else {
+            rawLicOrig
+        }
+        val licenseUrl = if (repairedLic.isNotBlank() &&
+            !Regex("/license[^/?#]*\\?(?:[^&#=]+=?)$", RegexOption.IGNORE_CASE).containsMatchIn(repairedLic) &&
+            !Regex("[?&](?:id|key|kid|token)=?$", RegexOption.IGNORE_CASE).containsMatchIn(repairedLic)
+        ) {
+            resolveServerUrl(repairedLic)
         } else null
 
         val hasClearKeys = clearKeys.isNotEmpty()
@@ -1986,6 +2002,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         val low = u.lowercase()
         if (!low.startsWith("http://") && !low.startsWith("https://")) return true
         if (low.contains("video.twimg.com/amplify_video/2068980653379764224")) return true
+        if (low.contains("tiger-hub.vercel.app")) return true
         if (low.endsWith("/no-link") || low.contains("no-link.m3u8")) return true
         if (low.endsWith("/configure") || low.contains("/configure?")) return true
         val hasUsableDrm = drm != null && (drm.clearKeys.isNotEmpty() || !drm.licenseUrl.isNullOrBlank())
@@ -2189,15 +2206,57 @@ class AvoRepository(private val prefs: AppPreferences) {
         return resolved
     }
 
+    private fun isExpiredLiveTokenUrl(rawUrl: String): Boolean {
+        val m = Regex("[?&](?:e|exp|expires)=(\\d{9,11})(?:&|~|$)", RegexOption.IGNORE_CASE).find(rawUrl)
+            ?: return false
+        val expSec = m.groupValues[1].toLongOrNull() ?: return false
+        val nowSec = System.currentTimeMillis() / 1000L
+        return expSec in 1_000_000_000L..(nowSec - 60L)
+    }
+
+    private fun cleanLiveChannelMirrorKey(rawName: String): String {
+        return cleanStremioLiveTitle(rawName)
+            .replace(Regex("[☰┃┆║★•]+"), " ")
+            .replace(Regex("\\[[^\\]]*\\]"), " ")
+            .replace(
+                Regex(
+                    "\\((?:[^)]*\\b(?:1080p|720p|480p|360p|4k|uhd|fhd|hd|sd|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live|not\\s*24/7|geo-?blocked|opt|hls|dash|bk|uk|bd|in|ind)\\b[^)]*)\\)",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
+            .replace(Regex("^(?:BD|IN|IND|PK|PAK|UK|US|USA|VIP|ENG|HIN|BNG|BEN)\\s*[:|\\-]\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\b(4k|uhd|fhd|hd|sd|1080p|720p|480p|360p|backup|bk)\\b", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase()
+    }
+
     private fun parseStremioLiveMetas(
         metas: JSONArray?,
         addonBaseUrl: String,
         addonName: String
     ): List<LiveChannel> {
         if (metas == null) return emptyList()
-        val limit = minOf(metas.length(), 60)
+        val total = metas.length()
+        val priorityRegex = Regex(
+            "sony|zee|star\\s*(?:sports|jalsha|plus|gold|movies|bharat)|colors|aath|sab\\b|jalsha|bangla|somoy|jamuna|ekattor|tsports|t\\s*sports|gtv|gazi|maasranga|deepto|ntv|rtv|atn|btv|cricket|ipl|psl|bpl|willow|fancode|crichd|ten\\s*\\d|espn|sky\\s*sports|tnt\\s*sports|bein|discovery|nat\\s*geo|cartoon|nick|pogo|aaj\\s*tak|ndtv|abp",
+            RegexOption.IGNORE_CASE
+        )
+        val prioritizedIndices = if (total <= 450) {
+            (0 until total).toList()
+        } else {
+            val high = ArrayList<Int>(256)
+            val rest = ArrayList<Int>(total)
+            for (i in 0 until total) {
+                val nm = metas.optJSONObject(i)?.optString("name").orEmpty()
+                if (priorityRegex.containsMatchIn(nm)) high.add(i) else rest.add(i)
+            }
+            (high + rest).take(450)
+        }
         return buildList {
-            for (i in 0 until limit) {
+            for (i in prioritizedIndices) {
                 val m = metas.optJSONObject(i) ?: continue
                 val id = m.optString("id").ifBlank { "$addonName-$i" }
                 val rawMetaName = m.optString("name").trim()
@@ -2397,15 +2456,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                                                 }
                                             }
                                             val cricfyPriorityRegex = Regex(
-                                                "fancode|crichd|sonyliv|tapmad|prime|hotstar|jio|sky|free sport|icc|world sport|sport|toffee|zee5|waves|bangla|india|pak|vzy|voot|tataplay|sony|news|kids|movie|pishow|sun nxt",
+                                                "toffee|ayna 2|ayna|jiotv\\+|india tv|india tv 2|fancode|crichd|sonyliv|tapmad|prime|hotstar|jio|sky|free sport|icc|world sport|sport|zee5|waves|bangla|india|pak|vzy|voot|tataplay|sony|news|kids|movie|pishow|sun nxt|sun direct|dish tv|dangal|world tv 2",
                                                 RegexOption.IGNORE_CASE
                                             )
-                                            val excludedScraperDumps = setOf("world tv 2", "ayna 2", "world tv", "free tv")
-                                            val filteredGenres = allGenres.filterNot { excludedScraperDumps.contains(it.trim().lowercase()) }
                                             val orderedGenres = (
-                                                filteredGenres.filter { cricfyPriorityRegex.containsMatchIn(it) } +
-                                                    filteredGenres.filter { !cricfyPriorityRegex.containsMatchIn(it) }
-                                                ).distinct().take(24)
+                                                allGenres.filter { cricfyPriorityRegex.containsMatchIn(it) } +
+                                                    allGenres.filter { !cricfyPriorityRegex.containsMatchIn(it) }
+                                                ).distinct().take(38)
                                             orderedGenres.forEach { genreVal ->
                                                 val encodedGenre = encode(genreVal).replace("+", "%20")
                                                 genreTasks.add(
@@ -2458,13 +2515,24 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         // Group same-name + same-group mirrors so backup stream feeds preserve their own headers, format, ClearKey DRM, and lazy fallbacks
         val grouped = allChannels
-            .groupBy { it.name.lowercase().trim() to it.group.lowercase().trim() }
+            .groupBy {
+                val cleanKey = cleanLiveChannelMirrorKey(it.name).ifBlank { it.name.lowercase().trim() }
+                cleanKey to it.group.lowercase().trim()
+            }
             .values
             .map { copies ->
-                val playableCopies = copies.filter { !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
-                val lazyCopies = copies.filter { it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
-                val primary = playableCopies.firstOrNull() ?: copies.first()
-                val bestLogo = copies.firstNotNullOfOrNull { it.logo } ?: primary.logo
+                val sortedCopies = copies.sortedWith(
+                    compareBy<LiveChannel>(
+                        { if (it.streamUrl.startsWith("stremio-lazy://", true)) 1 else 0 },
+                        { if (isExpiredLiveTokenUrl(it.streamUrl)) 1 else 0 },
+                        { if (it.streamUrl.contains("slivcdn.com", true) && !it.streamUrl.contains("hdnea=", true) && !it.streamUrl.contains("token=", true)) 1 else 0 },
+                        { if (it.streamUrl.startsWith("https://", true)) 0 else 1 }
+                    )
+                )
+                val playableCopies = sortedCopies.filter { !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
+                val lazyCopies = sortedCopies.filter { it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) }
+                val primary = playableCopies.firstOrNull() ?: sortedCopies.first()
+                val bestLogo = sortedCopies.firstNotNullOfOrNull { it.logo } ?: primary.logo
                 val mergedVariants = mutableListOf<LiveFeedVariant>()
                 val seenUrls = hashSetOf<String>()
                 playableCopies.forEach { cp ->

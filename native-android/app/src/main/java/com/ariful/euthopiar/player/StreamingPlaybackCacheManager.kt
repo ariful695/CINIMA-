@@ -124,22 +124,22 @@ object StreamingPlaybackCacheManager {
         }
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
-            isLive -> 3_500
+            isLive -> 5_000
             isLowRam -> 8_000
             else -> 10_000
         }
         val maxBufferMs = when {
-            isLive -> 12_000
+            isLive -> 18_000
             else -> (bufferMbPref * 1_000).coerceIn(28_000, 90_000)
         }
         val startupMs = if (startupPrebufferSeconds <= 2) 250 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 200 else startupMs
-        val rebufferMs = if (isLive) 700 else (playStartMs + 550).coerceAtMost(2_200)
+        val playStartMs = if (isLive) 600 else startupMs
+        val rebufferMs = if (isLive) 1_500 else (playStartMs + 550).coerceAtMost(2_200)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
             .setBufferDurationsMs(minBufferMs, maxBufferMs, playStartMs, rebufferMs)
-            .setBackBuffer(if (isLive) 4_000 else 15_000, !isLive)
+            .setBackBuffer(if (isLive) 6_000 else 15_000, !isLive)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }

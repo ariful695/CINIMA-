@@ -222,7 +222,14 @@ object PlayerPlaybackNetworking {
             host.contains("toffee") ||
             host.contains("willow") ||
             host.contains("gpcdn") ||
-            host.contains("vgcdn")
+            host.contains("vgcdn") ||
+            host.contains("aynaott") ||
+            host.contains("jagobd") ||
+            host.contains("sonarbanglatv") ||
+            host.contains("alex4528") ||
+            host.contains("spidy.online") ||
+            host.contains("opplex") ||
+            host.contains("windows-devs")
     }
 
     private fun requiresNativePlayerUserAgent(host: String): Boolean {
@@ -277,11 +284,16 @@ object PlayerPlaybackNetworking {
             .addInterceptor { chain ->
                 val originalRequest = chain.request()
                 val isLoopback = isLoopbackHost(originalRequest.url.host)
-                val reqChain = if (isLoopback) {
-                    chain.withConnectTimeout(65, TimeUnit.SECONDS)
+                val isStreamProxy = originalRequest.url.encodedPath.contains("/api/stream-proxy", ignoreCase = true)
+                val reqChain = when {
+                    isLoopback -> chain.withConnectTimeout(65, TimeUnit.SECONDS)
                         .withReadTimeout(65, TimeUnit.SECONDS)
                         .withWriteTimeout(65, TimeUnit.SECONDS)
-                } else chain
+                    isStreamProxy -> chain.withConnectTimeout(14, TimeUnit.SECONDS)
+                        .withReadTimeout(32, TimeUnit.SECONDS)
+                        .withWriteTimeout(20, TimeUnit.SECONDS)
+                    else -> chain
+                }
 
                 var current = originalRequest.newBuilder().apply {
                     if (originalRequest.header("User-Agent").isNullOrBlank()) {
@@ -405,6 +417,7 @@ object PlayerPlaybackNetworking {
     fun sanitizeOutboundHeaders(headers: Map<String, String>): Map<String, String> {
         val out = LinkedHashMap<String, String>(headers.size + 2)
         headers.forEach { (k, v) ->
+            if (k.equals("X-Source-Label", ignoreCase = true)) return@forEach
             val key = canonicalHeaderName(k)
             val value = v.trim()
             if (key.isNotBlank() && value.isNotBlank()) {

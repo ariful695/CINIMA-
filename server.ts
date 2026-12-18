@@ -4101,12 +4101,21 @@ function parsePlayFyM3uPlaylist(
             }
           : undefined;
 
+        const cleanLower = cleanUrl.split('?')[0].toLowerCase();
+        const fullLower = cleanUrl.toLowerCase();
         const displayName = curName || `${categoryTitle} Channel ${items.length + 1}`;
-        const isHighlightOrDeadTag =
+        const isDeadOrPlaceholder =
+          PLAYFY_PLACEHOLDER_VOD_REGEX.test(cleanUrl) ||
+          fullLower.includes('tiger-hub.vercel.app') ||
+          cleanLower.endsWith('/no-link') ||
+          fullLower.includes('no-link.m3u8') ||
+          cleanLower.endsWith('/configure') ||
+          fullLower.includes('/configure?') ||
           /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b)\b/i.test(
             `${displayName} ${curGroup || ''}`
-          ) || /\[(?:geo-?blocked|offline|dead)\]/i.test(displayName);
-        if (isUnsupportedDrm || isHighlightOrDeadTag) {
+          ) ||
+          /\[(?:geo-?blocked|offline|dead)\]/i.test(displayName);
+        if (isUnsupportedDrm || isDeadOrPlaceholder) {
           resetCurrent();
           continue;
         }
@@ -4114,7 +4123,6 @@ function parsePlayFyM3uPlaylist(
         if (!seen.has(dedupKey)) {
           seen.add(dedupKey);
           const idx = items.length;
-          const cleanLower = cleanUrl.split('?')[0].toLowerCase();
           const needsRemux = /\.(ts|mpegts|mkv|avi|flv|wmv)$/i.test(cleanLower);
           items.push({
             id: `playfy:ch:${categorySlug}:${idx}`,
@@ -4132,6 +4140,16 @@ function parsePlayFyM3uPlaylist(
       resetCurrent();
     }
   }
+
+  // Sort expired static-token streams (e=<pastUnixSec>) after fresh/tokenless streams within the same playlist
+  const nowSec = Math.floor(Date.now() / 1000);
+  const isExpiredTokenUrl = (rawUrl: string): boolean => {
+    const m = rawUrl.match(/[?&](?:e|exp|expires)=(\d{9,11})(?:&|~|$)/i);
+    if (!m) return false;
+    const exp = Number(m[1]);
+    return Number.isFinite(exp) && exp > 1_000_000_000 && exp < nowSec - 60;
+  };
+  items.sort((a, b) => Number(isExpiredTokenUrl(a.url)) - Number(isExpiredTokenUrl(b.url)));
 
   return items;
 }
@@ -4187,32 +4205,41 @@ async function getPlayFyCategoryChannels(category: PlayFyCategoryEntry): Promise
         'User-Agent': PLAYFY_API_UA,
         Accept: '*/*',
       },
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(6500),
     });
     if (!res.ok) {
       void res.body?.cancel().catch(() => {});
+      if (cached && cached.items.length > 0) {
+        return cached.items;
+      }
       playFyPlaylistCache.set(slug, {
         items: [],
-        expiresAt: Date.now() + 2 * 60 * 1000,
+        expiresAt: Date.now() + 90 * 1000,
       });
       return [];
     }
     const rawText = await res.text();
     const decrypted = decryptPlayFyM3uContent(rawText);
     const parsed = decrypted ? parsePlayFyM3uPlaylist(decrypted, category.title.trim(), slug) : [];
-    const capped = parsed.length > 450 ? parsed.slice(0, 450) : parsed;
+    const capped = parsed.length > 500 ? parsed.slice(0, 500) : parsed;
+    if (capped.length === 0 && cached && cached.items.length > 0) {
+      return cached.items;
+    }
     for (const ch of capped) {
       playFyInlineChannelLookup.set(ch.id, ch);
     }
     playFyPlaylistCache.set(slug, {
       items: capped,
-      expiresAt: Date.now() + (capped.length > 0 ? 5 * 60 * 1000 : 2 * 60 * 1000),
+      expiresAt: Date.now() + (capped.length > 0 ? 3 * 60 * 1000 : 90 * 1000),
     });
     return capped;
   } catch {
+    if (cached && cached.items.length > 0) {
+      return cached.items;
+    }
     playFyPlaylistCache.set(slug, {
       items: [],
-      expiresAt: Date.now() + 90 * 1000,
+      expiresAt: Date.now() + 60 * 1000,
     });
     return [];
   }
@@ -5372,7 +5399,9 @@ async function startServer() {
             .replace(stripDrmTagPattern('9a04f079-9840-4286-ab92-e65be0885f95'), '')
             .replace(stripDrmTagPattern('94ce86fb-07ff-4f43-adb8-93d2fa968ca2'), '');
 
-          const kidMatches = Array.from(outMpd.matchAll(/cenc:default_KID="([^"]+)"/gi)).map((m) => m[1]);
+          const kidMatches = Array.from(
+            outMpd.matchAll(/(?:[a-z0-9_]+:)?default_KID=["']([^"']+)["']/gi)
+          ).map((m) => m[1]);
           const firstKid = kidMatches[0];
           const kidAttr = firstKid ? ` cenc:default_KID="${firstKid}"` : '';
 
@@ -7876,7 +7905,17 @@ async function startServer() {
         const match = categories.find((c) => c.title.trim().toLowerCase() === qLow);
         targetCats = match ? [match] : [];
       } else {
-        targetCats = categories.slice(0, 8);
+        const nonEmptyPreferred = categories.filter((c) => {
+          const slug =
+            c.title
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '') || c.id;
+          const cached = playFyPlaylistCache.get(slug);
+          return !cached || cached.items.length > 0 || Date.now() >= cached.expiresAt;
+        });
+        targetCats = (nonEmptyPreferred.length > 0 ? nonEmptyPreferred : categories).slice(0, 14);
       }
 
       const results = await Promise.all(targetCats.map((cat) => getPlayFyCategoryChannels(cat)));

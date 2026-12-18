@@ -50,9 +50,14 @@ class DisguisedHlsDataSource(
         var spec = dataSpec
         val uri = spec.uri
         val masterQuery = factory.sharedMasterQuery ?: initialMasterQuery
+        val masterHost = factory.sharedMasterHost
+        val uriHost = uri.host.orEmpty()
+        val isSameHost = masterHost.isNullOrBlank() || uriHost.equals(masterHost, ignoreCase = true)
         val path = uri.path?.lowercase().orEmpty()
         val isProxyPath = path.contains("/api/stream-proxy") || path.contains("/api/proxy")
-        if (!masterQuery.isNullOrBlank() && uri.encodedQuery.isNullOrBlank() && !isProxyPath) {
+        val isDashSegment = path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".m4a") ||
+            uri.toString().contains("init", ignoreCase = true)
+        if (!masterQuery.isNullOrBlank() && uri.encodedQuery.isNullOrBlank() && !isProxyPath && isSameHost && !isDashSegment && factory.sharedClearKeyKids.isEmpty()) {
             if (!path.endsWith(".m3u8") && !path.endsWith(".m3u") && !path.endsWith(".mpd")) {
                 val rebuilt = uri.buildUpon().encodedQuery(masterQuery).build()
                 spec = spec.withUri(rebuilt)
@@ -61,7 +66,14 @@ class DisguisedHlsDataSource(
         val headers = factory.sharedMasterHeaders.ifEmpty { initialMasterHeaders }
         if (headers.isNotEmpty()) {
             val merged = LinkedHashMap<String, String>(spec.httpRequestHeaders.size + headers.size)
-            merged.putAll(headers)
+            headers.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    val isSensitiveOriginHeader = k.equals("Cookie", ignoreCase = true)
+                    if (!isSensitiveOriginHeader || isSameHost) {
+                        merged[k] = v
+                    }
+                }
+            }
             spec.httpRequestHeaders.forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank()) merged[k] = v
             }
@@ -376,6 +388,9 @@ class DisguisedHlsDataSource(
         initialClearKeyKids: List<String> = emptyList()
     ) : DataSource.Factory {
         @Volatile
+        var sharedMasterHost: String? = initialMasterUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+
+        @Volatile
         var sharedMasterQuery: String? = initialMasterUrl?.let { runCatching { Uri.parse(it).encodedQuery }.getOrNull() }
 
         @Volatile
@@ -389,6 +404,7 @@ class DisguisedHlsDataSource(
             headers: Map<String, String>,
             clearKeyKids: List<String> = emptyList()
         ) {
+            sharedMasterHost = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
             sharedMasterQuery = url?.let { runCatching { Uri.parse(it).encodedQuery }.getOrNull() }
             sharedMasterHeaders = headers
             sharedClearKeyKids = clearKeyKids

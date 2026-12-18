@@ -149,6 +149,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -795,6 +796,31 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun buildLicenseUrlDrmManager(
+        licenseUrl: String,
+        type: String = "clearKey",
+        headers: Map<String, String> = emptyMap()
+    ): DefaultDrmSessionManager? {
+        val cleanUrl = licenseUrl.trim()
+        if (cleanUrl.isBlank()) return null
+        val ds = disguisedHlsFactory ?: okHttpSourceFactory ?: return null
+        return try {
+            val drmCallback = HttpMediaDrmCallback(cleanUrl, ds)
+            headers.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    drmCallback.setKeyRequestProperty(k, v)
+                }
+            }
+            val uuid = if (type.equals("widevine", ignoreCase = true)) C.WIDEVINE_UUID else C.CLEARKEY_UUID
+            DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .setMultiSession(true)
+                .build(drmCallback)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun buildLayout() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(AndroidColor.BLACK)
@@ -1279,7 +1305,13 @@ class NativePlayerActivity : AppCompatActivity() {
                                     contentDescription = "Live Edge",
                                     size = 38.dp,
                                     iconSize = 18.dp,
-                                    onClick = { player?.seekToDefaultPosition() }
+                                    onClick = {
+                                        player?.let { p ->
+                                            p.seekToDefaultPosition()
+                                            p.prepare()
+                                            p.playWhenReady = true
+                                        }
+                                    }
                                 )
                             }
                         } else {
@@ -3099,7 +3131,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 PlayerPlaybackNetworking.probeHttpClient.newCall(rangeReq).execute().use { res ->
                     if (res.isSuccessful || res.code == 206) {
                         probeOutcome = readSample(res)
-                    } else if (res.code in listOf(405, 416, 501)) {
+                    } else if (res.code in listOf(401, 403, 405, 416, 501)) {
                         val plainReq = Request.Builder().url(cleanUrl).get().apply {
                             safeHeaders.forEach { (k, v) -> header(k, v) }
                         }.build()
@@ -3108,7 +3140,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                 probeOutcome = readSample(res2)
                             }
                         }
-                    } else if (res.code in listOf(401, 403, 404, 410, 451)) {
+                    } else if (res.code in listOf(404, 410, 451)) {
                         isDeadHtmlOrJson = true
                     }
                 }
@@ -3118,11 +3150,13 @@ class NativePlayerActivity : AppCompatActivity() {
                         String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8)
                             .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                     } else ""
-                    val isHtmlOrJson = headStr.startsWith("<!doctype", true) ||
+                    val isHtmlOrJson = (headStr.startsWith("<!doctype", true) ||
                         headStr.startsWith("<html", true) ||
                         headStr.startsWith("<head", true) ||
                         headStr.startsWith("{\"error\"", true) ||
-                        ct.contains("application/json")
+                        ct.contains("application/json")) &&
+                        !headStr.contains("#EXTM3U", true) &&
+                        !headStr.contains("<MPD", true)
                     if (isHtmlOrJson) {
                         isDeadHtmlOrJson = true
                     } else {
@@ -3151,7 +3185,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (detectedMime != null) {
                     forcedMimeOverride = detectedMime
                     startPlaybackUrl(rawUrl)
-                } else if (!isDeadHtmlOrJson && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format", forceRemux = forceRemuxNeeded)) {
+                } else if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format", forceRemux = forceRemuxNeeded)) {
                     // Proxy relay or live remux relay triggered
                 } else {
                     recordServerResult(rawUrl, false)
@@ -3253,6 +3287,10 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun beginServerHealthCheck() {
+        if (isLive) {
+            beginLoadUrl(streamUrl)
+            return
+        }
         val formatsByUrl = buildMap {
             put(streamUrl, streamFormatHint)
             fallbackUrls.forEachIndexed { index, url ->
@@ -3490,9 +3528,14 @@ class NativePlayerActivity : AppCompatActivity() {
         val extractors = sharedExtractorsFactory
         val sourceFactory = if (dsFactory != null && extractors != null) {
             DefaultMediaSourceFactory(dsFactory, extractors).apply {
-                if (drm != null && drm.clearKeys.isNotEmpty()) {
-                    buildClearKeyDrmManager(drm)?.let { mgr ->
-                        setDrmSessionManagerProvider { _ -> mgr }
+                if (drm != null) {
+                    val drmManager = when {
+                        drm.clearKeys.isNotEmpty() -> buildClearKeyDrmManager(drm)
+                        !drm.licenseUrl.isNullOrBlank() -> buildLicenseUrlDrmManager(drm.licenseUrl, drm.type, safeHeaders)
+                        else -> null
+                    }
+                    if (drmManager != null) {
+                        setDrmSessionManagerProvider { _ -> drmManager }
                     }
                 }
             }
