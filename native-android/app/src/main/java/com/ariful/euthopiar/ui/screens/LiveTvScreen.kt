@@ -973,6 +973,12 @@ fun LiveTvScreen(
         }
 
         val dynamicTiles = buckets.entries
+            .filterNot { entry ->
+                val k = entry.key.lowercase()
+                val lbl = entry.value.label.trim().lowercase()
+                k == "all" || k == "all live" || k == "favorites" || k == "favorite" ||
+                    lbl == "all" || lbl == "all live" || lbl == "favorites" || lbl == "favorite"
+            }
             .sortedWith(
                 compareBy<Map.Entry<String, CatBucket>>(
                     { playfyOrder[it.key] ?: 500 },
@@ -980,6 +986,7 @@ fun LiveTvScreen(
                     { it.value.label.lowercase() }
                 )
             )
+            .distinctBy { it.value.label.trim().lowercase() }
             .map { (key, info) ->
                 val directMeta: AvoRepository.PlayFyCategoryMeta? =
                     playfyMetaMap[key] ?: playfyCategoriesOrdered.firstOrNull { m ->
@@ -1026,7 +1033,7 @@ fun LiveTvScreen(
             )
         } else null
 
-        listOfNotNull(allTile, favTile) + dynamicTiles
+        (listOfNotNull(allTile, favTile) + dynamicTiles).distinctBy { it.id.trim().lowercase() }
     }
 
     // Build Broadcast Networks dynamically from loaded PlayFy/CricFy channels using authentic PlayFy & CricFy logos
@@ -2047,7 +2054,7 @@ fun LiveTvScreen(
                                         LazyRow(
                                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                                         ) {
-                                            items(categoryTiles, key = { "catpill-${it.id}" }) { cat ->
+                                            itemsIndexed(categoryTiles, key = { idx, cat -> "catpill-$idx-${cat.id}" }) { _, cat ->
                                                 val isSel = selectedNetworkId == null && selectedCategoryId == cat.id
                                                 val (pillTap, _) = rememberLiveTapState(
                                                     onClick = {
@@ -2787,26 +2794,7 @@ private fun LiveSignalBars(activeBars: Int, tint: Color) {
 }
 
 @Composable
-private fun Modifier.liveStaggerEntrance(index: Int): Modifier {
-    val cappedIndex = index.coerceIn(0, 8)
-    val alpha = remember { Animatable(0f) }
-    val offsetY = remember { Animatable(24f) }
-    val scale = remember { Animatable(0.965f) }
-
-    LaunchedEffect(Unit) {
-        delay(cappedIndex * 26L)
-        launch { alpha.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
-        launch { offsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) }
-        launch { scale.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) }
-    }
-
-    return this.graphicsLayer {
-        this.alpha = alpha.value
-        this.translationY = offsetY.value
-        this.scaleX = scale.value
-        this.scaleY = scale.value
-    }
-}
+private fun Modifier.liveStaggerEntrance(index: Int): Modifier = this
 
 @Composable
 private fun LiveHubGlassTile(

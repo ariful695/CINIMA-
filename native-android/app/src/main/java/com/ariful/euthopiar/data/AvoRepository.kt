@@ -2154,8 +2154,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         addonName: String
     ): List<LiveChannel> {
         if (metas == null) return emptyList()
+        val limit = minOf(metas.length(), 60)
         return buildList {
-            for (i in 0 until metas.length()) {
+            for (i in 0 until limit) {
                 val m = metas.optJSONObject(i) ?: continue
                 val id = m.optString("id").ifBlank { "$addonName-$i" }
                 val rawMetaName = m.optString("name").trim()
@@ -2295,7 +2296,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             val prioritized = (catTitles.filter { priorityRegex.containsMatchIn(it) } + catTitles)
                 .distinct()
 
-            val sem = Semaphore(14)
+            val sem = Semaphore(5)
             prioritized.map { catTitle ->
                 async {
                     sem.withPermit {
@@ -2355,16 +2356,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                                                 }
                                             }
                                             val cricfyPriorityRegex = Regex(
-                                                "fancode|crichd|sonyliv|tapmad|prime|hotstar|jio|sky|free sport|icc|world sport|sport|toffee|zee5|waves|bangla|india|pak|vzy|voot|tataplay|sony|ayna|news|kids|movie|pishow|sun nxt|world tv",
+                                                "fancode|crichd|sonyliv|tapmad|prime|hotstar|jio|sky|free sport|icc|world sport|sport|toffee|zee5|waves|bangla|india|pak|vzy|voot|tataplay|sony|news|kids|movie|pishow|sun nxt",
                                                 RegexOption.IGNORE_CASE
                                             )
+                                            val excludedScraperDumps = setOf("world tv 2", "ayna 2", "world tv", "free tv")
+                                            val filteredGenres = allGenres.filterNot { excludedScraperDumps.contains(it.trim().lowercase()) }
                                             val orderedGenres = (
-                                                allGenres.filter { cricfyPriorityRegex.containsMatchIn(it) } +
-                                                    allGenres.filter { !cricfyPriorityRegex.containsMatchIn(it) }
-                                                ).distinct().take(80)
+                                                filteredGenres.filter { cricfyPriorityRegex.containsMatchIn(it) } +
+                                                    filteredGenres.filter { !cricfyPriorityRegex.containsMatchIn(it) }
+                                                ).distinct().take(24)
                                             orderedGenres.forEach { genreVal ->
+                                                val encodedGenre = encode(genreVal).replace("+", "%20")
                                                 genreTasks.add(
-                                                    "$cricfyBase/catalog/$cType/$cId/genre=${encode(genreVal)}.json" to genreVal
+                                                    "$cricfyBase/catalog/$cType/$cId/genre=$encodedGenre.json" to genreVal
                                                 )
                                             }
                                         }
@@ -2384,7 +2388,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 listOf("$cricfyBase/catalog/tv/cricfy_catalog.json" to "CricFy Sports")
             }
 
-            val sem = Semaphore(18)
+            val sem = Semaphore(5)
             catalogTasks.distinctBy { it.first }.map { (catUrl, label) ->
                 async {
                     sem.withPermit {

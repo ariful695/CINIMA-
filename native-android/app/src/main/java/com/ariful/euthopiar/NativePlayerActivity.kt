@@ -2501,9 +2501,11 @@ class NativePlayerActivity : AppCompatActivity() {
                 probe.contains(".m3u8", ignoreCase = true) || probe.contains("chunklist", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
             format in listOf("dash", "mpd", "application/dash+xml") ||
                 probe.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
+            format in listOf("ts", "mpegts", "video/mp2t") || cleanPath.endsWith(".ts") || probe.contains(".ts", ignoreCase = true) -> MimeTypes.VIDEO_MP2T
             format in listOf("mkv", "matroska", "video/x-matroska") || cleanPath.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
             format in listOf("webm", "video/webm") || cleanPath.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
             !isDisguisedTextOrAsset && (cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4v") || format in listOf("mp4", "video/mp4", "direct mp4")) -> MimeTypes.VIDEO_MP4
+            isLive -> MimeTypes.APPLICATION_M3U8
             else -> null
         }
         if (effectiveMime != null) {
@@ -2940,11 +2942,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             ct.startsWith("video/mp4") -> MimeTypes.VIDEO_MP4
                             ct.startsWith("video/webm") -> MimeTypes.VIDEO_WEBM
                             ct.contains("matroska") -> MimeTypes.VIDEO_MATROSKA
-                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> {
-                                // Raw MPEG-TS failed direct extractor -> route through FFmpeg remux relay when live & non-DRM
-                                forceRemuxNeeded = isLive && activeDrmConfig() == null
-                                null
-                            }
+                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> MimeTypes.VIDEO_MP2T
                             else -> null
                         }
                     }
