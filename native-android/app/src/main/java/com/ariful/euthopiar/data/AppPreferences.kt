@@ -406,6 +406,10 @@ class AppPreferences(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val sec = o.optLong("currentTimeSec", 0L).coerceAtLeast(0L)
+                    val ms = o.optLong("currentTimeMs", 0L).coerceAtLeast(0L).let {
+                        if (it > 0L) it else sec * 1000L
+                    }
                     add(
                         WatchProgressItem(
                             key = o.optString("key"),
@@ -417,8 +421,11 @@ class AppPreferences(context: Context) {
                             seasonNumber = if (o.has("seasonNumber") && o.optInt("seasonNumber") > 0) o.optInt("seasonNumber") else null,
                             episodeNumber = if (o.has("episodeNumber") && o.optInt("episodeNumber") > 0) o.optInt("episodeNumber") else null,
                             episodeTitle = o.optString("episodeTitle").ifBlank { null },
-                            currentTimeSec = o.optLong("currentTimeSec", 0L),
+                            currentTimeSec = if (sec > 0L) sec else (ms / 1000L),
+                            currentTimeMs = ms,
                             durationSec = o.optLong("durationSec", 0L),
+                            imdbId = o.optString("imdbId").ifBlank { null },
+                            releaseDate = o.optString("releaseDate").ifBlank { null },
                             updatedAt = o.optLong("updatedAt", 0L)
                         )
                     )
@@ -432,11 +439,12 @@ class AppPreferences(context: Context) {
     fun saveContinueWatching(items: List<WatchProgressItem>) {
         val arr = JSONArray()
         items.asSequence()
-            .filter { it.durationSec <= 0L || it.currentTimeSec < (it.durationSec * 0.95).toLong() }
+            .filter { it.durationSec <= 0L || it.currentTimeSec < (it.durationSec * 0.98).toLong() }
             .distinctBy { it.key }
             .sortedByDescending { it.updatedAt }
             .take(60)
             .forEach { item ->
+            val resolvedMs = item.effectiveTimeMs
             arr.put(JSONObject().apply {
                 put("key", item.key)
                 put("mediaId", item.mediaId)
@@ -447,12 +455,15 @@ class AppPreferences(context: Context) {
                 put("seasonNumber", item.seasonNumber ?: 0)
                 put("episodeNumber", item.episodeNumber ?: 0)
                 put("episodeTitle", item.episodeTitle ?: "")
-                put("currentTimeSec", item.currentTimeSec)
+                put("currentTimeSec", resolvedMs / 1000L)
+                put("currentTimeMs", resolvedMs)
                 put("durationSec", item.durationSec)
+                put("imdbId", item.imdbId ?: "")
+                put("releaseDate", item.releaseDate ?: "")
                 put("updatedAt", item.updatedAt)
             })
         }
-        prefs.edit().putString(profileKey("continue_watching_json"), arr.toString()).apply()
+        prefs.edit().putString(profileKey("continue_watching_json"), arr.toString()).commit()
     }
 
     fun upsertWatchProgress(entry: WatchProgressItem) {

@@ -120,9 +120,15 @@ data class WatchProgressItem(
     val episodeNumber: Int? = null,
     val episodeTitle: String? = null,
     val currentTimeSec: Long = 0L,
+    val currentTimeMs: Long = 0L,
     val durationSec: Long = 0L,
+    val imdbId: String? = null,
+    val releaseDate: String? = null,
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    val effectiveTimeMs: Long
+        get() = if (currentTimeMs > 0L) currentTimeMs else currentTimeSec * 1000L
+}
 
 data class StreamSource(
     val id: String,
@@ -164,8 +170,12 @@ data class ServerPickerTarget(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val episodeTitle: String? = null,
-    val initialTimeSec: Long = 0L
-)
+    val initialTimeSec: Long = 0L,
+    val initialTimeMs: Long = 0L
+) {
+    val effectiveInitialTimeMs: Long
+        get() = if (initialTimeMs > 0L) initialTimeMs else initialTimeSec * 1000L
+}
 
 data class LiveDrmConfig(
     val type: String = "clearKey",

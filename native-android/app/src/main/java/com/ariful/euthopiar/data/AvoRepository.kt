@@ -3,6 +3,7 @@ package com.ariful.euthopiar.data
 import android.net.Uri
 import android.util.Base64
 import com.ariful.euthopiar.BuildConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -15,6 +16,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -815,31 +817,40 @@ class AvoRepository(private val prefs: AppPreferences) {
             return@coroutineScope it
         }
 
-        val tmdbJob = async {
-            val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
-            extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
-        }
-        val srvJob = async {
-            val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
-            val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
-            getText(srvUrl, 5)?.let { body ->
-                runCatching {
-                    JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
-                }.getOrNull()
+        val winner = CompletableDeferred<String?>()
+        val pendingCount = java.util.concurrent.atomic.AtomicInteger(2)
+        val tmdbJob = launch {
+            val res = runCatching {
+                val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
+                extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
+            }.getOrNull()
+            if (res != null) {
+                winner.complete(res)
+            } else if (pendingCount.decrementAndGet() == 0) {
+                winner.complete(null)
             }
         }
-        val tmdbHit = tmdbJob.await()
-        if (tmdbHit != null) {
-            srvJob.cancel()
-            imdbCache[cacheKey] = tmdbHit
-            sharedImdbCache[cacheKey] = tmdbHit
-            return@coroutineScope tmdbHit
+        val srvJob = launch {
+            val res = runCatching {
+                val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
+                val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
+                getText(srvUrl, 5)?.let { body ->
+                    JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
+                }
+            }.getOrNull()
+            if (res != null) {
+                winner.complete(res)
+            } else if (pendingCount.decrementAndGet() == 0) {
+                winner.complete(null)
+            }
         }
-        val srvHit = srvJob.await()
-        if (srvHit != null) {
-            imdbCache[cacheKey] = srvHit
-            sharedImdbCache[cacheKey] = srvHit
-            return@coroutineScope srvHit
+        val fastHit = withTimeoutOrNull(4_500L) { winner.await() }
+        tmdbJob.cancel()
+        srvJob.cancel()
+        if (fastHit != null) {
+            imdbCache[cacheKey] = fastHit
+            sharedImdbCache[cacheKey] = fastHit
+            return@coroutineScope fastHit
         }
 
         val cineType = if (item.mediaType == MediaType.TV) "series" else "movie"
@@ -1050,51 +1061,65 @@ class AvoRepository(private val prefs: AppPreferences) {
                 } else if (isFastPriorityDirect) {
                     val proxyEndpoint = "${baseUrl()}/api/proxy?url=${encode(endpointUrl)}"
                     if (hostLower.isNotBlank() && hostLower in proxyPreferredStremioHosts) {
-                        val proxyJob = async { getText(proxyEndpoint, 6) }
-                        val directJob = async { getText(endpointUrl, directTimeoutSec) }
-                        val proxyRes = kotlinx.coroutines.withTimeoutOrNull(1_600L) { proxyJob.await() }
-                        val winner = if (hasValidStreams(proxyRes)) {
-                            directJob.cancel()
-                            proxyRes
-                        } else {
-                            val dRes = directJob.await()
-                            if (hasValidStreams(dRes)) {
-                                proxyPreferredStremioHosts.remove(hostLower)
-                                proxyJob.cancel()
-                                dRes
-                            } else {
-                                proxyJob.await()
+                        val race = CompletableDeferred<String?>()
+                        val remaining = java.util.concurrent.atomic.AtomicInteger(2)
+                        val proxyJob = launch {
+                            val res = getText(proxyEndpoint, 6)
+                            if (hasValidStreams(res)) {
+                                race.complete(res)
+                            } else if (remaining.decrementAndGet() == 0) {
+                                race.complete(null)
                             }
                         }
+                        val directJob = launch {
+                            val res = getText(endpointUrl, directTimeoutSec)
+                            if (hasValidStreams(res)) {
+                                proxyPreferredStremioHosts.remove(hostLower)
+                                race.complete(res)
+                            } else if (remaining.decrementAndGet() == 0) {
+                                race.complete(null)
+                            }
+                        }
+                        val winner = withTimeoutOrNull(6_000L) { race.await() }
+                        proxyJob.cancel()
+                        directJob.cancel()
                         if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
                         winner
                     } else {
-                        // Hedge direct vs backend proxy after a tiny 750ms (PALVIO HD) / 1000ms (direct addons) head start
-                        val hedgeDelayMs = if (isPlavio) 750L else 1_000L
+                        // Hedge direct vs backend proxy after a fast 350ms (PALVIO HD) / 500ms head start, then first winner completes immediately
+                        val hedgeDelayMs = if (isPlavio) 350L else 500L
                         val directJob = async { getText(endpointUrl, directTimeoutSec) }
-                        var winner = kotlinx.coroutines.withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
+                        var winner = withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
                         if (!hasValidStreams(winner)) {
-                            val proxyJob = async { getText(proxyEndpoint, 6) }
                             if (directJob.isCompleted) {
-                                winner = proxyJob.await()
+                                winner = getText(proxyEndpoint, 6)
                                 if (hasValidStreams(winner) && hostLower.isNotBlank()) {
                                     proxyPreferredStremioHosts.add(hostLower)
                                 }
                             } else {
-                                val earlyDirect = kotlinx.coroutines.withTimeoutOrNull(1_100L) { directJob.await() }
-                                if (hasValidStreams(earlyDirect)) {
-                                    proxyJob.cancel()
-                                    winner = earlyDirect
-                                } else {
-                                    val proxyVal = proxyJob.await()
-                                    if (hasValidStreams(proxyVal)) {
-                                        if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
-                                        directJob.cancel()
-                                        winner = proxyVal
-                                    } else {
-                                        winner = directJob.await()
+                                val race = CompletableDeferred<String?>()
+                                val remaining = java.util.concurrent.atomic.AtomicInteger(2)
+                                val dWatcher = launch {
+                                    val res = runCatching { directJob.await() }.getOrNull()
+                                    if (hasValidStreams(res)) {
+                                        race.complete(res)
+                                    } else if (remaining.decrementAndGet() == 0) {
+                                        race.complete(null)
                                     }
                                 }
+                                val proxyJob = launch {
+                                    val res = getText(proxyEndpoint, 6)
+                                    if (hasValidStreams(res)) {
+                                        if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
+                                        race.complete(res)
+                                    } else if (remaining.decrementAndGet() == 0) {
+                                        race.complete(null)
+                                    }
+                                }
+                                winner = withTimeoutOrNull(6_000L) { race.await() }
+                                dWatcher.cancel()
+                                proxyJob.cancel()
+                                directJob.cancel()
                             }
                         }
                         if (hasValidStreams(winner)) {

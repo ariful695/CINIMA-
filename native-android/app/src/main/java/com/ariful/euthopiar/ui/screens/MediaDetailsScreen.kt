@@ -188,12 +188,14 @@ fun MediaDetailsScreen(
                 seasonNumber = sNum,
                 episodeNumber = eNum,
                 episodeTitle = epName,
-                initialTimeSec = resumeProgress?.currentTimeSec ?: 0L
+                initialTimeSec = resumeProgress?.currentTimeSec ?: 0L,
+                initialTimeMs = resumeProgress?.effectiveTimeMs ?: 0L
             )
         } else {
             ServerPickerTarget(
                 item = activeItem,
-                initialTimeSec = resumeProgress?.currentTimeSec ?: 0L
+                initialTimeSec = resumeProgress?.currentTimeSec ?: 0L,
+                initialTimeMs = resumeProgress?.effectiveTimeMs ?: 0L
             )
         }
     }
@@ -203,16 +205,11 @@ fun MediaDetailsScreen(
         activeItem.imdbId,
         primaryPlayTarget.seasonNumber,
         primaryPlayTarget.episodeNumber,
-        isLoadingDetails,
         isLoadingSeason
     ) {
-        if (activeItem.mediaType == MediaType.MOVIE && isLoadingDetails && activeItem.imdbId.isNullOrBlank()) {
+        if (activeItem.mediaType == MediaType.TV && isLoadingSeason && resumeProgress?.episodeNumber == null) {
             return@LaunchedEffect
         }
-        if (activeItem.mediaType == MediaType.TV && (isLoadingDetails || isLoadingSeason) && activeItem.imdbId.isNullOrBlank()) {
-            return@LaunchedEffect
-        }
-        delay(120L)
         triggerAutoplayPrefetch(repository, primaryPlayTarget, preferredQuality)
     }
 

@@ -387,11 +387,9 @@ private fun autoplayCacheKey(target: ServerPickerTarget, preferredQuality: Strin
     "${target.item.mediaType.value}:${target.item.id}:s${target.seasonNumber ?: 0}:e${target.episodeNumber ?: 0}:$preferredQuality"
 
 private fun prewarmSelectionStreams(selection: AutoplayStreamSelection) {
-    val candidates = (listOf(selection.selected) + selection.sources.filter { it.url != selection.selected.url })
-        .filter { !isP2pSource(it) && it.url.startsWith("http", true) }
-        .take(2)
-    candidates.forEach { src ->
-        StreamingPlaybackCacheManager.prebufferHeadAsync(src.url, src.headers)
+    val primary = selection.selected
+    if (!isP2pSource(primary) && primary.url.startsWith("http", true)) {
+        StreamingPlaybackCacheManager.prebufferHeadAsync(primary.url, primary.headers)
     }
 }
 
@@ -443,9 +441,9 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 2_800L,
-    directFallbackTimeoutMs: Long = 750L,
-    initialSourceTimeoutMs: Long = 6_500L
+    plavioWaitTimeoutMs: Long = 1_300L,
+    directFallbackTimeoutMs: Long = 350L,
+    initialSourceTimeoutMs: Long = 5_000L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -504,9 +502,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 2_800L,
-    directFallbackTimeoutMs: Long = 750L,
-    initialSourceTimeoutMs: Long = 6_500L
+    plavioWaitTimeoutMs: Long = 1_300L,
+    directFallbackTimeoutMs: Long = 350L,
+    initialSourceTimeoutMs: Long = 5_000L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -531,14 +529,14 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val hasPlavioDirect = allowedNow.any { isPlavioHdSource(it) && !isP2pSource(it) && it.isDirectPlayable }
             val hasOtherDirect = allowedNow.any { !isP2pSource(it) && it.isDirectPlayable }
             if (hasPlavioDirect) break
-            if (latest.plavioCompleted && hasOtherDirect) break
+            if (hasOtherDirect && latest.plavioCompleted) break
 
             val now = System.currentTimeMillis()
             val deadline = when {
                 allowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
-                !latest.plavioCompleted && !hasOtherDirect -> startedAt + maxOf(plavioWaitTimeoutMs, 4_200L)
-                !latest.plavioCompleted -> startedAt + plavioWaitTimeoutMs
-                else -> minOf(startedAt + 4_500L, (firstSourceAt ?: startedAt) + directFallbackTimeoutMs)
+                hasOtherDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 650L)
+                !latest.plavioCompleted -> startedAt + maxOf(plavioWaitTimeoutMs, 2_200L)
+                else -> minOf(startedAt + 2_500L, (firstSourceAt ?: startedAt) + directFallbackTimeoutMs)
             }
             val remaining = deadline - now
             if (remaining <= 0L) break

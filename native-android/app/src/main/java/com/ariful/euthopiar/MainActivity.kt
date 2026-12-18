@@ -662,7 +662,9 @@ private fun AvoPlayNativeApp(
             )
             putExtra("EXTRA_TITLE", title)
             putExtra("EXTRA_IS_LIVE", false)
-            putExtra("EXTRA_START_POS_MS", target.initialTimeSec * 1000L)
+            putExtra("EXTRA_START_POS_MS", target.effectiveInitialTimeMs)
+            putExtra("EXTRA_IMDB_ID", target.item.imdbId)
+            putExtra("EXTRA_RELEASE_DATE", target.item.releaseDate)
             putStringArrayListExtra("EXTRA_FALLBACK_URLS", fallbacks)
             putParcelableArrayListExtra("EXTRA_FALLBACK_HEADER_BUNDLES", fallbackHeaderBundles)
             putStringArrayListExtra("EXTRA_SUBTITLE_URLS", subUrls)
@@ -701,7 +703,7 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_SEASON_NUM", target.seasonNumber ?: 0)
             putExtra("EXTRA_EPISODE_NUM", target.episodeNumber ?: 0)
             putExtra("EXTRA_EPISODE_TITLE", target.episodeTitle)
-            putExtra("EXTRA_START_POS_MS", target.initialTimeSec * 1000L)
+            putExtra("EXTRA_START_POS_MS", target.effectiveInitialTimeMs)
             putExtra("EXTRA_PREFERRED_QUALITY", preferredQuality)
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
         }
@@ -801,14 +803,17 @@ private fun AvoPlayNativeApp(
             mediaType = progress.mediaType,
             title = progress.title,
             posterPath = progress.posterPath,
-            backdropPath = progress.backdropPath
+            backdropPath = progress.backdropPath,
+            releaseDate = progress.releaseDate.orEmpty(),
+            imdbId = progress.imdbId
         )
         playMediaDirect(ServerPickerTarget(
             item = item,
             seasonNumber = progress.seasonNumber,
             episodeNumber = progress.episodeNumber,
             episodeTitle = progress.episodeTitle,
-            initialTimeSec = progress.currentTimeSec
+            initialTimeSec = progress.currentTimeSec,
+            initialTimeMs = progress.effectiveTimeMs
         ))
     }
 
@@ -1026,9 +1031,9 @@ private fun AvoPlayNativeApp(
         ) {
             val activeDetailItem = detailStack.lastOrNull()
             if (activeDetailItem != null) {
-                val matchingProgress = continueWatching.firstOrNull {
-                    it.mediaId == activeDetailItem.id && it.mediaType == activeDetailItem.mediaType
-                }
+                val matchingProgress = continueWatching
+                    .filter { it.mediaId == activeDetailItem.id && it.mediaType == activeDetailItem.mediaType }
+                    .maxByOrNull { it.updatedAt }
                 MediaDetailsScreen(
                     seedItem = activeDetailItem,
                     repository = repository,

@@ -296,11 +296,19 @@ class NativePlayerActivity : AppCompatActivity() {
     private var mediaId: Int = 0
     private var mediaTypeRaw: String = "movie"
     private var mediaTitle: String = ""
+    private var mediaImdbId: String? = null
+    private var mediaReleaseDate: String? = null
     private var posterPath: String? = null
     private var backdropPath: String? = null
     private var seasonNumber: Int = 0
     private var episodeNumber: Int = 0
     private var episodeTitle: String? = null
+
+    private var remuxBaseOffsetMs: Long = 0L
+    private var knownStreamDurationMs: Long = 0L
+    private var pendingInitialResumeMs: Long = 0L
+    private var fallbacksWarmedUp: Boolean = false
+    private var lastSeekInvocationAtMs: Long = 0L
 
     private val resizeModes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT to "FIT",
@@ -362,12 +370,25 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private var failoverDismissRunnable: Runnable? = null
 
+    private fun currentPlaybackPositionMs(): Long {
+        if (isLive) return 0L
+        val rawExo = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        return (remuxBaseOffsetMs + rawExo).coerceAtLeast(0L)
+    }
+
+    private fun effectiveSeekDurationMs(): Long {
+        val exoDur = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        return maxOf(exoDur, knownStreamDurationMs)
+    }
+
     private fun capturePreservedPositionMs(): Long {
         if (isLive) return 0L
-        val exoPos = player?.currentPosition?.takeIf { it > 0L } ?: 0L
+        val exoPos = currentPlaybackPositionMs()
+        if (activeSeekPendingMs >= 0L) {
+            return maxOf(activeSeekPendingMs, exoPos)
+        }
         return maxOf(
             exoPos,
-            activeSeekPendingMs.coerceAtLeast(0L),
             lastKnownPlaybackPosMs.coerceAtLeast(0L),
             startPosMs.coerceAtLeast(0L)
         )
@@ -378,6 +399,9 @@ class NativePlayerActivity : AppCompatActivity() {
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
             val preserved = capturePreservedPositionMs()
             if (preserved > 0L) startPosMs = preserved
+            if (!isLive && activeSeekPendingMs >= 4_000L && !currentActiveUrl().contains("remux=1", true)) {
+                if (performServerRemuxSeek(preserved)) return@Runnable
+            }
             if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
             if (currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)) {
                 advanceToNextFallbackOrError("This stream did not respond in time")
@@ -392,15 +416,25 @@ class NativePlayerActivity : AppCompatActivity() {
             if (!isFinishing && !isDestroyed) {
                 val active = player
                 if (active != null) {
-                    val livePos = active.currentPosition.coerceAtLeast(0L)
-                    if (livePos > 0L && activeSeekPendingMs < 0L) {
+                    val livePos = currentPlaybackPositionMs()
+                    if (livePos > 0L && (activeSeekPendingMs < 0L || abs(livePos - activeSeekPendingMs) <= 4_500L)) {
+                        if (activeSeekPendingMs >= 0L && abs(livePos - activeSeekPendingMs) <= 4_500L) {
+                            activeSeekPendingMs = -1L
+                        }
                         lastKnownPlaybackPosMs = livePos
                     }
-                    if (!uiIsScrubbing && System.currentTimeMillis() >= seekSettlingUntilMs) {
-                        uiCurrentPosMs = livePos
+                    val now = System.currentTimeMillis()
+                    if (!uiIsScrubbing && now >= seekSettlingUntilMs && (activeSeekPendingMs < 0L || active.playbackState != Player.STATE_BUFFERING)) {
+                        uiCurrentPosMs = if (activeSeekPendingMs >= 4_000L && livePos < 2_000L) {
+                            activeSeekPendingMs
+                        } else {
+                            livePos
+                        }
                     }
-                    uiDurationMs = active.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-                    uiBufferedPosMs = active.bufferedPosition.coerceAtLeast(0L)
+                    val exoDur = active.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                    if (exoDur > 0L) knownStreamDurationMs = exoDur
+                    uiDurationMs = maxOf(exoDur, knownStreamDurationMs)
+                    uiBufferedPosMs = (remuxBaseOffsetMs + active.bufferedPosition.coerceAtLeast(0L)).coerceAtLeast(0L)
                     uiIsPlaying = active.isPlaying
                     uiThroughputKbps = StreamingPlaybackCacheManager.currentThroughputKbps
                     val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
@@ -491,21 +525,31 @@ class NativePlayerActivity : AppCompatActivity() {
         mediaId = intent.getIntExtra("EXTRA_MEDIA_ID", 0)
         mediaTypeRaw = intent.getStringExtra("EXTRA_MEDIA_TYPE") ?: "movie"
         mediaTitle = intent.getStringExtra("EXTRA_MEDIA_TITLE") ?: streamTitle
+        mediaImdbId = intent.getStringExtra("EXTRA_IMDB_ID")?.takeIf { it.startsWith("tt", true) }
+        mediaReleaseDate = intent.getStringExtra("EXTRA_RELEASE_DATE")?.ifBlank { null }
         posterPath = intent.getStringExtra("EXTRA_POSTER_PATH")
         backdropPath = intent.getStringExtra("EXTRA_BACKDROP_PATH")
         seasonNumber = intent.getIntExtra("EXTRA_SEASON_NUM", 0)
         episodeNumber = intent.getIntExtra("EXTRA_EPISODE_NUM", 0)
         episodeTitle = intent.getStringExtra("EXTRA_EPISODE_TITLE")
 
-        if (startPosMs <= 0L && mediaId > 0 && !isLive) {
+        if (mediaId > 0 && !isLive) {
             val progressKey = if (MediaType.from(mediaTypeRaw) == MediaType.TV) {
                 "tv:$mediaId:s${seasonNumber.coerceAtLeast(1)}e${episodeNumber.coerceAtLeast(1)}"
             } else {
                 "movie:$mediaId"
             }
-            startPosMs = prefs.getContinueWatching()
-                .firstOrNull { it.key == progressKey }
-                ?.currentTimeSec?.coerceAtLeast(0L)?.times(1000L) ?: 0L
+            val savedItem = prefs.getContinueWatching().firstOrNull { it.key == progressKey }
+            val savedMs = savedItem?.effectiveTimeMs ?: 0L
+            if (savedMs > 0L) {
+                startPosMs = savedMs
+            }
+            if (mediaImdbId.isNullOrBlank()) mediaImdbId = savedItem?.imdbId
+            if (mediaReleaseDate.isNullOrBlank()) mediaReleaseDate = savedItem?.releaseDate
+        }
+        if (startPosMs > 0L && !isLive) {
+            lastKnownPlaybackPosMs = startPosMs
+            uiCurrentPosMs = startPosMs
         }
 
         intent.getBundleExtra("EXTRA_HEADERS")?.let { bundle ->
@@ -1239,14 +1283,19 @@ class NativePlayerActivity : AppCompatActivity() {
                                 )
                             }
                         } else {
-                            val duration = uiDurationMs.coerceAtLeast(1L)
-                            val livePos = uiCurrentPosMs.coerceIn(0L, duration)
-                            val displayTimeMs = if (uiIsScrubbing && uiScrubTargetMs >= 0L) {
+                            val duration = uiDurationMs.coerceAtLeast(0L)
+                            val canSeek = duration > 0L
+                            val livePos = if (canSeek) uiCurrentPosMs.coerceIn(0L, duration) else uiCurrentPosMs.coerceAtLeast(0L)
+                            val displayTimeMs = if (uiIsScrubbing && uiScrubTargetMs >= 0L && canSeek) {
                                 uiScrubTargetMs.coerceIn(0L, duration)
                             } else {
                                 livePos
                             }
-                            val sliderVal = (displayTimeMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                            val sliderVal = if (canSeek) {
+                                (displayTimeMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1269,21 +1318,22 @@ class NativePlayerActivity : AppCompatActivity() {
                                 )
                                 Slider(
                                     value = sliderVal,
+                                    enabled = canSeek,
                                     onValueChange = { f ->
-                                        uiIsScrubbing = true
-                                        uiScrubTargetMs = (f * duration).toLong().coerceIn(0L, duration)
+                                        val dur = effectiveSeekDurationMs()
+                                        if (dur > 0L) {
+                                            uiIsScrubbing = true
+                                            uiScrubTargetMs = (f * dur).toLong().coerceIn(0L, dur)
+                                        }
                                     },
                                     onValueChangeFinished = {
-                                        val targetMs = (if (uiScrubTargetMs >= 0L) uiScrubTargetMs else uiCurrentPosMs)
-                                            .coerceIn(0L, duration)
-                                        seekSettlingUntilMs = System.currentTimeMillis() + 1_200L
-                                        activeSeekPendingMs = targetMs
-                                        lastKnownPlaybackPosMs = targetMs
-                                        startPosMs = targetMs
-                                        player?.seekTo(targetMs)
-                                        uiCurrentPosMs = targetMs
+                                        val dur = effectiveSeekDurationMs()
+                                        val targetMs = if (uiScrubTargetMs >= 0L) uiScrubTargetMs else uiCurrentPosMs
                                         uiIsScrubbing = false
                                         uiScrubTargetMs = -1L
+                                        if (dur > 0L) {
+                                            performSeekToPositionMs(targetMs)
+                                        }
                                     },
                                     colors = SliderDefaults.colors(
                                         thumbColor = Color.White,
@@ -1423,15 +1473,11 @@ class NativePlayerActivity : AppCompatActivity() {
                             highlighted = true
                         )
                         .clickable {
-                            val exo = player ?: return@clickable
-                            val req = exo.currentPosition + 85_000L
-                            val target = if (exo.duration > 0L) req.coerceAtMost(exo.duration) else req
-                            seekSettlingUntilMs = System.currentTimeMillis() + 1_200L
-                            activeSeekPendingMs = target
-                            lastKnownPlaybackPosMs = target
-                            startPosMs = target
-                            exo.seekTo(target)
-                            uiCurrentPosMs = target
+                            if (player == null) return@clickable
+                            val dur = effectiveSeekDurationMs()
+                            val req = currentPlaybackPositionMs() + 85_000L
+                            val target = if (dur > 0L) req.coerceAtMost(dur) else req
+                            performSeekToPositionMs(target)
                             skipIntroDismissed = true
                             uiShowSkipIntro = false
                         }
@@ -2360,8 +2406,112 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun performSeekDelta(isForward: Boolean, stepSec: Int) {
+    private fun buildProxyRemuxUrlWithSeek(rawUrl: String, seekSec: Long): String? {
+        val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
+        val serverBase = prefs.getServerBaseUrl().trimEnd('/')
+        if (!cleanUrl.startsWith("http", true) || serverBase.isBlank()) return null
+
+        if (cleanUrl.contains("/api/stream-proxy", true)) {
+            val parsed = Uri.parse(cleanUrl)
+            val rebuilt = Uri.parse("${parsed.scheme}://${parsed.authority}${parsed.encodedPath}").buildUpon()
+            parsed.queryParameterNames.forEach { name ->
+                if (!name.equals("ss", true) && !name.equals("t", true) && !name.equals("remux", true)) {
+                    parsed.getQueryParameters(name).forEach { value ->
+                        rebuilt.appendQueryParameter(name, value)
+                    }
+                }
+            }
+            rebuilt.appendQueryParameter("remux", "1")
+            if (seekSec > 0L) rebuilt.appendQueryParameter("ss", seekSec.toString())
+            return rebuilt.build().toString()
+        }
+
+        if (cleanUrl.contains("/api/torrent/stream", true) ||
+            PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
+            cleanUrl.startsWith(serverBase, true)
+        ) {
+            return null
+        }
+
+        val proxyBuilder = Uri.parse("$serverBase/api/stream-proxy").buildUpon()
+            .appendQueryParameter("url", cleanUrl)
+            .appendQueryParameter("remux", "1")
+        if (seekSec > 0L) proxyBuilder.appendQueryParameter("ss", seekSec.toString())
+
+        val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+        if (safeHeaders.isNotEmpty()) {
+            val hdrObj = JSONObject()
+            safeHeaders.forEach { (k, v) -> hdrObj.put(k, v) }
+            val encodedH = Base64.encodeToString(
+                hdrObj.toString().toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+            )
+            proxyBuilder.appendQueryParameter("h", encodedH)
+        }
+        safeHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value?.let {
+            proxyBuilder.appendQueryParameter("referer", it)
+        }
+        safeHeaders.entries.firstOrNull { it.key.equals("Origin", true) }?.value?.let {
+            proxyBuilder.appendQueryParameter("origin", it)
+        }
+        safeHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value?.let {
+            proxyBuilder.appendQueryParameter("ua", it)
+        }
+        val drm = activeDrmConfig()
+        if (drm != null && drm.clearKeys.isNotEmpty()) {
+            proxyBuilder.appendQueryParameter("ck", "1")
+        }
+        return proxyBuilder.build().toString()
+    }
+
+    private fun performServerRemuxSeek(targetPosMs: Long): Boolean {
+        if (isLive) return false
+        val dur = effectiveSeekDurationMs()
+        val clamped = if (dur > 0L) targetPosMs.coerceIn(0L, dur) else targetPosMs.coerceAtLeast(0L)
+        val seekSec = (clamped / 1000L).coerceAtLeast(0L)
+        val seekUrl = buildProxyRemuxUrlWithSeek(currentActiveUrl(), seekSec) ?: return false
+
+        remuxBaseOffsetMs = seekSec * 1000L
+        startPosMs = clamped
+        lastKnownPlaybackPosMs = clamped
+        activeSeekPendingMs = clamped
+        pendingInitialResumeMs = 0L
+        lastSeekInvocationAtMs = System.currentTimeMillis()
+        seekSettlingUntilMs = System.currentTimeMillis() + 2_500L
+        uiCurrentPosMs = clamped
+        proxyRelayAttempted = true
+        forcedMimeOverride = MimeTypes.VIDEO_MP4
+        activePlaybackUrlOverride = seekUrl
+        startPlaybackUrl(seekUrl)
+        return true
+    }
+
+    private fun performSeekToPositionMs(targetPosRaw: Long) {
+        if (isLive) return
         val exo = player ?: return
+        val dur = effectiveSeekDurationMs()
+        val targetPos = if (dur > 0L) targetPosRaw.coerceIn(0L, dur) else targetPosRaw.coerceAtLeast(0L)
+
+        lastSeekInvocationAtMs = System.currentTimeMillis()
+        seekSettlingUntilMs = System.currentTimeMillis() + 2_200L
+        activeSeekPendingMs = targetPos
+        lastKnownPlaybackPosMs = targetPos
+        startPosMs = targetPos
+        uiCurrentPosMs = targetPos
+        uiIsEnded = false
+
+        val isRemux = currentActiveUrl().contains("remux=1", true)
+        val unseekablePrepared = exo.playbackState != Player.STATE_IDLE && !exo.isCurrentMediaItemSeekable
+        if ((isRemux || unseekablePrepared) && performServerRemuxSeek(targetPos)) {
+            return
+        }
+
+        exo.setSeekParameters(SeekParameters.EXACT)
+        exo.seekTo(targetPos)
+    }
+
+    private fun performSeekDelta(isForward: Boolean, stepSec: Int) {
+        if (isLive || player == null) return
         val dir = if (isForward) 1 else -1
         if (lastSeekDirection != dir) {
             uiSeekAccumSec = 0
@@ -2374,17 +2524,13 @@ class NativePlayerActivity : AppCompatActivity() {
         val basePos = if (System.currentTimeMillis() < seekSettlingUntilMs && activeSeekPendingMs >= 0L) {
             activeSeekPendingMs
         } else {
-            maxOf(exo.currentPosition.coerceAtLeast(0L), uiCurrentPosMs)
+            maxOf(currentPlaybackPositionMs(), uiCurrentPosMs)
         }
+        val dur = effectiveSeekDurationMs()
         val targetPos = (basePos + dir * stepSec * 1000L).let { pos ->
-            if (exo.duration > 0L) pos.coerceIn(0L, exo.duration) else pos.coerceAtLeast(0L)
+            if (dur > 0L) pos.coerceIn(0L, dur) else pos.coerceAtLeast(0L)
         }
-        seekSettlingUntilMs = System.currentTimeMillis() + 1_200L
-        activeSeekPendingMs = targetPos
-        lastKnownPlaybackPosMs = targetPos
-        startPosMs = targetPos
-        exo.seekTo(targetPos)
-        uiCurrentPosMs = targetPos
+        performSeekToPositionMs(targetPos)
     }
 
     private fun showFailoverPill(message: String) {
@@ -2441,6 +2587,10 @@ class NativePlayerActivity : AppCompatActivity() {
         textTrackDisabled = false
         forcedMimeOverride = null
         activePlaybackUrlOverride = null
+        remuxBaseOffsetMs = 0L
+        knownStreamDurationMs = 0L
+        pendingInitialResumeMs = 0L
+        activeSeekPendingMs = -1L
     }
 
     private fun switchToMirror(mirrorIndex: Int) {
@@ -2543,7 +2693,6 @@ class NativePlayerActivity : AppCompatActivity() {
 
         sharedExtractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
@@ -2566,7 +2715,7 @@ class NativePlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setSeekParameters(SeekParameters.EXACT)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .build()
@@ -2579,6 +2728,23 @@ class NativePlayerActivity : AppCompatActivity() {
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 uiIsPlaying = isPlaying
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (isLive) return
+                val landedPos = remuxBaseOffsetMs + newPosition.positionMs.coerceAtLeast(0L)
+                if (activeSeekPendingMs >= 4_000L && landedPos < 2_000L &&
+                    (System.currentTimeMillis() - lastSeekInvocationAtMs) < 12_000L
+                ) {
+                    val target = activeSeekPendingMs
+                    if (!currentActiveUrl().contains("remux=1", true) && performServerRemuxSeek(target)) {
+                        return
+                    }
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -2600,13 +2766,44 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     Player.STATE_READY -> {
                         uiIsEnded = false
-                        activeSeekPendingMs = -1L
+                        val rawExoDur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                        if (rawExoDur > 0L) {
+                            knownStreamDurationMs = rawExoDur
+                            uiDurationMs = rawExoDur
+                        }
+                        val actualPos = currentPlaybackPositionMs()
+                        val expectedResume = pendingInitialResumeMs
+                        if (expectedResume >= 4_000L) {
+                            pendingInitialResumeMs = 0L
+                            if (!isLive && actualPos < 2_000L) {
+                                if (!exo.isCurrentMediaItemSeekable) {
+                                    if (performServerRemuxSeek(expectedResume)) return
+                                } else {
+                                    activeSeekPendingMs = expectedResume
+                                    lastSeekInvocationAtMs = System.currentTimeMillis()
+                                    seekSettlingUntilMs = System.currentTimeMillis() + 2_200L
+                                    exo.setSeekParameters(SeekParameters.EXACT)
+                                    exo.seekTo(expectedResume)
+                                }
+                            }
+                        }
+                        val pendingSeek = activeSeekPendingMs
+                        if (pendingSeek >= 4_000L && actualPos < 2_000L && !isLive && !exo.isCurrentMediaItemSeekable) {
+                            if (performServerRemuxSeek(pendingSeek)) return
+                        }
+                        if (pendingSeek < 0L || abs(actualPos - pendingSeek) <= 4_500L) {
+                            activeSeekPendingMs = -1L
+                        }
                         uiHandler.removeCallbacks(bufferingTimeout)
                         recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
                         uiIsBuffering = false
                         uiP2pVisible = false
                         uiErrorMsg = null
                         applySubtitleStyle()
+                        if (!fallbacksWarmedUp) {
+                            fallbacksWarmedUp = true
+                            warmUpFallbackCandidates()
+                        }
                         uiHandler.removeCallbacks(progressTicker)
                         uiHandler.postDelayed(progressTicker, 15_000L)
                     }
@@ -2644,7 +2841,6 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         if (respectUserSelection) {
-            warmUpFallbackCandidates()
             beginLoadUrl(streamUrl)
         } else {
             beginServerHealthCheck()
@@ -3239,20 +3435,51 @@ class NativePlayerActivity : AppCompatActivity() {
         uiErrorMsg = null
         refreshUiMirrorInfo()
 
-        val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
+        val (parsedCleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+        val preservedPos = capturePreservedPositionMs()
+
+        var effectiveUrl = parsedCleanUrl
+        val safeStartPos: Long
+        if (!isLive && effectiveUrl.contains("remux=1", true)) {
+            val urlSeekSec = Uri.parse(effectiveUrl).getQueryParameter("ss")?.toLongOrNull() ?: 0L
+            if (urlSeekSec > 0L) {
+                remuxBaseOffsetMs = urlSeekSec * 1000L
+            } else if (preservedPos >= 1_500L) {
+                val targetSec = preservedPos / 1000L
+                val updated = buildProxyRemuxUrlWithSeek(effectiveUrl, targetSec)
+                if (updated != null) {
+                    effectiveUrl = updated
+                    activePlaybackUrlOverride = updated
+                    remuxBaseOffsetMs = targetSec * 1000L
+                }
+            } else {
+                remuxBaseOffsetMs = 0L
+            }
+            pendingInitialResumeMs = 0L
+            safeStartPos = 0L
+        } else {
+            remuxBaseOffsetMs = 0L
+            safeStartPos = if (preservedPos >= 1_500L && !isLive) preservedPos else 0L
+            pendingInitialResumeMs = safeStartPos
+            if (safeStartPos > 0L) {
+                activeSeekPendingMs = safeStartPos
+                lastSeekInvocationAtMs = System.currentTimeMillis()
+                seekSettlingUntilMs = System.currentTimeMillis() + 2_200L
+            }
+        }
 
         val drm = activeDrmConfig()
         val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
         okHttpSourceFactory?.setDefaultRequestProperties(safeHeaders)
-        disguisedHlsFactory?.updateActiveSource(cleanUrl, safeHeaders, clearKeyKids)
+        disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids)
         activeServerStartedAt = System.currentTimeMillis()
 
-        val mediaItem = buildMediaItem(cleanUrl, forcedMimeOverride)
-        val isRemuxOrP2P = cleanUrl.contains("remux=1", true) || cleanUrl.contains("/api/torrent/stream", true)
-        val isSegmentedStream = cleanUrl.contains(".m3u8", true) ||
-            cleanUrl.contains(".mpd", true) ||
-            cleanUrl.contains("chunklist", true) ||
+        val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)
+        val isRemuxOrP2P = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("/api/torrent/stream", true)
+        val isSegmentedStream = effectiveUrl.contains(".m3u8", true) ||
+            effectiveUrl.contains(".mpd", true) ||
+            effectiveUrl.contains("chunklist", true) ||
             forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
             forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
             streamFormatHint.equals("hls", true) ||
@@ -3274,8 +3501,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         val mediaSource = sourceFactory?.createMediaSource(mediaItem)
-        val preservedPos = capturePreservedPositionMs()
-        val safeStartPos = if (preservedPos > 0L && !isLive && !cleanUrl.contains("remux=1", true)) preservedPos else 0L
+        exo.setSeekParameters(SeekParameters.EXACT)
         if (mediaSource != null) {
             if (safeStartPos > 0L) {
                 exo.setMediaSource(mediaSource, safeStartPos)
@@ -3472,12 +3698,13 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun saveCurrentProgress() {
-        if (isLive || mediaId <= 0) return
-        val exo = player ?: return
-        val posSec = (exo.currentPosition / 1000L).coerceAtLeast(0L)
-        val durSec = (exo.duration / 1000L).coerceAtLeast(0L)
-        if (posSec < 5L) return
+        if (isLive || mediaId <= 0 || player == null) return
+        val posMs = capturePreservedPositionMs().coerceAtLeast(0L)
+        val durMs = effectiveSeekDurationMs().coerceAtLeast(0L)
+        if (posMs < 2_000L) return
 
+        val posSec = posMs / 1000L
+        val durSec = durMs / 1000L
         val mType = MediaType.from(mediaTypeRaw)
         val key = if (mType == MediaType.TV) {
             "tv:$mediaId:s${seasonNumber.coerceAtLeast(1)}e${episodeNumber.coerceAtLeast(1)}"
@@ -3497,7 +3724,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 episodeNumber = if (mType == MediaType.TV) episodeNumber.coerceAtLeast(1) else null,
                 episodeTitle = episodeTitle,
                 currentTimeSec = posSec,
+                currentTimeMs = posMs,
                 durationSec = durSec,
+                imdbId = mediaImdbId,
+                releaseDate = mediaReleaseDate,
                 updatedAt = System.currentTimeMillis()
             )
         )
