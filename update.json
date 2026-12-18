@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.329",
-  "latestVersionCode": 329,
+  "latestVersion": "1.2.330",
+  "latestVersionCode": 330,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.329-329/AVOPLAY.apk",
-  "sha256": "361e1f9e80d26e13b33c4faa2687a13a24f1837da5157ebcd16c46ac9e9df059",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.330-330/AVOPLAY.apk",
+  "sha256": "f7e9534ff3d23fe0bdea79aeff1429a204d4e20f52395bf75353ded6891fbf60",
   "fileSizeBytes": 20966535,
-  "releaseNotes": "• feat(player): add pulse animation for live streams\n• feat(player): add support for lazy-resolved live streams and mirrors\n• perf(player): optimize playback networking and caching performance",
+  "releaseNotes": "• fix(player, live-tv): improve stream handling and live category filters\n• feat(player): add pulse animation for live streams\n• feat(player): add support for lazy-resolved live streams and mirrors",
   "forceUpdate": false,
-  "updatedAt": "2026-12-18T04:41:48.805Z"
+  "updatedAt": "2026-12-18T05:20:17.179Z"
 }
