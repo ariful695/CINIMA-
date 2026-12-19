@@ -78,7 +78,7 @@ import kotlin.math.sin
 
 // Smooth Apple-Music / Metrolist scroll physics anchored cleanly in the center of the viewport
 private val MetrolistScrollEasing = CubicBezierEasing(0.32f, 0.0f, 0.14f, 1.0f)
-private const val METROLIST_SCROLL_DURATION_MS = 460
+private const val METROLIST_SCROLL_DURATION_MS = 500
 private const val METROLIST_MIN_WORD_MS = 90L
 private const val METROLIST_UNFOCUSED_ALPHA = 0.36f
 private const val METROLIST_FINISH_SWEEP_MS = 220
@@ -308,7 +308,6 @@ private fun buildWordClusters(
         val durSec = (wordDurMs / 1000f).coerceAtLeast(0.001f)
         val glowMax = 0.42f * ((durSec - 0.95f) / 0.55f).coerceIn(0f, 1f)
 
-        val totalChars = rc.text.length.coerceAtLeast(1).toFloat()
         val subTimings = if (rc.parts.size <= 1) {
             listOf(
                 ClusterSubTiming(
@@ -319,11 +318,27 @@ private fun buildWordClusters(
                 )
             )
         } else {
-            var charAcc = 0
+            // Map timed parts to the rendered glyph width, not character count.
+            // This keeps the wipe edge aligned for proportional fonts, punctuation,
+            // accented characters, and scripts whose glyph widths vary significantly.
+            val partWidths = rc.parts.map { (tok, _, _) ->
+                textMeasurer.measure(
+                    text = tok.text,
+                    style = centeredSubStyle,
+                    softWrap = false,
+                    maxLines = 1
+                ).size.width.toFloat().coerceAtLeast(0f)
+            }
+            val totalPartWidth = partWidths.sum().coerceAtLeast(1f)
+            var widthAcc = 0f
             rc.parts.mapIndexed { pIdx, (tok, _, _) ->
-                val fStart = (charAcc / totalChars).coerceIn(0f, 1f)
-                charAcc += tok.text.length
-                val fEnd = if (pIdx == rc.parts.lastIndex) 1f else (charAcc / totalChars).coerceIn(fStart, 1f)
+                val fStart = (widthAcc / totalPartWidth).coerceIn(0f, 1f)
+                widthAcc += partWidths[pIdx]
+                val fEnd = if (pIdx == rc.parts.lastIndex) {
+                    1f
+                } else {
+                    (widthAcc / totalPartWidth).coerceIn(fStart, 1f)
+                }
                 ClusterSubTiming(
                     startMs = tok.startMs,
                     endMs = tok.endMs,
@@ -423,7 +438,7 @@ fun MetrolistLyricsView(
         }
     }
 
-    // Center active lyric smoothly in the middle (~47%) of the viewport
+    // Keep the active lyric centered like Metrolist's 50% anchor.
     LaunchedEffect(activeLineIdx, lyricsLines.size) {
         if (activeLineIdx < 0 || lyricsLines.isEmpty()) return@LaunchedEffect
         val nowMs = SystemClock.elapsedRealtime()
@@ -437,7 +452,7 @@ fun MetrolistLyricsView(
                 listState.scrollToItem(activeLineIdx)
                 return@LaunchedEffect
             }
-            val anchorY = viewportH * 0.47f
+            val anchorY = viewportH * 0.50f
             val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeLineIdx }
             if (visibleItem != null) {
                 val targetTop = anchorY - (visibleItem.size / 2f)
@@ -558,7 +573,7 @@ fun MetrolistLyricsView(
                     start = horizontalPad,
                     end = horizontalPad
                 ),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 itemsIndexed(lyricsLines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
                     val isActive = idx == activeLineIdx
