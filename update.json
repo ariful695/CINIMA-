@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.342",
-  "latestVersionCode": 342,
+  "latestVersion": "1.2.344",
+  "latestVersionCode": 344,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.342-342/AVOPLAY.apk",
-  "sha256": "4fa5020242554100b66866a97e06f8581bc65b6215fddd2e13595f3b4e427c9b",
-  "fileSizeBytes": 21233667,
-  "releaseNotes": "• refactor(ui): remove theme accents and update rank numeral colors\n• refactor(ui): update default theme to obsidian and enhance ui styling\n• feat(player): add live feed language detection and P2P setting migration",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.344-344/AVOPLAY.apk",
+  "sha256": "ec8fa01886bb30219bafca64ba327b16719c5766380ffbbcb26db190a9ff16de",
+  "fileSizeBytes": 21233663,
+  "releaseNotes": "• refactor(livetv): extract RefreshOrbIcon and remove unused animation\n• feat(live-tv): improve live stream parsing and UI\n• refactor(ui): remove theme accents and update rank numeral colors",
   "forceUpdate": false,
-  "updatedAt": "2026-12-19T15:39:06.669Z"
+  "updatedAt": "2026-12-19T16:00:44.017Z"
 }
