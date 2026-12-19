@@ -362,11 +362,15 @@ fun HeroCarouselBanner(
                         .height(46.dp)
                         .then(detailTap)
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0xB80E111B))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.09f))
+                            )
+                        )
                         .border(
                             1.dp,
                             Brush.verticalGradient(
-                                listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.12f))
+                                listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.14f))
                             ),
                             RoundedCornerShape(50)
                         )
@@ -393,10 +397,10 @@ fun HeroCarouselBanner(
                         .size(46.dp)
                         .then(watchTap)
                         .clip(CircleShape)
-                        .background(if (heroSaved) accent.copy(alpha = 0.24f) else Color(0xB80E111B))
+                        .background(if (heroSaved) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.11f))
                         .border(
                             1.dp,
-                            if (heroSaved) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.26f),
+                            if (heroSaved) Color.White.copy(alpha = 0.70f) else Color.White.copy(alpha = 0.30f),
                             CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -432,7 +436,7 @@ fun HeroCarouselBanner(
                                 .height(3.5.dp)
                                 .clip(RoundedCornerShape(50))
                                 .background(
-                                    if (active) accent else Color.White.copy(alpha = 0.28f)
+                                    if (active) Color.White else Color.White.copy(alpha = 0.28f)
                                 )
                                 .clickable {
                                     scope.launch { pagerState.animateScrollToPage(idx) }
@@ -490,8 +494,8 @@ private fun HeroBannerLoadingSkeleton() {
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.14f),
-                            Color(0xFF0B101D).copy(alpha = 0.6f),
+                            Color.White.copy(alpha = 0.10f),
+                            Color(0xFF141821).copy(alpha = 0.55f),
                             AvoColors.VoidBlack
                         )
                     )

@@ -177,10 +177,10 @@ fun SearchScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (active) accent.copy(alpha = 0.24f) else AvoColors.TileDark)
+                                .background(if (active) Color.White.copy(alpha = 0.22f) else AvoColors.TileDark)
                                 .border(
                                     1.dp,
-                                    if (active) accent.copy(alpha = 0.72f) else AvoColors.GlassBorder,
+                                    if (active) Color.White.copy(alpha = 0.62f) else AvoColors.GlassBorder,
                                     RoundedCornerShape(50)
                                 )
                                 .clickable { typeFilter = id }
@@ -203,10 +203,10 @@ fun SearchScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (active) accent else Color.White.copy(alpha = 0.05f))
+                                .background(if (active) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
                                 .border(
                                     1.dp,
-                                    if (active) accent else AvoColors.GlassBorder,
+                                    if (active) Color.White.copy(alpha = 0.62f) else AvoColors.GlassBorder,
                                     RoundedCornerShape(50)
                                 )
                                 .clickable {

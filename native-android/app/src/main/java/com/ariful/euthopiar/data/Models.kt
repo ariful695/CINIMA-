@@ -11,22 +11,11 @@ enum class NavTab(val label: String) {
     SETTINGS("Settings")
 }
 
-enum class ThemeAccent(val key: String, val label: String, val color: Color) {
-    RED("red", "Red (Classic)", Color(0xFFE50914)),
-    PURPLE("purple", "Purple (Neon)", Color(0xFF8B5CF6)),
-    BLUE("blue", "Blue (Cyber)", Color(0xFF3B82F6));
-
-    companion object {
-        fun fromKey(key: String?): ThemeAccent =
-            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: RED
-    }
-}
-
 enum class ThemeStyle(val key: String, val label: String, val description: String) {
-    OBSIDIAN("obsidian", "Obsidian Glass", "Velvet-black obsidian canvas with crisp liquid glass surfaces"),
-    AMOLED("amoled", "AMOLED Pure Black", "True #000000 OLED canvas with high-contrast specular borders"),
-    GLASS("glass", "Midnight Prism", "Translucent midnight indigo glass with luminous highlights"),
-    CINEMATIC("cinematic", "Velvet Theatre", "Warm deep-obsidian cinema room with razor-sharp geometry");
+    OBSIDIAN("obsidian", "Liquid Glass", "Translucent smoked-obsidian glass with crisp white specular edges"),
+    AMOLED("amoled", "AMOLED Glass", "True #000000 OLED canvas with high-contrast frosted glass cards"),
+    GLASS("glass", "Frosted Glass", "Elevated translucent charcoal glass with luminous silver borders"),
+    CINEMATIC("cinematic", "Deep Obsidian", "Minimal deep-obsidian glass cinema surfaces with clean depth");
 
     companion object {
         fun fromKey(key: String?): ThemeStyle =

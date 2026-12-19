@@ -86,7 +86,6 @@ import com.ariful.euthopiar.data.NavTab
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
-import com.ariful.euthopiar.data.ThemeAccent
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.FloatingBottomDock
@@ -237,25 +236,19 @@ class MainActivity : ComponentActivity() {
         updateManager = UpdateManager(this)
 
         setContent {
-            var currentAccent by remember { mutableStateOf(prefs.getThemeAccent()) }
             var currentThemeStyle by remember { mutableStateOf(prefs.getThemeStyle()) }
 
-            AvoPlayTheme(accent = currentAccent, style = currentThemeStyle) {
+            AvoPlayTheme(style = currentThemeStyle) {
                 AvoPlayNativeApp(
                     prefs = prefs,
                     repository = repository,
                     musicController = musicController,
                     updateManager = updateManager,
                     resumeTick = resumeTick,
-                    currentAccent = currentAccent,
                     currentThemeStyle = currentThemeStyle,
                     onThemeStyleChange = { next ->
                         currentThemeStyle = next
                         prefs.setThemeStyle(next)
-                    },
-                    onAccentChange = { next ->
-                        currentAccent = next
-                        prefs.setThemeAccent(next)
                     },
                     onExitApp = {
                         musicController.stopAndClearSession()
@@ -293,10 +286,8 @@ private fun AvoPlayNativeApp(
     musicController: MusicPlayerController,
     updateManager: UpdateManager,
     resumeTick: Int,
-    currentAccent: ThemeAccent,
     currentThemeStyle: ThemeStyle,
     onThemeStyleChange: (ThemeStyle) -> Unit,
-    onAccentChange: (ThemeAccent) -> Unit,
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1012,19 +1003,33 @@ private fun AvoPlayNativeApp(
             .fillMaxSize()
             .background(rootBg)
     ) {
-        // Subtle bespoke Euthopiar ambient obsidian glow independent of OS theme
+        // Neutral frosted glassmorphic sheen (zero theme-color tinting)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     androidx.compose.ui.graphics.Brush.radialGradient(
                         colors = listOf(
-                            currentAccent.color.copy(alpha = 0.08f),
-                            Color(0xFF101628).copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.08f),
+                            Color(0xFF1A1F2A).copy(alpha = 0.14f),
                             Color.Transparent
                         ),
                         center = androidx.compose.ui.geometry.Offset(540f, 0f),
-                        radius = 1250f
+                        radius = 1280f
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.035f),
+                            Color.Transparent
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(180f, 1650f),
+                        radius = 900f
                     )
                 )
         )
@@ -1131,8 +1136,6 @@ private fun AvoPlayNativeApp(
                 NavTab.SETTINGS -> SettingsScreen(
                     repository = repository,
                     listState = settingsListState,
-                    currentAccent = currentAccent,
-                    onSelectAccent = onAccentChange,
                     currentThemeStyle = currentThemeStyle,
                     onSelectThemeStyle = onThemeStyleChange,
                     serverUrl = serverUrl,
@@ -1303,7 +1306,7 @@ private fun AvoPlayNativeApp(
                                 Text(
                                     text = "${profile.avatar}  ${profile.name}",
                                     modifier = Modifier.weight(1f),
-                                    color = if (selected) AvoColors.PurpleAccent else androidx.compose.ui.graphics.Color.White
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
                                 )
                                 TextButton(onClick = { switchProfile(profile.id) }) {
                                     Text(if (selected) "Active" else "Switch")

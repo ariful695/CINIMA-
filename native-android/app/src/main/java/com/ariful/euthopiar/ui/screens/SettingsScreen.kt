@@ -158,7 +158,6 @@ import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ProviderConfig
 import com.ariful.euthopiar.data.ProviderHealthEntry
 import com.ariful.euthopiar.data.ProviderKind
-import com.ariful.euthopiar.data.ThemeAccent
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.EuthopiarMotionTokens
@@ -301,7 +300,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("captions", "Subtitles & Captions Studio", "Presets, font, color, edge, outline, glass pill, offset % & align", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.Subtitles, "cc lyrics style"),
     SettingsIndexItem("lang", "App Language", "9 languages including Hindi, Arabic RTL & Spanish", EuthopiarSettingsRoute.APPEARANCE, Icons.Outlined.Language, "locale translate"),
     SettingsIndexItem("regions", "Catalog Regions", "Select up to 4 regional cinema catalogs", EuthopiarSettingsRoute.CATALOG_REGIONS, Icons.Outlined.Public, "india hollywood korea anime"),
-    SettingsIndexItem("accent", "Theme Accent & Style", "Material 3, AMOLED Black, Glass Studio, Cinematic", EuthopiarSettingsRoute.APPEARANCE, Icons.Outlined.Palette, "color dark theme"),
+    SettingsIndexItem("surface", "Glass & Surface Style", "Liquid Glass, AMOLED Glass, Frosted Glass, Deep Obsidian", EuthopiarSettingsRoute.APPEARANCE, Icons.Outlined.Palette, "glass surface dark theme"),
     SettingsIndexItem("scale", "Card Scale Size", "Large, Balanced or Compact posters", EuthopiarSettingsRoute.APPEARANCE, Icons.Outlined.Tune, "poster grid"),
     SettingsIndexItem("headerstyle", "Section Header Style", "Accent bar, Eyebrow or Rule line", EuthopiarSettingsRoute.APPEARANCE, Icons.Outlined.Tune, "typography title"),
     SettingsIndexItem("top10", "Top 10 Row Style", "Poster-tinted or Cinema outline", EuthopiarSettingsRoute.APPEARANCE, Icons.Outlined.Tune, "numerals rank"),
@@ -336,8 +335,6 @@ private val SETTINGS_SEARCH_INDEX = listOf(
 fun SettingsScreen(
     repository: AvoRepository,
     listState: LazyListState,
-    currentAccent: ThemeAccent,
-    onSelectAccent: (ThemeAccent) -> Unit,
     currentThemeStyle: ThemeStyle,
     onSelectThemeStyle: (ThemeStyle) -> Unit,
     serverUrl: String,
@@ -1497,10 +1494,10 @@ fun SettingsScreen(
                                             .clip(RoundedCornerShape(if (glassStyle == "liquid") 14.dp else 9.dp))
                                             .background(
                                                 Brush.verticalGradient(
-                                                    if (top10Style == "poster_tinted") {
-                                                        listOf(accent.copy(alpha = 0.42f - i * 0.08f), controlBgColor)
-                                                    } else {
-                                                        listOf(Color(0xFF19191E), Color(0xFF0C0C10))
+                                                    when (i) {
+                                                        0 -> listOf(Color(0x66F59E0B), controlBgColor)
+                                                        1 -> listOf(Color(0x5538BDF8), controlBgColor)
+                                                        else -> listOf(Color(0x55A855F7), controlBgColor)
                                                     }
                                                 )
                                             )
@@ -1509,7 +1506,11 @@ fun SettingsScreen(
                                     ) {
                                         Text(
                                             text = num,
-                                            color = if (top10Style == "poster_tinted") Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.35f),
+                                            color = when (i) {
+                                                0 -> Color(0xFFFCD34D)
+                                                1 -> Color(0xFF7DD3FC)
+                                                else -> Color(0xFFD8B4FE)
+                                            },
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             modifier = Modifier.align(Alignment.BottomStart)
@@ -1519,39 +1520,17 @@ fun SettingsScreen(
                             }
                         }
 
-                        EuthopiarSectionLabel("THEME & ACCENT", horizontalPadding = 2.dp)
+                        EuthopiarSectionLabel("GLASS & SURFACE", horizontalPadding = 2.dp)
                         EuthopiarGlassCard(surfaceCardColor, hairlineColor, Modifier.gpuStaggeredEntrance(2)) {
-                            Text("Theme Accent", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ThemeAccent.entries.forEach { entry ->
-                                    val selected = entry == currentAccent
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (selected) entry.color.copy(alpha = 0.22f) else controlBgColor)
-                                            .border(1.2.dp, if (selected) entry.color else hairlineColor, RoundedCornerShape(12.dp))
-                                            .then(rememberSpringTapModifier(onClick = { onSelectAccent(entry) }, scaleDown = 0.94f))
-                                            .padding(vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(entry.color))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(entry.key.replaceFirstChar { it.uppercase() }, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            Text("App Theme Style", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Glass Surface Style", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             ThemeStyle.entries.forEach { style ->
                                 val selected = currentThemeStyle == style
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(13.dp))
-                                        .background(if (selected) accent.copy(alpha = 0.16f) else controlBgColor)
-                                        .border(1.dp, if (selected) accent else hairlineColor, RoundedCornerShape(13.dp))
+                                        .background(if (selected) Color.White.copy(alpha = 0.16f) else controlBgColor)
+                                        .border(1.dp, if (selected) Color.White.copy(alpha = 0.56f) else hairlineColor, RoundedCornerShape(13.dp))
                                         .then(
                                             rememberSpringTapModifier(onClick = {
                                                 onSelectThemeStyle(style)
@@ -1569,18 +1548,18 @@ fun SettingsScreen(
                                             .size(28.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(when (style) {
-                                                ThemeStyle.OBSIDIAN -> Color(0xFF1B2033)
+                                                ThemeStyle.OBSIDIAN -> Color(0xFF1E222B)
                                                 ThemeStyle.AMOLED -> Color.Black
-                                                ThemeStyle.GLASS -> Color(0xFF39467A)
-                                                ThemeStyle.CINEMATIC -> Color(0xFF281D2B)
+                                                ThemeStyle.GLASS -> Color(0xFF333B49)
+                                                ThemeStyle.CINEMATIC -> Color(0xFF16181F)
                                             })
-                                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
                                     )
                                     Column(Modifier.weight(1f)) {
                                         Text(style.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        Text(style.description, color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, lineHeight = 14.sp)
+                                        Text(style.description, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, lineHeight = 14.sp)
                                     }
-                                    if (selected) Icon(Icons.Outlined.CheckCircle, null, tint = accent, modifier = Modifier.size(18.dp))
+                                    if (selected) Icon(Icons.Outlined.CheckCircle, null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1819,7 +1798,8 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(accent)
+                                        .background(Color.White.copy(alpha = 0.20f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
                                         .then(rememberSpringTapModifier(onClick = {
                                             onSaveServerUrl(serverInput)
                                             healthStatus = "Saved server URL"
@@ -1858,8 +1838,8 @@ fun SettingsScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .background(if (active) accent else controlBgColor)
-                                            .border(1.dp, if (active) accent else hairlineColor, RoundedCornerShape(50))
+                                            .background(if (active) Color.White.copy(alpha = 0.22f) else controlBgColor)
+                                            .border(1.dp, if (active) Color.White.copy(alpha = 0.58f) else hairlineColor, RoundedCornerShape(50))
                                             .then(
                                                 rememberSpringTapModifier(onClick = {
                                                     val next = if (active) {
@@ -2174,7 +2154,8 @@ fun SettingsScreen(
                                         Row(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(accent)
+                                                .background(Color.White.copy(alpha = 0.20f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
                                                 .then(rememberSpringTapModifier(onClick = { runProvidersHealthCheck() }, scaleDown = 0.93f))
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -2227,7 +2208,8 @@ fun SettingsScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .background(if (active) accent else controlBgColor)
+                                                    .background(if (active) Color.White.copy(alpha = 0.22f) else controlBgColor)
+                                                    .border(1.dp, if (active) Color.White.copy(alpha = 0.56f) else hairlineColor, RoundedCornerShape(10.dp))
                                                     .then(rememberSpringTapModifier(onClick = { customKind = k }, scaleDown = 0.94f))
                                                     .padding(vertical = 8.dp),
                                                 contentAlignment = Alignment.Center
@@ -2250,7 +2232,8 @@ fun SettingsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(accent)
+                                            .background(Color.White.copy(alpha = 0.20f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(10.dp))
                                             .then(rememberSpringTapModifier(onClick = {
                                                 if (customUrlInput.trim().startsWith("http", ignoreCase = true)) {
                                                     onAddCustomProvider(customNameInput, customUrlInput, customKind)
@@ -2306,8 +2289,8 @@ fun SettingsScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(50))
-                                                    .background(if (active) accent else surfaceCardColor)
-                                                    .border(1.dp, if (active) accent else hairlineColor, RoundedCornerShape(50))
+                                                    .background(if (active) Color.White.copy(alpha = 0.22f) else surfaceCardColor)
+                                                    .border(1.dp, if (active) Color.White.copy(alpha = 0.58f) else hairlineColor, RoundedCornerShape(50))
                                                     .then(rememberSpringTapModifier(onClick = { providerFilter = label }, scaleDown = 0.94f))
                                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                                             ) { Text("$label ($count)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
@@ -2567,7 +2550,7 @@ fun SettingsScreen(
                                         Text(if (video.mediaType == MediaType.TV) "S${video.seasonNumber ?: 1} · E${video.episodeNumber ?: 1} · ${video.quality}" else video.quality, color = Color.White.copy(alpha = 0.54f), fontSize = 11.5.sp)
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Box(
-                                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(accent).then(rememberSpringTapModifier(onClick = { onPlayDownloadedVideo(video) }, scaleDown = 0.94f)).padding(vertical = 9.dp),
+                                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.20f)).border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(10.dp)).then(rememberSpringTapModifier(onClick = { onPlayDownloadedVideo(video) }, scaleDown = 0.94f)).padding(vertical = 9.dp),
                                                 contentAlignment = Alignment.Center
                                             ) { Text("Play offline", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                                             Box(
@@ -2793,7 +2776,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(if (active) accent else Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(if (active) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.1f)).border(1.dp, if (active) Color.White.copy(alpha = 0.56f) else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
                             Text(p.name.firstOrNull()?.uppercase() ?: "P", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                         Text(p.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -2818,7 +2801,7 @@ fun SettingsScreen(
                             BasicTextField(value = newProfileName, onValueChange = { newProfileName = it }, singleLine = true, cursorBrush = SolidColor(accent), textStyle = TextStyle(color = Color.White, fontSize = 13.sp), modifier = Modifier.fillMaxWidth())
                         }
                         Box(
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(accent).clickable {
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.20f)).border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(12.dp)).clickable {
                                 if (newProfileName.isNotBlank()) {
                                     profiles = prefs.addProfile(newProfileName)
                                     newProfileName = ""
@@ -3259,9 +3242,11 @@ private fun EuthopiarSwitchRow(
             onCheckedChange = onChecked,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = accent,
-                uncheckedThumbColor = Color(0xFFA0A0B0),
-                uncheckedTrackColor = Color(0xFF1F1F26)
+                checkedTrackColor = Color.White.copy(alpha = 0.34f),
+                checkedBorderColor = Color.White.copy(alpha = 0.65f),
+                uncheckedThumbColor = Color.White.copy(alpha = 0.58f),
+                uncheckedTrackColor = Color.White.copy(alpha = 0.09f),
+                uncheckedBorderColor = Color.White.copy(alpha = 0.20f)
             )
         )
     }
@@ -3326,8 +3311,8 @@ private fun EuthopiarChoiceGrid(
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         options.forEach { option ->
             val active = selected.equals(option, true)
-            val bg by animateColorAsState(if (active) accent else controlBg, tween(180), label = "choiceBg-$option")
-            val border by animateColorAsState(if (active) accent else hairline, tween(180), label = "choiceBorder-$option")
+            val bg by animateColorAsState(if (active) Color.White.copy(alpha = 0.22f) else controlBg, tween(180), label = "choiceBg-$option")
+            val border by animateColorAsState(if (active) Color.White.copy(alpha = 0.62f) else hairline, tween(180), label = "choiceBorder-$option")
             val borderW by animateDpAsState(if (active) 1.5.dp else 1.dp, tween(160), label = "choiceW-$option")
             Box(
                 modifier = Modifier
@@ -3517,7 +3502,14 @@ private fun ProviderCard(
             Switch(
                 checked = enabled,
                 onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent, uncheckedThumbColor = Color(0xFF94A3B8), uncheckedTrackColor = Color(0xFF1E293B))
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Color.White.copy(alpha = 0.34f),
+                    checkedBorderColor = Color.White.copy(alpha = 0.65f),
+                    uncheckedThumbColor = Color.White.copy(alpha = 0.58f),
+                    uncheckedTrackColor = Color.White.copy(alpha = 0.09f),
+                    uncheckedBorderColor = Color.White.copy(alpha = 0.20f)
+                )
             )
         }
         Text(provider.description, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 16.sp)

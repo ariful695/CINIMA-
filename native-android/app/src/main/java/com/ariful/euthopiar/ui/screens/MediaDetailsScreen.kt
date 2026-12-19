@@ -636,8 +636,8 @@ fun MediaDetailsScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (active) accent else AvoColors.TileDark)
-                                        .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(12.dp))
+                                        .background(if (active) Color.White.copy(alpha = 0.22f) else AvoColors.TileDark)
+                                        .border(1.dp, if (active) Color.White.copy(alpha = 0.60f) else AvoColors.GlassBorder, RoundedCornerShape(12.dp))
                                         .clickable { selectedSeason = s.seasonNumber }
                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {

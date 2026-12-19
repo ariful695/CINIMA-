@@ -94,6 +94,10 @@ class AppPreferences(context: Context) {
                 .putBoolean("migrated_nop2p_fast_direct_v1", true)
                 .apply()
         }
+
+        if (prefs.contains("theme_accent")) {
+            prefs.edit().remove("theme_accent").apply()
+        }
     }
 
     private fun saveProfilesInternal(profiles: List<AvoUserProfile>) {
@@ -273,13 +277,6 @@ class AppPreferences(context: Context) {
             })
         }
         prefs.edit().putString("custom_providers_json", arr.toString()).apply()
-    }
-
-    fun getThemeAccent(): ThemeAccent =
-        ThemeAccent.fromKey(prefs.getString("theme_accent", "red"))
-
-    fun setThemeAccent(accent: ThemeAccent) {
-        prefs.edit().putString("theme_accent", accent.key).apply()
     }
 
     fun getThemeStyle(): ThemeStyle =
@@ -876,7 +873,7 @@ class AppPreferences(context: Context) {
         val settingsObj = JSONObject()
         prefs.all.forEach { (k, v) ->
             val isExportable = k.startsWith("setting_") || k in setOf(
-                "theme_accent", "theme_style", "preferred_quality", "download_quality",
+                "theme_style", "preferred_quality", "download_quality",
                 "player_buffer_mb", "startup_prebuffer_seconds", "player_loading_animation",
                 "preferred_audio_languages", "server_base_url"
             )
@@ -936,7 +933,7 @@ class AppPreferences(context: Context) {
                 val k = keys.next()
                 val v = settingsObj.opt(k) ?: continue
                 val allowed = k.startsWith("setting_") || k in setOf(
-                    "theme_accent", "theme_style", "preferred_quality", "download_quality",
+                    "theme_style", "preferred_quality", "download_quality",
                     "player_buffer_mb", "startup_prebuffer_seconds", "player_loading_animation",
                     "preferred_audio_languages", "server_base_url"
                 )

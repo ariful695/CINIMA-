@@ -132,7 +132,6 @@ import com.ariful.euthopiar.ui.components.ResilientUrlImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
-import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -538,7 +537,6 @@ fun LiveTvScreen(
     onToggleFavoriteChannel: (String) -> Unit,
     onPlayLiveChannel: (LiveChannel) -> Unit
 ) {
-    val accent = LocalAccentColor.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { AppPreferences(context) }
@@ -1340,10 +1338,8 @@ fun LiveTvScreen(
         ordered
     }
 
-    val languageFilteredEvents = remember(sportFilteredEvents, selectedLanguageFilter) {
-        if (selectedLanguageFilter.equals("All", true)) sportFilteredEvents
-        else sportFilteredEvents.filter { eventMatchesLanguageFilter(it, selectedLanguageFilter) }
-    }
+    // Keep all matches visible; language selection & badges live inside the Live section server picker
+    val languageFilteredEvents = sportFilteredEvents
 
     val liveCount = remember(languageFilteredEvents) { languageFilteredEvents.count { it.status == "live" } }
     val upcomingCount = remember(languageFilteredEvents) { languageFilteredEvents.count { it.status == "upcoming" } }
@@ -1413,14 +1409,14 @@ fun LiveTvScreen(
             )
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0x36E50914), Color(0x14E50914), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f), Color.Transparent),
                     center = leftCenter,
                     radius = size.width * 0.72f
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = 0.22f), Color(0x1206B6D4), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = 0.06f), Color.Transparent),
                     center = rightCenter,
                     radius = size.width * 0.65f
                 )
@@ -1549,12 +1545,12 @@ fun LiveTvScreen(
                         pressedScale = 0.88f
                     )
                     val favBg by animateColorAsState(
-                        targetValue = if (favoritesOnly) Color(0xFFE50914) else Color(0xCC111728),
+                        targetValue = if (favoritesOnly) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.09f),
                         animationSpec = tween(220),
                         label = "favOrbBg"
                     )
                     val favBorder by animateColorAsState(
-                        targetValue = if (favoritesOnly) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.16f),
+                        targetValue = if (favoritesOnly) Color.White.copy(alpha = 0.64f) else Color.White.copy(alpha = 0.18f),
                         animationSpec = tween(220),
                         label = "favOrbBorder"
                     )
@@ -1688,25 +1684,17 @@ fun LiveTvScreen(
                         pressedScale = 0.96f
                     )
                     val tabBgStart by animateColorAsState(
-                        targetValue = when {
-                            selected && key == "events" -> Color(0xFF2563EB)
-                            selected && key == "channels" -> Color(0xFFE50914)
-                            else -> Color.Transparent
-                        },
+                        targetValue = if (selected) Color.White.copy(alpha = 0.24f) else Color.Transparent,
                         animationSpec = tween(260),
                         label = "tabBgStart"
                     )
                     val tabBgEnd by animateColorAsState(
-                        targetValue = when {
-                            selected && key == "events" -> Color(0xFF06B6D4)
-                            selected && key == "channels" -> Color(0xFFE11D48)
-                            else -> Color.Transparent
-                        },
+                        targetValue = if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
                         animationSpec = tween(260),
                         label = "tabBgEnd"
                     )
                     val tabBorderColor by animateColorAsState(
-                        targetValue = if (selected) Color.White.copy(alpha = 0.28f) else Color.Transparent,
+                        targetValue = if (selected) Color.White.copy(alpha = 0.56f) else Color.Transparent,
                         animationSpec = tween(240),
                         label = "tabBorder"
                     )
@@ -1922,67 +1910,6 @@ fun LiveTvScreen(
                         }
                     }
                 }
-
-                if (availableEventLanguages.isNotEmpty() || !selectedLanguageFilter.equals("All", true)) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        val langOptions = buildList {
-                            add("All" to sportFilteredEvents.size)
-                            addAll(availableEventLanguages)
-                            if (!selectedLanguageFilter.equals("All", true) &&
-                                availableEventLanguages.none { it.first.equals(selectedLanguageFilter, true) }
-                            ) {
-                                add(selectedLanguageFilter to 0)
-                            }
-                        }
-                        items(langOptions, key = { it.first }) { (langName, langCount) ->
-                            val selected = selectedLanguageFilter.equals(langName, true)
-                            val (langTap, _) = rememberLiveTapState(
-                                onClick = {
-                                    selectedLanguageFilter = langName
-                                    prefs.setLiveMatchLanguage(langName)
-                                },
-                                pressedScale = 0.94f
-                            )
-                            val (_, badgeBorder, badgeText) = if (langName == "All") {
-                                Triple(Color(0xFF1F2A44), Color(0xFF38BDF8), Color(0xFF7DD3FC))
-                            } else {
-                                liveLanguageBadgeStyle(langName)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .then(langTap)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) Color(0xFF1B2742) else Color(0xA60B101C))
-                                    .border(
-                                        1.dp,
-                                        if (selected) badgeBorder else Color.White.copy(alpha = 0.11f),
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 5.5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (langName == "All") {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Translate,
-                                        contentDescription = null,
-                                        tint = if (selected) badgeText else AvoColors.TextMuted,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (langName == "All") "All Languages" else "$langName ($langCount)",
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-                                    fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
             }
 
             AnimatedContent(
@@ -2045,7 +1972,8 @@ fun LiveTvScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .background(Color(0xFFE50914))
+                                                .background(Color.White.copy(alpha = 0.20f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(10.dp))
                                                 .clickable { if (!refreshing) loadAll(true) }
                                                 .padding(horizontal = 14.dp, vertical = 9.dp)
                                         ) {
@@ -2324,12 +2252,12 @@ fun LiveTvScreen(
                                                     pressedScale = 0.93f
                                                 )
                                                 val pillBg by animateColorAsState(
-                                                    targetValue = if (isSel) Color(0xFFE50914) else Color.White.copy(alpha = 0.06f),
+                                                    targetValue = if (isSel) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
                                                     animationSpec = tween(200),
                                                     label = "catPillBg"
                                                 )
                                                 val pillBorder by animateColorAsState(
-                                                    targetValue = if (isSel) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.11f),
+                                                    targetValue = if (isSel) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.12f),
                                                     animationSpec = tween(200),
                                                     label = "catPillBorder"
                                                 )
@@ -2594,7 +2522,8 @@ fun LiveTvScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .background(Color(0xFFE50914))
+                                                    .background(Color.White.copy(alpha = 0.20f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(10.dp))
                                                     .clickable {
                                                         favoritesOnly = false
                                                         selectedNetworkId = null
@@ -2686,6 +2615,10 @@ fun LiveTvScreen(
             subtitle = pickerSubtitle,
             feeds = pickerFeeds,
             initialLanguageFilter = selectedLanguageFilter,
+            onSelectLanguageFilter = { nextLang ->
+                selectedLanguageFilter = nextLang
+                prefs.setLiveMatchLanguage(nextLang)
+            },
             resolvingChannelId = resolvingChannelId,
             serverBase = serverBase,
             liveAlpha = liveBadgePulse,
@@ -2712,6 +2645,7 @@ private fun LiveTvServerPickerSheet(
     subtitle: String,
     feeds: List<LiveChannel>,
     initialLanguageFilter: String = "All",
+    onSelectLanguageFilter: (String) -> Unit = {},
     resolvingChannelId: String?,
     serverBase: String,
     liveAlpha: Float,
@@ -2750,7 +2684,7 @@ private fun LiveTvServerPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF090D18),
+        containerColor = Color(0xEB0B0D12),
         contentColor = Color.White,
         dragHandle = {
             Box(
@@ -2759,19 +2693,19 @@ private fun LiveTvServerPickerSheet(
                     .width(42.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.24f))
+                    .background(Color.White.copy(alpha = 0.28f))
             )
         }
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Subtle top ambient glass glow inside the picker sheet
+            // Subtle neutral frosted glass top sheen inside the picker sheet
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(130.dp)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0x24E50914), Color(0x1438BDF8), Color.Transparent)
+                            listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.02f), Color.Transparent)
                         )
                     )
             )
@@ -2883,7 +2817,7 @@ private fun LiveTvServerPickerSheet(
                     )
                 }
 
-                if (feedLanguages.size > 1) {
+                if (feedLanguages.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -2892,25 +2826,38 @@ private fun LiveTvServerPickerSheet(
                         items(langTabs, key = { it }) { langOpt ->
                             val isSel = sheetLanguageFilter.equals(langOpt, true)
                             val (_, bBorder, bText) = if (langOpt == "All") {
-                                Triple(Color(0xFF1F2A44), Color(0xFF38BDF8), Color(0xFF7DD3FC))
+                                Triple(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.86f))
                             } else {
                                 liveLanguageBadgeStyle(langOpt)
                             }
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (isSel) Color(0xFF1E293B) else Color.White.copy(alpha = 0.06f))
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f))
                                     .border(
                                         1.dp,
-                                        if (isSel) bBorder else Color.White.copy(alpha = 0.12f),
-                                        RoundedCornerShape(9.dp)
+                                        if (isSel) bBorder else Color.White.copy(alpha = 0.14f),
+                                        RoundedCornerShape(10.dp)
                                     )
-                                    .clickable { sheetLanguageFilter = langOpt }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .clickable {
+                                        sheetLanguageFilter = langOpt
+                                        onSelectLanguageFilter(langOpt)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                if (langOpt == "All") {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = null,
+                                        tint = if (isSel) Color.White else bText.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
                                 Text(
                                     text = if (langOpt == "All") "All Languages (${feeds.size})" else langOpt,
-                                    color = if (isSel) Color.White else bText.copy(alpha = 0.85f),
+                                    color = if (isSel) Color.White else bText.copy(alpha = 0.90f),
                                     fontSize = 11.sp,
                                     fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold
                                 )
@@ -2952,17 +2899,17 @@ private fun LiveTvServerPickerSheet(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     when {
-                                        pressed -> Brush.horizontalGradient(listOf(Color(0xFF1D2742), Color(0xFF141C30)))
-                                        isPrimaryBest -> Brush.horizontalGradient(listOf(Color(0x2AE50914), Color(0xFF12192C), Color(0xFF0E1422)))
-                                        else -> Brush.horizontalGradient(listOf(Color(0xFF121829), Color(0xFF0D1220)))
+                                        pressed -> Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.09f)))
+                                        isPrimaryBest -> Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.07f)))
+                                        else -> Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.03f)))
                                     }
                                 )
                                 .border(
                                     1.dp,
                                     when {
-                                        isPrimaryBest -> Color(0xFFFF2E55).copy(alpha = 0.45f)
-                                        isResolvingThis -> Color(0xFF38BDF8).copy(alpha = 0.6f)
-                                        else -> Color.White.copy(alpha = 0.11f)
+                                        isPrimaryBest -> Color.White.copy(alpha = 0.50f)
+                                        isResolvingThis -> Color.White.copy(alpha = 0.65f)
+                                        else -> Color.White.copy(alpha = 0.14f)
                                     },
                                     RoundedCornerShape(16.dp)
                                 )
@@ -2977,14 +2924,14 @@ private fun LiveTvServerPickerSheet(
                                     .clip(CircleShape)
                                     .background(
                                         if (isPrimaryBest) {
-                                            Brush.linearGradient(listOf(Color(0xFFFF2E55), Color(0xFFE50914)))
+                                            Brush.linearGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.14f)))
                                         } else {
-                                            Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF131B2E)))
+                                            Brush.linearGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.06f)))
                                         }
                                     )
                                     .border(
                                         1.dp,
-                                        if (isPrimaryBest) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f),
+                                        if (isPrimaryBest) Color.White.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.22f),
                                         CircleShape
                                     ),
                                 contentAlignment = Alignment.Center
@@ -3019,13 +2966,13 @@ private fun LiveTvServerPickerSheet(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(5.dp))
-                                                .background(Color(0x33FF2E55))
-                                                .border(1.dp, Color(0x77FF2E55), RoundedCornerShape(5.dp))
+                                                .background(Color.White.copy(alpha = 0.22f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
                                                 .padding(horizontal = 5.dp, vertical = 1.5.dp)
                                         ) {
                                             Text(
                                                 text = "BEST",
-                                                color = Color(0xFFFF8CA0),
+                                                color = Color.White,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 letterSpacing = 0.5.sp
@@ -3038,14 +2985,22 @@ private fun LiveTvServerPickerSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    // Language badge on server
-                                    Box(
+                                    // Language badge shown strictly inside the Live TV Server Picker
+                                    Row(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(langBg)
                                             .border(1.dp, langBorder, RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Translate,
+                                            contentDescription = null,
+                                            tint = langText,
+                                            modifier = Modifier.size(10.dp)
+                                        )
                                         Text(
                                             text = feedLanguage.uppercase(),
                                             color = langText,
@@ -3411,10 +3366,10 @@ private fun LiveChannelGridCard(
                         scaleY = favScale
                     }
                     .clip(CircleShape)
-                    .background(if (isFav) Color(0xFFE50914) else Color.Black.copy(alpha = 0.72f))
+                    .background(if (isFav) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.60f))
                     .border(
                         1.dp,
-                        if (isFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.20f),
+                        if (isFav) Color.White.copy(alpha = 0.66f) else Color.White.copy(alpha = 0.22f),
                         CircleShape
                     )
                     .clickable { onToggleFav() },
@@ -3435,7 +3390,8 @@ private fun LiveChannelGridCard(
                         .padding(6.dp)
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE50914)),
+                        .background(Color.White.copy(alpha = 0.22f))
+                        .border(1.dp, Color.White.copy(alpha = 0.52f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Material3ExpressiveLoader(size = 16.dp, color = Color.White)
@@ -3562,16 +3518,16 @@ private fun LiveEventMatchCard(
     val cardBorderBrush = when (event.status) {
         "live" -> Brush.linearGradient(
             listOf(
-                Color(0xFFFF2E55).copy(alpha = 0.25f + 0.30f * liveAlpha),
-                Color(0xFF38BDF8).copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.10f)
+                Color.White.copy(alpha = 0.28f + 0.28f * liveAlpha),
+                Color.White.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.08f)
             )
         )
         "upcoming" -> Brush.linearGradient(
-            listOf(Color(0xFF3B82F6).copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f))
+            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f))
         )
         else -> Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f))
+            listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))
         )
     }
 
@@ -3582,9 +3538,9 @@ private fun LiveEventMatchCard(
             .clip(RoundedCornerShape(20.dp))
             .background(
                 when {
-                    pressed -> Brush.verticalGradient(listOf(Color(0xFF151E33), Color(0xFF0C1220)))
-                    isLive -> Brush.verticalGradient(listOf(Color(0x22E50914), Color(0xFF0F1627), Color(0xFF090D16)))
-                    else -> Brush.verticalGradient(listOf(Color(0xFF101626), Color(0xFF090D16)))
+                    pressed -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.07f)))
+                    isLive -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color(0xCC0D1017), Color(0xD6080A0F)))
+                    else -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color(0xD6080A0F)))
                 }
             )
             .border(1.dp, cardBorderBrush, RoundedCornerShape(20.dp))
@@ -3644,38 +3600,17 @@ private fun LiveEventMatchCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val eventLangs = remember(event.id, event.channels, event.title) {
-                    resolveEventBroadcastLanguages(event)
-                }
-                eventLangs.take(2).forEach { langTag ->
-                    val (lBg, lBorder, lText) = liveLanguageBadgeStyle(langTag)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(lBg)
-                            .border(1.dp, lBorder, RoundedCornerShape(7.dp))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = langTag.uppercase(),
-                            color = lText,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.5.sp
-                        )
-                    }
-                }
                 if (event.channels.size > 1) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0x2238BDF8))
-                            .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(7.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(7.dp))
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "${event.channels.size} SRV",
-                            color = Color(0xFF7DD3FC),
+                            color = Color.White,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace

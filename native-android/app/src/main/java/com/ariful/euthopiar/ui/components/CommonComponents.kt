@@ -970,28 +970,35 @@ fun RankedPosterMediaCard(
             )
         }
 
-        // Euthopiar Monumental Rank Numeral (stroke + gradient fill)
+        // Euthopiar Monumental Rank Numeral — unique vibrant color per rank (1..10)
         val numeralFontSize = if (rank >= 10) 68.sp else 78.sp
+        val (topRankCol, midRankCol, botRankCol) = when (rank) {
+            1 -> Triple(Color(0xFFFFE57F), Color(0xFFF59E0B), Color(0xFF78350F)) // Imperial Gold
+            2 -> Triple(Color(0xFFFFFFFF), Color(0xFFCBD5E1), Color(0xFF475569)) // Liquid Silver
+            3 -> Triple(Color(0xFFFDBA74), Color(0xFFEA580C), Color(0xFF7C2D12)) // Rose Bronze
+            4 -> Triple(Color(0xFF67E8F9), Color(0xFF06B6D4), Color(0xFF164E63)) // Electric Cyan
+            5 -> Triple(Color(0xFF6EE7B7), Color(0xFF10B981), Color(0xFF064E3B)) // Emerald Mint
+            6 -> Triple(Color(0xFFD8B4FE), Color(0xFFA855F7), Color(0xFF4C1D95)) // Violet Orchid
+            7 -> Triple(Color(0xFFFDA4AF), Color(0xFFF43F5E), Color(0xFF881337)) // Coral Rose
+            8 -> Triple(Color(0xFF93C5FD), Color(0xFF3B82F6), Color(0xFF1E3A8A)) // Sky Azure
+            9 -> Triple(Color(0xFFBEF264), Color(0xFF84CC16), Color(0xFF365314)) // Lime Chartreuse
+            10 -> Triple(Color(0xFFF0ABFC), Color(0xFFD946EF), Color(0xFF701A75)) // Magenta Fuchsia
+            else -> Triple(Color.White, Color(0xFFCBD5E1), Color(0xFF334155))
+        }
         val fillBrush = if (top10Style == "poster_tinted") {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White,
-                    accent.copy(alpha = 0.88f),
-                    Color(0xFF181A24)
-                )
-            )
+            Brush.verticalGradient(listOf(topRankCol, midRankCol, botRankCol))
         } else {
             Brush.verticalGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.14f),
-                    Color(0xFF0A0C12).copy(alpha = 0.92f)
+                    topRankCol.copy(alpha = 0.24f),
+                    Color(0xFF080A0F).copy(alpha = 0.90f)
                 )
             )
         }
         val strokeColor = if (top10Style == "poster_tinted") {
-            Color(0xFF050508).copy(alpha = 0.95f)
+            Color(0xFF050608).copy(alpha = 0.96f)
         } else {
-            Color.White.copy(alpha = 0.84f)
+            midRankCol.copy(alpha = 0.92f)
         }
 
         Box(
@@ -1243,11 +1250,11 @@ fun FloatingMobileTopBar(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0xFF0E111B))
+                    .background(Color.White.copy(alpha = 0.09f))
                     .border(
                         1.dp,
                         Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.32f), accent.copy(alpha = 0.35f))
+                            listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.12f))
                         ),
                         RoundedCornerShape(11.dp)
                     ),
@@ -1303,10 +1310,10 @@ fun FloatingMobileTopBar(
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(accent, Color(0xFF7C3AED))
+                            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.09f))
                         )
                     )
-                    .border(1.5.dp, Color.White.copy(alpha = 0.42f), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.44f), CircleShape)
                     .clickable { onProfileClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -1394,7 +1401,7 @@ fun FloatingBottomDock(
                 )
                 val pillBg = if (isSelected) {
                     Brush.horizontalGradient(
-                        listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.14f))
+                        listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.11f))
                     )
                 } else {
                     Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
@@ -1411,7 +1418,9 @@ fun FloatingBottomDock(
                             if (isSelected) {
                                 Modifier.border(
                                     1.dp,
-                                    accent.copy(alpha = 0.60f),
+                                    Brush.verticalGradient(
+                                        listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.22f))
+                                    ),
                                     RoundedCornerShape(15.dp)
                                 )
                             } else Modifier
@@ -1461,12 +1470,12 @@ fun GenreChipsRow(
                     .then(tapMod)
                     .clip(RoundedCornerShape(50))
                     .background(
-                        if (selected) accent.copy(alpha = 0.22f)
-                        else Color.White.copy(alpha = 0.05f)
+                        if (selected) Color.White.copy(alpha = 0.22f)
+                        else Color.White.copy(alpha = 0.06f)
                     )
                     .border(
                         1.dp,
-                        if (selected) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.12f),
+                        if (selected) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.14f),
                         RoundedCornerShape(50)
                     )
                     .padding(horizontal = 16.dp),
