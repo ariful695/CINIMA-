@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.340",
-  "latestVersionCode": 340,
+  "latestVersion": "1.2.341",
+  "latestVersionCode": 341,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.340-340/AVOPLAY.apk",
-  "sha256": "f59d0723c9f5d2255fa4c2c37b0b79bf3a7649a703e44741501513b135d1a80c",
-  "fileSizeBytes": 21212315,
-  "releaseNotes": "• feat(player): add live feed language detection and P2P setting migration\n• feat(player): improve HLS format detection and optimize lyrics animations\n• fix(ui): import rememberLazyListState in LiveTvScreen",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.341-341/AVOPLAY.apk",
+  "sha256": "d180710a880e32add6f1d1341b4340d73ddc484da378662b39ddd9eb8cf205a0",
+  "fileSizeBytes": 21233663,
+  "releaseNotes": "• refactor(ui): update default theme to obsidian and enhance ui styling\n• feat(player): add live feed language detection and P2P setting migration\n• feat(player): improve HLS format detection and optimize lyrics animations",
   "forceUpdate": false,
-  "updatedAt": "2026-12-19T14:51:33.386Z"
+  "updatedAt": "2026-12-19T15:14:20.526Z"
 }
