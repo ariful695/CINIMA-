@@ -704,11 +704,11 @@ export const stremioAddonService = {
 
     const sources: StreamSource[] = [];
 
-    const fetchAddonJson = async (endpointUrl: string): Promise<StremioStreamResponse | null> => {
+    const fetchAddonJson = async (endpointUrl: string, isSlowAddon = false): Promise<StremioStreamResponse | null> => {
       const tryUrl = async (
         target: string,
         timeoutMs: number
-      ): Promise<{ data: StremioStreamResponse | null; fatalStatus: boolean }> => {
+      ): Promise<{ data: StremioStreamResponse | null; fatalStatus: boolean; status: number }> => {
         const controller = new AbortController();
         const timerFn = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
         const clearTimerFn = typeof window !== 'undefined' ? window.clearTimeout : clearTimeout;
@@ -718,25 +718,38 @@ export const stremioAddonService = {
           if (!res.ok) {
             return {
               data: null,
+              status: res.status,
               fatalStatus: res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410,
             };
           }
           const text = await res.text();
           return {
             data: text.trim().startsWith('{') ? (JSON.parse(text) as StremioStreamResponse) : null,
+            status: res.status,
             fatalStatus: false,
           };
         } catch {
-          return { data: null, fatalStatus: false };
+          return { data: null, status: 0, fatalStatus: false };
         } finally {
           clearTimerFn(timeout);
         }
       };
 
-      const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, 11500);
+      const isCnc = /cncverse/i.test(endpointUrl);
+      const timeoutMs = isSlowAddon ? 14500 : 12000;
+      if (isCnc) {
+        // CNCVerse allows CORS (*); try direct browser IP first so users never hit Render's shared 429 IP
+        const direct = await tryUrl(endpointUrl, timeoutMs);
+        if (direct.data) return direct.data;
+        if (direct.fatalStatus) return null;
+        const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, timeoutMs);
+        return proxied.data;
+      }
+
+      const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, timeoutMs);
       if (proxied.data) return proxied.data;
       if (proxied.fatalStatus) return null;
-      const direct = await tryUrl(endpointUrl, 8500);
+      const direct = await tryUrl(endpointUrl, isSlowAddon ? 13000 : 9000);
       return direct.data;
     };
 
@@ -746,6 +759,7 @@ export const stremioAddonService = {
           const [, manifestQuery] = (addon.manifestUrl || '').split('?');
           const cleanBase = addon.baseUrl.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/+$/, '');
           const addonHint = `${addon.manifestUrl || ''} ${addon.name || ''}`;
+          const isPlavioOrCnc = /plavio|palvio|cncverse/i.test(addonHint);
           const usesImdb = shouldUseImdbNumberingForStremioAddon(addonHint);
           const primarySegment =
             params.mediaType === 'tv' && episodeMapping?.differsFromTmdb && usesImdb
@@ -754,15 +768,29 @@ export const stremioAddonService = {
           const buildEndpoint = (seg: string) =>
             `${cleanBase}/stream/${stremioType}/${seg}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
 
-          const data = await fetchAddonJson(buildEndpoint(primarySegment));
+          const data = await fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc);
           let streams = data?.streams || [];
 
-          // Hybrid addons (PlavioHD / HdHub) mix IMDb-indexed BluRay sources with TMDB mirrors on shows like Money Heist:
+          // If a movie on Plavio/CNCVerse queried tmdb: first without IMDb streams and we have an imdbId, try tt: fallback too
+          if (
+            streams.length === 0 &&
+            params.mediaType === 'movie' &&
+            isPlavioOrCnc &&
+            baseId.startsWith('tt') &&
+            primarySegment !== baseId
+          ) {
+            const ttData = await fetchAddonJson(buildEndpoint(baseId), isPlavioOrCnc);
+            if (ttData?.streams?.length) {
+              streams = ttData.streams;
+            }
+          }
+
+          // Hybrid addons (PlavioHD / HdHub / CNCVerse) mix IMDb-indexed BluRay sources with TMDB mirrors:
           // if IMDb segment yielded fewer than 2 explicit episode-verified streams, also inspect TMDB segment
           if (
             params.mediaType === 'tv' &&
             episodeMapping?.differsFromTmdb &&
-            /plavio|hdhub/i.test(addonHint)
+            /plavio|palvio|hdhub|cncverse/i.test(addonHint)
           ) {
             const explicitImdbCount = streams.filter((st) => {
               const fn = st.behaviorHints?.filename || '';
@@ -771,7 +799,7 @@ export const stremioAddonService = {
               return sig.pairs.length > 0 || sig.episodesOnly.length > 0;
             }).length;
             if (explicitImdbCount < 2) {
-              const tmdbFallbackData = await fetchAddonJson(buildEndpoint(tmdbSegment));
+              const tmdbFallbackData = await fetchAddonJson(buildEndpoint(tmdbSegment), isPlavioOrCnc);
               if (tmdbFallbackData?.streams?.length) {
                 const existingUrls = new Set(streams.map((st) => st.url).filter(Boolean));
                 for (const st of tmdbFallbackData.streams) {
@@ -929,8 +957,11 @@ export const stremioAddonService = {
               }
 
               const lowerUrl = resolvedHttpUrl.toLowerCase();
+              const urlWithoutQuery = lowerUrl.split('?')[0];
               const isHls =
                 lowerUrl.includes('.m3u8') ||
+                /\.(?:txt|list)$/i.test(urlWithoutQuery) ||
+                /master\.txt|playlist\.txt|ferb\.st\//i.test(lowerUrl) ||
                 rawText.toUpperCase().includes('HLS') ||
                 rawText.toUpperCase().includes('M3U8') ||
                 /nxstreamhub\.workers\.dev\/stream\//i.test(lowerUrl);
@@ -938,7 +969,6 @@ export const stremioAddonService = {
                 !isHls &&
                 (/\.mpd(\?|$)/i.test(lowerUrl) || /\/manifest\.mpd\b/i.test(lowerUrl));
               const filenameHint = s.behaviorHints?.filename || '';
-              const urlWithoutQuery = lowerUrl.split('?')[0];
               let innerQueryUrl = '';
               try {
                 innerQueryUrl = (new URL(resolvedHttpUrl).searchParams.get('url') || '').toLowerCase();
@@ -949,6 +979,7 @@ export const stremioAddonService = {
                 /\.(mp4|webm)$/i.test(filenameHint);
               const isKnownMkvHost =
                 !isExplicitBrowserMp4 &&
+                !isHls &&
                 /(?:\.r2\.cloudflarestorage\.com\/|pixeldrain\.(?:com|dev)\/api\/file\/|video-downloads\.googleusercontent\.com\/|googleusercontent\.com\/|workers\.dev\/)/i.test(
                   lowerUrl
                 );

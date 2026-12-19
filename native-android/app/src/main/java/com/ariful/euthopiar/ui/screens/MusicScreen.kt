@@ -152,6 +152,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -2716,19 +2717,14 @@ fun MusicNowPlayingSheet(
         }
     }
 
-    // Subtle Metrolist ambient gradient shift while playing
+    // Subtle Metrolist ambient gradient shift while playing (read ONLY in drawBehind -> 0 recompositions!)
     val ambientTransition = rememberInfiniteTransition(label = "metrolistGradientShift")
-    val gradientShift by ambientTransition.animateFloat(
+    val gradientShiftState = ambientTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "gradientShift"
     )
-    val dynamicGradientTop = if (controller.isPlaying) {
-        palette.gradientTop.mixWith(palette.accentContainer, 0.08f * gradientShift)
-    } else {
-        palette.gradientTop
-    }
 
     val artScale by animateFloatAsState(
         targetValue = if (controller.isPlaying) 1f else 0.94f,
@@ -2813,13 +2809,21 @@ fun MusicNowPlayingSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.96f)
-                .background(
-                    Brush.verticalGradient(
-                        0f to dynamicGradientTop,
-                        0.50f to palette.gradientMid,
-                        1f to palette.gradientBottom
+                .drawBehind {
+                    val shift = if (controller.isPlaying) gradientShiftState.value else 0f
+                    val topColor = if (shift > 0f) {
+                        palette.gradientTop.mixWith(palette.accentContainer, 0.08f * shift)
+                    } else {
+                        palette.gradientTop
+                    }
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to topColor,
+                            0.50f to palette.gradientMid,
+                            1f to palette.gradientBottom
+                        )
                     )
-                )
+                }
         ) {
             Column(
                 modifier = Modifier
@@ -3216,7 +3220,9 @@ fun MusicNowPlayingSheet(
                                                 onResetSync = { controller.resetLyricsSync() },
                                                 onSeekToLine = { lineTimeMs ->
                                                     controller.seekTo((lineTimeMs - controller.lyricsSyncOffsetMs).coerceAtLeast(0L))
-                                                }
+                                                },
+                                                topEdgeColor = palette.gradientTop.mixWith(palette.gradientMid, 0.28f),
+                                                bottomEdgeColor = palette.gradientMid.mixWith(palette.gradientBottom, 0.72f)
                                             )
                                         }
 
@@ -3589,36 +3595,14 @@ fun MusicNowPlayingSheet(
                     }
                 }
 
-                // Bottom Controls Area (Scrubber + Morphing Prev/Pause/Next + Expressive 6-Icon Bar)
+                // Bottom Controls Area (Scrubber isolated in own child composable -> avoids 20fps parent recompositions!)
                 if (activeModalView == "player" || activeModalView == "lyrics") {
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    MetrolistPillScrubber(
-                        currentPosMs = controller.currentPosMs,
-                        durationMs = controller.durationMs,
-                        activeColor = palette.accentContainer,
-                        trackColor = palette.inactiveTrack,
-                        dotColor = palette.accentContainer.copy(alpha = 0.72f),
-                        onSeekTo = { controller.seekTo(it) }
+                    MetrolistTransportProgress(
+                        controller = controller,
+                        palette = palette
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = formatAudioMs(controller.currentPosMs),
-                            color = palette.miniPlayerSubText,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = formatAudioMs(controller.durationMs, showPlaceholderWhenZero = true),
-                            color = palette.miniPlayerSubText,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -5975,6 +5959,41 @@ private fun M3SearchTrackRow(
                     onClick = { showMenu = false; onToggleExclude() }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MetrolistTransportProgress(
+    controller: MusicPlayerController,
+    palette: MetrolistArtworkPalette
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        MetrolistPillScrubber(
+            currentPosMs = controller.currentPosMs,
+            durationMs = controller.durationMs,
+            activeColor = palette.accentContainer,
+            trackColor = palette.inactiveTrack,
+            dotColor = palette.accentContainer.copy(alpha = 0.72f),
+            onSeekTo = { controller.seekTo(it) }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatAudioMs(controller.currentPosMs),
+                color = palette.miniPlayerSubText,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                text = formatAudioMs(controller.durationMs, showPlaceholderWhenZero = true),
+                color = palette.miniPlayerSubText,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace
+            )
         }
     }
 }

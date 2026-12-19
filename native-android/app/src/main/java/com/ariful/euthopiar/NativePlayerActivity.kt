@@ -722,6 +722,7 @@ class NativePlayerActivity : AppCompatActivity() {
             fallbackHeaderBundles = ArrayList(alternatives.map { source ->
                 Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
             })
+            respectUserSelection = selected.isReachable == true
             uiProviderDiscovery = false
             refreshUiMirrorInfo()
             initPlayer()
@@ -2938,6 +2939,9 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         val cleanPath = effectiveTargetUrl.substringBefore("#").substringBefore("?").lowercase()
+        val isDisguisedHlsTxt = cleanPath.endsWith("/master.txt") ||
+            cleanPath.endsWith("/playlist.txt") ||
+            (cleanPath.contains("ferb.st/") && cleanPath.endsWith(".txt"))
         val isDisguisedTextOrAsset = cleanPath.endsWith(".txt") ||
             cleanPath.endsWith(".png") ||
             cleanPath.endsWith(".js") ||
@@ -2949,7 +2953,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val effectiveMime = mimeOverride ?: when {
             isRemuxMp4 -> MimeTypes.VIDEO_MP4
             format in listOf("hls", "m3u8", "application/vnd.apple.mpegurl", "application/x-mpegurl") ||
-                probe.contains(".m3u8", ignoreCase = true) || probe.contains("chunklist", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+                probe.contains(".m3u8", ignoreCase = true) ||
+                probe.contains("chunklist", ignoreCase = true) ||
+                isDisguisedHlsTxt -> MimeTypes.APPLICATION_M3U8
             format in listOf("dash", "mpd", "application/dash+xml") ||
                 probe.contains(".mpd", ignoreCase = true) ||
                 (drm != null && drm.clearKeys.isNotEmpty()) -> MimeTypes.APPLICATION_MPD
@@ -3585,7 +3591,7 @@ class NativePlayerActivity : AppCompatActivity() {
             beginLoadUrl(streamUrl)
             return
         }
-        val formatsByUrl = buildMap {
+        val formatsByUrl = linkedMapOf<String, String>().apply {
             put(streamUrl, streamFormatHint)
             fallbackUrls.forEachIndexed { index, url ->
                 put(url, fallbackFormatHints.getOrNull(index).orEmpty())
@@ -3643,6 +3649,11 @@ class NativePlayerActivity : AppCompatActivity() {
                                 } catch (_: Exception) {
                                     ""
                                 }
+                                if (peekStr.startsWith("#EXTM3U", true)) {
+                                    synchronized(formatsByUrl) { formatsByUrl[rawCandidateUrl] = "hls" }
+                                } else if (peekStr.contains("<MPD", true)) {
+                                    synchronized(formatsByUrl) { formatsByUrl[rawCandidateUrl] = "dash" }
+                                }
                                 val isPlaylistOrMpd = peekStr.startsWith("#EXTM3U", true) || peekStr.contains("<MPD", true)
                                 val isBadBody = !isPlaylistOrMpd && (
                                     ct.contains("text/html") ||
@@ -3686,15 +3697,36 @@ class NativePlayerActivity : AppCompatActivity() {
                                     reachable = !isBadBody
                                 }
                             } else if (response.code in listOf(401, 403, 405, 416, 501)) {
-                                // Range-blocked or header-sensitive direct streams shouldn't be ranked behind P2P
-                                val headReq = Request.Builder().url(cleanUrl).head()
-                                safeHeaders.forEach { (k, v) -> headReq.header(k, v) }
-                                reachable = try {
-                                    PlayerPlaybackNetworking.probeHttpClient.newCall(headReq.build()).execute().use { headRes ->
-                                        headRes.isSuccessful || headRes.code in listOf(401, 403, 405, 416)
+                                val errCt = response.header("Content-Type").orEmpty().lowercase()
+                                val errHead = if (response.code == 401 || response.code == 403) {
+                                    try {
+                                        val buf = ByteArray(1024)
+                                        val n = response.body?.byteStream()?.read(buf) ?: 0
+                                        if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
+                                    } catch (_: Exception) {
+                                        ""
                                     }
-                                } catch (_: Exception) {
-                                    true
+                                } else {
+                                    ""
+                                }
+                                val isBlockedHtml = errCt.contains("text/html") ||
+                                    errHead.startsWith("<!doctype", true) ||
+                                    errHead.startsWith("<html", true)
+                                if (isBlockedHtml) {
+                                    reachable = false
+                                } else {
+                                    // Range-blocked or header-sensitive direct streams shouldn't be ranked behind P2P
+                                    val headReq = Request.Builder().url(cleanUrl).head()
+                                    safeHeaders.forEach { (k, v) -> headReq.header(k, v) }
+                                    reachable = try {
+                                        PlayerPlaybackNetworking.probeHttpClient.newCall(headReq.build()).execute().use { headRes ->
+                                            val headCt = headRes.header("Content-Type").orEmpty().lowercase()
+                                            !headCt.contains("text/html") &&
+                                                (headRes.isSuccessful || headRes.code in listOf(401, 403, 405, 416))
+                                        }
+                                    } catch (_: Exception) {
+                                        response.code in listOf(405, 416, 501)
+                                    }
                                 }
                             }
                         }
@@ -3820,9 +3852,14 @@ class NativePlayerActivity : AppCompatActivity() {
 
             val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)
             val isRemuxOrP2P = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("/api/torrent/stream", true)
+            val lowerTarget = effectiveUrl.substringBefore("#").substringBefore("?").lowercase()
+            val isDisguisedSegmented = lowerTarget.endsWith("/master.txt") ||
+                lowerTarget.endsWith("/playlist.txt") ||
+                (lowerTarget.contains("ferb.st/") && lowerTarget.endsWith(".txt"))
             val isSegmentedStream = effectiveUrl.contains(".m3u8", true) ||
                 effectiveUrl.contains(".mpd", true) ||
                 effectiveUrl.contains("chunklist", true) ||
+                isDisguisedSegmented ||
                 forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
                 forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
                 streamFormatHint.equals("hls", true) ||

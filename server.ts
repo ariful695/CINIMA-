@@ -4955,12 +4955,112 @@ async function startServer() {
 
 
 
+  // Short-TTL Stremio addon JSON cache + single-flight dedupe + per-host 429 cooldown
+  // Prevents CNCVerse / Plavio rate-limit (429) storms from shared server egress IP.
+  const stremioProxyCache = new Map<string, { status: number; contentType: string; body: Buffer; expiresAt: number }>();
+  const stremioProxyInFlight = new Map<string, Promise<{ status: number; contentType: string; body: Buffer; headers?: Record<string, string> }>>();
+  const stremioHost429Cooldown = new Map<string, number>();
+
   // Generic CORS proxy for HTML/JSON/Range media endpoints
   app.get('/api/proxy', async (req, res) => {
     const targetUrl = String(req.query.url || '');
     if (!(await assertPublicHostnameResolvesSafely(targetUrl))) {
       return res.status(400).json({ error: 'Invalid or disallowed target url parameter' });
     }
+    const isStremioAddonTarget =
+      /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|ytztvio|bollywood|cncverse|hdhub|plavio|desitvhub|codiv|hianime|raghav-sources/i.test(
+        targetUrl
+      );
+    const isCncVerseTarget = /cncverse/i.test(targetUrl);
+    const targetHost = (() => {
+      try {
+        return new URL(targetUrl).hostname.toLowerCase();
+      } catch {
+        return '';
+      }
+    })();
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Content-Range, Accept-Ranges, Content-Length, Content-Type'
+    );
+
+    if (req.method === 'GET' && isStremioAddonTarget && !req.headers.range) {
+      const now = Date.now();
+      const cached = stremioProxyCache.get(targetUrl);
+      if (cached && cached.expiresAt > now) {
+        res.setHeader('Content-Type', cached.contentType);
+        res.setHeader('Content-Length', String(cached.body.length));
+        return res.status(cached.status).send(cached.body);
+      }
+      if (isCncVerseTarget && targetHost) {
+        const cooldownUntil = stremioHost429Cooldown.get(targetHost) || 0;
+        if (cooldownUntil > now) {
+          return res.status(429).json({ error: 'rate_limited', cachedCooldown: true });
+        }
+      }
+      let inflight = stremioProxyInFlight.get(targetUrl);
+      if (!inflight) {
+        inflight = (async () => {
+          const proxyHeaders: Record<string, string> = {
+            'User-Agent': DEFAULT_UA,
+            Accept: 'application/json,text/plain,*/*',
+            Origin: 'https://web.stremio.com',
+            Referer: 'https://web.stremio.com/',
+          };
+          if (req.query.referer) proxyHeaders['Referer'] = String(req.query.referer);
+          if (req.query.origin) proxyHeaders['Origin'] = String(req.query.origin);
+
+          const { response, blockedBySsrf } = await fetchWithSafeRedirects(targetUrl, {
+            method: 'GET',
+            headers: proxyHeaders,
+            signal: AbortSignal.timeout(22000),
+          });
+          if (blockedBySsrf) {
+            return {
+              status: 400,
+              contentType: 'application/json',
+              body: Buffer.from(JSON.stringify({ error: 'Redirect target disallowed' })),
+            };
+          }
+          const ct = response.headers.get('content-type') || 'application/json; charset=utf-8';
+          const buf = Buffer.from(await response.arrayBuffer());
+          const ts = Date.now();
+          if (response.status === 429 && targetHost) {
+            const retryAfter = Number(response.headers.get('retry-after') || '0');
+            const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(20000, retryAfter * 1000) : 10000;
+            stremioHost429Cooldown.set(targetHost, ts + waitMs);
+          } else if (response.ok && buf.length > 0 && buf.length < 2 * 1024 * 1024) {
+            const ttl = isCncVerseTarget ? 10 * 60 * 1000 : 3 * 60 * 1000;
+            stremioProxyCache.set(targetUrl, {
+              status: response.status,
+              contentType: ct,
+              body: buf,
+              expiresAt: ts + ttl,
+            });
+            if (stremioProxyCache.size > 400) {
+              const oldestKey = stremioProxyCache.keys().next().value;
+              if (oldestKey) stremioProxyCache.delete(oldestKey);
+            }
+          }
+          return { status: response.status, contentType: ct, body: buf };
+        })().finally(() => {
+          stremioProxyInFlight.delete(targetUrl);
+        });
+        stremioProxyInFlight.set(targetUrl, inflight);
+      }
+      try {
+        const result = await inflight;
+        res.setHeader('Content-Type', result.contentType);
+        res.setHeader('Content-Length', String(result.body.length));
+        return res.status(result.status).send(result.body);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Stremio proxy fetch failed';
+        return res.status(502).json({ error: msg });
+      }
+    }
+
     const controller = new AbortController();
     const requestTimeout = setTimeout(() => controller.abort(), 24000);
     req.on('close', () => {
@@ -4970,10 +5070,6 @@ async function startServer() {
       }
     });
     try {
-      const isStremioAddonTarget =
-        /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|ytztvio|bollywood|cncverse|hdhub|plavio/i.test(
-          targetUrl
-        );
       const proxyHeaders: Record<string, string> = {
         'User-Agent': DEFAULT_UA,
         Accept: 'image/avif,image/webp,image/png,image/*,application/json,text/html,text/plain,*/*',
@@ -5015,11 +5111,6 @@ async function startServer() {
       if (contentRange) res.setHeader('Content-Range', contentRange);
       if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
       if (contentLength) res.setHeader('Content-Length', contentLength);
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader(
-        'Access-Control-Expose-Headers',
-        'Content-Range, Accept-Ranges, Content-Length, Content-Type'
-      );
 
       if (req.method === 'HEAD' || !response.body) {
         void response.body?.cancel().catch(() => {});

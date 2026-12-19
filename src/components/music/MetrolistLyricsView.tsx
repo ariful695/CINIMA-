@@ -222,8 +222,10 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
       setSmoothTime(currentTime);
     }, [currentTime]);
 
+    const hasWordSync = Boolean(lyricsData?.hasWordSync);
+
     useEffect(() => {
-      if (!isPlaying || !lyricsData?.lines?.length) {
+      if (!isPlaying || !hasWordSync || !lyricsData?.lines?.length) {
         setSmoothTime(currentTime);
         return;
       }
@@ -236,9 +238,9 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
       };
       rafId = requestAnimationFrame(tick);
       return () => cancelAnimationFrame(rafId);
-    }, [isPlaying, lyricsData?.lines?.length, currentTime]);
+    }, [isPlaying, hasWordSync, lyricsData?.lines?.length, currentTime]);
 
-    const adjustedTime = smoothTime + offsetSec;
+    const adjustedTime = (hasWordSync ? smoothTime : currentTime) + offsetSec;
     const lines = lyricsData?.lines || [];
 
     let activeIdx = -1;
@@ -369,7 +371,6 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
     }
 
     const providerName = lyricsData?.provider || 'BetterLyrics';
-    const hasWordSync = Boolean(lyricsData?.hasWordSync);
 
     return (
       <div className="relative flex-1 min-h-0 flex flex-col">
@@ -416,15 +417,7 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
             const isActive = idx === activeIdx;
             const dist = activeIdx >= 0 ? Math.abs(idx - activeIdx) : 2;
             const targetOpacity = isActive ? 1 : dist === 1 ? 0.45 : dist === 2 ? 0.28 : 0.20;
-            const targetScale = isActive ? 1.06 : dist === 1 ? 0.98 : 0.94;
-            const targetBlur = isActive ? 'blur(0px)' : dist === 1 ? 'blur(0.35px)' : 'blur(1.2px)';
-
-            let lineFraction = 0;
-            if (isActive) {
-              const nextTime = lines[idx + 1]?.time ?? line.time + 4.2;
-              const span = Math.max(0.7, Math.min(12, nextTime - line.time));
-              lineFraction = Math.max(0, Math.min(1, (adjustedTime - line.time) / span));
-            }
+            const targetScale = isActive ? 1.05 : dist === 1 ? 0.98 : 0.95;
 
             return (
               <motion.button
@@ -442,7 +435,6 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
                 animate={{
                   opacity: targetOpacity,
                   scale: targetScale,
-                  filter: targetBlur,
                 }}
                 whileHover={{ opacity: isActive ? 1 : 0.72 }}
                 whileTap={{ scale: 0.96 }}
@@ -453,19 +445,21 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
                   mass: 0.9,
                 }}
                 style={{ transformOrigin: 'center center' }}
-                className={`w-full block text-center font-metrolist-serif text-[21px] sm:text-[25px] leading-[1.38] cursor-pointer outline-none select-none will-change-transform ${
+                className={`w-full block text-center font-metrolist-serif text-[21px] sm:text-[25px] leading-[1.38] cursor-pointer outline-none select-none ${
                   isActive ? 'font-bold' : 'font-semibold'
                 } ${line.isBackground ? 'italic text-white/70 text-[18px] sm:text-[21px]' : 'text-white'}`}
               >
-                {isActive && !line.words ? (
-                  <ActiveSweepLine text={line.text} progress={lineFraction} />
-                ) : (
+                {line.words && line.words.length > 0 ? (
                   <KaraokeLineText
                     line={line}
                     currentTime={adjustedTime}
                     isActive={isActive}
                     palette={palette}
                   />
+                ) : (
+                  <span className={isActive ? 'text-white font-bold drop-shadow-[0_0_12px_rgba(255,255,255,0.35)]' : ''}>
+                    {line.text}
+                  </span>
                 )}
               </motion.button>
             );

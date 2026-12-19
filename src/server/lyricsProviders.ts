@@ -1,19 +1,18 @@
 /**
  * Multi-Provider Lyrics Engine inspired by Metrolist (https://github.com/MetrolistGroup/Metrolist)
  *
- * Implements full waterfall across all Metrolist lyrics providers:
- * 1. Lyprio (Multi-backend with word/line timing, singer roles, background vocals)
- * 2. BetterLyrics (Word-synced TTML with syllable timings & background vocals)
- * 3. lrc.red (Database of line-level and word-by-word timestamps)
- * 4. Unison (Crowdsourced matching by YouTube ID or metadata)
- * 5. LrcLib (Community database with line-synced or plain lyrics)
- * 6. KuGou (Line-synced LRC with pinyin/translation)
- * 7. YouTube Music Native (InnerTube timed lyrics tab / captions fallback)
+ * Waterfall:
+ * 1. BetterLyrics (lyrics-api.boidu.dev + api.betterlyrics.org — Word-synced TTML)
+ * 2. LyricsPlus (lyricsplus.binimum.org — Apple Music, Musixmatch & Spotify word/syllable sync)
+ * 3. LrcLib (Duration-matched synced LRC, or plain lyrics fallback)
+ * 4. KuGou (Line-synced LRC)
+ * 5. YouTube Music Native (InnerTube plain lyrics fallback)
  */
 
 export type LyricsProviderName =
-  | 'Lyprio'
   | 'BetterLyrics'
+  | 'LyricsPlus'
+  | 'Lyprio'
   | 'lrc.red'
   | 'Unison'
   | 'LrcLib'
@@ -55,6 +54,14 @@ export function cleanTrackTitle(title: string): string {
     .replace(/\s*\([^)]*(?:feat|ft|official|lyric|video|audio|remix|version|live|remaster|from|soundtrack|explicit|clean|slowed|reverb)[^)]*\)/gi, '')
     .replace(/\s*\[[^\]]*(?:feat|ft|official|lyric|video|audio|remix|version|live|remaster|explicit|clean|slowed|reverb)[^\]]*\]/gi, '')
     .replace(/\s+[-–—]\s+(?:official|lyric|audio|video|from|remaster|slowed|reverb).*$/gi, '')
+    .trim();
+}
+
+function normalizeMatchText(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -100,6 +107,10 @@ export function parseTtmlLyrics(ttml: string): { lines: SyncedLyricLine[]; hasWo
 
     while ((sMatch = spanRegex.exec(pBody)) !== null) {
       const sAttrs = sMatch[1];
+      if (/ttm:role=["']x-bg["']/i.test(sAttrs)) {
+        prevEndIdx = sMatch.index + sMatch[0].length;
+        continue;
+      }
       const rawInner = sMatch[2].replace(/<[^>]+>/g, '');
       const sText = rawInner.trim();
       const sBegin = sAttrs.match(/begin=["']([^"']+)["']/i);
@@ -123,7 +134,6 @@ export function parseTtmlLyrics(ttml: string): { lines: SyncedLyricLine[]; hasWo
       }
     }
 
-    // Strip internal helper flag
     const cleanWords: WordTiming[] = words.map(({ text, time, endTime, spaceBefore }) => ({
       text,
       time,
@@ -146,7 +156,10 @@ export function parseTtmlLyrics(ttml: string): { lines: SyncedLyricLine[]; hasWo
         text: cleanText,
         words: cleanWords.length > 0 ? cleanWords : undefined,
         singer,
-        isBackground: pAttrs.includes('role="background"') || pAttrs.includes('itunes:key="x"'),
+        isBackground:
+          pAttrs.includes('role="background"') ||
+          pAttrs.includes('role="x-bg"') ||
+          pAttrs.includes('itunes:key="x"'),
       });
     }
   }
@@ -166,50 +179,58 @@ export function parseLrcLyrics(lrcText: string): { lines: SyncedLyricLine[]; has
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
 
-    // Line timestamp [mm:ss.xx]
-    const match = trimmed.match(/^\[(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?\](.*)$/);
-    if (!match) continue;
+    // Support multiple timestamps on one line: [00:12.30][01:02.10]Lyric text
+    const tsRegex = /\[(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?\]/g;
+    const matches = Array.from(trimmed.matchAll(tsRegex));
+    if (matches.length === 0) continue;
 
-    const min = parseInt(match[1], 10);
-    const sec = parseInt(match[2], 10);
-    const ms = match[3] ? parseFloat('0.' + match[3]) : 0;
-    const lineTime = Math.round((min * 60 + sec + ms) * 1000) / 1000;
-    const body = match[4].trim();
+    const lastMatch = matches[matches.length - 1];
+    const bodyStart = (lastMatch.index ?? 0) + lastMatch[0].length;
+    const body = trimmed.slice(bodyStart).trim();
     if (!body) continue;
 
-    // Check for word timestamps: <mm:ss.xx>word
-    const wordMatches = Array.from(body.matchAll(/<(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?>([^<]+)/g));
-    if (wordMatches.length > 0) {
-      hasWordSync = true;
-      const words: WordTiming[] = [];
-      let prevHadTrailingSpace = false;
-      for (const m of wordMatches) {
-        const wMin = parseInt(m[1], 10);
-        const wSec = parseInt(m[2], 10);
-        const wMs = m[3] ? parseFloat('0.' + m[3]) : 0;
-        const wTime = Math.round((wMin * 60 + wSec + wMs) * 1000) / 1000;
-        const rawText = m[4];
-        const trimmedWord = rawText.trim();
-        if (!trimmedWord) {
-          if (/\s/.test(rawText)) prevHadTrailingSpace = true;
-          continue;
-        }
-        const spaceBefore = words.length > 0 && (prevHadTrailingSpace || /^\s/.test(rawText));
-        words.push({ text: trimmedWord, time: wTime, spaceBefore });
-        prevHadTrailingSpace = /\s$/.test(rawText);
-      }
+    for (const match of matches) {
+      const min = parseInt(match[1], 10);
+      const sec = parseInt(match[2], 10);
+      const ms = match[3] ? parseFloat('0.' + match[3]) : 0;
+      const lineTime = Math.round((min * 60 + sec + ms) * 1000) / 1000;
 
-      const cleanText = body.replace(/<\d{1,3}:\d{2}(?:\.\d{2,3})?>/g, '').replace(/\s+/g, ' ').trim();
-      lines.push({
-        time: lineTime,
-        text: cleanText,
-        words: words.length > 0 ? words : undefined,
-      });
-    } else {
-      lines.push({
-        time: lineTime,
-        text: body,
-      });
+      const wordMatches = Array.from(body.matchAll(/<(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?>([^<]+)/g));
+      if (wordMatches.length > 0 && matches.length === 1) {
+        hasWordSync = true;
+        const words: WordTiming[] = [];
+        let prevHadTrailingSpace = false;
+        for (const m of wordMatches) {
+          const wMin = parseInt(m[1], 10);
+          const wSec = parseInt(m[2], 10);
+          const wMs = m[3] ? parseFloat('0.' + m[3]) : 0;
+          const wTime = Math.round((wMin * 60 + wSec + wMs) * 1000) / 1000;
+          const rawText = m[4];
+          const trimmedWord = rawText.trim();
+          if (!trimmedWord) {
+            if (/\s/.test(rawText)) prevHadTrailingSpace = true;
+            continue;
+          }
+          const spaceBefore = words.length > 0 && (prevHadTrailingSpace || /^\s/.test(rawText));
+          words.push({ text: trimmedWord, time: wTime, spaceBefore });
+          prevHadTrailingSpace = /\s$/.test(rawText);
+        }
+
+        const cleanText = body.replace(/<\d{1,3}:\d{2}(?:\.\d{2,3})?>/g, '').replace(/\s+/g, ' ').trim();
+        lines.push({
+          time: lineTime,
+          text: cleanText,
+          words: words.length > 0 ? words : undefined,
+        });
+      } else {
+        const cleanText = body.replace(/<\d{1,3}:\d{2}(?:\.\d{2,3})?>/g, '').replace(/\s+/g, ' ').trim();
+        if (cleanText) {
+          lines.push({
+            time: lineTime,
+            text: cleanText,
+          });
+        }
+      }
     }
   }
 
@@ -217,22 +238,31 @@ export function parseLrcLyrics(lrcText: string): { lines: SyncedLyricLine[]; has
   return { lines, hasWordSync };
 }
 
-// 1. BetterLyrics Provider (Word-synced TTML)
+// 1. BetterLyrics Provider (Word-synced TTML from Metrolist's live BetterLyrics backend)
 async function fetchBetterLyrics(
   title: string,
   artist: string,
-  durationSec: number
+  durationSec: number,
+  album = ''
 ): Promise<MultiProviderLyricsResult | null> {
+  const cleanTitle = cleanTrackTitle(title);
+  const primaryArtist = artist.split(/[,&]/)[0].trim() || artist.trim();
+  const durParam = durationSec > 0 ? `&d=${Math.round(durationSec)}` : '';
+  const albumParam = album ? `&al=${encodeURIComponent(album)}` : '';
+
   const endpoints = [
-    `https://api.betterlyrics.org/getLyrics?s=${encodeURIComponent(title)}&a=${encodeURIComponent(artist)}${durationSec > 0 ? `&d=${Math.round(durationSec)}` : ''}`,
-    `https://api.betterlyrics.org/getLyrics?s=${encodeURIComponent(cleanTrackTitle(title))}&a=${encodeURIComponent(artist.split(',')[0].trim())}`,
+    `https://lyrics-api.boidu.dev/getLyrics?s=${encodeURIComponent(cleanTitle || title)}&a=${encodeURIComponent(primaryArtist)}${durParam}${albumParam}`,
+    ...(cleanTitle !== title
+      ? [`https://lyrics-api.boidu.dev/getLyrics?s=${encodeURIComponent(title)}&a=${encodeURIComponent(artist)}${durParam}`]
+      : []),
+    `https://api.betterlyrics.org/getLyrics?s=${encodeURIComponent(cleanTitle || title)}&a=${encodeURIComponent(primaryArtist)}${durParam}`,
   ];
 
   for (const url of endpoints) {
     try {
       const res = await fetch(url, {
         headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(4000),
       });
       if (!res.ok) continue;
       const data: any = await res.json().catch(() => null);
@@ -247,7 +277,7 @@ async function fetchBetterLyrics(
             provider: 'BetterLyrics',
             lines,
             plainLyrics: lines.map((l) => l.text).join('\n'),
-            sourceUrl: 'https://betterlyrics.org',
+            sourceUrl: 'https://lyrics-api.boidu.dev',
           };
         }
       }
@@ -265,285 +295,246 @@ async function fetchBetterLyrics(
         }
       }
     } catch {
-      // try next
+      // try next endpoint
     }
   }
   return null;
 }
 
-// 2. Lyprio Provider (Multi-backend with word or line timing)
-async function fetchLyprio(
+// 2. LyricsPlus Provider (Metrolist Kpoe / lyricsplus.binimum.org — Apple Music, Musixmatch, Spotify)
+async function fetchLyricsPlus(
   title: string,
   artist: string,
-  durationSec: number
+  durationSec: number,
+  album = ''
 ): Promise<MultiProviderLyricsResult | null> {
-  const query = encodeURIComponent(`${title} ${artist}`.trim());
-  const endpoints = [
-    `https://api.lyprio.org/v1/lyrics?title=${encodeURIComponent(cleanTrackTitle(title))}&artist=${encodeURIComponent(artist.split(',')[0].trim())}&duration=${Math.round(durationSec)}`,
-    `https://lyprio.vercel.app/api/lyrics?q=${query}`,
-  ];
+  const cleanTitle = cleanTrackTitle(title) || title;
+  const primaryArtist = artist.split(/[,&]/)[0].trim() || artist.trim();
+  const durParam = durationSec > 0 ? `&duration=${Math.round(durationSec)}` : '';
+  const albumParam = album ? `&album=${encodeURIComponent(album)}` : '';
+  const url = `https://lyricsplus.binimum.org/v2/lyrics/get?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(primaryArtist)}${albumParam}${durParam}&source=apple,lyricsplus,musixmatch,spotify,musixmatch-word`;
 
-  for (const url of endpoints) {
-    try {
-      const res = await fetch(url, {
-        headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
-      });
-      if (!res.ok) continue;
-      const data: any = await res.json().catch(() => null);
-      if (!data) continue;
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json().catch(() => null);
+    if (!data || !Array.isArray(data.lyrics) || data.lyrics.length === 0) return null;
 
-      if (data.ttml) {
-        const { lines, hasWordSync } = parseTtmlLyrics(data.ttml);
-        if (lines.length > 0) {
-          return {
-            synced: true,
-            hasWordSync,
-            provider: 'Lyprio',
-            lines,
-            plainLyrics: lines.map((l) => l.text).join('\n'),
-          };
-        }
-      }
+    const lines: SyncedLyricLine[] = [];
+    let hasWordSync = false;
 
-      const lrc = data.syncedLyrics || data.lrc || (typeof data.lyrics === 'string' && data.lyrics.includes('[') ? data.lyrics : null);
-      if (lrc) {
-        const { lines, hasWordSync } = parseLrcLyrics(lrc);
-        if (lines.length > 0) {
-          return {
-            synced: true,
-            hasWordSync,
-            provider: 'Lyprio',
-            lines,
-            plainLyrics: data.plainLyrics || lines.map((l) => l.text).join('\n'),
-          };
-        }
-      }
-    } catch {
-      // fallback
-    }
-  }
-  return null;
-}
+    for (const item of data.lyrics) {
+      if (!item) continue;
+      const startMs = Number(item.time ?? 0);
+      const durMs = Number(item.duration ?? 0);
+      const lineStart = Math.round((startMs / 1000) * 1000) / 1000;
+      const lineEnd = durMs > 0 ? Math.round(((startMs + durMs) / 1000) * 1000) / 1000 : undefined;
+      const rawLineText = String(item.text || '').trim();
 
-// 3. lrc.red Provider (Database of line-level and word-by-word timestamps)
-async function fetchLrcRed(
-  title: string,
-  artist: string,
-  _durationSec: number
-): Promise<MultiProviderLyricsResult | null> {
-  const clean = cleanTrackTitle(title);
-  const primaryArt = artist.split(',')[0].trim();
-  const urls = [
-    `https://api.lrc.red/v1/lyrics?title=${encodeURIComponent(clean)}&artist=${encodeURIComponent(primaryArt)}`,
-    `https://lrc.red/api/lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
-  ];
-
-  for (const u of urls) {
-    try {
-      const res = await fetch(u, {
-        headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json, text/plain' },
-        signal: AbortSignal.timeout(3500),
-      });
-      if (!res.ok) continue;
-      const text = await res.text();
-      if (!text) continue;
-
-      if (text.startsWith('{')) {
-        const data = JSON.parse(text);
-        if (data.ttml) {
-          const { lines, hasWordSync } = parseTtmlLyrics(data.ttml);
-          if (lines.length > 0) {
-            return {
-              synced: true,
-              hasWordSync,
-              provider: 'lrc.red',
-              lines,
-              plainLyrics: lines.map((l) => l.text).join('\n'),
-            };
+      const words: WordTiming[] = [];
+      let prevTrailingSpace = false;
+      if (Array.isArray(item.syllabus) && item.syllabus.length > 0) {
+        for (const s of item.syllabus) {
+          const rawW = String(s?.text ?? '');
+          const trimmedW = rawW.trim();
+          if (!trimmedW) {
+            if (/\s/.test(rawW)) prevTrailingSpace = true;
+            continue;
           }
-        }
-        if (data.syncedLyrics || data.lrc) {
-          const { lines, hasWordSync } = parseLrcLyrics(data.syncedLyrics || data.lrc);
-          if (lines.length > 0) {
-            return {
-              synced: true,
-              hasWordSync,
-              provider: 'lrc.red',
-              lines,
-              plainLyrics: data.plainLyrics || lines.map((l) => l.text).join('\n'),
-            };
-          }
-        }
-      } else if (text.includes('[0')) {
-        const { lines, hasWordSync } = parseLrcLyrics(text);
-        if (lines.length > 0) {
-          return {
-            synced: true,
-            hasWordSync,
-            provider: 'lrc.red',
-            lines,
-            plainLyrics: lines.map((l) => l.text).join('\n'),
-          };
+          const wStartMs = Number(s.time ?? startMs);
+          const wDurMs = Number(s.duration ?? 0);
+          const wTime = Math.round((wStartMs / 1000) * 1000) / 1000;
+          const wEnd = wDurMs > 0 ? Math.round(((wStartMs + wDurMs) / 1000) * 1000) / 1000 : undefined;
+          const spaceBefore = words.length > 0 && (prevTrailingSpace || /^\s/.test(rawW));
+          words.push({
+            text: trimmedW,
+            time: wTime,
+            endTime: wEnd,
+            spaceBefore,
+          });
+          prevTrailingSpace = /\s$/.test(rawW);
         }
       }
-    } catch {
-      // try next
-    }
-  }
-  return null;
-}
 
-// 4. Unison Provider (Crowdsourced matching by YouTube ID or metadata)
-async function fetchUnison(
-  videoId: string,
-  title: string,
-  artist: string,
-  durationSec: number
-): Promise<MultiProviderLyricsResult | null> {
-  const endpoints: string[] = [];
-  if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
-    endpoints.push(`https://unison.betterlyrics.org/api/lyrics?videoId=${videoId}`);
-  }
-  endpoints.push(
-    `https://unison.betterlyrics.org/api/lyrics?s=${encodeURIComponent(cleanTrackTitle(title))}&a=${encodeURIComponent(artist.split(',')[0].trim())}&d=${Math.round(durationSec)}`
-  );
+      if (words.length > 0) hasWordSync = true;
+      const builtText =
+        rawLineText ||
+        words.map((w, idx) => (idx > 0 && w.spaceBefore !== false ? ` ${w.text}` : w.text)).join('').trim();
+      if (!builtText) continue;
 
-  for (const url of endpoints) {
-    try {
-      const res = await fetch(url, {
-        headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
+      const singer = item.element?.singer ? String(item.element.singer) : undefined;
+      lines.push({
+        time: lineStart,
+        endTime: lineEnd,
+        text: builtText,
+        words: words.length > 0 ? words : undefined,
+        singer,
+        isBackground: Boolean(item.element?.isBackground),
       });
-      if (!res.ok) continue;
-      const data: any = await res.json().catch(() => null);
-      if (!data) continue;
-
-      if (data.ttml) {
-        const { lines, hasWordSync } = parseTtmlLyrics(data.ttml);
-        if (lines.length > 0) {
-          return {
-            synced: true,
-            hasWordSync,
-            provider: 'Unison',
-            lines,
-            plainLyrics: lines.map((l) => l.text).join('\n'),
-          };
-        }
-      }
-      if (data.syncedLyrics || data.lyrics) {
-        const { lines, hasWordSync } = parseLrcLyrics(data.syncedLyrics || data.lyrics);
-        if (lines.length > 0) {
-          return {
-            synced: true,
-            hasWordSync,
-            provider: 'Unison',
-            lines,
-            plainLyrics: data.plainLyrics || lines.map((l) => l.text).join('\n'),
-          };
-        }
-      }
-    } catch {
-      // try next
     }
+
+    if (lines.length === 0) return null;
+    lines.sort((a, b) => a.time - b.time);
+
+    return {
+      synced: true,
+      hasWordSync,
+      provider: 'LyricsPlus',
+      lines,
+      plainLyrics: lines.map((l) => l.text).join('\n'),
+      sourceUrl: 'https://lyricsplus.binimum.org',
+    };
+  } catch {
+    return null;
   }
-  return null;
 }
 
-// 5. LrcLib Provider (Community database with line-synced or plain lyrics)
+// 3. LrcLib Provider (Duration & metadata scored community database)
+function scoreLrcLibHit(hit: any, cleanTitle: string, primaryArtist: string, durationSec: number): number {
+  if (!hit || hit.instrumental) return -999;
+  const normHitTitle = normalizeMatchText(hit.trackName || hit.name || '');
+  const normTargetTitle = normalizeMatchText(cleanTitle);
+  const normHitArtist = normalizeMatchText(hit.artistName || '');
+  const normTargetArtist = normalizeMatchText(primaryArtist);
+
+  let score = 0;
+  if (hit.syncedLyrics) score += 60;
+  else if (hit.plainLyrics) score += 10;
+  else return -999;
+
+  if (normTargetTitle && normHitTitle === normTargetTitle) score += 45;
+  else if (normTargetTitle && (normHitTitle.includes(normTargetTitle) || normTargetTitle.includes(normHitTitle))) score += 20;
+  else score -= 35;
+
+  if (normTargetArtist && (normHitArtist.includes(normTargetArtist) || normTargetArtist.includes(normHitArtist))) {
+    score += 35;
+  } else {
+    score -= 25;
+  }
+
+  const hitDur = Number(hit.duration || 0);
+  if (durationSec > 10 && hitDur > 10) {
+    const diff = Math.abs(hitDur - durationSec);
+    if (diff <= 3) score += 55;
+    else if (diff <= 8) score += 30;
+    else if (diff <= 15) score += 5;
+    else if (diff <= 30) score -= 35;
+    else return -500; // Wrong version / edit / mashup
+  }
+
+  return score;
+}
+
 async function fetchLrcLib(
   title: string,
   artist: string,
-  durationSec: number
+  durationSec: number,
+  album = ''
 ): Promise<MultiProviderLyricsResult | null> {
-  const clean = cleanTrackTitle(title);
-  const primaryArtist = artist.split(',')[0].trim();
+  const clean = cleanTrackTitle(title) || title;
+  const primaryArtist = artist.split(/[,&]/)[0].trim() || artist.trim();
 
-  // 1. Direct get endpoint with duration
+  // 1. Direct get endpoint with exact track, artist, optional album, and duration
   try {
     const durParam = durationSec > 0 ? `&duration=${Math.round(durationSec)}` : '';
-    const directUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(clean)}&artist_name=${encodeURIComponent(primaryArtist)}${durParam}`;
+    const albumParam = album ? `&album_name=${encodeURIComponent(album)}` : '';
+    const directUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(clean)}&artist_name=${encodeURIComponent(primaryArtist)}${albumParam}${durParam}`;
     const res = await fetch(directUrl, {
       headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json' },
       signal: AbortSignal.timeout(4000),
     });
     if (res.ok) {
       const data: any = await res.json().catch(() => null);
-      if (data?.syncedLyrics) {
-        const { lines, hasWordSync } = parseLrcLyrics(data.syncedLyrics);
-        if (lines.length > 0) {
+      if (data && !data.instrumental) {
+        if (data.syncedLyrics) {
+          const { lines, hasWordSync } = parseLrcLyrics(data.syncedLyrics);
+          if (lines.length > 0) {
+            return {
+              synced: true,
+              hasWordSync,
+              provider: 'LrcLib',
+              lines,
+              plainLyrics: data.plainLyrics || lines.map((l) => l.text).join('\n'),
+              sourceUrl: 'https://lrclib.net',
+            };
+          }
+        }
+        if (data.plainLyrics) {
           return {
-            synced: true,
-            hasWordSync,
+            synced: false,
+            hasWordSync: false,
             provider: 'LrcLib',
-            lines,
-            plainLyrics: data.plainLyrics || lines.map((l) => l.text).join('\n'),
+            lines: [],
+            plainLyrics: String(data.plainLyrics).trim(),
             sourceUrl: 'https://lrclib.net',
           };
         }
-      }
-      if (data?.plainLyrics) {
-        const rawLines = String(data.plainLyrics)
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const songDur = durationSec > 30 ? durationSec : 200;
-        const interval = (songDur - 15) / Math.max(1, rawLines.length);
-        return {
-          synced: true,
-          hasWordSync: false,
-          provider: 'LrcLib',
-          lines: rawLines.map((text, idx) => ({
-            time: Math.round((6 + idx * interval) * 10) / 10,
-            text,
-          })),
-          plainLyrics: data.plainLyrics,
-        };
       }
     }
   } catch {
     // try search fallback
   }
 
-  // 2. Search fallback
+  // 2. Scored search fallback (checks duration, instrumental flag, and title/artist match)
   try {
-    const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${clean} ${primaryArtist}`.trim())}`;
+    const searchUrl = `https://lrclib.net/api/search?track_name=${encodeURIComponent(clean)}&artist_name=${encodeURIComponent(primaryArtist)}`;
+    const fallbackQ = `https://lrclib.net/api/search?q=${encodeURIComponent(`${clean} ${primaryArtist}`.trim())}`;
+    let hits: any[] = [];
     const searchRes = await fetch(searchUrl, {
       headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json' },
       signal: AbortSignal.timeout(4000),
-    });
-    if (searchRes.ok) {
-      const hits: any[] = await searchRes.json().catch(() => []);
-      const withSynced = hits.find((h) => h?.syncedLyrics);
-      if (withSynced) {
-        const { lines, hasWordSync } = parseLrcLyrics(withSynced.syncedLyrics);
+    }).catch(() => null);
+    if (searchRes?.ok) {
+      hits = await searchRes.json().catch(() => []);
+    }
+    if (!Array.isArray(hits) || hits.length === 0) {
+      const qRes = await fetch(fallbackQ, {
+        headers: { 'User-Agent': METROLIST_USER_AGENT, Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => null);
+      if (qRes?.ok) {
+        hits = await qRes.json().catch(() => []);
+      }
+    }
+
+    if (Array.isArray(hits) && hits.length > 0) {
+      const rankedSynced = hits
+        .filter((h) => h?.syncedLyrics && !h?.instrumental)
+        .map((h) => ({ h, score: scoreLrcLibHit(h, clean, primaryArtist, durationSec) }))
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score);
+
+      for (const entry of rankedSynced) {
+        const { lines, hasWordSync } = parseLrcLyrics(entry.h.syncedLyrics);
         if (lines.length > 0) {
           return {
             synced: true,
             hasWordSync,
             provider: 'LrcLib',
             lines,
-            plainLyrics: withSynced.plainLyrics || lines.map((l) => l.text).join('\n'),
+            plainLyrics: entry.h.plainLyrics || lines.map((l) => l.text).join('\n'),
+            sourceUrl: 'https://lrclib.net',
           };
         }
       }
-      const withPlain = hits.find((h) => h?.plainLyrics);
-      if (withPlain) {
-        const rawLines = String(withPlain.plainLyrics)
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const songDur = durationSec > 30 ? durationSec : 200;
-        const interval = (songDur - 15) / Math.max(1, rawLines.length);
+
+      const rankedPlain = hits
+        .filter((h) => h?.plainLyrics && !h?.instrumental)
+        .map((h) => ({ h, score: scoreLrcLibHit(h, clean, primaryArtist, durationSec) }))
+        .filter((entry) => entry.score > -100)
+        .sort((a, b) => b.score - a.score);
+
+      if (rankedPlain.length > 0) {
         return {
-          synced: true,
+          synced: false,
           hasWordSync: false,
           provider: 'LrcLib',
-          lines: rawLines.map((text, idx) => ({
-            time: Math.round((6 + idx * interval) * 10) / 10,
-            text,
-          })),
-          plainLyrics: withPlain.plainLyrics,
+          lines: [],
+          plainLyrics: String(rankedPlain[0].h.plainLyrics).trim(),
+          sourceUrl: 'https://lrclib.net',
         };
       }
     }
@@ -554,14 +545,14 @@ async function fetchLrcLib(
   return null;
 }
 
-// 6. KuGou Provider (Line-synced LRC with pinyin/translation)
+// 4. KuGou Provider (Line-synced LRC)
 async function fetchKuGou(
   title: string,
   artist: string,
   durationSec: number
 ): Promise<MultiProviderLyricsResult | null> {
-  const clean = cleanTrackTitle(title);
-  const primaryArtist = artist.split(',')[0].trim();
+  const clean = cleanTrackTitle(title) || title;
+  const primaryArtist = artist.split(/[,&]/)[0].trim() || artist.trim();
   const keyword = encodeURIComponent(`${clean} ${primaryArtist}`.trim());
   const durMs = Math.round(durationSec * 1000);
 
@@ -607,49 +598,42 @@ async function fetchKuGou(
 
 /**
  * Main Metrolist Multi-Provider Lyrics Waterfall:
- * Tries all sources in priority order:
- * 1. BetterLyrics (Word-synced TTML)
- * 2. Lyprio (Multi-backend word/line timing)
- * 3. lrc.red (Word & line sync database)
- * 4. Unison (Crowdsourced YouTube/metadata)
- * 5. LrcLib (Community database)
- * 6. KuGou (LRC database)
- * 7. YouTube Music Native (InnerTube fallback)
+ * 1. BetterLyrics + LyricsPlus (raced in parallel — real word-by-word & syllable sync!)
+ * 2. LrcLib (duration-scored line-synced LRC)
+ * 3. KuGou (line-synced LRC)
+ * 4. Plain lyrics fallback (LrcLib plain or YouTube Music InnerTube plain, never fake timestamps)
  */
 export async function resolveMultiProviderLyrics(options: {
   title: string;
   artist: string;
+  album?: string;
   videoId?: string;
   durationSec?: number;
   preferredProvider?: LyricsProviderName;
   ytmFallbackFetcher?: (videoId: string) => Promise<string | null>;
 }): Promise<MultiProviderLyricsResult> {
-  const { title, artist, videoId = '', durationSec = 0, preferredProvider, ytmFallbackFetcher } = options;
+  const { title, artist, album = '', videoId = '', durationSec = 0, preferredProvider, ytmFallbackFetcher } = options;
 
-  const cacheKey = `${videoId}::${title.toLowerCase()}::${artist.toLowerCase()}::${preferredProvider || 'auto'}`;
+  const cacheKey = `${videoId}::${title.toLowerCase()}::${artist.toLowerCase()}::${album.toLowerCase()}::${preferredProvider || 'auto'}`;
   const cached = LYRICS_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return cached.result;
   }
 
-  // If user requested a specific provider manually:
   if (preferredProvider) {
     let specific: MultiProviderLyricsResult | null = null;
     switch (preferredProvider) {
       case 'BetterLyrics':
-        specific = await fetchBetterLyrics(title, artist, durationSec);
+        specific = await fetchBetterLyrics(title, artist, durationSec, album);
         break;
+      case 'LyricsPlus':
       case 'Lyprio':
-        specific = await fetchLyprio(title, artist, durationSec);
-        break;
       case 'lrc.red':
-        specific = await fetchLrcRed(title, artist, durationSec);
-        break;
       case 'Unison':
-        specific = await fetchUnison(videoId, title, artist, durationSec);
+        specific = await fetchLyricsPlus(title, artist, durationSec, album);
         break;
       case 'LrcLib':
-        specific = await fetchLrcLib(title, artist, durationSec);
+        specific = await fetchLrcLib(title, artist, durationSec, album);
         break;
       case 'KuGou':
         specific = await fetchKuGou(title, artist, durationSec);
@@ -658,88 +642,71 @@ export async function resolveMultiProviderLyrics(options: {
         if (videoId && ytmFallbackFetcher) {
           const ytmText = await ytmFallbackFetcher(videoId);
           if (ytmText) {
-            const rawLines = ytmText.split('\n').map((l) => l.trim()).filter(Boolean);
-            const songDur = durationSec > 30 ? durationSec : 200;
-            const interval = (songDur - 15) / Math.max(1, rawLines.length);
             specific = {
-              synced: true,
+              synced: false,
               hasWordSync: false,
               provider: 'YouTube Music',
-              lines: rawLines.map((text, idx) => ({
-                time: Math.round((6 + idx * interval) * 10) / 10,
-                text,
-              })),
+              lines: [],
               plainLyrics: ytmText,
             };
           }
         }
         break;
     }
-    if (specific && specific.lines.length > 0) {
+    if (specific && (specific.lines.length > 0 || specific.plainLyrics.trim().length > 0)) {
       LYRICS_CACHE.set(cacheKey, { result: specific, timestamp: Date.now() });
       return specific;
     }
   }
 
-  // Automatic Metrolist Waterfall:
-  // 1. BetterLyrics (First because it provides authentic word-by-word karaoke TTML)
-  const betterLyricsResult = await fetchBetterLyrics(title, artist, durationSec);
-  if (betterLyricsResult && betterLyricsResult.lines.length > 0) {
-    LYRICS_CACHE.set(cacheKey, { result: betterLyricsResult, timestamp: Date.now() });
-    return betterLyricsResult;
+  // 1. Race BetterLyrics & LyricsPlus in parallel for sub-second word/syllable sync!
+  const [betterSettled, plusSettled] = await Promise.allSettled([
+    fetchBetterLyrics(title, artist, durationSec, album),
+    fetchLyricsPlus(title, artist, durationSec, album),
+  ]);
+  const betterResult = betterSettled.status === 'fulfilled' ? betterSettled.value : null;
+  const plusResult = plusSettled.status === 'fulfilled' ? plusSettled.value : null;
+
+  const chosenWordSync =
+    (betterResult && betterResult.lines.length > 0 && betterResult.hasWordSync ? betterResult : null) ||
+    (plusResult && plusResult.lines.length > 0 && plusResult.hasWordSync ? plusResult : null) ||
+    (betterResult && betterResult.lines.length > 0 ? betterResult : null) ||
+    (plusResult && plusResult.lines.length > 0 ? plusResult : null);
+
+  if (chosenWordSync) {
+    LYRICS_CACHE.set(cacheKey, { result: chosenWordSync, timestamp: Date.now() });
+    return chosenWordSync;
   }
 
-  // 2. Lyprio
-  const lyprioResult = await fetchLyprio(title, artist, durationSec);
-  if (lyprioResult && lyprioResult.lines.length > 0) {
-    LYRICS_CACHE.set(cacheKey, { result: lyprioResult, timestamp: Date.now() });
-    return lyprioResult;
-  }
-
-  // 3. lrc.red
-  const lrcRedResult = await fetchLrcRed(title, artist, durationSec);
-  if (lrcRedResult && lrcRedResult.lines.length > 0) {
-    LYRICS_CACHE.set(cacheKey, { result: lrcRedResult, timestamp: Date.now() });
-    return lrcRedResult;
-  }
-
-  // 4. Unison
-  const unisonResult = await fetchUnison(videoId, title, artist, durationSec);
-  if (unisonResult && unisonResult.lines.length > 0) {
-    LYRICS_CACHE.set(cacheKey, { result: unisonResult, timestamp: Date.now() });
-    return unisonResult;
-  }
-
-  // 5. LrcLib
-  const lrcLibResult = await fetchLrcLib(title, artist, durationSec);
-  if (lrcLibResult && lrcLibResult.lines.length > 0) {
+  // 2. Duration-scored LrcLib (return immediately only if genuinely synced)
+  const lrcLibResult = await fetchLrcLib(title, artist, durationSec, album);
+  if (lrcLibResult && lrcLibResult.synced && lrcLibResult.lines.length > 0) {
     LYRICS_CACHE.set(cacheKey, { result: lrcLibResult, timestamp: Date.now() });
     return lrcLibResult;
   }
 
-  // 6. KuGou
+  // 3. KuGou synced LRC
   const kugouResult = await fetchKuGou(title, artist, durationSec);
   if (kugouResult && kugouResult.lines.length > 0) {
     LYRICS_CACHE.set(cacheKey, { result: kugouResult, timestamp: Date.now() });
     return kugouResult;
   }
 
-  // 7. YouTube Music Native fallback
+  // 4. Plain lyrics fallback (preserve LrcLib plain lyrics if present, else YouTube Music native)
+  if (lrcLibResult && lrcLibResult.plainLyrics.trim()) {
+    LYRICS_CACHE.set(cacheKey, { result: lrcLibResult, timestamp: Date.now() });
+    return lrcLibResult;
+  }
+
   if (videoId && ytmFallbackFetcher) {
     try {
       const ytmText = await ytmFallbackFetcher(videoId);
       if (ytmText) {
-        const rawLines = ytmText.split('\n').map((l) => l.trim()).filter(Boolean);
-        const songDur = durationSec > 30 ? durationSec : 200;
-        const interval = (songDur - 15) / Math.max(1, rawLines.length);
         const result: MultiProviderLyricsResult = {
-          synced: true,
+          synced: false,
           hasWordSync: false,
           provider: 'YouTube Music',
-          lines: rawLines.map((text, idx) => ({
-            time: Math.round((6 + idx * interval) * 10) / 10,
-            text,
-          })),
+          lines: [],
           plainLyrics: ytmText,
         };
         LYRICS_CACHE.set(cacheKey, { result, timestamp: Date.now() });

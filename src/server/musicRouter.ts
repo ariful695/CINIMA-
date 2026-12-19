@@ -766,57 +766,43 @@ musicRouter.get('/artist', async (req: Request, res: Response) => {
   }
 });
 
-// 9. Multi-Provider Lyrics (Metrolist waterfall: BetterLyrics, Lyprio, lrc.red, Unison, LrcLib, KuGou, YouTube Music)
+// 9. Multi-Provider Lyrics (Metrolist waterfall: BetterLyrics, LyricsPlus, LrcLib, KuGou, YouTube Music)
 musicRouter.get('/lyrics/providers', (_req: Request, res: Response) => {
   res.json([
     {
       id: 'BetterLyrics',
       name: 'BetterLyrics',
-      description: 'Word-synced TTML with singer roles, background vocals, and transliterations when available',
+      description: 'Word-synced TTML with singer roles, background vocals, and syllable timing',
       hasWordSync: true,
       defaultPriority: 1,
     },
     {
-      id: 'Lyprio',
-      name: 'Lyprio',
-      description: 'Multi-backend source with word or line timing, singer roles, background vocals, and transliterations',
+      id: 'LyricsPlus',
+      name: 'LyricsPlus',
+      description: 'Apple Music, Musixmatch & Spotify word-by-word and line-synced source',
       hasWordSync: true,
       defaultPriority: 2,
     },
     {
-      id: 'lrc.red',
-      name: 'lrc.red',
-      description: 'Database of line-level and word-by-word lyrics with timestamps or automatic syncing',
-      hasWordSync: true,
-      defaultPriority: 3,
-    },
-    {
-      id: 'Unison',
-      name: 'Unison',
-      description: 'This crowdsourced source matches by YouTube ID or metadata. It can return word-synced, line-synced or plain lyrics.',
-      hasWordSync: true,
-      defaultPriority: 4,
-    },
-    {
       id: 'LrcLib',
       name: 'LrcLib',
-      description: 'Community database with line-synced or plain lyrics',
+      description: 'Community database with duration-matched line-synced or plain lyrics',
       hasWordSync: false,
-      defaultPriority: 5,
+      defaultPriority: 3,
     },
     {
       id: 'KuGou',
       name: 'KuGou',
-      description: 'Line-synced LRC with pinyin/translation',
+      description: 'Line-synced LRC database',
       hasWordSync: false,
-      defaultPriority: 6,
+      defaultPriority: 4,
     },
     {
       id: 'YouTube Music',
       name: 'YouTube Music',
-      description: 'Native InnerTube timed lyrics tab and caption tracks',
+      description: 'Native InnerTube lyrics fallback',
       hasWordSync: false,
-      defaultPriority: 7,
+      defaultPriority: 5,
     },
   ]);
 });
@@ -824,6 +810,7 @@ musicRouter.get('/lyrics/providers', (_req: Request, res: Response) => {
 musicRouter.get('/lyrics', async (req: Request, res: Response) => {
   const rawTrack = String(req.query.track || '').trim();
   const rawArtist = String(req.query.artist || '').trim();
+  const rawAlbum = String(req.query.album || '').trim();
   const songId = String(req.query.id || req.query.videoId || '').trim();
   const durationSec = Number(req.query.duration || 0);
   const preferredProvider = (req.query.provider as any) || undefined;
@@ -835,6 +822,7 @@ musicRouter.get('/lyrics', async (req: Request, res: Response) => {
     const result = await resolveMultiProviderLyrics({
       title: rawTrack,
       artist: rawArtist,
+      album: rawAlbum,
       videoId: VIDEO_ID_RE.test(songId) ? songId : undefined,
       durationSec,
       preferredProvider,

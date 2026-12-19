@@ -13,49 +13,35 @@ export interface LyricsProviderInfo {
 
 export const METROLIST_LYRICS_SOURCES: LyricsProviderInfo[] = [
   {
-    id: 'Lyprio',
-    title: 'Lyprio',
-    description:
-      'Multi-backend source with word or line timing, singer roles, background vocals, and transliterations',
-    hasWordSync: true,
-  },
-  {
     id: 'BetterLyrics',
     title: 'BetterLyrics',
     description:
-      'Word-synced TTML with singer roles, background vocals, and transliterations when available',
+      'Word-synced TTML with singer roles, background vocals, and syllable timing',
     hasWordSync: true,
   },
   {
-    id: 'lrc.red',
-    title: 'lrc.red',
+    id: 'LyricsPlus',
+    title: 'LyricsPlus',
     description:
-      'Database of line-level and word-by-word lyrics with timestamps or automatic syncing',
-    hasWordSync: true,
-  },
-  {
-    id: 'Unison',
-    title: 'Unison',
-    description:
-      'This crowdsourced source matches by YouTube ID or metadata. It can return word-synced, line-synced or plain lyrics.',
+      'Apple Music, Musixmatch & Spotify word-by-word and line-synced lyrics',
     hasWordSync: true,
   },
   {
     id: 'LrcLib',
     title: 'LrcLib',
-    description: 'Community database with line-synced or plain lyrics',
+    description: 'Community database with duration-matched line-synced or plain lyrics',
     hasWordSync: false,
   },
   {
     id: 'KuGou',
     title: 'KuGou',
-    description: 'Line-synced LRC with pinyin/translation',
+    description: 'Line-synced LRC database',
     hasWordSync: false,
   },
   {
     id: 'YouTube Music',
     title: 'YouTube Music',
-    description: 'Native InnerTube timed lyrics tab and caption tracks fallback',
+    description: 'Native InnerTube lyrics fallback',
     hasWordSync: false,
   },
 ];

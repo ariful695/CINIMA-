@@ -100,8 +100,9 @@ export interface WordTiming {
 }
 
 export type LyricsProviderSource =
-  | 'Lyprio'
   | 'BetterLyrics'
+  | 'LyricsPlus'
+  | 'Lyprio'
   | 'lrc.red'
   | 'Unison'
   | 'LrcLib'

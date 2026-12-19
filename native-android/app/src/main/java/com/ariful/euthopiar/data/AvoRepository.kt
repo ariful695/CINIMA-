@@ -108,11 +108,17 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val clientTimeout7s by lazy { sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).build() }
         private val clientTimeout10s by lazy { sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
         private val clientTimeout12s by lazy { sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build() }
+        private val clientTimeout15s by lazy { sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
 
         private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
+        private val cncVerseRequestMutex = Mutex()
+        @Volatile
+        private var cncVerseCooldownUntilMs: Long = 0L
+        @Volatile
+        private var cncVerseLastCallAtMs: Long = 0L
 
         private const val LIVE_CHANNELS_CACHE_TTL_MS = 2 * 60 * 1000L
         private const val LIVE_EVENTS_CACHE_TTL_MS = 90 * 1000L
@@ -225,13 +231,36 @@ class AvoRepository(private val prefs: AppPreferences) {
         val retryAfterSec: Int = 0
     )
 
-    private suspend fun getTextWithStatus(url: String, timeoutReadSec: Long = 22): HttpTextResult = withContext(Dispatchers.IO) {
+    private suspend fun getTextWithStatus(
+        url: String,
+        timeoutReadSec: Long = 22,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): HttpTextResult = withContext(Dispatchers.IO) {
         try {
-            val req = Request.Builder()
+            val isStremioTarget = url.contains("plavio", true) ||
+                url.contains("cncverse", true) ||
+                url.contains("desitvhub", true) ||
+                url.contains("hdhub", true) ||
+                url.contains("torrentio", true) ||
+                url.contains("stremio", true) ||
+                url.contains("raghav-sources", true)
+            val ua = if (isStremioTarget || !url.startsWith(baseUrl(), true)) {
+                PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT
+            } else {
+                "AVOPLAY-Android/1.2 (Linux; Android)"
+            }
+            val builder = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json, text/plain, */*")
-                .header("User-Agent", "AVOPLAY-Android/1.2 (Linux; Android)")
-                .build()
+                .header("User-Agent", ua)
+            if (isStremioTarget && !url.startsWith(baseUrl(), true)) {
+                builder.header("Origin", "https://web.stremio.com")
+                builder.header("Referer", "https://web.stremio.com/")
+            }
+            extraHeaders.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) builder.header(k, v)
+            }
+            val req = builder.build()
             val customClient = when (timeoutReadSec) {
                 22L -> client
                 3L -> clientTimeout3s
@@ -239,8 +268,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                 6L, 7L -> clientTimeout7s
                 8L, 9L, 10L -> clientTimeout10s
                 11L, 12L -> clientTimeout12s
+                13L, 14L, 15L -> clientTimeout15s
                 else -> client.newBuilder()
-                    .connectTimeout(minOf(timeoutReadSec, 5L), TimeUnit.SECONDS)
+                    .connectTimeout(minOf(timeoutReadSec, 6L), TimeUnit.SECONDS)
                     .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
                     .build()
             }
@@ -1061,7 +1091,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        val directTimeoutSec = 7L
+        val isCncVerse = addon.id.equals("stremio-cncverse", true) || cleanBase.contains("cncverse", true)
+        val isPlavioOrCnc = isPlavio || isCncVerse
+        val directTimeoutSec = if (isPlavioOrCnc) 13L else 8L
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
             "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
@@ -1081,10 +1113,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        val isCncVerse = addon.id.equals("stremio-cncverse", true) || cleanBase.contains("cncverse", true)
         val cacheTtlMs = if (isCncVerse) 30 * 60 * 1000L else STREMIO_CACHE_TTL_MS
-        val proxyTimeoutSec = if (isCncVerse) 12L else 8L
-        val raceTimeoutMs = if (isCncVerse) 11_500L else 7_500L
+        val proxyTimeoutSec = if (isPlavioOrCnc) 14L else 9L
+        val raceTimeoutMs = if (isPlavioOrCnc) 14_000L else 8_500L
 
         suspend fun trySegments(segs: List<String>): String? = coroutineScope {
             val now = System.currentTimeMillis()
@@ -1099,33 +1130,41 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val candidateBody = if (isFastPriorityDirect) {
                     val proxyEndpoint = "${baseUrl()}/api/proxy?url=${encode(endpointUrl)}"
                     if (isCncVerse) {
-                        // CNCVerse tightly rate-limits concurrent hits (HTTP 429). Send a single proxy request first
-                        // (backend proxy often hits a warm edge IP and handles the ~450KB payload cleanly), then fall back once.
-                        val pxRes = getTextWithStatus(proxyEndpoint, proxyTimeoutSec)
-                        var winner = pxRes.body
-                        if (hasValidStreams(winner)) {
-                            if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
-                        } else if (pxRes.statusCode == 429) {
-                            if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
-                            // Single fallback to direct (non-concurrent to avoid doubling 429s)
-                            val dirRes = getTextWithStatus(endpointUrl, directTimeoutSec)
-                            if (hasValidStreams(dirRes.body)) {
-                                winner = dirRes.body
-                            } else if (dirRes.statusCode == 429) {
-                                // Both proxy & direct are rate-limited right now — stop burning more segments!
-                                return@coroutineScope null
+                        // CNCVerse enforces strict anti-burst rate limits (HTTP 429). Serialize requests with a Mutex
+                        // and try the phone's own clean IP FIRST so we don't hit Render's shared 429 egress IP!
+                        cncVerseRequestMutex.withLock {
+                            val cachedInner = sharedStremioBodyCache[endpointUrl]
+                            if (cachedInner != null && System.currentTimeMillis() - cachedInner.first < cacheTtlMs && hasValidStreams(cachedInner.second)) {
+                                return@withLock cachedInner.second
                             }
-                        } else {
-                            val dirRes = getTextWithStatus(endpointUrl, directTimeoutSec)
-                            if (hasValidStreams(dirRes.body)) {
-                                winner = dirRes.body
-                            } else if (dirRes.statusCode == 429 && hostLower.isNotBlank()) {
-                                proxyPreferredStremioHosts.add(hostLower)
-                                return@coroutineScope null
+                            var winner: String? = null
+                            val tsNow = System.currentTimeMillis()
+                            if (tsNow >= cncVerseCooldownUntilMs) {
+                                val sinceLast = tsNow - cncVerseLastCallAtMs
+                                if (sinceLast in 0L..749L) {
+                                    kotlinx.coroutines.delay(750L - sinceLast)
+                                }
+                                cncVerseLastCallAtMs = System.currentTimeMillis()
+                                val dirRes = getTextWithStatus(endpointUrl, directTimeoutSec)
+                                if (hasValidStreams(dirRes.body)) {
+                                    winner = dirRes.body
+                                } else if (dirRes.statusCode == 429) {
+                                    val waitSec = dirRes.retryAfterSec.coerceIn(3, 12)
+                                    cncVerseCooldownUntilMs = System.currentTimeMillis() + waitSec * 1000L
+                                }
                             }
+                            if (!hasValidStreams(winner)) {
+                                // Check Render proxy (benefits from server-side single-flight cache if another client fetched it)
+                                val pxRes = getTextWithStatus(proxyEndpoint, proxyTimeoutSec)
+                                if (hasValidStreams(pxRes.body)) {
+                                    winner = pxRes.body
+                                }
+                            }
+                            if (hasValidStreams(winner)) {
+                                sharedStremioBodyCache[endpointUrl] = System.currentTimeMillis() to winner!!
+                            }
+                            winner
                         }
-                        if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
-                        winner
                     } else if (hostLower.isNotBlank() && hostLower in proxyPreferredStremioHosts) {
                         val race = CompletableDeferred<String?>()
                         val remaining = java.util.concurrent.atomic.AtomicInteger(2)
@@ -1224,7 +1263,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         body = trySegments(selectCandidates(activeMapping))
-        if (body == null && target.item.mediaType == MediaType.TV && lazyMappingProvider != null) {
+        if (body == null && lazyMappingProvider != null) {
             activeMapping = lazyMappingProvider()
             val extraSegs = selectCandidates(activeMapping).filterNot { attemptedSegs.contains(it) }
             if (extraSegs.isNotEmpty()) {
@@ -1296,15 +1335,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                         .find(combined)?.groupValues?.getOrNull(1)
                     val isHevc = Regex("h\\.?265|hevc|x265|10\\s*-?bit", RegexOption.IGNORE_CASE).containsMatchIn(combined)
                     val cleanUrlPath = rawUrl.substringBefore("?").lowercase()
-                    val isExplicitMp4 = cleanUrlPath.endsWith(".mp4") || cleanUrlPath.endsWith(".m4v") ||
-                        rawUrl.contains("pixeldrain.", true) ||
-                        (filename.endsWith(".mp4", true) && !cleanUrlPath.endsWith(".mkv"))
-                    val isMkv = !isExplicitMp4 && (
+                    val isExplicitMkvLabel = filename.endsWith(".mkv", true) ||
                         cleanUrlPath.endsWith(".mkv") ||
-                            cleanUrlPath.endsWith(".avi") ||
-                            filename.endsWith(".mkv", true) ||
-                            (!rawUrl.contains(".m3u8", true) && Regex("(?<![a-z0-9])mkv(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn("$title $name $filename"))
-                        )
+                        cleanUrlPath.endsWith(".avi") ||
+                        (!rawUrl.contains(".m3u8", true) && Regex("(?<![a-z0-9])(mkv|remux|dts|truehd)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn("$title $name $filename"))
+                    val isExplicitMp4 = cleanUrlPath.endsWith(".mp4") || cleanUrlPath.endsWith(".m4v") ||
+                        (!isExplicitMkvLabel && rawUrl.contains("pixeldrain.", true)) ||
+                        (filename.endsWith(".mp4", true) && !cleanUrlPath.endsWith(".mkv"))
+                    val isMkv = !isExplicitMp4 && isExplicitMkvLabel
 
                     val displayBase = title.ifBlank { filename }.ifBlank { name }.ifBlank { "${addon.name} Stream" }
                         .replace("\n", " · ")
@@ -1391,7 +1429,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val isHls = rawUrl.contains(".m3u8", ignoreCase = true) ||
                         cleanPath.endsWith(".m3u8") ||
                         cleanPath.contains("/m3u8") ||
-                        cleanPath.contains("chunklist")
+                        cleanPath.contains("chunklist") ||
+                        cleanPath.endsWith("/master.txt") ||
+                        cleanPath.endsWith("/playlist.txt") ||
+                        (cleanPath.endsWith(".txt") && (rawUrl.contains("ferb.st", ignoreCase = true) || Regex("\\bhls\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined)))
                     val isDash = rawUrl.contains(".mpd", ignoreCase = true) || cleanPath.contains("/manifest.mpd")
                     val detectedFormat = when {
                         isHls -> "hls"
@@ -1719,8 +1760,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             } else null
 
-            // Wave 0 (Highest Priority): Fire PALVIO HD IMMEDIATELY at t=0ms with tmdb: (verified HTTP 200),
-            // without waiting on imdbJob.await()! Fire other direct providers as soon as imdbId resolves (short 2.2s cap).
+            // Wave 0 (Highest Priority): Fire PALVIO HD IMMEDIATELY at t=0ms with tmdb: or cached IMDb,
+            // and supply lazyMappingProvider so both Movies and TV automatically retry with tt<imdbId> once imdbJob resolves!
+            val sharedLazyMapping: (suspend () -> EpisodeMappingInfo) = if (epMappingJob != null) {
+                { epMappingJob.await() }
+            } else {
+                { EpisodeMappingInfo(imdbId = imdbJob.await()) }
+            }
             if (directStremioAddons.isNotEmpty()) {
                 val plavioAddons = directStremioAddons.filter {
                     it.id.equals("stremio-plaviohd", true) || it.manifestUrl.contains("plavio", true)
@@ -1731,16 +1777,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 } else {
                     launch {
                         val quickImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                            ?: withTimeoutOrNull(450L) { imdbJob.await() }
+                            ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
+                            ?: withTimeoutOrNull(850L) { imdbJob.await() }
                         val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb)
-                        val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
-                            { epMappingJob.await() }
-                        } else null
                         try {
                             plavioAddons.map { addon ->
                                 async {
                                     try {
-                                        val list = queryStremioAddon(addon, target, quickImdb, initialEpMap, lazyEpMap)
+                                        val list = queryStremioAddon(addon, target, quickImdb, initialEpMap, sharedLazyMapping)
                                         if (list.isNotEmpty()) {
                                             emitBatch(list, emptyList(), forceEmit = true)
                                         }
@@ -1758,17 +1802,15 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (otherDirectAddons.isNotEmpty()) {
                     launch {
                         val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                            ?: withTimeoutOrNull(2_400L) { imdbJob.await() }
+                            ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
+                            ?: withTimeoutOrNull(3_200L) { imdbJob.await() }
                         val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
-                        val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
-                            { epMappingJob.await() }
-                        } else null
-                        val directGate = Semaphore(8)
+                        val directGate = Semaphore(6)
                         otherDirectAddons.map { addon ->
                             async {
                                 directGate.withPermit {
                                     try {
-                                        val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, lazyEpMap)
+                                        val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, sharedLazyMapping)
                                         if (list.isNotEmpty()) {
                                             emitBatch(list, emptyList(), forceEmit = true)
                                         }
@@ -1785,7 +1827,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1: Fast-Lane Nuvio (Hindi/Bengali/English priority providers) at t=0ms without IMDb wait
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 9))
+                    val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 10))
                     if (fastRes.sources.isNotEmpty() || fastRes.subtitles.isNotEmpty()) {
                         emitBatch(fastRes.sources, fastRes.subtitles)
                     }
@@ -1795,6 +1837,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave CS: CloudStream backend execution across ALL enabled CloudStream repositories
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
+                    val resolvedImdbForCs = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: withTimeoutOrNull(1_200L) { imdbJob.await() }
                     val reposJson = JSONArray().apply {
                         enabledCloudStream.forEach { r ->
                             put(JSONObject().apply {
@@ -1809,11 +1853,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                         append("?tmdbId=${item.id}")
                         append("&mediaType=${item.mediaType.value}")
                         append("&title=${encode(item.title)}")
+                        if (!resolvedImdbForCs.isNullOrBlank()) append("&imdbId=${encode(resolvedImdbForCs)}")
                         if (year.length == 4) append("&year=$year")
                         if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
                         append("&repos=${encode(reposJson)}")
                     }
-                    val backendCs = parseNuvioResponse(getText(csUrl, 10))
+                    val backendCs = parseNuvioResponse(getText(csUrl, 15))
                     if (backendCs.sources.isNotEmpty()) {
                         emitBatch(backendCs.sources, backendCs.subtitles)
                     } else {
@@ -3954,79 +3999,312 @@ class AvoRepository(private val prefs: AppPreferences) {
             !clean.contains("youtu.be/", ignoreCase = true)
     }
 
-    suspend fun getMusicLyrics(track: MusicTrack): MusicLyricsData {
-        val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}&id=${encode(track.id)}&duration=${track.durationSec}"
-        val body = getText(url, 12) ?: return MusicLyricsData()
+    private fun parseTtmlSeconds(raw: String?): Double {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isBlank()) return 0.0
+        if (clean.contains(':')) {
+            val parts = clean.split(':').mapNotNull { it.toDoubleOrNull() }
+            return when (parts.size) {
+                3 -> parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]
+                2 -> parts[0] * 60.0 + parts[1]
+                else -> 0.0
+            }
+        }
+        return clean.removeSuffix("s").toDoubleOrNull() ?: 0.0
+    }
+
+    private fun parseDirectTtmlLyrics(ttml: String): MusicLyricsData? {
+        if (!ttml.contains("<p", ignoreCase = true)) return null
+        val pRegex = Regex("<p\\b([^>]*)>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
+        val spanRegex = Regex("<span\\b([^>]*)>([\\s\\S]*?)</span>", RegexOption.IGNORE_CASE)
+        val attrBegin = Regex("begin=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        val attrEnd = Regex("end=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        val attrAgent = Regex("ttm:agent=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        val tagStrip = Regex("<[^>]+>")
+
+        var hasWordSync = false
+        val parsedLines = mutableListOf<SyncedLyricLine>()
+        for (pm in pRegex.findAll(ttml)) {
+            val pAttrs = pm.groupValues[1]
+            val pBody = pm.groupValues[2]
+            val lineStartMs = (parseTtmlSeconds(attrBegin.find(pAttrs)?.groupValues?.getOrNull(1)) * 1000.0).toLong().coerceAtLeast(0L)
+            val lineEndMsRaw = (parseTtmlSeconds(attrEnd.find(pAttrs)?.groupValues?.getOrNull(1)) * 1000.0).toLong()
+            val lineEndMs = if (lineEndMsRaw > lineStartMs) lineEndMsRaw else null
+            val singer = attrAgent.find(pAttrs)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            val isBg = pAttrs.contains("role=\"x-bg\"", true) ||
+                pAttrs.contains("role=\"background\"", true) ||
+                pAttrs.contains("itunes:key=\"x\"", true)
+
+            val words = mutableListOf<LyricWord>()
+            var prevEndIdx = 0
+            var prevHadTrailingSpace = false
+            for (sm in spanRegex.findAll(pBody)) {
+                val sAttrs = sm.groupValues[1]
+                val rawInner = sm.groupValues[2].replace(tagStrip, "")
+                val wordText = rawInner.trim()
+                val between = pBody.substring(prevEndIdx, sm.range.first).replace(tagStrip, "")
+                val spaceBefore = words.isNotEmpty() &&
+                    (prevHadTrailingSpace || between.any { it.isWhitespace() } || rawInner.firstOrNull()?.isWhitespace() == true)
+                prevEndIdx = sm.range.last + 1
+                prevHadTrailingSpace = rawInner.lastOrNull()?.isWhitespace() == true
+                if (wordText.isBlank()) continue
+
+                val wStartMs = attrBegin.find(sAttrs)?.groupValues?.getOrNull(1)
+                    ?.let { (parseTtmlSeconds(it) * 1000.0).toLong().coerceAtLeast(0L) }
+                    ?: lineStartMs
+                val wEndMsRaw = attrEnd.find(sAttrs)?.groupValues?.getOrNull(1)
+                    ?.let { (parseTtmlSeconds(it) * 1000.0).toLong() }
+                    ?: lineEndMs
+                words.add(
+                    LyricWord(
+                        text = wordText,
+                        timeMs = wStartMs,
+                        endTimeMs = wEndMsRaw?.takeIf { it > wStartMs },
+                        spaceBefore = if (words.isEmpty()) false else spaceBefore
+                    )
+                )
+            }
+            val cleanText = if (words.isNotEmpty()) {
+                hasWordSync = true
+                buildString {
+                    words.forEachIndexed { idx, w ->
+                        if (idx > 0 && w.spaceBefore) append(' ')
+                        append(w.text)
+                    }
+                }
+            } else {
+                pBody.replace(tagStrip, "").replace(Regex("\\s+"), " ").trim()
+            }
+            if (cleanText.isNotBlank()) {
+                parsedLines.add(
+                    SyncedLyricLine(
+                        timeMs = lineStartMs,
+                        text = cleanText,
+                        endTimeMs = lineEndMs,
+                        words = words,
+                        singer = singer,
+                        isBackground = isBg
+                    )
+                )
+            }
+        }
+        val sorted = parsedLines.sortedBy { it.timeMs }
+        if (sorted.isEmpty()) return null
+        return MusicLyricsData(
+            synced = true,
+            lines = sorted,
+            plainLyrics = sorted.joinToString("\n") { it.text },
+            hasWordSync = hasWordSync,
+            provider = "BetterLyrics"
+        )
+    }
+
+    private fun parseLyricsPlusJson(jsonStr: String): MusicLyricsData? {
         return try {
-            val json = JSONObject(body)
-            val syncedFlag = json.optBoolean("synced", false)
-            val hasWordSyncFlag = json.optBoolean("hasWordSync", false)
-            val providerName = json.optString("provider", "")
-            var detectedWordSync = hasWordSyncFlag
-            val parsedLines = buildList {
-                val arr = json.optJSONArray("lines")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val tSec = obj.optDouble("time", 0.0)
-                        val tMs = (tSec * 1000.0).toLong().coerceAtLeast(0L)
-                        val endSec = if (obj.has("endTime") && !obj.isNull("endTime")) obj.optDouble("endTime", -1.0) else -1.0
-                        val endMs = if (endSec > tSec) (endSec * 1000.0).toLong() else null
-                        val text = obj.optString("text").trim()
-                        val singer = obj.optString("singer").takeIf { it.isNotBlank() && it != "null" }
-                        val isBg = obj.optBoolean("isBackground", false)
-                        val wordsList = buildList {
-                            val wArr = obj.optJSONArray("words")
-                            if (wArr != null) {
-                                for (wIdx in 0 until wArr.length()) {
-                                    val wObj = wArr.optJSONObject(wIdx) ?: continue
-                                    val wText = wObj.optString("text").trim()
-                                    if (wText.isBlank()) continue
-                                    val wtSec = wObj.optDouble("time", tSec)
-                                    val wEndSec = if (wObj.has("endTime") && !wObj.isNull("endTime")) wObj.optDouble("endTime", -1.0) else -1.0
-                                    val spaceBefore = if (wObj.has("spaceBefore") && !wObj.isNull("spaceBefore")) {
-                                        wObj.optBoolean("spaceBefore", true)
-                                    } else {
-                                        wIdx > 0
-                                    }
-                                    add(
-                                        LyricWord(
-                                            text = wText,
-                                            timeMs = (wtSec * 1000.0).toLong().coerceAtLeast(0L),
-                                            endTimeMs = if (wEndSec > wtSec) (wEndSec * 1000.0).toLong() else null,
-                                            spaceBefore = if (wIdx == 0) false else spaceBefore
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                        if (wordsList.isNotEmpty()) detectedWordSync = true
-                        if (text.isNotBlank()) {
-                            add(
-                                SyncedLyricLine(
-                                    timeMs = tMs,
-                                    text = text,
-                                    endTimeMs = endMs,
-                                    words = wordsList,
-                                    singer = singer,
-                                    isBackground = isBg
-                                )
+            val root = JSONObject(jsonStr)
+            val arr = root.optJSONArray("lyrics") ?: return null
+            if (arr.length() == 0) return null
+            val outLines = mutableListOf<SyncedLyricLine>()
+            var detectedWordSync = false
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val startMs = item.optLong("time", 0L).coerceAtLeast(0L)
+                val durMs = item.optLong("duration", 0L)
+                val endMs = if (durMs > 0L) startMs + durMs else null
+                val elem = item.optJSONObject("element")
+                val singer = elem?.optString("singer")?.takeIf { it.isNotBlank() && it != "null" }
+                val isBg = elem?.optBoolean("isBackground", false) == true
+                val syllArr = item.optJSONArray("syllabus")
+                val words = mutableListOf<LyricWord>()
+                if (syllArr != null && syllArr.length() > 0) {
+                    var prevTrailingSpace = false
+                    for (si in 0 until syllArr.length()) {
+                        val sObj = syllArr.optJSONObject(si) ?: continue
+                        val rawText = sObj.optString("text")
+                        val trimmed = rawText.trim()
+                        val spaceBefore = words.isNotEmpty() && (prevTrailingSpace || rawText.firstOrNull()?.isWhitespace() == true)
+                        prevTrailingSpace = rawText.lastOrNull()?.isWhitespace() == true
+                        if (trimmed.isBlank()) continue
+                        val wtMs = sObj.optLong("time", startMs).coerceAtLeast(0L)
+                        val wDurMs = sObj.optLong("duration", 0L)
+                        words.add(
+                            LyricWord(
+                                text = trimmed,
+                                timeMs = wtMs,
+                                endTimeMs = if (wDurMs > 0L) wtMs + wDurMs else null,
+                                spaceBefore = if (words.isEmpty()) false else spaceBefore
                             )
+                        )
+                    }
+                }
+                if (words.isNotEmpty()) detectedWordSync = true
+                val lineText = item.optString("text").trim().ifBlank {
+                    buildString {
+                        words.forEachIndexed { idx, w ->
+                            if (idx > 0 && w.spaceBefore) append(' ')
+                            append(w.text)
                         }
                     }
                 }
+                if (lineText.isNotBlank()) {
+                    outLines.add(
+                        SyncedLyricLine(
+                            timeMs = startMs,
+                            text = lineText,
+                            endTimeMs = endMs,
+                            words = words,
+                            singer = singer,
+                            isBackground = isBg
+                        )
+                    )
+                }
             }
-            val plain = json.optString("plainLyrics").ifBlank { json.optString("lyrics") }.takeIf { it.isNotBlank() }
-            MusicLyricsData(
-                synced = syncedFlag && parsedLines.isNotEmpty(),
-                lines = parsedLines,
-                plainLyrics = plain,
+            if (outLines.isEmpty()) null
+            else MusicLyricsData(
+                synced = true,
+                lines = outLines.sortedBy { it.timeMs },
+                plainLyrics = outLines.joinToString("\n") { it.text },
                 hasWordSync = detectedWordSync,
-                provider = providerName
+                provider = "LyricsPlus"
             )
         } catch (_: Exception) {
-            MusicLyricsData()
+            null
         }
+    }
+
+    suspend fun getMusicLyrics(track: MusicTrack): MusicLyricsData = coroutineScope {
+        val cleanTitle = track.title
+            .replace(Regex("""\s*[\(\[]\s*(?:feat|ft|official|lyric|video|audio|remix|version|live|remaster|from|soundtrack|explicit|clean)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+[-–—]\s+(?:official|lyric|audio|video|from|remaster).*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { track.title }
+        val primaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty().trim()
+        val durParam = if (track.durationSec > 0) "&duration=${track.durationSec}" else ""
+        val albumParam = if (track.album.isNotBlank()) "&album=${encode(track.album)}" else ""
+
+        // Query Metrolist backend + direct on-device BetterLyrics & LyricsPlus concurrently so accurate word-synced lyrics arrive fast
+        val backendDeferred = async {
+            val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}&id=${encode(track.id)}$durParam$albumParam"
+            val body = getText(url, 8) ?: return@async null
+            try {
+                val json = JSONObject(body)
+                val syncedFlag = json.optBoolean("synced", false)
+                val hasWordSyncFlag = json.optBoolean("hasWordSync", false)
+                val providerName = json.optString("provider", "")
+                var detectedWordSync = hasWordSyncFlag
+                val parsedLines = buildList {
+                    val arr = json.optJSONArray("lines")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val tSec = obj.optDouble("time", 0.0)
+                            val tMs = (tSec * 1000.0).toLong().coerceAtLeast(0L)
+                            val endSec = if (obj.has("endTime") && !obj.isNull("endTime")) obj.optDouble("endTime", -1.0) else -1.0
+                            val endMs = if (endSec > tSec) (endSec * 1000.0).toLong() else null
+                            val text = obj.optString("text").trim()
+                            val singer = obj.optString("singer").takeIf { it.isNotBlank() && it != "null" }
+                            val isBg = obj.optBoolean("isBackground", false)
+                            val wordsList = buildList {
+                                val wArr = obj.optJSONArray("words")
+                                if (wArr != null) {
+                                    for (wIdx in 0 until wArr.length()) {
+                                        val wObj = wArr.optJSONObject(wIdx) ?: continue
+                                        val wText = wObj.optString("text").trim()
+                                        if (wText.isBlank()) continue
+                                        val wtSec = wObj.optDouble("time", tSec)
+                                        val wEndSec = if (wObj.has("endTime") && !wObj.isNull("endTime")) wObj.optDouble("endTime", -1.0) else -1.0
+                                        val spaceBefore = if (wObj.has("spaceBefore") && !wObj.isNull("spaceBefore")) {
+                                            wObj.optBoolean("spaceBefore", true)
+                                        } else {
+                                            wIdx > 0
+                                        }
+                                        add(
+                                            LyricWord(
+                                                text = wText,
+                                                timeMs = (wtSec * 1000.0).toLong().coerceAtLeast(0L),
+                                                endTimeMs = if (wEndSec > wtSec) (wEndSec * 1000.0).toLong() else null,
+                                                spaceBefore = if (wIdx == 0) false else spaceBefore
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            if (wordsList.isNotEmpty()) detectedWordSync = true
+                            if (text.isNotBlank()) {
+                                add(
+                                    SyncedLyricLine(
+                                        timeMs = tMs,
+                                        text = text,
+                                        endTimeMs = endMs,
+                                        words = wordsList,
+                                        singer = singer,
+                                        isBackground = isBg
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                val plain = json.optString("plainLyrics").ifBlank { json.optString("lyrics") }.takeIf { it.isNotBlank() }
+                MusicLyricsData(
+                    synced = syncedFlag && parsedLines.isNotEmpty(),
+                    lines = parsedLines,
+                    plainLyrics = plain,
+                    hasWordSync = detectedWordSync,
+                    provider = providerName
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val boiduDeferred = async {
+            val boiduUrl = buildString {
+                append("https://lyrics-api.boidu.dev/getLyrics?s=${encode(cleanTitle)}&a=${encode(primaryArtist)}")
+                if (track.durationSec > 0) append("&d=${track.durationSec}")
+                if (track.album.isNotBlank()) append("&al=${encode(track.album)}")
+            }
+            val raw = getText(boiduUrl, 5) ?: return@async null
+            try {
+                val ttml = JSONObject(raw).optString("ttml")
+                if (ttml.isNotBlank()) parseDirectTtmlLyrics(ttml) else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val lyricsPlusDeferred = async {
+            val lpUrl = buildString {
+                append("https://lyricsplus.binimum.org/v2/lyrics/get?title=${encode(cleanTitle)}&artist=${encode(primaryArtist)}")
+                if (track.durationSec > 0) append("&duration=${track.durationSec}")
+                if (track.album.isNotBlank()) append("&album=${encode(track.album)}")
+                append("&source=apple,lyricsplus,musixmatch,spotify,musixmatch-word")
+            }
+            val raw = getText(lpUrl, 5) ?: return@async null
+            parseLyricsPlusJson(raw)
+        }
+
+        val directBoidu = boiduDeferred.await()
+        if (directBoidu != null && directBoidu.hasWordSync && directBoidu.lines.isNotEmpty()) {
+            backendDeferred.cancel()
+            lyricsPlusDeferred.cancel()
+            return@coroutineScope directBoidu
+        }
+        val directPlus = lyricsPlusDeferred.await()
+        if (directPlus != null && directPlus.hasWordSync && directPlus.lines.isNotEmpty()) {
+            backendDeferred.cancel()
+            return@coroutineScope directPlus
+        }
+
+        val backendRes = backendDeferred.await()
+        if (backendRes != null && backendRes.lines.isNotEmpty()) {
+            if (backendRes.hasWordSync) return@coroutineScope backendRes
+            // Prefer real word-synced TTML if either direct provider returned synced lines without word-sync flag
+            if (directBoidu != null && directBoidu.lines.isNotEmpty()) return@coroutineScope directBoidu
+            if (directPlus != null && directPlus.lines.isNotEmpty()) return@coroutineScope directPlus
+            return@coroutineScope backendRes
+        }
+        directBoidu ?: directPlus ?: MusicLyricsData()
     }
 
     // ==================== PROVIDER HEALTH & SERVER STATUS ====================

@@ -166,11 +166,13 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                                     .tag(ProbeTiming::class.java, timing)
                                 safeHeaders.forEach { (key, value) -> headReq.header(key, value) }
                                 sharedProbeClient.newCall(headReq.build()).execute().use { headRes ->
+                                    val headCt = headRes.header("Content-Type").orEmpty().lowercase()
+                                    val okHead = headRes.isSuccessful && !headCt.contains("text/html")
                                     return@withContext source.copy(
                                         pingMs = headerTimeMs,
                                         connectMs = connectMs,
                                         responseMs = headerTimeMs,
-                                        isReachable = headRes.isSuccessful
+                                        isReachable = okHead
                                     )
                                 }
                             }
@@ -182,25 +184,47 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                                     isReachable = false
                                 )
                             }
+                            val ct = response.header("Content-Type").orEmpty().lowercase()
                             var bytesRead = 0L
+                            var detectedFormat = source.format
+                            var isHtmlOrJson = false
                             val readStartedAt = System.nanoTime()
                             response.body?.byteStream()?.use { input ->
                                 val buffer = ByteArray(16 * 1024)
+                                var firstChunkChecked = false
                                 while (bytesRead < 64L * 1024L) {
                                     val remaining = (64L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
                                     val count = input.read(buffer, 0, remaining)
                                     if (count <= 0) break
+                                    if (!firstChunkChecked) {
+                                        firstChunkChecked = true
+                                        val headStr = String(buffer, 0, minOf(count, 2048), Charsets.UTF_8)
+                                            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                                        val isHls = headStr.startsWith("#EXTM3U", ignoreCase = true)
+                                        val isDash = headStr.contains("<MPD", ignoreCase = true)
+                                        if (isHls) detectedFormat = "hls"
+                                        else if (isDash) detectedFormat = "dash"
+                                        isHtmlOrJson = !isHls && !isDash && (
+                                            ct.contains("text/html") ||
+                                                ct.contains("application/json") ||
+                                                headStr.startsWith("<!doctype", ignoreCase = true) ||
+                                                headStr.startsWith("<html", ignoreCase = true) ||
+                                                headStr.startsWith("{\"error\"", ignoreCase = true)
+                                            )
+                                        if (isHtmlOrJson) break
+                                    }
                                     bytesRead += count
                                 }
                             }
                             val elapsedMs = ((System.nanoTime() - readStartedAt) / 1_000_000L).coerceAtLeast(1L)
-                            val speed = if (bytesRead > 0L) (bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L) else 0L
+                            val speed = if (!isHtmlOrJson && bytesRead > 0L) (bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L) else 0L
                             source.copy(
+                                format = detectedFormat,
                                 pingMs = headerTimeMs,
                                 connectMs = connectMs,
                                 responseMs = headerTimeMs,
                                 speedKbps = speed,
-                                isReachable = bytesRead > 0L || response.isSuccessful
+                                isReachable = !isHtmlOrJson && (bytesRead > 0L || response.isSuccessful)
                             )
                         }
                     } catch (_: Exception) {
@@ -237,16 +261,36 @@ private fun websiteSourceType(source: StreamSource): String {
     if (source.id.startsWith("stremio-", true)) return "Stremio"
     return if (!source.url.contains("remux=1", true) && !source.format.equals("embed", true) && !source.format.equals("youtube", true)) "Direct" else "Other"
 }
+private fun parseSizeGb(sizeLabel: String?): Double? {
+    val raw = sizeLabel?.trim().orEmpty()
+    if (raw.isBlank()) return null
+    val match = Regex("(\\d+(?:\\.\\d+)?)\\s*(gb|gib|mb|mib|tb|tib)", RegexOption.IGNORE_CASE).find(raw)
+        ?: return null
+    val num = match.groupValues[1].toDoubleOrNull() ?: return null
+    return when (match.groupValues[2].lowercase()) {
+        "tb", "tib" -> num * 1024.0
+        "gb", "gib" -> num
+        "mb", "mib" -> num / 1024.0
+        else -> null
+    }
+}
+
 private fun isDirectMp4Source(source: StreamSource): Boolean {
     val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true) || source.url.contains("infoHash=", true)
     if (p2p) return false
     val lowUrl = source.url.lowercase()
     val fmt = source.format.lowercase()
-    val hls = fmt == "hls" || lowUrl.contains(".m3u8") || lowUrl.contains("chunklist")
+    val hay = "${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
+    val hls = fmt == "hls" || lowUrl.contains(".m3u8") || lowUrl.contains("chunklist") ||
+        Regex("/(?:master|playlist)\\.txt(?:\\?|$|&)", RegexOption.IGNORE_CASE).containsMatchIn(lowUrl) ||
+        (lowUrl.contains("ferb.st/") && lowUrl.contains(".txt"))
     val dash = fmt == "dash" || lowUrl.contains(".mpd")
-    val mkv = fmt == "mkv" || lowUrl.contains(".mkv")
+    val mkv = fmt == "mkv" || lowUrl.contains(".mkv") ||
+        hay.contains(".mkv") || hay.contains("remux") || hay.contains("truehd") || hay.contains("dts-hd")
     val remux = lowUrl.contains("remux=1")
+    val sizeGb = parseSizeGb(source.sizeLabel) ?: parseSizeGb(source.label)
     if (hls || dash || mkv || remux) return false
+    if (sizeGb != null && sizeGb > 8.5 && !lowUrl.contains(".mp4")) return false
     return fmt == "mp4" ||
         lowUrl.contains(".mp4") ||
         lowUrl.contains(".m4v") ||
@@ -370,10 +414,12 @@ private fun hasHindiAudio(source: StreamSource): Boolean =
 private fun autoplayFormatPriority(source: StreamSource): Int {
     val lowUrl = source.url.lowercase()
     val fmt = source.format.lowercase()
+    val disguisedHls = Regex("/(?:master|playlist)\\.txt(?:\\?|$|&)", RegexOption.IGNORE_CASE).containsMatchIn(lowUrl) ||
+        (lowUrl.contains("ferb.st/") && lowUrl.contains(".txt"))
     return when {
         lowUrl.contains("remux=1") -> 3
         isDirectMp4Source(source) -> 0
-        fmt == "hls" || lowUrl.contains(".m3u8") || lowUrl.contains("chunklist") -> 1
+        fmt == "hls" || lowUrl.contains(".m3u8") || lowUrl.contains("chunklist") || disguisedHls -> 1
         fmt == "mkv" || lowUrl.contains(".mkv") -> 2
         fmt == "dash" || lowUrl.contains(".mpd") -> 3
         else -> 2
@@ -399,6 +445,17 @@ private fun qualityPreferenceMatch(source: StreamSource, preferredQuality: Strin
     return if (matched) 0 else 1
 }
 
+private fun sizeStartupPenalty(source: StreamSource, preferredQuality: String): Int {
+    val prefQ = preferredQuality.lowercase()
+    if (prefQ.contains("4k") || prefQ.contains("2160")) return 0
+    val gb = parseSizeGb(source.sizeLabel) ?: parseSizeGb(source.label) ?: return 1
+    return when {
+        gb <= 5.5 -> 0
+        gb <= 10.0 -> 1
+        else -> 2
+    }
+}
+
 private fun rankAutoplaySources(
     sources: List<StreamSource>,
     preferHindi: Boolean,
@@ -407,8 +464,6 @@ private fun rankAutoplaySources(
     sources.sortedWith(
         compareBy<StreamSource> { autoplayTier(it) } // Tier 0-4 are direct, Tier 5 is P2P!
             .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
-            .thenBy { autoplayFormatPriority(it) } // Direct MP4 first!
-            .thenBy { qualityPreferenceMatch(it, preferredQuality) }
             .thenBy {
                 when (it.isReachable) {
                     true -> 0
@@ -416,6 +471,9 @@ private fun rankAutoplaySources(
                     false -> 2
                 }
             }
+            .thenBy { autoplayFormatPriority(it) } // Direct MP4 first!
+            .thenBy { sizeStartupPenalty(it, preferredQuality) }
+            .thenBy { qualityPreferenceMatch(it, preferredQuality) }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
@@ -495,9 +553,9 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 3_200L,
-    directFallbackTimeoutMs: Long = 650L,
-    initialSourceTimeoutMs: Long = 5_500L
+    plavioWaitTimeoutMs: Long = 6_500L,
+    directFallbackTimeoutMs: Long = 750L,
+    initialSourceTimeoutMs: Long = 7_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -553,13 +611,86 @@ suspend fun resolveBestAutoplayStream(
     }
 }
 
+private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): List<StreamSource> = coroutineScope {
+    val probeTimeoutClient = sharedProbeClient.newBuilder()
+        .connectTimeout(2200, TimeUnit.MILLISECONDS)
+        .readTimeout(2200, TimeUnit.MILLISECONDS)
+        .build()
+    val targets = candidates.withIndex().filter { (_, src) ->
+        !isP2pSource(src) &&
+            !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
+            src.url.startsWith("http", ignoreCase = true)
+    }.take(5)
+    if (targets.isEmpty()) return@coroutineScope candidates
+
+    val probedMap = targets.map { (idx, src) ->
+        async(Dispatchers.IO) {
+            val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(src.url, src.headers)
+            val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+            val timing = ProbeTiming()
+            val startedAt = System.nanoTime()
+            val updated = try {
+                val req = Request.Builder()
+                    .url(cleanUrl)
+                    .get()
+                    .header("Range", "bytes=0-2047")
+                    .tag(ProbeTiming::class.java, timing)
+                    .apply { safeHeaders.forEach { (k, v) -> header(k, v) } }
+                    .build()
+                probeTimeoutClient.newCall(req).execute().use { res ->
+                    val elapsedMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
+                    val ct = res.header("Content-Type").orEmpty().lowercase()
+                    val buf = ByteArray(2048)
+                    val read = try { res.body?.byteStream()?.read(buf) ?: 0 } catch (_: Exception) { 0 }
+                    val head = if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
+                    val isHlsManifest = head.startsWith("#EXTM3U", ignoreCase = true)
+                    val isDashManifest = head.contains("<MPD", ignoreCase = true)
+                    val isHtmlOrJson = !isHlsManifest && !isDashManifest && (
+                        ct.contains("text/html") ||
+                            ct.contains("application/json") ||
+                            head.startsWith("<!doctype", ignoreCase = true) ||
+                            head.startsWith("<html", ignoreCase = true) ||
+                            head.startsWith("{\"error\"", ignoreCase = true)
+                        )
+                    val resolvedFormat = when {
+                        isHlsManifest -> "hls"
+                        isDashManifest -> "dash"
+                        else -> src.format
+                    }
+                    when {
+                        (res.isSuccessful || res.code == 206) && !isHtmlOrJson ->
+                            src.copy(
+                                format = resolvedFormat,
+                                pingMs = elapsedMs,
+                                connectMs = timing.connectMs.takeIf { it >= 0L },
+                                responseMs = elapsedMs,
+                                isReachable = true
+                            )
+                        res.code in listOf(401, 403, 405, 416, 501) && isHtmlOrJson ->
+                            src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = false)
+                        res.code in listOf(405, 416, 501) ->
+                            src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = true)
+                        else ->
+                            src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = false)
+                    }
+                }
+            } catch (_: Exception) {
+                src.copy(isReachable = false)
+            }
+            idx to updated
+        }
+    }.awaitAll().toMap()
+
+    candidates.mapIndexed { idx, src -> probedMap[idx] ?: src }
+}
+
 private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 3_200L,
-    directFallbackTimeoutMs: Long = 650L,
-    initialSourceTimeoutMs: Long = 5_500L
+    plavioWaitTimeoutMs: Long = 6_500L,
+    directFallbackTimeoutMs: Long = 750L,
+    initialSourceTimeoutMs: Long = 7_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -602,9 +733,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val now = System.currentTimeMillis()
             val deadline = when {
                 allowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
-                hasHindiDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstHindiDirectAt ?: now) + 450L)
-                hasPlavioDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 600L)
-                hasAnyDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 950L)
+                hasHindiDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstHindiDirectAt ?: now) + 550L)
+                hasPlavioDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 650L)
+                hasAnyDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 1_100L)
                 !latest.plavioCompleted -> startedAt + maxOf(plavioWaitTimeoutMs, initialSourceTimeoutMs)
                 // Only P2P sources exist so far — wait full window for Nuvio Fast-Lane / CloudStream direct streams!
                 else -> startedAt + initialSourceTimeoutMs
@@ -634,8 +765,14 @@ private suspend fun resolveBestAutoplayStreamUncached(
     if (available.isEmpty()) return@coroutineScope null
 
     val hasHindi = available.any(::hasHindiAudio)
-    val ordered = rankAutoplaySources(available, preferHindi = hasHindi, preferredQuality = preferredQuality)
-    val selected = ordered.firstOrNull { it.isReachable != false } ?: ordered.firstOrNull()
+    val initialOrdered = rankAutoplaySources(available, preferHindi = hasHindi, preferredQuality = preferredQuality)
+    val probedList = withTimeoutOrNull(2_400L) {
+        probeTopAutoplayCandidates(initialOrdered)
+    } ?: initialOrdered
+    val ordered = rankAutoplaySources(probedList, preferHindi = hasHindi, preferredQuality = preferredQuality)
+    val selected = ordered.firstOrNull { it.isReachable == true }
+        ?: ordered.firstOrNull { it.isReachable != false }
+        ?: ordered.firstOrNull()
         ?: return@coroutineScope null
     AutoplayStreamSelection(selected, ordered, latest.subtitles)
 }
