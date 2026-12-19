@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.336",
-  "latestVersionCode": 336,
+  "latestVersion": "1.2.338",
+  "latestVersionCode": 338,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.336-336/AVOPLAY.apk",
-  "sha256": "3b15ef9163819ae973046167b6c800c14d959bff7f155af7694e17a07f7059b7",
-  "fileSizeBytes": 21163163,
-  "releaseNotes": "• feat: optimize playback buffer settings and enhance live tv error handling\n• feat(player): add DoH, cache management, and skip intro updates\n• feat(streams): optimize stream filtering and torrent fast-start playback",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.338-338/AVOPLAY.apk",
+  "sha256": "573b56d146ba21d0845bacf94ad9fb4ab00d035c376b35b634cb8acd81de1f72",
+  "fileSizeBytes": 21179547,
+  "releaseNotes": "• fix(ui): import rememberLazyListState in LiveTvScreen\n• fix(player): enhance robustness of stream validation and DRM parsing\n• feat: optimize playback buffer settings and enhance live tv error handling",
   "forceUpdate": false,
-  "updatedAt": "2026-12-19T12:34:36.860Z"
+  "updatedAt": "2026-12-19T13:05:45.890Z"
 }
