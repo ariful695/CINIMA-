@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.344",
-  "latestVersionCode": 344,
+  "latestVersion": "1.2.345",
+  "latestVersionCode": 345,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.344-344/AVOPLAY.apk",
-  "sha256": "ec8fa01886bb30219bafca64ba327b16719c5766380ffbbcb26db190a9ff16de",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.345-345/AVOPLAY.apk",
+  "sha256": "8a1051fba6c57f4c8eb99e6e58f330929eec63418c02c12e72c8d4775dd9d459",
   "fileSizeBytes": 21233663,
-  "releaseNotes": "• refactor(livetv): extract RefreshOrbIcon and remove unused animation\n• feat(live-tv): improve live stream parsing and UI\n• refactor(ui): remove theme accents and update rank numeral colors",
+  "releaseNotes": "• fix(android): align lyrics animation with Metrolist\n• refactor(livetv): extract RefreshOrbIcon and remove unused animation\n• feat(live-tv): improve live stream parsing and UI",
   "forceUpdate": false,
-  "updatedAt": "2026-12-19T16:00:44.017Z"
+  "updatedAt": "2026-12-19T16:32:08.451Z"
 }
