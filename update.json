@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.341",
-  "latestVersionCode": 341,
+  "latestVersion": "1.2.342",
+  "latestVersionCode": 342,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.341-341/AVOPLAY.apk",
-  "sha256": "d180710a880e32add6f1d1341b4340d73ddc484da378662b39ddd9eb8cf205a0",
-  "fileSizeBytes": 21233663,
-  "releaseNotes": "• refactor(ui): update default theme to obsidian and enhance ui styling\n• feat(player): add live feed language detection and P2P setting migration\n• feat(player): improve HLS format detection and optimize lyrics animations",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.342-342/AVOPLAY.apk",
+  "sha256": "4fa5020242554100b66866a97e06f8581bc65b6215fddd2e13595f3b4e427c9b",
+  "fileSizeBytes": 21233667,
+  "releaseNotes": "• refactor(ui): remove theme accents and update rank numeral colors\n• refactor(ui): update default theme to obsidian and enhance ui styling\n• feat(player): add live feed language detection and P2P setting migration",
   "forceUpdate": false,
-  "updatedAt": "2026-12-19T15:14:20.526Z"
+  "updatedAt": "2026-12-19T15:39:06.669Z"
 }
