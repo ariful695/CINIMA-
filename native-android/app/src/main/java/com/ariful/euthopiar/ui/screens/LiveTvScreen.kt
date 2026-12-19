@@ -547,6 +547,9 @@ fun LiveTvScreen(
                 playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()
                 events = repository.mergeLiveEventsWithChannels(baseEvents, chList)
             } catch (_: Exception) {
+                if (events.isEmpty() && channels.isEmpty()) {
+                    Toast.makeText(context, "Unable to reach Live TV server. Tap Retry.", Toast.LENGTH_SHORT).show()
+                }
             } finally {
                 loading = false
                 channelsLoading = false
@@ -1089,7 +1092,7 @@ fun LiveTvScreen(
         // 2. Filter channels matching active category / network / search terms
         val filtered = channels.filter { ch ->
             if (selectedNetworkId != null && getNormalizedSourceKey(ch) != selectedNetworkId) return@filter false
-            val matchesCat = if (terms.isNotEmpty() || selectedCategoryId == null || selectedCategoryId == "Favorites") {
+            val matchesCat = if (terms.isNotEmpty() || selectedCategoryId == null) {
                 true
             } else {
                 channelMatchesCategory(ch, selectedCategoryId!!, favoriteChannelIds)

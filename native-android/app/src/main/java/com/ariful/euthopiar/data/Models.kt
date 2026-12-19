@@ -532,7 +532,7 @@ object DefaultProviders {
     val STREMIO_ADDONS = listOf(
         ProviderConfig(
             id = "stremio-plaviohd",
-            name = "PlavioHD (Hindi, Dual & English)",
+            name = "PALVIO HD (Plavio · Hindi, Dual & English)",
             author = "Plavio",
             description = "Direct HTTPS HD Hindi, Dual-Audio Hindi+ & English movies, series and anime.",
             manifestUrl = "https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json",

@@ -1046,7 +1046,7 @@ fun SettingsScreen(
                                 onSelect = { onSelectBufferMb(it.substringBefore(" ").toIntOrNull() ?: 50) }
                             )
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            EuthopiarStepperRow("Startup prebuffer", "Initial buffer before playback begins", startupPrebufferSeconds, "s", 2, 15, 1, controlBgColor, hairlineColor) {
+                            EuthopiarStepperRow("Startup prebuffer", "1s = instant direct start (250ms), higher waits longer", startupPrebufferSeconds, "s", 1, 15, 1, controlBgColor, hairlineColor) {
                                 startupPrebufferSeconds = it; prefs.setStartupPrebufferSeconds(it)
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
@@ -2908,7 +2908,7 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     prefs.resetPlaybackDefaults()
                     onSelectQuality("Auto"); onSelectBufferMb(50)
-                    startupPrebufferSeconds = 5; playerLoadingAnimation = true
+                    startupPrebufferSeconds = 1; playerLoadingAnimation = true
                     hardwareAccel = true; playerDecoderMode = "AUTO"; playerAspectRatio = "FIT"
                     smartFailover = true; audioPassthrough = false; allowP2p = true
                     p2pEnableUpload = true; p2pHideStats = false

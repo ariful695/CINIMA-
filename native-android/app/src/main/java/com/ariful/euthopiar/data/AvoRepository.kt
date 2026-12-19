@@ -219,7 +219,13 @@ class AvoRepository(private val prefs: AppPreferences) {
             URLEncoder.encode(v, StandardCharsets.UTF_8.name())
     }
 
-    private suspend fun getText(url: String, timeoutReadSec: Long = 22): String? = withContext(Dispatchers.IO) {
+    private data class HttpTextResult(
+        val body: String?,
+        val statusCode: Int = 0,
+        val retryAfterSec: Int = 0
+    )
+
+    private suspend fun getTextWithStatus(url: String, timeoutReadSec: Long = 22): HttpTextResult = withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder()
                 .url(url)
@@ -239,13 +245,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                     .build()
             }
             customClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@withContext null
-                res.body?.string()
+                val retryAfter = res.header("Retry-After")?.trim()?.toIntOrNull()?.coerceIn(1, 15) ?: 0
+                if (!res.isSuccessful) {
+                    return@withContext HttpTextResult(null, res.code, retryAfter)
+                }
+                HttpTextResult(res.body?.string(), res.code, retryAfter)
             }
         } catch (_: Exception) {
-            null
+            HttpTextResult(null, 0, 0)
         }
     }
+
+    private suspend fun getText(url: String, timeoutReadSec: Long = 22): String? =
+        getTextWithStatus(url, timeoutReadSec).body
 
     private suspend fun postJson(url: String, jsonBody: String, timeoutReadSec: Long = 24): String? =
         withContext(Dispatchers.IO) {
@@ -1069,37 +1081,72 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
+        val isCncVerse = addon.id.equals("stremio-cncverse", true) || cleanBase.contains("cncverse", true)
+        val cacheTtlMs = if (isCncVerse) 30 * 60 * 1000L else STREMIO_CACHE_TTL_MS
+        val proxyTimeoutSec = if (isCncVerse) 12L else 8L
+        val raceTimeoutMs = if (isCncVerse) 11_500L else 7_500L
+
         suspend fun trySegments(segs: List<String>): String? = coroutineScope {
             val now = System.currentTimeMillis()
             for (seg in segs) {
                 if (!attemptedSegs.add(seg)) continue
                 val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
                 val cached = sharedStremioBodyCache[endpointUrl]
-                val candidateBody = if (cached != null && now - cached.first < STREMIO_CACHE_TTL_MS) {
-                    cached.second
-                } else if (isFastPriorityDirect) {
+                if (cached != null && now - cached.first < cacheTtlMs) {
+                    if (hasValidStreams(cached.second)) return@coroutineScope cached.second
+                    continue
+                }
+                val candidateBody = if (isFastPriorityDirect) {
                     val proxyEndpoint = "${baseUrl()}/api/proxy?url=${encode(endpointUrl)}"
-                    if (hostLower.isNotBlank() && hostLower in proxyPreferredStremioHosts) {
+                    if (isCncVerse) {
+                        // CNCVerse tightly rate-limits concurrent hits (HTTP 429). Send a single proxy request first
+                        // (backend proxy often hits a warm edge IP and handles the ~450KB payload cleanly), then fall back once.
+                        val pxRes = getTextWithStatus(proxyEndpoint, proxyTimeoutSec)
+                        var winner = pxRes.body
+                        if (hasValidStreams(winner)) {
+                            if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
+                        } else if (pxRes.statusCode == 429) {
+                            if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
+                            // Single fallback to direct (non-concurrent to avoid doubling 429s)
+                            val dirRes = getTextWithStatus(endpointUrl, directTimeoutSec)
+                            if (hasValidStreams(dirRes.body)) {
+                                winner = dirRes.body
+                            } else if (dirRes.statusCode == 429) {
+                                // Both proxy & direct are rate-limited right now — stop burning more segments!
+                                return@coroutineScope null
+                            }
+                        } else {
+                            val dirRes = getTextWithStatus(endpointUrl, directTimeoutSec)
+                            if (hasValidStreams(dirRes.body)) {
+                                winner = dirRes.body
+                            } else if (dirRes.statusCode == 429 && hostLower.isNotBlank()) {
+                                proxyPreferredStremioHosts.add(hostLower)
+                                return@coroutineScope null
+                            }
+                        }
+                        if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
+                        winner
+                    } else if (hostLower.isNotBlank() && hostLower in proxyPreferredStremioHosts) {
                         val race = CompletableDeferred<String?>()
                         val remaining = java.util.concurrent.atomic.AtomicInteger(2)
                         val proxyJob = launch {
-                            val res = getText(proxyEndpoint, 8)
-                            if (hasValidStreams(res)) {
-                                race.complete(res)
+                            val res = getTextWithStatus(proxyEndpoint, proxyTimeoutSec)
+                            if (hasValidStreams(res.body)) {
+                                race.complete(res.body)
                             } else if (remaining.decrementAndGet() == 0) {
                                 race.complete(null)
                             }
                         }
                         val directJob = launch {
-                            val res = getText(endpointUrl, directTimeoutSec)
-                            if (hasValidStreams(res)) {
+                            val res = getTextWithStatus(endpointUrl, directTimeoutSec)
+                            if (hasValidStreams(res.body)) {
                                 proxyPreferredStremioHosts.remove(hostLower)
-                                race.complete(res)
+                                race.complete(res.body)
                             } else if (remaining.decrementAndGet() == 0) {
                                 race.complete(null)
                             }
                         }
-                        val winner = withTimeoutOrNull(7_500L) { race.await() }
+                        val winner = withTimeoutOrNull(raceTimeoutMs) { race.await() }
                         proxyJob.cancel()
                         directJob.cancel()
                         if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
@@ -1107,11 +1154,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                     } else {
                         // Hedge direct vs backend proxy after a fast 350ms (PALVIO HD) / 500ms head start, then first winner completes immediately
                         val hedgeDelayMs = if (isPlavio) 350L else 500L
-                        val directJob = async { getText(endpointUrl, directTimeoutSec) }
-                        var winner = withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
+                        val directJob = async { getTextWithStatus(endpointUrl, directTimeoutSec) }
+                        val fastRes = withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
+                        var winner = fastRes?.body
                         if (!hasValidStreams(winner)) {
                             if (directJob.isCompleted) {
-                                winner = getText(proxyEndpoint, 8)
+                                if (fastRes?.statusCode == 429 && hostLower.isNotBlank()) {
+                                    proxyPreferredStremioHosts.add(hostLower)
+                                }
+                                val pxRes = getTextWithStatus(proxyEndpoint, proxyTimeoutSec)
+                                winner = pxRes.body
                                 if (hasValidStreams(winner) && hostLower.isNotBlank()) {
                                     proxyPreferredStremioHosts.add(hostLower)
                                 }
@@ -1120,22 +1172,25 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 val remaining = java.util.concurrent.atomic.AtomicInteger(2)
                                 val dWatcher = launch {
                                     val res = runCatching { directJob.await() }.getOrNull()
-                                    if (hasValidStreams(res)) {
-                                        race.complete(res)
-                                    } else if (remaining.decrementAndGet() == 0) {
-                                        race.complete(null)
+                                    if (hasValidStreams(res?.body)) {
+                                        race.complete(res?.body)
+                                    } else {
+                                        if (res?.statusCode == 429 && hostLower.isNotBlank()) {
+                                            proxyPreferredStremioHosts.add(hostLower)
+                                        }
+                                        if (remaining.decrementAndGet() == 0) race.complete(null)
                                     }
                                 }
                                 val proxyJob = launch {
-                                    val res = getText(proxyEndpoint, 8)
-                                    if (hasValidStreams(res)) {
+                                    val res = getTextWithStatus(proxyEndpoint, proxyTimeoutSec)
+                                    if (hasValidStreams(res.body)) {
                                         if (hostLower.isNotBlank()) proxyPreferredStremioHosts.add(hostLower)
-                                        race.complete(res)
+                                        race.complete(res.body)
                                     } else if (remaining.decrementAndGet() == 0) {
                                         race.complete(null)
                                     }
                                 }
-                                winner = withTimeoutOrNull(7_500L) { race.await() }
+                                winner = withTimeoutOrNull(raceTimeoutMs) { race.await() }
                                 dWatcher.cancel()
                                 proxyJob.cancel()
                                 directJob.cancel()
@@ -1147,8 +1202,15 @@ class AvoRepository(private val prefs: AppPreferences) {
                         winner
                     }
                 } else {
-                    val directBody = getText(endpointUrl, directTimeoutSec)
-                    val fetched = directBody ?: getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", 8)
+                    val directRes = getTextWithStatus(endpointUrl, directTimeoutSec)
+                    val fetched = if (hasValidStreams(directRes.body)) {
+                        directRes.body
+                    } else {
+                        if (directRes.statusCode == 429 && hostLower.isNotBlank()) {
+                            proxyPreferredStremioHosts.add(hostLower)
+                        }
+                        getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", proxyTimeoutSec)
+                    }
                     if (hasValidStreams(fetched)) {
                         sharedStremioBodyCache[endpointUrl] = now to fetched!!
                     }
@@ -1657,31 +1719,66 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             } else null
 
-            // Wave 0 (Highest Priority): ALL Direct Stream Providers (PALVIO HD, CNCVerse, DesiFlix, HdHub, Raghav, HiAnime) fire immediately at t=0ms
+            // Wave 0 (Highest Priority): Fire PALVIO HD IMMEDIATELY at t=0ms with tmdb: (verified HTTP 200),
+            // without waiting on imdbJob.await()! Fire other direct providers as soon as imdbId resolves (short 2.2s cap).
             if (directStremioAddons.isNotEmpty()) {
-                launch {
-                    val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
-                    val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
-                    val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
-                        { epMappingJob.await() }
-                    } else null
-                    val directGate = Semaphore(8)
-                    directStremioAddons.map { addon ->
-                        async {
-                            directGate.withPermit {
-                                try {
-                                    val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, lazyEpMap)
-                                    if (list.isNotEmpty()) {
-                                        emitBatch(list, emptyList(), forceEmit = true)
+                val plavioAddons = directStremioAddons.filter {
+                    it.id.equals("stremio-plaviohd", true) || it.manifestUrl.contains("plavio", true)
+                }
+                val otherDirectAddons = directStremioAddons.filterNot { it in plavioAddons }
+                if (plavioAddons.isEmpty()) {
+                    plavioCompleted.set(true)
+                } else {
+                    launch {
+                        val quickImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                            ?: withTimeoutOrNull(450L) { imdbJob.await() }
+                        val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb)
+                        val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
+                            { epMappingJob.await() }
+                        } else null
+                        try {
+                            plavioAddons.map { addon ->
+                                async {
+                                    try {
+                                        val list = queryStremioAddon(addon, target, quickImdb, initialEpMap, lazyEpMap)
+                                        if (list.isNotEmpty()) {
+                                            emitBatch(list, emptyList(), forceEmit = true)
+                                        }
+                                    } catch (_: Exception) {
                                     }
-                                } catch (_: Exception) {
+                                }
+                            }.awaitAll()
+                        } finally {
+                            plavioCompleted.set(true)
+                            emitBatch(emptyList(), emptyList(), forceEmit = true)
+                        }
+                    }
+                }
+
+                if (otherDirectAddons.isNotEmpty()) {
+                    launch {
+                        val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                            ?: withTimeoutOrNull(2_400L) { imdbJob.await() }
+                        val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
+                        val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
+                            { epMappingJob.await() }
+                        } else null
+                        val directGate = Semaphore(8)
+                        otherDirectAddons.map { addon ->
+                            async {
+                                directGate.withPermit {
+                                    try {
+                                        val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, lazyEpMap)
+                                        if (list.isNotEmpty()) {
+                                            emitBatch(list, emptyList(), forceEmit = true)
+                                        }
+                                    } catch (_: Exception) {
+                                    }
                                 }
                             }
-                        }
-                    }.awaitAll()
-                    plavioCompleted.set(true)
-                    // Send final direct completion signal so UI knows direct wave has finished
-                    emitBatch(emptyList(), emptyList(), forceEmit = true)
+                        }.awaitAll()
+                        emitBatch(emptyList(), emptyList(), forceEmit = true)
+                    }
                 }
             }
 
@@ -2431,27 +2528,34 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            if (catTitles.isEmpty()) {
+            // Always fetch the full playfy_channels.json catalog in parallel with per-genre catalogs:
+            // several genre endpoints (News, SONYLIV, SONY (IND), VZY, Spain) return {"metas":[]},
+            // while playfy_channels.json returns 787 real live channels (Sports, News, Movies, Kids, Music, etc.).
+            val fullCatalogJob = async {
                 val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 14)
-                if (!body.isNullOrBlank()) {
-                    try {
-                        val metas = JSONObject(body).optJSONArray("metas")
-                        return@async parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
-                    } catch (_: Exception) {
-                    }
+                    ?: return@async emptyList<LiveChannel>()
+                try {
+                    val metas = JSONObject(body).optJSONArray("metas")
+                    parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
+                } catch (_: Exception) {
+                    emptyList()
                 }
-                return@async emptyList()
+            }
+
+            if (catTitles.isEmpty()) {
+                return@async fullCatalogJob.await()
             }
 
             val priorityRegex = Regex("sport|cricket|football|soccer|fancode|sony|zee|jio|bangla|india|news|uk|usa|united states|spain|pak|tapmad|toffee|vzy|voot|tataplay|akash|pishow|world|icc|tubi|sun nxt", RegexOption.IGNORE_CASE)
             val prioritized = (catTitles.filter { priorityRegex.containsMatchIn(it) } + catTitles)
                 .distinct()
 
-            val sem = Semaphore(5)
-            prioritized.map { catTitle ->
+            val sem = Semaphore(6)
+            val genreChannels = prioritized.map { catTitle ->
                 async {
                     sem.withPermit {
-                        val catUrl = "${baseUrl()}/api/playfy/catalog/tv/playfy_channels/genre=${encode(catTitle)}.json"
+                        val encodedTitle = encode(catTitle).replace("+", "%20")
+                        val catUrl = "${baseUrl()}/api/playfy/catalog/tv/playfy_channels/genre=$encodedTitle.json"
                         val body = getText(catUrl, 9) ?: return@withPermit emptyList<LiveChannel>()
                         try {
                             val metas = JSONObject(body).optJSONArray("metas")
@@ -2462,6 +2566,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
             }.awaitAll().flatten()
+
+            val fullChannels = fullCatalogJob.await()
+            // Put genre-tagged entries first (keeps authentic network playlistName), then fill every missing channel from fullCatalog
+            genreChannels + fullChannels
         }
 
         // 2. Fetch CricFy Sports Stremio Addon genres concurrently with fast proxy fallback if direct is blocked
@@ -2537,28 +2645,44 @@ class AvoRepository(private val prefs: AppPreferences) {
                 listOf("$cricfyBase/catalog/tv/cricfy_catalog.json" to "CricFy Sports")
             }
 
+            val allTasks = catalogTasks.distinctBy { it.first }
+            suspend fun fetchCricfyTask(catUrl: String, label: String): List<LiveChannel> {
+                val body = if (cricfyDirectBlocked) {
+                    getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 7)
+                } else {
+                    getText(catUrl, 5)
+                        ?: run {
+                            cricfyDirectBlocked = true
+                            getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 7)
+                        }
+                } ?: return emptyList()
+                return try {
+                    val metas = JSONObject(body).optJSONArray("metas")
+                    parseStremioLiveMetas(metas, cricfyBase, label)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+
+            // Probe the first 3 priority genres first; if upstream CricFy returns empty metas across all 3,
+            // short-circuit immediately instead of stalling Live TV load with 35 wasted requests.
+            val probeTasks = allTasks.take(3)
+            val probeResults = probeTasks.map { (catUrl, label) ->
+                async { fetchCricfyTask(catUrl, label) }
+            }.awaitAll().flatten()
+            if (probeResults.isEmpty() && allTasks.size > 3) {
+                return@async emptyList<LiveChannel>()
+            }
+
             val sem = Semaphore(5)
-            catalogTasks.distinctBy { it.first }.map { (catUrl, label) ->
+            val restResults = allTasks.drop(3).map { (catUrl, label) ->
                 async {
                     sem.withPermit {
-                        val body = if (cricfyDirectBlocked) {
-                            getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 8)
-                        } else {
-                            getText(catUrl, 6)
-                                ?: run {
-                                    cricfyDirectBlocked = true
-                                    getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 8)
-                                }
-                        } ?: return@withPermit emptyList<LiveChannel>()
-                        try {
-                            val metas = JSONObject(body).optJSONArray("metas")
-                            parseStremioLiveMetas(metas, cricfyBase, label)
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
+                        fetchCricfyTask(catUrl, label)
                     }
                 }
             }.awaitAll().flatten()
+            probeResults + restResults
         }
 
         allChannels.addAll(cricfyJob.await())
@@ -3086,6 +3210,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 metaId.startsWith("event:", ignoreCase = true) ||
                     metaId.startsWith("playfy:", ignoreCase = true) ||
                     metaId.startsWith("highlight:", ignoreCase = true) -> metaId
+                metaId.startsWith("ev-", ignoreCase = true) -> {
+                    val eventNum = metaId.removePrefix("ev-").substringBefore("-").trim()
+                    if (eventNum.isNotBlank()) "event:$eventNum" else "event:$metaId"
+                }
                 else -> "event:$metaId"
             }
             val encodedEventId = encode(normalizedPlayFyId).replace("+", "%20")

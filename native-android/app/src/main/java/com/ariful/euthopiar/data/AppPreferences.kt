@@ -78,6 +78,15 @@ class AppPreferences(context: Context) {
                 .putBoolean("non_hindi_bn_eng_purged_v2", true)
                 .apply()
         }
+
+        if (!prefs.getBoolean("startup_prebuffer_v2_migrated", false)) {
+            val existing = prefs.getInt("startup_prebuffer_seconds", 1)
+            val editor = prefs.edit().putBoolean("startup_prebuffer_v2_migrated", true)
+            if (existing == 5) {
+                editor.putInt("startup_prebuffer_seconds", 1)
+            }
+            editor.apply()
+        }
     }
 
     private fun saveProfilesInternal(profiles: List<AvoUserProfile>) {
@@ -324,10 +333,10 @@ class AppPreferences(context: Context) {
     }
 
     fun getStartupPrebufferSeconds(): Int =
-        prefs.getInt("startup_prebuffer_seconds", 5).coerceIn(2, 15)
+        prefs.getInt("startup_prebuffer_seconds", 1).coerceIn(1, 15)
 
     fun setStartupPrebufferSeconds(seconds: Int) {
-        prefs.edit().putInt("startup_prebuffer_seconds", seconds.coerceIn(2, 15)).apply()
+        prefs.edit().putInt("startup_prebuffer_seconds", seconds.coerceIn(1, 15)).apply()
     }
 
     fun getPlayerLoadingAnimationEnabled(): Boolean =
@@ -1021,7 +1030,7 @@ class AppPreferences(context: Context) {
     fun resetPlaybackDefaults() {
         setPreferredQuality("Auto")
         setPlayerBufferMb(50)
-        setStartupPrebufferSeconds(5)
+        setStartupPrebufferSeconds(1)
         setPlayerLoadingAnimationEnabled(true)
         setDownloadQuality("Auto")
         prefs.edit()

@@ -495,9 +495,9 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 4_800L,
-    directFallbackTimeoutMs: Long = 900L,
-    initialSourceTimeoutMs: Long = 6_800L
+    plavioWaitTimeoutMs: Long = 3_200L,
+    directFallbackTimeoutMs: Long = 650L,
+    initialSourceTimeoutMs: Long = 5_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -557,9 +557,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 4_800L,
-    directFallbackTimeoutMs: Long = 900L,
-    initialSourceTimeoutMs: Long = 6_800L
+    plavioWaitTimeoutMs: Long = 3_200L,
+    directFallbackTimeoutMs: Long = 650L,
+    initialSourceTimeoutMs: Long = 5_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -602,9 +602,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val now = System.currentTimeMillis()
             val deadline = when {
                 allowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
-                hasHindiDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstHindiDirectAt ?: now) + 850L)
-                hasPlavioDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 1_200L)
-                hasAnyDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 1_800L)
+                hasHindiDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstHindiDirectAt ?: now) + 450L)
+                hasPlavioDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 600L)
+                hasAnyDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 950L)
                 !latest.plavioCompleted -> startedAt + maxOf(plavioWaitTimeoutMs, initialSourceTimeoutMs)
                 // Only P2P sources exist so far — wait full window for Nuvio Fast-Lane / CloudStream direct streams!
                 else -> startedAt + initialSourceTimeoutMs
