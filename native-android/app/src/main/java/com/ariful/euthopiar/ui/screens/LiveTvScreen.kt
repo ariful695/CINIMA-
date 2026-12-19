@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -132,10 +133,12 @@ import com.ariful.euthopiar.ui.components.ResilientUrlImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -379,8 +382,68 @@ private fun liveLanguageBadgeStyle(lang: String): Triple<Color, Color, Color> {
     }
 }
 
+private val CAT_NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
+private val COMBAT_EVENT_REGEX = Regex("combat|wwe|ufc|nxt|mma|boxing", RegexOption.IGNORE_CASE)
+private val CAT_CRICKET_REGEX = Regex(
+    "\\b(cricket|t20|t10|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|il\\s*t20|international league|sa20|bpl|lpl|mlc|wpl|vitality blast|super smash|caribbean premier league|pakistan super league|bangladesh premier league|lanka premier league|major league cricket|abu dhabi t10|ashes|ranji|hundred|willow|cric|pcb|bcci|icc|asia cup|world cup|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\\s*sport\\s*cricket|scorchers|hurricanes|warriorz|giants|vipers|mi emirates|knight riders|super kings|sunrisers|royals|capitals)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_FOOTBALL_REGEX = Regex(
+    "\\b(football|soccer|futebol|premiere|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|scottish|celtic|rangers|juventus|inter milan|ac milan|napoli|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester united|tottenham|newcastle|aston villa|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|barcelona|sportv|tnt ?sports?|sky sports (?:premier|football)|bein sports|copa)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_SPORTS_REGEX = Regex(
+    "\\b(sport|sports|esportes?|ten|sony|star|espn|fox sports|bein|f1|racing|wwe|ufc|nba|nfl|mlb|nhl|golf|tennis|dazn|tnt sports|sky sports|eurosport|red bull|fancode|crichd|tapmad|t sports)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_NEWS_REGEX = Regex(
+    "\\b(news|not[ií]cias?|cnn|bbc|al jazeera|sky news|ndtv|aaj tak|republic|wion|bloomberg|cnbc|msnbc|abp|zee news|france 24|dw|fox news|euronews|reuters|somoy|jamuna|ekattor|dd news|sansad)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_INFOTAINMENT_REGEX = Regex(
+    "\\b(discovery|nat geo|national geographic|history|animal planet|tlc|science|travel|bbc earth|sony bbc|infotainment|docu|knowledge|investigat|wildlife|planet)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_ENTERTAINMENT_REGEX = Regex(
+    "\\b(entertain|variedades?|abertos?|drama|comedy|lifestyle|general|geral|series|tv|colors|zeetv|zee tv|sony|sab|star plus|star jalsha|zee bangla|mtv|bravo|tlc|amc|usa network|fx|tnt|tbs|cbs|nbc|abc|fox|dangal)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_MOVIES_REGEX = Regex(
+    "\\b(movie|movies|cinema|film|films|filmes?|hbo|star gold|set max|zee cinema|pictures|thriller|action|showtime|cinemax|starz|tcm|paramount|sony max|b4u movies|jio cinema)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_MUSIC_REGEX = Regex(
+    "\\b(music|mtv|9xm|vh1|b4u music|mastiii|zing|gaan|songs|hits|radio|fm|audio|beats|concert)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_KIDS_REGEX = Regex(
+    "\\b(kid|kids|infantil|crian[cç]as?|cartoon|desenhos?|anim|disney|nick|nickelodeon|pogo|cn|cartoon network|hungama|sonic|baby|pbs kids|boomerang|chutti)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_BANGLA_REGEX = Regex(
+    "\\b(bangla|bengali|kolkata|dhaka|bd|toffee|ayna|jagobd|bdix|voot bd|sony bd|zee bangla|star jalsha|colors bangla|somoy|jamuna|ekattor|independent|channel i|ntv|rtv|atn|gtv|maasranga|boishakhi|t sports|tsports|banglavision|desh tv|deepto)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_INDIA_REGEX = Regex(
+    "\\b(india|hindi|desi|star|zee|sony|colors|sab|aaj tak|ndtv|republic|dd |doordarshan|waves|jio|sun|dangal|watcho|tata|fancode ind|sonyliv|voot|b4u|shemaroo|9xm)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_PAKISTAN_REGEX = Regex(
+    "\\b(pakistan|pak|ptv|geo|ary|hum|samaa|express|tapmad|a sports|dunya|bol|92 news|abb takk|urdu)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_UK_REGEX = Regex(
+    "\\b(uk|united kingdom|british|bbc|itv|channel 4|channel 5|sky|e4|dave|bt sport|tnt sports|talksport|gb news)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CAT_USA_REGEX = Regex(
+    "\\b(usa|united states|us|american|nbc|cbs|abc|fox|espn|cnn|msnbc|cnbc|hbo|showtime|amc|tnt|tbs|fx|usa network|pluto|samsung tv|distro)\\b",
+    RegexOption.IGNORE_CASE
+)
+
 private fun normalizeCatKey(raw: String): String =
-    raw.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+    raw.lowercase().replace(CAT_NON_ALNUM_REGEX, " ").trim()
 
 private fun channelMatchesCategory(ch: LiveChannel, category: String, favoriteIds: Set<String>): Boolean {
     if (category == "All") return true
@@ -395,67 +458,24 @@ private fun channelMatchesCategory(ch: LiveChannel, category: String, favoriteId
     if (g == c || (cNorm.isNotBlank() && (gNorm == cNorm || pNorm == cNorm))) return true
     val hay = "$g $n $p"
 
-    val isCricketMatch = Regex(
-        "\\b(cricket|t20|t10|odi|test match|ipl|bbl|wbbl|psl|cpl|ilt20|il\\s*t20|international league|sa20|bpl|lpl|mlc|wpl|vitality blast|super smash|caribbean premier league|pakistan super league|bangladesh premier league|lanka premier league|major league cricket|abu dhabi t10|ashes|ranji|hundred|willow|cric|pcb|bcci|icc|asia cup|world cup|ptv sports|a sports|ten cricket|star sports|sky sports cricket|fox cricket|super\\s*sport\\s*cricket|scorchers|hurricanes|warriorz|giants|vipers|mi emirates|knight riders|super kings|sunrisers|royals|capitals)\\b",
-        RegexOption.IGNORE_CASE
-    ).containsMatchIn(hay)
-
-    val isFootballMatch = Regex(
-        "\\b(football|soccer|futebol|premiere|epl|efl|premier league|championship|fa cup|carabao|ucl|champions league|europa|conference league|la liga|laliga|serie a|serie b|bundesliga|ligue 1|mls|saudi pro|scottish|celtic|rangers|juventus|inter milan|ac milan|napoli|bayern|dortmund|psg|arsenal|chelsea|liverpool|man city|man utd|manchester united|tottenham|newcastle|aston villa|fifa|uefa|mutv|lfctv|chelsea tv|real madrid|barca|barcelona|sportv|tnt ?sports?|sky sports (?:premier|football)|bein sports|copa)\\b",
-        RegexOption.IGNORE_CASE
-    ).containsMatchIn(hay)
+    val isCricketMatch = lazy(LazyThreadSafetyMode.NONE) { CAT_CRICKET_REGEX.containsMatchIn(hay) }
+    val isFootballMatch = lazy(LazyThreadSafetyMode.NONE) { CAT_FOOTBALL_REGEX.containsMatchIn(hay) }
 
     return when (c) {
-        "cricket" -> isCricketMatch && !isFootballMatch
-        "football" -> isFootballMatch && !isCricketMatch
-        "sports" -> isCricketMatch || isFootballMatch || Regex(
-            "\\b(sport|sports|esportes?|ten|sony|star|espn|fox sports|bein|f1|racing|wwe|ufc|nba|nfl|mlb|nhl|golf|tennis|dazn|tnt sports|sky sports|eurosport|red bull|fancode|crichd|tapmad|t sports)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "news" -> Regex(
-            "\\b(news|not[ií]cias?|cnn|bbc|al jazeera|sky news|ndtv|aaj tak|republic|wion|bloomberg|cnbc|msnbc|abp|zee news|france 24|dw|fox news|euronews|reuters|somoy|jamuna|ekattor|dd news|sansad)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "infotainment" -> Regex(
-            "\\b(discovery|nat geo|national geographic|history|animal planet|tlc|science|travel|bbc earth|sony bbc|infotainment|docu|knowledge|investigat|wildlife|planet)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "entertainment" -> Regex(
-            "\\b(entertain|variedades?|abertos?|drama|comedy|lifestyle|general|geral|series|tv|colors|zeetv|zee tv|sony|sab|star plus|star jalsha|zee bangla|mtv|bravo|tlc|amc|usa network|fx|tnt|tbs|cbs|nbc|abc|fox|dangal)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "movies" -> Regex(
-            "\\b(movie|movies|cinema|film|films|filmes?|hbo|star gold|set max|zee cinema|pictures|thriller|action|showtime|cinemax|starz|tcm|paramount|sony max|b4u movies|jio cinema)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "music" -> Regex(
-            "\\b(music|mtv|9xm|vh1|b4u music|mastiii|zing|gaan|songs|hits|radio|fm|audio|beats|concert)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "kids" -> Regex(
-            "\\b(kid|kids|infantil|crian[cç]as?|cartoon|desenhos?|anim|disney|nick|nickelodeon|pogo|cn|cartoon network|hungama|sonic|baby|pbs kids|boomerang|chutti)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "bangla" -> Regex(
-            "\\b(bangla|bengali|kolkata|dhaka|bd|toffee|ayna|jagobd|bdix|voot bd|sony bd|zee bangla|star jalsha|colors bangla|somoy|jamuna|ekattor|independent|channel i|ntv|rtv|atn|gtv|maasranga|boishakhi|t sports|tsports|banglavision|desh tv|deepto)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "india" -> Regex(
-            "\\b(india|hindi|desi|star|zee|sony|colors|sab|aaj tak|ndtv|republic|dd |doordarshan|waves|jio|sun|dangal|watcho|tata|fancode ind|sonyliv|voot|b4u|shemaroo|9xm)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "pakistan" -> Regex(
-            "\\b(pakistan|pak|ptv|geo|ary|hum|samaa|express|tapmad|a sports|dunya|bol|92 news|abb takk|urdu)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "uk" -> Regex(
-            "\\b(uk|united kingdom|british|bbc|itv|channel 4|channel 5|sky|e4|dave|bt sport|tnt sports|talksport|gb news)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
-        "usa" -> Regex(
-            "\\b(usa|united states|us|american|nbc|cbs|abc|fox|espn|cnn|msnbc|cnbc|hbo|showtime|amc|tnt|tbs|fx|usa network|pluto|samsung tv|distro)\\b",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(hay)
+        "cricket" -> isCricketMatch.value && !isFootballMatch.value
+        "football" -> isFootballMatch.value && !isCricketMatch.value
+        "sports" -> isCricketMatch.value || isFootballMatch.value || CAT_SPORTS_REGEX.containsMatchIn(hay)
+        "news" -> CAT_NEWS_REGEX.containsMatchIn(hay)
+        "infotainment" -> CAT_INFOTAINMENT_REGEX.containsMatchIn(hay)
+        "entertainment" -> CAT_ENTERTAINMENT_REGEX.containsMatchIn(hay)
+        "movies" -> CAT_MOVIES_REGEX.containsMatchIn(hay)
+        "music" -> CAT_MUSIC_REGEX.containsMatchIn(hay)
+        "kids" -> CAT_KIDS_REGEX.containsMatchIn(hay)
+        "bangla" -> CAT_BANGLA_REGEX.containsMatchIn(hay)
+        "india" -> CAT_INDIA_REGEX.containsMatchIn(hay)
+        "pakistan" -> CAT_PAKISTAN_REGEX.containsMatchIn(hay)
+        "uk" -> CAT_UK_REGEX.containsMatchIn(hay)
+        "usa" -> CAT_USA_REGEX.containsMatchIn(hay)
         else -> g.contains(c)
     }
 }
@@ -545,16 +565,12 @@ fun LiveTvScreen(
 
     val initialChannels = remember(repository) { repository.getCachedLiveChannelsSnapshot().orEmpty() }
     val initialBaseEvents = remember(repository) { repository.getCachedLiveEventsSnapshot().orEmpty() }
-    val initialMergedEvents = remember(initialBaseEvents, initialChannels) {
-        if (initialBaseEvents.isEmpty() && initialChannels.isEmpty()) emptyList()
-        else repository.mergeLiveEventsWithChannels(initialBaseEvents, initialChannels)
-    }
 
     var channels by remember { mutableStateOf(initialChannels) }
-    var events by remember { mutableStateOf(initialMergedEvents) }
+    var events by remember { mutableStateOf(initialBaseEvents) }
     var categoryLogos by remember { mutableStateOf(repository.getPlayFyCategoryLogos()) }
     var playfyCategoriesOrdered by remember { mutableStateOf(repository.getPlayFyCategoriesOrdered()) }
-    var loading by remember { mutableStateOf(initialMergedEvents.isEmpty() && initialChannels.isEmpty()) }
+    var loading by remember { mutableStateOf(initialBaseEvents.isEmpty() && initialChannels.isEmpty()) }
     var channelsLoading by remember { mutableStateOf(initialChannels.isEmpty()) }
     var refreshing by remember { mutableStateOf(false) }
     var activeLoadJob by remember { mutableStateOf<Job?>(null) }
@@ -580,11 +596,22 @@ fun LiveTvScreen(
     var pickerFeeds by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
     var pickerPendingSiblings by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
 
+    // Update timestamps every 30s instead of every 1s so scrolling cards stay silky smooth
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1_000L)
+            delay(30_000L)
             nowMs = System.currentTimeMillis()
+        }
+    }
+
+    // Offload initial cache merge off the main thread to eliminate frame-0 UI freeze
+    LaunchedEffect(initialBaseEvents, initialChannels) {
+        if (initialBaseEvents.isNotEmpty() || initialChannels.isNotEmpty()) {
+            val merged = withContext(Dispatchers.Default) {
+                repository.mergeLiveEventsWithChannels(initialBaseEvents, initialChannels)
+            }
+            events = merged
         }
     }
 
@@ -612,8 +639,11 @@ fun LiveTvScreen(
                 val orderedNow = repository.getPlayFyCategoriesOrdered()
                 if (orderedNow.isNotEmpty()) playfyCategoriesOrdered = orderedNow
 
-                events = if (channels.isNotEmpty()) {
-                    repository.mergeLiveEventsWithChannels(baseEvents, channels)
+                val currentChannels = channels
+                events = if (currentChannels.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        repository.mergeLiveEventsWithChannels(baseEvents, currentChannels)
+                    }
                 } else {
                     baseEvents
                 }
@@ -623,7 +653,9 @@ fun LiveTvScreen(
                 channels = chList
                 categoryLogos = repository.getPlayFyCategoryLogos()
                 playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()
-                events = repository.mergeLiveEventsWithChannels(baseEvents, chList)
+                events = withContext(Dispatchers.Default) {
+                    repository.mergeLiveEventsWithChannels(baseEvents, chList)
+                }
             } catch (_: Exception) {
                 if (events.isEmpty() && channels.isEmpty()) {
                     Toast.makeText(context, "Unable to reach Live TV server. Tap Retry.", Toast.LENGTH_SHORT).show()
@@ -1306,7 +1338,7 @@ fun LiveTvScreen(
                 "Sports" -> ev.category.equals("Sports", true) ||
                     ev.category !in setOf("Cricket", "Football", "Combat", "Motorsport", "Basketball")
                 "Combat" -> ev.category.equals("Combat", true) ||
-                    Regex("combat|wwe|ufc|nxt|mma|boxing", RegexOption.IGNORE_CASE).containsMatchIn("${ev.title} ${ev.league} ${ev.matchType}")
+                    COMBAT_EVENT_REGEX.containsMatchIn("${ev.title} ${ev.league} ${ev.matchType}")
                 else -> ev.category.equals(selectedSportFilter, true) ||
                     ev.matchType.contains(selectedSportFilter, true)
             }
@@ -1323,21 +1355,6 @@ fun LiveTvScreen(
         }
     }
 
-    val availableEventLanguages = remember(sportFilteredEvents) {
-        val priorityOrder = listOf(
-            "Hindi", "English", "Bengali", "Dual Audio", "Hindi / English",
-            "Urdu", "Tamil", "Telugu", "Arabic", "Spanish", "Portuguese", "French"
-        )
-        val counts = linkedMapOf<String, Int>()
-        sportFilteredEvents.forEach { ev ->
-            val langs = resolveEventBroadcastLanguages(ev)
-            langs.forEach { l -> counts[l] = (counts[l] ?: 0) + 1 }
-        }
-        val ordered = priorityOrder.mapNotNull { l -> counts[l]?.let { l to it } } +
-            counts.entries.filter { it.key !in priorityOrder }.map { it.key to it.value }
-        ordered
-    }
-
     // Keep all matches visible; language selection & badges live inside the Live section server picker
     val languageFilteredEvents = sportFilteredEvents
 
@@ -1349,32 +1366,6 @@ fun LiveTvScreen(
         if (selectedStatusFilter == "All") languageFilteredEvents
         else languageFilteredEvents.filter { it.status == selectedStatusFilter }
     }
-
-    val liveTransition = rememberInfiniteTransition(label = "liveSectionPulse")
-    val liveBadgePulse by liveTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(820, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulseAlpha"
-    )
-    val radarRipple by liveTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1750, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "radarRipple"
-    )
-    val ambientDrift by liveTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(7200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "ambientDrift"
-    )
-    val ctaSheenProgress by liveTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "ctaSheen"
-    )
 
     val activeHeaderTile = remember(selectedCategoryId, selectedNetworkId, categoryTiles, networkTiles, favoritesOnly) {
         when {
@@ -1393,53 +1384,25 @@ fun LiveTvScreen(
             .fillMaxSize()
             .background(Color(0xFF05070E))
     ) {
-        // Animated atmospheric broadcast backdrop (subtle dual glow + subtle horizon grid)
-        Canvas(
+        // Lightweight static frosted radial ambient backdrop (zero per-frame recomposition/redraw)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(270.dp)
-        ) {
-            val leftCenter = Offset(
-                x = size.width * (0.18f + 0.14f * ambientDrift),
-                y = size.height * 0.15f
-            )
-            val rightCenter = Offset(
-                x = size.width * (0.85f - 0.14f * ambientDrift),
-                y = size.height * 0.28f
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f), Color.Transparent),
-                    center = leftCenter,
-                    radius = size.width * 0.72f
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f), Color.Transparent),
+                        radius = 780f
+                    )
                 )
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.06f), Color.Transparent),
-                    center = rightCenter,
-                    radius = size.width * 0.65f
-                )
-            )
-            val step = 28.dp.toPx()
-            var x = step
-            while (x < size.width) {
-                drawLine(Color.White.copy(alpha = 0.022f), Offset(x, 0f), Offset(x, size.height * 0.78f), strokeWidth = 1f)
-                x += step
-            }
-            var y = step
-            while (y < size.height * 0.78f) {
-                drawLine(Color.White.copy(alpha = 0.022f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                y += step
-            }
-        }
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Enhanced Glass Broadcast Header: Radar LIVE Beacon + Title + Count + Action Orbs
+            // Frosted Glass Broadcast Header: Lightweight pulsing LIVE dot + Title + Count + Action Orbs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1451,32 +1414,18 @@ fun LiveTvScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Animated dual-ring radar beacon
+                    // Isolated GPU-only pulsing live beacon (does not recompose parent)
                     Box(
                         modifier = Modifier.size(28.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size((12f + 16f * radarRipple).dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
-                                .border(
-                                    1.2.dp,
-                                    Color(0xFFFF2E55).copy(alpha = (1f - radarRipple) * 0.7f),
-                                    CircleShape
-                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                         )
-                        Box(
-                            modifier = Modifier
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        listOf(Color(0xFFFF4D6D), Color(0xFFE50914))
-                                    )
-                                )
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                        )
+                        PulsingLiveDot(color = Color(0xFFFF3B5C), sizeDp = 11)
                     }
 
                     Column {
@@ -1881,23 +1830,7 @@ fun LiveTvScreen(
                         ) {
                             when (key) {
                                 "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) dotCol else AvoColors.TextMuted, modifier = Modifier.size(14.dp))
-                                "live" -> Box(
-                                    modifier = Modifier.size(14.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size((8f + 6f * radarRipple).dp)
-                                            .clip(CircleShape)
-                                            .background(dotCol.copy(alpha = (1f - radarRipple) * 0.45f))
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(dotCol.copy(alpha = liveBadgePulse))
-                                    )
-                                }
+                                "live" -> PulsingLiveDot(color = dotCol, sizeDp = 8)
                                 "upcoming" -> Icon(Icons.Rounded.Event, null, tint = dotCol, modifier = Modifier.size(14.dp))
                                 else -> Icon(Icons.Rounded.Assignment, null, tint = dotCol, modifier = Modifier.size(14.dp))
                             }
@@ -1995,9 +1928,6 @@ fun LiveTvScreen(
                                     LiveEventMatchCard(
                                         event = ev,
                                         nowMs = nowMs,
-                                        liveAlpha = liveBadgePulse,
-                                        radarRipple = radarRipple,
-                                        sheenProgress = ctaSheenProgress,
                                         resolving = resolvingEventId == ev.id,
                                         serverBase = serverBase,
                                         onWatch = { openEventPlayback(ev) }
@@ -2327,8 +2257,7 @@ fun LiveTvScreen(
                                                 ChannelPreviewThumbnail(
                                                     channel = spotlightEntry.primary,
                                                     serverBase = serverBase,
-                                                    compact = true,
-                                                    sheenProgress = ctaSheenProgress
+                                                    compact = true
                                                 )
                                             }
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2336,15 +2265,10 @@ fun LiveTvScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(7.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFFFF2E55).copy(alpha = liveBadgePulse))
-                                                    )
+                                                    PulsingLiveDot(color = Color(0xFFFF3B5C), sizeDp = 7)
                                                     Text(
                                                         text = "FEATURED BROADCAST · LIVE NOW",
-                                                        color = Color(0xFFFF7A93),
+                                                        color = Color(0xFFF1F5F9),
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         letterSpacing = 0.7.sp
@@ -2355,7 +2279,7 @@ fun LiveTvScreen(
                                                     color = Color.White,
                                                     fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 1,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 val backupNote = if (spotlightEntry.feeds.size > 1) {
@@ -2385,24 +2309,10 @@ fun LiveTvScreen(
                                                     .height(41.dp)
                                                     .then(watchSpotTap)
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .background(
-                                                        Brush.horizontalGradient(
-                                                            listOf(Color(0xFFFF0E3A), Color(0xFFD90429))
-                                                        )
-                                                    )
-                                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp)),
+                                                    .background(Color.White.copy(alpha = 0.20f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(12.dp)),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                                    val xStart = size.width * ctaSheenProgress
-                                                    drawRect(
-                                                        brush = Brush.horizontalGradient(
-                                                            listOf(Color.Transparent, Color.White.copy(alpha = 0.18f), Color.Transparent),
-                                                            startX = xStart - size.width * 0.28f,
-                                                            endX = xStart + size.width * 0.28f
-                                                        )
-                                                    )
-                                                }
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.Center
@@ -2558,7 +2468,6 @@ fun LiveTvScreen(
                                                 isFav = isFav,
                                                 resolving = resolvingChannelId == entry.primary.id,
                                                 serverBase = serverBase,
-                                                liveAlpha = liveBadgePulse,
                                                 modifier = Modifier.weight(1f),
                                                 onToggleFav = {
                                                     if (isFav) {
@@ -2621,7 +2530,6 @@ fun LiveTvScreen(
             },
             resolvingChannelId = resolvingChannelId,
             serverBase = serverBase,
-            liveAlpha = liveBadgePulse,
             onDismiss = {
                 pickerFeeds = emptyList()
                 pickerPendingSiblings = emptyList()
@@ -2648,7 +2556,6 @@ private fun LiveTvServerPickerSheet(
     onSelectLanguageFilter: (String) -> Unit = {},
     resolvingChannelId: String?,
     serverBase: String,
-    liveAlpha: Float,
     onDismiss: () -> Unit,
     onSelectFeed: (LiveChannel) -> Unit
 ) {
@@ -2754,19 +2661,14 @@ private fun LiveTvServerPickerSheet(
                             color = Color.White,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF10B981).copy(alpha = liveAlpha))
-                            )
+                            PulsingLiveDot(color = Color(0xFF10B981), sizeDp = 7)
                             Text(
                                 text = subtitle.ifBlank { "Select broadcast feed (${feeds.size} servers)" },
                                 color = Color(0xFF94A3B8),
@@ -3167,8 +3069,7 @@ private fun LiveHubGlassTile(
 private fun ChannelPreviewThumbnail(
     channel: LiveChannel,
     serverBase: String,
-    compact: Boolean = false,
-    sheenProgress: Float = -1f
+    compact: Boolean = false
 ) {
     val (glowPrimary, glowSecondary) = remember(channel.group, channel.name) {
         resolvePreviewAccent(channel.group, channel.name)
@@ -3177,7 +3078,7 @@ private fun ChannelPreviewThumbnail(
         buildLogoCandidates(channel.logo, serverBase)
     }
     val initials = remember(channel.name) {
-        channel.name.trim().split(Regex("\\s+")).take(2)
+        channel.name.trim().split(WHITESPACE_SPLIT_REGEX).take(2)
             .mapNotNull { it.firstOrNull()?.uppercaseChar() }
             .joinToString("")
             .ifBlank { "TV" }
@@ -3217,16 +3118,6 @@ private fun ChannelPreviewThumbnail(
             while (y < size.height) {
                 drawLine(Color.White.copy(alpha = 0.04f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                 y += step
-            }
-            if (sheenProgress in -0.5f..1.5f) {
-                val xStart = size.width * sheenProgress
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent),
-                        startX = xStart - size.width * 0.30f,
-                        endX = xStart + size.width * 0.30f
-                    )
-                )
             }
         }
 
@@ -3288,7 +3179,6 @@ private fun LiveChannelGridCard(
     isFav: Boolean,
     resolving: Boolean,
     serverBase: String,
-    liveAlpha: Float,
     modifier: Modifier = Modifier,
     onToggleFav: () -> Unit,
     onOpenServerPicker: () -> Unit,
@@ -3340,12 +3230,7 @@ private fun LiveChannelGridCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(5.5.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFFF2E55).copy(alpha = liveAlpha))
-                )
+                PulsingLiveDot(color = Color(0xFFFF3B5C), sizeDp = 6)
                 Text(
                     text = "LIVE",
                     color = Color.White,
@@ -3477,12 +3362,27 @@ private fun LiveChannelGridCard(
 }
 
 @Composable
+private fun PulsingLiveDot(color: Color, sizeDp: Int = 8) {
+    val transition = rememberInfiniteTransition(label = "liveDot")
+    val alpha by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "liveDotAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .graphicsLayer { this.alpha = alpha }
+            .clip(CircleShape)
+            .background(color)
+    )
+}
+
+@Composable
 private fun LiveEventMatchCard(
     event: LiveEventItem,
     nowMs: Long,
-    liveAlpha: Float,
-    radarRipple: Float,
-    sheenProgress: Float,
     resolving: Boolean,
     serverBase: String,
     onWatch: () -> Unit
@@ -3517,14 +3417,10 @@ private fun LiveEventMatchCard(
 
     val cardBorderBrush = when (event.status) {
         "live" -> Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.28f + 0.28f * liveAlpha),
-                Color.White.copy(alpha = 0.20f),
-                Color.White.copy(alpha = 0.08f)
-            )
+            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.08f))
         )
         "upcoming" -> Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f))
+            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
         )
         else -> Brush.linearGradient(
             listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))
@@ -3545,7 +3441,7 @@ private fun LiveEventMatchCard(
             )
             .border(1.dp, cardBorderBrush, RoundedCornerShape(20.dp))
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -3558,25 +3454,12 @@ private fun LiveEventMatchCard(
                 modifier = Modifier.weight(1f)
             ) {
                 val dotColor = when (event.status) {
-                    "live" -> Color(0xFFFF2E55)
-                    "upcoming" -> Color(0xFF3B82F6)
+                    "live" -> Color(0xFFFF3B5C)
+                    "upcoming" -> Color(0xFF94A3B8)
                     else -> Color(0xFF64748B)
                 }
                 if (isLive) {
-                    Box(modifier = Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                        Box(
-                            modifier = Modifier
-                                .size((7f + 7f * radarRipple).dp)
-                                .clip(CircleShape)
-                                .background(dotColor.copy(alpha = (1f - radarRipple) * 0.48f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(dotColor.copy(alpha = liveAlpha))
-                        )
-                    }
+                    PulsingLiveDot(color = dotColor, sizeDp = 8)
                 } else {
                     Box(
                         modifier = Modifier
@@ -3636,96 +3519,113 @@ private fun LiveEventMatchCard(
         }
 
         if (isTeamMatch) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TeamCircularEmblem(
-                        imageUrl = event.teamAFlag ?: event.imageUrl,
-                        fallbackLabel = event.teamA,
-                        sizeDp = 44,
-                        serverBase = serverBase,
-                        liveHalo = isLive
-                    )
+                if (event.league.isNotBlank() && !event.league.equals(event.category, true)) {
                     Text(
-                        text = event.teamA,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.07f))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "VS",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-                    if (event.score.isNotBlank()) {
-                        Text(
-                            text = event.score,
-                            color = Color(0xFF8DE084),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    } else if (event.league.isNotBlank() && !event.league.equals(event.category, true)) {
-                        Text(
-                            text = event.league,
-                            color = Color(0xFF64748B),
-                            fontSize = 9.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    Text(
-                        text = event.teamB,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.End,
+                        text = event.league,
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false).padding(end = 10.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
                     )
-                    TeamCircularEmblem(
-                        imageUrl = event.teamBFlag ?: event.imageUrl,
-                        fallbackLabel = event.teamB,
-                        sizeDp = 44,
-                        serverBase = serverBase,
-                        liveHalo = isLive
-                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        TeamCircularEmblem(
+                            imageUrl = event.teamAFlag ?: event.imageUrl,
+                            fallbackLabel = event.teamA,
+                            sizeDp = 46,
+                            serverBase = serverBase,
+                            liveHalo = isLive
+                        )
+                        Text(
+                            text = event.teamA,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .widthIn(min = 44.dp, max = 76.dp)
+                            .padding(horizontal = 4.dp, vertical = 12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "VS",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                        if (event.score.isNotBlank()) {
+                            Text(
+                                text = event.score,
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        TeamCircularEmblem(
+                            imageUrl = event.teamBFlag ?: event.imageUrl,
+                            fallbackLabel = event.teamB,
+                            sizeDp = 46,
+                            serverBase = serverBase,
+                            liveHalo = isLive
+                        )
+                        Text(
+                            text = event.teamB,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                        )
+                    }
                 }
             }
         } else {
@@ -3734,7 +3634,7 @@ private fun LiveEventMatchCard(
                     .fillMaxWidth()
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.Start
             ) {
                 TeamCircularEmblem(
                     imageUrl = event.imageUrl ?: event.teamAFlag,
@@ -3745,13 +3645,18 @@ private fun LiveEventMatchCard(
                     liveHalo = isLive
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column(horizontalAlignment = Alignment.Start) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
                         text = event.title,
                         color = Color.White,
-                        fontSize = 15.sp,
+                        fontSize = 14.5.sp,
+                        lineHeight = 18.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (event.league.isNotBlank() && !event.league.equals(event.title, true)) {
@@ -3759,7 +3664,7 @@ private fun LiveEventMatchCard(
                             text = event.league,
                             color = Color(0xFF94A3B8),
                             fontSize = 12.sp,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -3768,10 +3673,15 @@ private fun LiveEventMatchCard(
         }
 
         val isUpcomingNoStream = event.status == "upcoming" && !event.hasDedicatedStream && event.channels.isEmpty()
-        val ctaBrush = if (isUpcomingNoStream) {
-            Brush.horizontalGradient(listOf(Color(0xFF1E3A8A), Color(0xFF0284C7)))
+        val ctaBg = if (isUpcomingNoStream) {
+            Color.White.copy(alpha = 0.08f)
         } else {
-            Brush.horizontalGradient(listOf(Color(0xFFFF0E3A), Color(0xFFD90429)))
+            Color.White.copy(alpha = 0.18f)
+        }
+        val ctaBorder = if (isUpcomingNoStream) {
+            Color.White.copy(alpha = 0.16f)
+        } else {
+            Color.White.copy(alpha = 0.34f)
         }
         val ctaLabel = when {
             isUpcomingNoStream && event.startTimeMs > nowMs ->
@@ -3786,23 +3696,11 @@ private fun LiveEventMatchCard(
                 .fillMaxWidth()
                 .height(45.dp)
                 .clip(RoundedCornerShape(13.dp))
-                .background(ctaBrush)
-                .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(13.dp))
+                .background(ctaBg)
+                .border(1.dp, ctaBorder, RoundedCornerShape(13.dp))
                 .clickable(enabled = !resolving) { onWatch() },
             contentAlignment = Alignment.Center
         ) {
-            if (isLive && !resolving) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val xStart = size.width * sheenProgress
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, Color.White.copy(alpha = 0.17f), Color.Transparent),
-                            startX = xStart - size.width * 0.28f,
-                            endX = xStart + size.width * 0.28f
-                        )
-                    )
-                }
-            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -3843,14 +3741,14 @@ private fun TeamCircularEmblem(
     liveHalo: Boolean = false
 ) {
     val initials = remember(fallbackLabel) {
-        fallbackLabel.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")
+        fallbackLabel.trim().split(WHITESPACE_SPLIT_REGEX).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")
             .ifBlank { "TV" }
     }
     val urls = remember(imageUrl, serverBase) { buildLogoCandidates(imageUrl, serverBase) }
     val ringBorder = if (liveHalo) {
-        Brush.linearGradient(listOf(Color(0xFFFF4D6D).copy(alpha = 0.72f), Color(0xFF38BDF8).copy(alpha = 0.55f)))
+        SolidColor(Color.White.copy(alpha = 0.58f))
     } else {
-        SolidColor(Color.White.copy(alpha = 0.25f))
+        SolidColor(Color.White.copy(alpha = 0.22f))
     }
     Box(
         modifier = Modifier

@@ -3017,37 +3017,56 @@ class AvoRepository(private val prefs: AppPreferences) {
         Regex("\\b(full\\s+highlights?|highlights?\\b|replay\\b|recap\\b|pre[-\\s]?show|post[-\\s]?show)\\b", RegexOption.IGNORE_CASE)
             .containsMatchIn(text)
 
+    private val liveLangPrefixRegex = Regex("^(?:ENG|HIN|TAM|TEL|BNG|SPA|POR|ITA|KAN|UK)\\s*\\|\\s*", RegexOption.IGNORE_CASE)
+    private val liveQualityBracketRegex = Regex("\\[(?:LIVE|HD|FHD|4K|SD|UHD|RAW|MULTI|H264|H265)\\]|\\((?:LIVE|HD|FHD|4K|SD|UHD)\\)", RegexOption.IGNORE_CASE)
+    private val liveNonMatchNoiseRegex = Regex("\\b(chef\\s+vs\\s+chef|gli\\s+immortali|seagal\\s+vs\\s+lundgren|food\\s+network)\\b", RegexOption.IGNORE_CASE)
+    private val liveVsSplitRegex = Regex("\\s+vs\\.?\\s+", RegexOption.IGNORE_CASE)
+    private val liveBroadcasterPrefixRegex = Regex(
+        "^(?:fancode|crichd|sonyliv|sony\\s*liv|sony|tapmad|stream|sky\\s*sports(?:\\s*\\w+)?|star\\s*sports(?:\\s*\\w+)?|tnt\\s*sports(?:\\s*\\w+)?|bt\\s*sport(?:\\s*\\w+)?|ptv\\s*sports|a\\s*sports|ten\\s*sports|ten\\s*cricket|willow(?:\\s*hd)?|espn(?:\\s*\\w+)?|bein(?:\\s*sports?)?(?:\\s*\\w+)?|fox\\s*sports(?:\\s*\\w+)?|super\\s*sport(?:\\s*\\w+)?|t\\s*sports|gtv|live\\s*event|live|hd|fhd)\\s*\\d*\\s*[:|\\-–—]\\s*",
+        RegexOption.IGNORE_CASE
+    )
+    private val liveTrailingSuffixRegex = Regex(
+        "\\s*[:|\\-–—]\\s*(?:live|hd|fhd|4k|sd|uhd|stream(?:\\s*\\d+)?|server\\s*\\d+|feed\\s*\\d+|backup|replay|highlights?|eng(?:lish)?|hin(?:di)?|urdu|bangla|bengali|tam(?:il)?|tel(?:ugu)?|ara(?:bic)?|spa(?:nish)?|por(?:tuguese)?|fra(?:nch)?|dual(?:\\s*audio)?|multi(?:\\s*audio)?|match|coverage|watch(?:\\s*live)?)\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val liveShortCodePrefixRegex = Regex("^[a-z]{2,3}$", RegexOption.IGNORE_CASE)
+    private val nonAlphaNumSpaceRegex = Regex("[^a-z0-9\\s]")
+    private val teamNoiseWordsRegex = Regex("\\b(fc|sc|cf|afc|club|united|city|xi|women|w)\\b")
+    private val multiSpaceRegex = Regex("\\s+")
+    private val extraSportsNameHintRegex = Regex(
+        "\\b(cricket|t20|t10|odi|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|fancode|willow|premier league|champions league|la liga|serie a|bundesliga|ligue 1|ufc|wwe|aew|nba|nfl|women\\s+vs|strikers|hurricanes|scorchers|sixers|knight riders|super kings|titans|challengers|warriors)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun isMatchTitledChannel(name: String): Boolean {
-        val cleaned = cleanStremioLiveTitle(name)
-            .replace(Regex("^(?:ENG|HIN|TAM|TEL|BNG|SPA|POR|ITA|KAN|UK)\\s*\\|\\s*", RegexOption.IGNORE_CASE), "")
-        if (Regex("\\b(chef\\s+vs\\s+chef|gli\\s+immortali|seagal\\s+vs\\s+lundgren|food\\s+network)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
-            return false
-        }
-        return Regex("\\s+vs\\.?\\s+", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)
+        val cleaned = cleanStremioLiveTitle(name).replace(liveLangPrefixRegex, "")
+        if (liveNonMatchNoiseRegex.containsMatchIn(cleaned)) return false
+        return liveVsSplitRegex.containsMatchIn(cleaned)
     }
 
     private fun extractTeamPair(rawTitle: String): Pair<String, String>? {
         var s = cleanStremioLiveTitle(rawTitle)
-        s = s.replace(Regex("^(?:ENG|HIN|TAM|TEL|BNG|SPA|POR|ITA|KAN|UK)\\s*\\|\\s*", RegexOption.IGNORE_CASE), "")
-        s = s.replace(Regex("\\[(?:LIVE|HD|FHD|4K|SD)\\]|\\((?:LIVE|HD|FHD|4K)\\)", RegexOption.IGNORE_CASE), "").trim()
-        if (Regex("\\b(chef\\s+vs\\s+chef|gli\\s+immortali|seagal\\s+vs\\s+lundgren|food\\s+network)\\b", RegexOption.IGNORE_CASE).containsMatchIn(s)) {
-            return null
-        }
-        val parts = s.split(Regex("\\s+vs\\.?\\s+", RegexOption.IGNORE_CASE), limit = 2)
+        s = s.replace(liveLangPrefixRegex, "")
+        s = s.replace(liveQualityBracketRegex, "").trim()
+        if (liveNonMatchNoiseRegex.containsMatchIn(s)) return null
+        val parts = s.split(liveVsSplitRegex, limit = 2)
         if (parts.size != 2) return null
         var left = parts[0].trim()
         var right = parts[1].trim()
-        if (left.contains(" - ")) {
-            left = left.split(" - ").last().trim()
+        // Strip only known broadcaster prefixes (preserve legitimate names like "India - A", "PSG - U19", "Al-Hilal - FC")
+        repeat(2) {
+            left = left.replace(liveBroadcasterPrefixRegex, "").trim()
         }
-        left = left.replace(Regex("^(?:fancode|crichd|sonyliv|sony|tapmad|stream)\\s*\\d*\\s*[:|-]\\s*", RegexOption.IGNORE_CASE), "").trim()
-        if (right.contains(" - ")) {
-            right = right.split(" - ").first().trim()
+        // Strip only trailing quality/language/feed labels rather than truncating on " - "
+        repeat(3) {
+            val next = right.replace(liveTrailingSuffixRegex, "").trim()
+            if (next == right) return@repeat
+            right = next
         }
-        left = left.trim(' ', '-', '|', ':', '•', '*')
-        right = right.trim(' ', '-', '|', ':', '•', '*')
+        left = left.trim(' ', '-', '|', ':', '•', '*', '–', '—')
+        right = right.trim(' ', '-', '|', ':', '•', '*', '–', '—')
         if (left.length < 2 || right.length < 2) return null
-        if (Regex("^[a-z]{2,3}$", RegexOption.IGNORE_CASE).matches(left) && rawTitle.contains(":")) return null
+        if (liveShortCodePrefixRegex.matches(left) && rawTitle.contains(":")) return null
         return left to right
     }
 
@@ -3089,12 +3108,14 @@ class AvoRepository(private val prefs: AppPreferences) {
     )
 
     private fun normalizeTeamCanonical(raw: String): String {
-        val cleaned = raw.lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .replace(Regex("\\b(fc|sc|cf|afc|club|united|city|xi|women|w)\\b"), " ")
-            .replace(Regex("\\s+"), " ")
+        val rawSpace = raw.lowercase()
+            .replace(nonAlphaNumSpaceRegex, " ")
+            .replace(multiSpaceRegex, " ")
             .trim()
-        val rawSpace = raw.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val cleaned = rawSpace
+            .replace(teamNoiseWordsRegex, " ")
+            .replace(multiSpaceRegex, " ")
+            .trim()
         return teamAliasMap[rawSpace] ?: teamAliasMap[cleaned] ?: cleaned.ifBlank { rawSpace }
     }
 
@@ -3137,10 +3158,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (isHighlightOrPromo(full)) return false
         if (nonSportsMatchExcludeRegex.containsMatchIn(groupAndPlaylist)) return false
         return explicitSportsGenreOrTitleRegex.containsMatchIn(groupAndPlaylist) ||
-            Regex(
-                "\\b(cricket|t20|t10|odi|ipl|bbl|wbbl|psl|cpl|ilt20|sa20|bpl|lpl|mlc|fancode|willow|premier league|champions league|la liga|serie a|bundesliga|ligue 1|ufc|wwe|aew|nba|nfl|women\\s+vs|strikers|hurricanes|scorchers|sixers|knight riders|super kings|titans|challengers|warriors)\\b",
-                RegexOption.IGNORE_CASE
-            ).containsMatchIn(ch.name)
+            extraSportsNameHintRegex.containsMatchIn(ch.name)
     }
 
     suspend fun getLiveEvents(
@@ -3351,20 +3369,96 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         }
 
-        val mergedEvents = mutableListOf<LiveEventItem>()
+        val normCache = HashMap<String, String>(256)
+        val tokenCache = HashMap<String, Set<String>>(256)
+        fun cachedNorm(raw: String): String = normCache.getOrPut(raw) { normalizeTeamCanonical(raw) }
+        fun cachedTokens(norm: String): Set<String> = tokenCache.getOrPut(norm) {
+            norm.split(' ').filter { it.length >= 3 }.toSet()
+        }
+        fun fastSingleMatch(na: String, nb: String): Boolean {
+            if (na.isBlank() || nb.isBlank()) return false
+            if (na == nb) return true
+            val tokA = cachedTokens(na)
+            val tokB = cachedTokens(nb)
+            if (tokA.isEmpty() || tokB.isEmpty()) return false
+            val minSize = minOf(tokA.size, tokB.size)
+            var overlap = 0
+            val smaller = if (tokA.size <= tokB.size) tokA else tokB
+            val larger = if (tokA.size <= tokB.size) tokB else tokA
+            for (t in smaller) {
+                if (t in larger) overlap++
+            }
+            return overlap > 0 && overlap == minSize
+        }
+        fun preferFullerName(cur: String, incoming: String): String {
+            val c = cur.trim()
+            val inc = incoming.trim()
+            if (c.isBlank()) return inc
+            if (inc.isBlank()) return c
+            // Prefer fuller team name over short abbreviations (e.g. "India" over "IND")
+            return if (inc.length > c.length && inc.length <= 48 && !liveQualityBracketRegex.containsMatchIn(inc)) inc else c
+        }
+
+        val mergedEvents = ArrayList<LiveEventItem>(playfyEvents.size + matchChannelsFromCatalog.size)
+        val idToIdx = HashMap<String, Int>(playfyEvents.size + matchChannelsFromCatalog.size)
+        val pairKeyToIdx = HashMap<String, Int>(playfyEvents.size + matchChannelsFromCatalog.size)
+        val titleKeyToIdx = HashMap<String, Int>(playfyEvents.size + matchChannelsFromCatalog.size)
+        val mergedNormPairs = ArrayList<Pair<String, String>>(playfyEvents.size + matchChannelsFromCatalog.size)
+
         for (ev in (playfyEvents + matchChannelsFromCatalog)) {
-            val existingIdx = mergedEvents.indexOfFirst { cur ->
-                if (cur.id == ev.id) return@indexOfFirst true
-                if (cur.teamA.isNotBlank() && cur.teamB.isNotBlank() && ev.teamA.isNotBlank() && ev.teamB.isNotBlank()) {
-                    teamsMatch(cur.teamA, cur.teamB, ev.teamA, ev.teamB)
-                } else {
-                    cur.title.equals(ev.title, ignoreCase = true)
+            val evHasTeams = ev.teamA.isNotBlank() && ev.teamB.isNotBlank()
+            val nA = if (evHasTeams) cachedNorm(ev.teamA) else ""
+            val nB = if (evHasTeams) cachedNorm(ev.teamB) else ""
+            val pKey = if (evHasTeams) {
+                val k1 = nA.replace(" ", "")
+                val k2 = nB.replace(" ", "")
+                if (k1 <= k2) "$k1|$k2" else "$k2|$k1"
+            } else ""
+            val tKey = ev.title.trim().lowercase()
+
+            var existingIdx = idToIdx[ev.id]
+                ?: (if (pKey.isNotEmpty()) pairKeyToIdx[pKey] else null)
+                ?: (if (!evHasTeams && tKey.isNotEmpty()) titleKeyToIdx[tKey] else null)
+                ?: -1
+
+            if (existingIdx < 0 && evHasTeams) {
+                for (i in mergedEvents.indices) {
+                    val (cA, cB) = mergedNormPairs[i]
+                    if (cA.isEmpty() || cB.isEmpty()) continue
+                    if ((fastSingleMatch(cA, nA) && fastSingleMatch(cB, nB)) ||
+                        (fastSingleMatch(cA, nB) && fastSingleMatch(cB, nA))
+                    ) {
+                        existingIdx = i
+                        break
+                    }
                 }
             }
+
             if (existingIdx >= 0) {
                 val cur = mergedEvents[existingIdx]
                 val combinedCh = (cur.channels + ev.channels).distinctBy { "${it.id}|${it.streamUrl}" }
+                val curPair = mergedNormPairs[existingIdx]
+                val sameOrder = !evHasTeams || curPair.first.isEmpty() ||
+                    (fastSingleMatch(curPair.first, nA) && fastSingleMatch(curPair.second, nB))
+                val bestTeamA = if (sameOrder) preferFullerName(cur.teamA, ev.teamA) else preferFullerName(cur.teamA, ev.teamB)
+                val bestTeamB = if (sameOrder) preferFullerName(cur.teamB, ev.teamB) else preferFullerName(cur.teamB, ev.teamA)
+                val bestTitle = if (bestTeamA.isNotBlank() && bestTeamB.isNotBlank() &&
+                    (bestTeamA != cur.teamA || bestTeamB != cur.teamB)
+                ) {
+                    "$bestTeamA vs $bestTeamB"
+                } else if (ev.title.length > cur.title.length && ev.title.length <= 96 && !liveQualityBracketRegex.containsMatchIn(ev.title)) {
+                    ev.title
+                } else {
+                    cur.title
+                }
+                val bestLeague = if (cur.league.isBlank() || (cur.league.equals(cur.category, true) && ev.league.isNotBlank() && !ev.league.equals(ev.category, true))) {
+                    ev.league
+                } else cur.league
                 mergedEvents[existingIdx] = cur.copy(
+                    title = bestTitle,
+                    teamA = bestTeamA,
+                    teamB = bestTeamB,
+                    league = bestLeague,
                     channels = combinedCh,
                     channelId = cur.channelId ?: ev.channelId,
                     streamUrl = cur.streamUrl ?: ev.streamUrl,
@@ -3374,7 +3468,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     hasDedicatedStream = cur.hasDedicatedStream || ev.hasDedicatedStream
                 )
             } else {
+                val newIdx = mergedEvents.size
                 mergedEvents.add(ev)
+                mergedNormPairs.add(nA to nB)
+                idToIdx[ev.id] = newIdx
+                if (pKey.isNotEmpty()) pairKeyToIdx.putIfAbsent(pKey, newIdx)
+                if (tKey.isNotEmpty()) titleKeyToIdx.putIfAbsent(tKey, newIdx)
             }
         }
 
