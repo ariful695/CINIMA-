@@ -196,7 +196,8 @@ data class LiveChannel(
     val drm: LiveDrmConfig? = null,
     val fallbackHeaders: List<Map<String, String>> = emptyList(),
     val fallbackFormats: List<String> = emptyList(),
-    val fallbackDrms: List<LiveDrmConfig?> = emptyList()
+    val fallbackDrms: List<LiveDrmConfig?> = emptyList(),
+    val language: String = ""
 )
 
 data class LiveEventItem(
@@ -670,28 +671,6 @@ object DefaultProviders {
             manifestUrl = "https://peerflix.mov/manifest.json",
             kind = ProviderKind.STREMIO,
             tags = listOf("Hindi", "English", "P2P"),
-            pluginCount = 1,
-            category = "Streams"
-        ),
-        ProviderConfig(
-            id = "stremio-stremionet-nuvio-streams",
-            name = "Nuvio Streams (Hindi & English HTTP)",
-            author = "Stremio Community",
-            description = "Direct HTTP Hindi, Dual-Audio & English streams without torrenting.",
-            manifestUrl = "https://nuviostreams.hayd.uk/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Hindi", "English", "Direct"),
-            pluginCount = 1,
-            category = "Streams"
-        ),
-        ProviderConfig(
-            id = "stremio-stremionet-webstreamr-mbg",
-            name = "WebStreamrMBG (Hindi & English HTTP)",
-            author = "Stremio Community",
-            description = "Direct HTTPS web streams in English & Hindi.",
-            manifestUrl = "https://87d6a6ef6b58-webstreamrmbg.baby-beamup.club/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Hindi", "English", "Direct"),
             pluginCount = 1,
             category = "Streams"
         ),

@@ -87,6 +87,13 @@ class AppPreferences(context: Context) {
             }
             editor.apply()
         }
+
+        if (!prefs.getBoolean("migrated_nop2p_fast_direct_v1", false)) {
+            prefs.edit()
+                .putBoolean("setting_allow_p2p", false)
+                .putBoolean("migrated_nop2p_fast_direct_v1", true)
+                .apply()
+        }
     }
 
     private fun saveProfilesInternal(profiles: List<AvoUserProfile>) {
@@ -318,8 +325,21 @@ class AppPreferences(context: Context) {
         }
     }
 
-    fun getPreferredQuality(): String =
-        prefs.getString("preferred_quality", "Auto") ?: "Auto"
+    fun isAllowP2pEnabled(): Boolean =
+        prefs.getBoolean("setting_allow_p2p", false)
+
+    fun getPreferredQuality(): String {
+        val raw = prefs.getString("preferred_quality", "Auto") ?: "Auto"
+        return when {
+            raw.equals("Auto", true) -> "Auto"
+            raw.contains("4k", true) || raw.contains("2160", true) -> "4K"
+            raw.contains("1080", true) -> "1080p"
+            raw.contains("720", true) -> "720p"
+            raw.contains("480", true) -> "480p"
+            raw.contains("360", true) -> "360p"
+            else -> "Auto"
+        }
+    }
 
     fun setPreferredQuality(quality: String) {
         prefs.edit().putString("preferred_quality", quality).apply()
@@ -359,6 +379,13 @@ class AppPreferences(context: Context) {
                 .filter { it.matches(Regex("[a-z]{2,3}(-[a-z]{2,4})?")) }
                 .distinct().take(5).joinToString(",")
         ).apply()
+    }
+
+    fun getLiveMatchLanguage(): String =
+        prefs.getString("live_match_language", "All")?.ifBlank { "All" } ?: "All"
+
+    fun setLiveMatchLanguage(language: String) {
+        prefs.edit().putString("live_match_language", language.ifBlank { "All" }).apply()
     }
 
     fun getWatchlist(): List<MediaItem> {
@@ -1039,7 +1066,7 @@ class AppPreferences(context: Context) {
             .putString("setting_player_aspect_ratio", "FIT")
             .putBoolean("setting_smart_failover", true)
             .putBoolean("setting_audio_passthrough", false)
-            .putBoolean("setting_allow_p2p", true)
+            .putBoolean("setting_allow_p2p", false)
             .putBoolean("setting_p2p_enable_upload", true)
             .putBoolean("setting_p2p_hide_torrent_stats", false)
             .putString("setting_p2p_torrent_profile", "BALANCED")

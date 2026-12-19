@@ -145,6 +145,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -166,6 +167,7 @@ import androidx.media3.ui.PlayerView
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.ServerPickerTarget
+import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
 import com.ariful.euthopiar.data.LiveDrmConfig
 import com.ariful.euthopiar.data.MediaType
@@ -181,6 +183,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -206,7 +209,8 @@ private data class ServerOptionUi(
     val url: String,
     val format: String,
     val hasDrm: Boolean,
-    val isActive: Boolean
+    val isActive: Boolean,
+    val language: String = ""
 )
 
 /**
@@ -253,6 +257,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private var streamUrl: String = ""
     private var providerDiscoveryJob: Job? = null
+    private var liveMirrorDiscoveryJob: Job? = null
     private var lazyResolveJob: Job? = null
     private val lazyLiveRepository by lazy { AvoRepository(prefs) }
     private var providerDiscoveryMode: Boolean = false
@@ -260,6 +265,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var streamFormatHint: String = ""
     private var primaryFormatHint: String = ""
     private var primaryProviderName: String = ""
+    private var primaryProviderLanguage: String = ""
     private var respectUserSelection: Boolean = true
     private var isLive: Boolean = false
     private var startPosMs: Long = 0L
@@ -268,6 +274,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var fallbackUrls: List<String> = emptyList()
     private var fallbackFormatHints: List<String> = emptyList()
     private var fallbackProviderNames: List<String> = emptyList()
+    private var fallbackProviderLanguages: List<String> = emptyList()
     private var fallbackHeaderBundles: ArrayList<Bundle> = arrayListOf()
     private var primaryHeaders: MutableMap<String, String> = mutableMapOf()
     private var primaryDrm: LiveDrmConfig? = null
@@ -352,6 +359,10 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private var uiCurrentFallbackIdx by mutableIntStateOf(-1)
     private var uiActiveProvider by mutableStateOf("")
+    private var uiActiveQualityLabel by mutableStateOf("")
+    private var uiActiveBitrateLabel by mutableStateOf("")
+    private var uiPreferredQualityPref by mutableStateOf("Auto")
+    private var uiTranscodeQuality by mutableStateOf<String?>(null)
     private var uiHasDrmActive by mutableStateOf(false)
     private var uiHasSubtitles by mutableStateOf(false)
 
@@ -520,9 +531,11 @@ class NativePlayerActivity : AppCompatActivity() {
         streamFormatHint = intent.getStringExtra("EXTRA_FORMAT").orEmpty()
         primaryFormatHint = streamFormatHint
         primaryProviderName = intent.getStringExtra("EXTRA_PROVIDER_NAME").orEmpty()
+        primaryProviderLanguage = intent.getStringExtra("EXTRA_PRIMARY_SERVER_LANGUAGE").orEmpty()
         respectUserSelection = intent.getBooleanExtra("EXTRA_RESPECT_USER_SELECTION", true)
         val rawFallbackFormats = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
         val rawFallbackProviderNames = intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
+        val rawFallbackProviderLanguages = intent.getStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES") ?: emptyList()
         isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
         startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
         val rawFallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS") ?: emptyList()
@@ -539,11 +552,12 @@ class NativePlayerActivity : AppCompatActivity() {
             parseDrmJson(jsonRaw)
         }
 
-        // Keep URLs, format hints, provider labels, header bundles, and ClearKey DRM configs strictly aligned by index
+        // Keep URLs, format hints, provider labels, language tags, header bundles, and ClearKey DRM configs strictly aligned by index
         val seenFallbackUrls = HashSet<String>()
         val alignedUrls = ArrayList<String>(rawFallbackUrls.size)
         val alignedFormats = ArrayList<String>(rawFallbackUrls.size)
         val alignedNames = ArrayList<String>(rawFallbackUrls.size)
+        val alignedLangs = ArrayList<String>(rawFallbackUrls.size)
         val alignedHeaders = ArrayList<Bundle>(rawFallbackUrls.size)
         val alignedDrms = ArrayList<LiveDrmConfig?>(rawFallbackUrls.size)
         rawFallbackUrls.forEachIndexed { idx, candidateUrl ->
@@ -552,6 +566,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 alignedUrls.add(clean)
                 alignedFormats.add(rawFallbackFormats.getOrNull(idx).orEmpty())
                 alignedNames.add(rawFallbackProviderNames.getOrNull(idx).orEmpty())
+                alignedLangs.add(rawFallbackProviderLanguages.getOrNull(idx).orEmpty())
                 alignedHeaders.add(rawFallbackHeaderBundles.getOrNull(idx) ?: Bundle())
                 alignedDrms.add(rawFallbackDrms.getOrNull(idx))
             }
@@ -559,6 +574,7 @@ class NativePlayerActivity : AppCompatActivity() {
         fallbackUrls = alignedUrls
         fallbackFormatHints = alignedFormats
         fallbackProviderNames = alignedNames
+        fallbackProviderLanguages = alignedLangs
         fallbackHeaderBundles = alignedHeaders
         fallbackDrms = alignedDrms
 
@@ -619,6 +635,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 .build()
         }
         uiHasSubtitles = subtitleConfigs.isNotEmpty()
+        uiPreferredQualityPref = intent.getStringExtra("EXTRA_PREFERRED_QUALITY")?.takeIf { it.isNotBlank() }
+            ?: prefs.getPreferredQuality()
         refreshUiMirrorInfo()
 
         buildLayout()
@@ -627,6 +645,9 @@ class NativePlayerActivity : AppCompatActivity() {
             beginProviderDiscovery()
         } else {
             initPlayer()
+            if (!isLive && mediaId > 0) {
+                startBackgroundMirrorDiscovery()
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -726,6 +747,114 @@ class NativePlayerActivity : AppCompatActivity() {
             uiProviderDiscovery = false
             refreshUiMirrorInfo()
             initPlayer()
+            startBackgroundMirrorDiscovery(target)
+        }
+    }
+
+    private fun buildCurrentDiscoveryTarget(): ServerPickerTarget? {
+        if (isLive || mediaId <= 0) return null
+        return ServerPickerTarget(
+            item = com.ariful.euthopiar.data.MediaItem(
+                id = mediaId,
+                mediaType = MediaType.from(mediaTypeRaw),
+                title = mediaTitle.ifBlank { streamTitle },
+                posterPath = posterPath,
+                backdropPath = backdropPath,
+                releaseDate = mediaReleaseDate ?: intent.getStringExtra("EXTRA_RELEASE_DATE").orEmpty(),
+                originalLanguage = intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE").orEmpty().ifBlank { "en" },
+                imdbId = mediaImdbId ?: intent.getStringExtra("EXTRA_IMDB_ID")?.takeIf { it.startsWith("tt", true) }
+            ),
+            seasonNumber = seasonNumber.takeIf { it > 0 },
+            episodeNumber = episodeNumber.takeIf { it > 0 },
+            episodeTitle = episodeTitle,
+            initialTimeSec = startPosMs / 1000L
+        )
+    }
+
+    private fun formatProviderDisplayLabel(src: StreamSource): String {
+        val baseName = if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn("${src.providerName} ${src.id}")) {
+            "PALVIO HD"
+        } else {
+            src.providerName
+        }
+        val langTag = src.audioLanguage.takeIf { it.isNotBlank() && !it.equals("Original", true) }
+        return listOfNotNull(baseName, src.quality.takeIf { it.isNotBlank() }, langTag).joinToString(" · ")
+    }
+
+    private fun startBackgroundMirrorDiscovery(explicitTarget: ServerPickerTarget? = null) {
+        if (isLive) return
+        val target = explicitTarget ?: buildCurrentDiscoveryTarget() ?: return
+        liveMirrorDiscoveryJob?.cancel()
+        val allowP2p = prefs.isAllowP2pEnabled()
+        liveMirrorDiscoveryJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                withTimeoutOrNull(16_000L) {
+                    lazyLiveRepository.resolveStreamsProgressive(target).collect { batch ->
+                        val candidates = batch.sources.filter { src ->
+                            src.url.isNotBlank() &&
+                                (allowP2p || (!src.isP2P && !src.url.contains("/api/torrent/stream", true) && !src.url.contains("infoHash=", true))) &&
+                                AvoRepository.isAllowedStreamLanguage(src)
+                        }
+                        if (candidates.isEmpty() && batch.subtitles.isEmpty()) return@collect
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            mergeDiscoveredMirrors(candidates, batch.subtitles)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun mergeDiscoveredMirrors(
+        candidates: List<StreamSource>,
+        discoveredSubs: List<com.ariful.euthopiar.data.SubtitleTrack>
+    ) {
+        val existingUrls = HashSet<String>().apply {
+            if (streamUrl.isNotBlank()) add(streamUrl.trim())
+            fallbackUrls.forEach { add(it.trim()) }
+        }
+        val fresh = candidates.filter { src ->
+            val clean = src.url.trim()
+            clean.isNotBlank() && existingUrls.add(clean)
+        }
+        if (fresh.isNotEmpty()) {
+            val nextUrls = ArrayList(fallbackUrls)
+            val nextFormats = ArrayList(fallbackFormatHints)
+            val nextNames = ArrayList(fallbackProviderNames)
+            val nextBundles = ArrayList(fallbackHeaderBundles)
+            val nextDrms = ArrayList(fallbackDrms)
+            fresh.forEach { src ->
+                nextUrls.add(src.url.trim())
+                nextFormats.add(src.format)
+                nextNames.add(formatProviderDisplayLabel(src))
+                nextBundles.add(Bundle().apply { src.headers.forEach { (k, v) -> putString(k, v) } })
+                nextDrms.add(null)
+            }
+            fallbackUrls = nextUrls
+            fallbackFormatHints = nextFormats
+            fallbackProviderNames = nextNames
+            fallbackHeaderBundles = nextBundles
+            fallbackDrms = nextDrms
+            refreshUiMirrorInfo()
+        }
+        if (prefs.getSettingBoolean("external_subtitles", true) && subtitleConfigs.isEmpty() && discoveredSubs.isNotEmpty()) {
+            subtitleConfigs = discoveredSubs.mapIndexedNotNull { idx, sub ->
+                if (sub.url.isBlank()) return@mapIndexedNotNull null
+                val mime = when {
+                    sub.url.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                    sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                    else -> MimeTypes.TEXT_VTT
+                }
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                    .setMimeType(mime)
+                    .setLabel(sub.label.ifBlank { "Subtitle ${idx + 1}" })
+                    .setLanguage(sub.language.ifBlank { "en" })
+                    .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+            uiHasSubtitles = subtitleConfigs.isNotEmpty()
         }
     }
 
@@ -1476,13 +1605,48 @@ class NativePlayerActivity : AppCompatActivity() {
                                     onClick = { uiActiveSheet = "speed" }
                                 )
                             }
-                            GlassIconOrb(
-                                icon = Icons.Rounded.HighQuality,
-                                contentDescription = "Quality",
-                                size = 42.dp,
-                                iconSize = 19.dp,
-                                onClick = { uiActiveSheet = "quality" }
-                            )
+                            val activeQualityShort = uiTranscodeQuality ?: uiActiveQualityLabel
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(42.dp)
+                                    .widthIn(min = 42.dp)
+                                    .frostedGlass(
+                                        shape = CircleShape,
+                                        baseTint = if (activeQualityShort.isNotBlank() || !uiPreferredQualityPref.equals("Auto", true)) {
+                                            PlayerGlassColors.GlassElevated
+                                        } else {
+                                            PlayerGlassColors.GlassBase
+                                        },
+                                        sheenTopAlpha = 0.12f,
+                                        borderAlpha = 0.22f,
+                                        highlighted = uiTranscodeQuality != null || !uiPreferredQualityPref.equals("Auto", true)
+                                    )
+                                    .clickable { uiActiveSheet = "quality" }
+                                    .padding(horizontal = if (activeQualityShort.isNotBlank()) 11.dp else 0.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.HighQuality,
+                                        contentDescription = "Quality",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                    if (activeQualityShort.isNotBlank()) {
+                                        Text(
+                                            text = activeQualityShort,
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                             GlassIconOrb(
                                 icon = Icons.Rounded.Audiotrack,
                                 contentDescription = "Audio",
@@ -2137,18 +2301,25 @@ class NativePlayerActivity : AppCompatActivity() {
                                     url = streamUrl,
                                     format = primaryFormatHint.ifBlank { detectShortFormat(streamUrl) },
                                     hasDrm = primaryDrm != null,
-                                    isActive = uiCurrentFallbackIdx == -1
+                                    isActive = uiCurrentFallbackIdx == -1,
+                                    language = if (isLive) primaryProviderLanguage.ifBlank {
+                                        AvoRepository.detectLiveFeedLanguage(primaryProviderName, streamUrl)
+                                    } else ""
                                 )
                             )
                             fallbackUrls.forEachIndexed { idx, fUrl ->
+                                val fTitle = fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }
                                 add(
                                     ServerOptionUi(
                                         mirrorIndex = idx,
-                                        title = fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" },
+                                        title = fTitle,
                                         url = fUrl,
                                         format = fallbackFormatHints.getOrNull(idx).orEmpty().ifBlank { detectShortFormat(fUrl) },
                                         hasDrm = fallbackDrms.getOrNull(idx) != null,
-                                        isActive = uiCurrentFallbackIdx == idx
+                                        isActive = uiCurrentFallbackIdx == idx,
+                                        language = if (isLive) fallbackProviderLanguages.getOrNull(idx).orEmpty().ifBlank {
+                                            AvoRepository.detectLiveFeedLanguage(fTitle, fUrl)
+                                        } else ""
                                     )
                                 )
                             }
@@ -2229,41 +2400,182 @@ class NativePlayerActivity : AppCompatActivity() {
 
                     "quality" -> {
                         val tracks = extractTrackOptions(C.TRACK_TYPE_VIDEO)
+                        val directQualityMirrors = remember(
+                            streamUrl,
+                            primaryProviderName,
+                            fallbackUrls,
+                            fallbackProviderNames,
+                            uiCurrentFallbackIdx
+                        ) {
+                            collectDirectQualityMirrors()
+                        }
+                        val currentSummaryTitle = buildString {
+                            append(uiTranscodeQuality?.let { "$it (Cloud Saver)" }
+                                ?: uiActiveQualityLabel.ifBlank { uiPreferredQualityPref })
+                            if (uiActiveBitrateLabel.isNotBlank() && uiTranscodeQuality == null) {
+                                append(" · ")
+                                append(uiActiveBitrateLabel)
+                            }
+                        }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Playing: $currentSummaryTitle",
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Auto Cap: $uiPreferredQualityPref · ${uiActiveProvider.ifBlank { "Direct Stream" }}",
+                                        color = PlayerGlassColors.TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (uiTranscodeQuality != null) {
+                                item {
+                                    GlassOptionRow(
+                                        title = "Back to Original Direct Stream",
+                                        subtitle = "Full native quality without relay compression",
+                                        selected = false,
+                                        onClick = {
+                                            revertFromTranscodeQuality()
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            }
+                            item {
+                                Text(
+                                    text = "Stream Video Tracks",
+                                    color = PlayerGlassColors.TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            item {
                                 GlassOptionRow(
                                     title = "Auto (Adaptive)",
-                                    subtitle = "Adapts to network speed",
-                                    selected = tracks.none { it.selected },
+                                    subtitle = if (uiPreferredQualityPref.equals("Auto", true)) "Adapts to network speed" else "Adaptive up to $uiPreferredQualityPref",
+                                    selected = tracks.none { it.selected } && uiTranscodeQuality == null,
                                     onClick = {
-                                        clearTrackOverride(C.TRACK_TYPE_VIDEO)
+                                        if (uiTranscodeQuality != null) {
+                                            revertFromTranscodeQuality()
+                                        } else {
+                                            clearTrackOverride(C.TRACK_TYPE_VIDEO)
+                                        }
                                         onDismiss()
                                     }
                                 )
                             }
-                            if (tracks.isEmpty()) {
+                            itemsIndexed(tracks) { _, opt ->
+                                GlassOptionRow(
+                                    title = opt.label,
+                                    subtitle = "Adaptive track in active stream",
+                                    selected = opt.selected && uiTranscodeQuality == null,
+                                    onClick = {
+                                        selectTrackOption(C.TRACK_TYPE_VIDEO, opt)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                            if (directQualityMirrors.isNotEmpty()) {
                                 item {
                                     Text(
-                                        text = "No alternate resolutions in this stream.",
+                                        text = "Direct Server Resolutions",
                                         color = PlayerGlassColors.TextSecondary,
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.padding(top = 4.dp)
                                     )
                                 }
-                            } else {
-                                itemsIndexed(tracks) { _, opt ->
+                                itemsIndexed(directQualityMirrors) { _, mirror ->
                                     GlassOptionRow(
-                                        title = opt.label,
-                                        subtitle = null,
-                                        selected = opt.selected,
+                                        title = mirror.qualityLabel,
+                                        subtitle = mirror.providerSummary,
+                                        selected = mirror.isActive && uiTranscodeQuality == null,
                                         onClick = {
-                                            selectTrackOption(C.TRACK_TYPE_VIDEO, opt)
                                             onDismiss()
+                                            if (!mirror.isActive || uiTranscodeQuality != null) {
+                                                switchToMirror(mirror.mirrorIndex)
+                                            }
                                         }
                                     )
+                                }
+                            }
+                            if (!isLive && !currentActiveUrl().startsWith("stremio-lazy://", true) &&
+                                !currentActiveUrl().contains("/api/torrent/stream", true)
+                            ) {
+                                item {
+                                    Text(
+                                        text = "Data Saver / Cloud Quality",
+                                        color = PlayerGlassColors.TextSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                itemsIndexed(listOf("1080p", "720p", "480p", "360p")) { _, qTier ->
+                                    GlassOptionRow(
+                                        title = "$qTier · Cloud Transcode",
+                                        subtitle = "Force $qTier bitrate stream at current position",
+                                        selected = uiTranscodeQuality == qTier,
+                                        onClick = {
+                                            onDismiss()
+                                            switchToServerTranscodeQuality(qTier)
+                                        }
+                                    )
+                                }
+                            }
+                            item {
+                                Text(
+                                    text = "Default Max Quality",
+                                    color = PlayerGlassColors.TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        listOf("Auto", "4K", "1080p"),
+                                        listOf("720p", "480p", "360p")
+                                    ).forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            rowItems.forEach { qOpt ->
+                                                GlassPillButton(
+                                                    label = qOpt,
+                                                    highlighted = uiPreferredQualityPref.equals(qOpt, true),
+                                                    modifier = Modifier.weight(1f),
+                                                    onClick = {
+                                                        uiPreferredQualityPref = qOpt
+                                                        prefs.setPreferredQuality(qOpt)
+                                                        applyPreferredQualityCap(qOpt)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2585,6 +2897,23 @@ class NativePlayerActivity : AppCompatActivity() {
                                 fontFamily = FontFamily.Monospace
                             )
                         }
+                        if (option.language.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0x2A3B82F6))
+                                    .border(1.dp, Color(0x5560A5FA), RoundedCornerShape(5.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                            ) {
+                                Text(
+                                    text = option.language.uppercase(),
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
                         if (option.hasDrm) {
                             Box(
                                 modifier = Modifier
@@ -2657,15 +2986,180 @@ class NativePlayerActivity : AppCompatActivity() {
         return result
     }
 
+    private data class DirectQualityMirrorUi(
+        val mirrorIndex: Int,
+        val qualityLabel: String,
+        val providerSummary: String,
+        val isActive: Boolean
+    )
+
+    private fun normalizeQualityTierLabel(rawText: String): String? {
+        val lower = rawText.lowercase()
+        return when {
+            lower.contains("2160") || lower.contains("4k") || lower.contains("uhd") -> "4K"
+            lower.contains("1080") || lower.contains("fhd") -> "1080p"
+            lower.contains("720") -> "720p"
+            lower.contains("480") -> "480p"
+            lower.contains("360") -> "360p"
+            else -> null
+        }
+    }
+
+    private fun collectDirectQualityMirrors(): List<DirectQualityMirrorUi> {
+        val allEntries = buildList {
+            if (streamUrl.isNotBlank()) {
+                add(Triple(-1, primaryProviderName.ifBlank { "Primary Server" }, streamUrl))
+            }
+            fallbackUrls.forEachIndexed { idx, url ->
+                add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
+            }
+        }.filterNot { (_, _, url) ->
+            url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+        }
+
+        val tierOrder = listOf("4K", "1080p", "720p", "480p", "360p")
+        val grouped = linkedMapOf<String, MutableList<Triple<Int, String, String>>>()
+        allEntries.forEach { entry ->
+            val tier = normalizeQualityTierLabel("${entry.second} ${entry.third}") ?: return@forEach
+            grouped.getOrPut(tier) { mutableListOf() }.add(entry)
+        }
+
+        return tierOrder.mapNotNull { tier ->
+            val candidates = grouped[tier] ?: return@mapNotNull null
+            val activeCandidate = candidates.firstOrNull { it.first == uiCurrentFallbackIdx }
+            val chosen = activeCandidate
+                ?: candidates.firstOrNull { it.second.contains("palvio", true) || it.second.contains("plavio", true) }
+                ?: candidates.firstOrNull { it.second.contains("hindi", true) }
+                ?: candidates.first()
+            DirectQualityMirrorUi(
+                mirrorIndex = chosen.first,
+                qualityLabel = "$tier · Direct Server",
+                providerSummary = if (candidates.size > 1) {
+                    "${chosen.second} (+${candidates.size - 1} mirrors)"
+                } else {
+                    chosen.second
+                },
+                isActive = chosen.first == uiCurrentFallbackIdx
+            )
+        }
+    }
+
+    private fun applyPreferredQualityCap(quality: String) {
+        val exo = player ?: return
+        val builder = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        when (quality.lowercase()) {
+            "4k", "2160p" -> builder.setMaxVideoSize(3840, 2160).setMaxVideoBitrate(Int.MAX_VALUE)
+            "1080p" -> builder.setMaxVideoSize(1920, 1080).setMaxVideoBitrate(Int.MAX_VALUE)
+            "720p" -> builder.setMaxVideoSize(1280, 720).setMaxVideoBitrate(Int.MAX_VALUE)
+            "480p" -> builder.setMaxVideoSize(854, 480).setMaxVideoBitrate(Int.MAX_VALUE)
+            "360p" -> builder.setMaxVideoSize(640, 360).setMaxVideoBitrate(Int.MAX_VALUE)
+            else -> builder.clearVideoSizeConstraints().setMaxVideoBitrate(Int.MAX_VALUE)
+        }
+        exo.trackSelectionParameters = builder.build()
+    }
+
+    private fun refreshActiveVideoQualityMetrics(videoSize: VideoSize? = null) {
+        val exo = player
+        var height = videoSize?.height ?: 0
+        var width = videoSize?.width ?: 0
+        var bitrate = 0
+        exo?.currentTracks?.groups?.forEach { group ->
+            if (group.type == C.TRACK_TYPE_VIDEO && group.isSelected) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        val fmt = group.getTrackFormat(i)
+                        if (fmt.height > 0) height = fmt.height
+                        if (fmt.width > 0) width = fmt.width
+                        if (fmt.bitrate > 0) bitrate = fmt.bitrate
+                        break
+                    }
+                }
+            }
+        }
+        val detectedLabel = when {
+            height >= 2100 || width >= 3800 -> "4K"
+            height >= 1000 || width >= 1880 -> "1080p"
+            height >= 700 || width >= 1240 -> "720p"
+            height >= 460 -> "480p"
+            height > 0 -> "360p"
+            else -> normalizeQualityTierLabel(currentActiveProviderLabel()).orEmpty()
+        }
+        if (detectedLabel.isNotBlank()) {
+            uiActiveQualityLabel = detectedLabel
+        }
+        uiActiveBitrateLabel = when {
+            bitrate >= 1_000_000 -> String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000.0)
+            bitrate >= 1_000 -> "${bitrate / 1_000} Kbps"
+            else -> ""
+        }
+    }
+
+    private fun buildProxyTranscodeUrlWithSeek(rawUrl: String, quality: String, seekSec: Long): String? {
+        val baseRemux = buildProxyRemuxUrlWithSeek(rawUrl, seekSec) ?: return null
+        val parsed = Uri.parse(baseRemux)
+        val rebuilt = Uri.parse("${parsed.scheme}://${parsed.authority}${parsed.encodedPath}").buildUpon()
+        parsed.queryParameterNames.forEach { name ->
+            if (!name.equals("quality", true)) {
+                parsed.getQueryParameters(name).forEach { value ->
+                    rebuilt.appendQueryParameter(name, value)
+                }
+            }
+        }
+        rebuilt.appendQueryParameter("quality", quality)
+        return rebuilt.build().toString()
+    }
+
+    private fun switchToServerTranscodeQuality(quality: String) {
+        if (isLive) return
+        val baseSourceUrl = if (currentFallbackIdx in fallbackUrls.indices) fallbackUrls[currentFallbackIdx] else streamUrl
+        val dur = effectiveSeekDurationMs()
+        val preserved = capturePreservedPositionMs()
+        val clamped = if (dur > 0L) preserved.coerceIn(0L, dur) else preserved.coerceAtLeast(0L)
+        val seekSec = (clamped / 1000L).coerceAtLeast(0L)
+        val transcodeUrl = buildProxyTranscodeUrlWithSeek(baseSourceUrl, quality, seekSec) ?: return
+
+        uiTranscodeQuality = quality
+        uiActiveQualityLabel = quality
+        remuxBaseOffsetMs = seekSec * 1000L
+        startPosMs = clamped
+        lastKnownPlaybackPosMs = clamped
+        activeSeekPendingMs = clamped
+        pendingInitialResumeMs = 0L
+        uiCurrentPosMs = clamped
+        forcedMimeOverride = MimeTypes.VIDEO_MP4
+        activePlaybackUrlOverride = transcodeUrl
+        startPlaybackUrl(transcodeUrl)
+    }
+
+    private fun revertFromTranscodeQuality() {
+        val baseSourceUrl = if (currentFallbackIdx in fallbackUrls.indices) fallbackUrls[currentFallbackIdx] else streamUrl
+        val preserved = capturePreservedPositionMs()
+        if (!isLive && preserved > 0L) startPosMs = preserved
+        uiTranscodeQuality = null
+        forcedMimeOverride = null
+        activePlaybackUrlOverride = null
+        remuxBaseOffsetMs = 0L
+        beginLoadUrl(baseSourceUrl)
+    }
+
     private fun selectTrackOption(trackType: Int, option: TrackOptionUi) {
         val exo = player ?: return
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+        val builder = exo.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(trackType, false)
             .setOverrideForType(TrackSelectionOverride(option.rawGroup.mediaTrackGroup, option.trackIndex))
-            .build()
+        if (trackType == C.TRACK_TYPE_VIDEO) {
+            builder.clearVideoSizeConstraints()
+        }
+        exo.trackSelectionParameters = builder.build()
     }
 
     private fun clearTrackOverride(trackType: Int) {
+        if (trackType == C.TRACK_TYPE_VIDEO) {
+            applyPreferredQualityCap(uiPreferredQualityPref)
+            return
+        }
         val exo = player ?: return
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(trackType, false)
@@ -2885,6 +3379,9 @@ class NativePlayerActivity : AppCompatActivity() {
         textTrackDisabled = false
         forcedMimeOverride = null
         activePlaybackUrlOverride = null
+        uiTranscodeQuality = null
+        uiActiveQualityLabel = normalizeQualityTierLabel(currentActiveProviderLabel()).orEmpty()
+        uiActiveBitrateLabel = ""
         remuxBaseOffsetMs = 0L
         knownStreamDurationMs = 0L
         pendingInitialResumeMs = 0L
@@ -3133,6 +3630,14 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                refreshActiveVideoQualityMetrics(videoSize)
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                refreshActiveVideoQualityMetrics()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 uiHandler.removeCallbacks(bufferingTimeout)
                 handleRecoverableOrFailoverError(error)
@@ -3167,6 +3672,7 @@ class NativePlayerActivity : AppCompatActivity() {
             .build()
         paramsBuilder.setAudioOffloadPreferences(offloadPrefs)
         exo.trackSelectionParameters = paramsBuilder.build()
+        applyPreferredQualityCap(uiPreferredQualityPref)
 
         if (respectUserSelection) {
             beginLoadUrl(streamUrl)
@@ -4227,6 +4733,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         providerDiscoveryJob?.cancel()
+        liveMirrorDiscoveryJob?.cancel()
         lazyResolveJob?.cancel()
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()

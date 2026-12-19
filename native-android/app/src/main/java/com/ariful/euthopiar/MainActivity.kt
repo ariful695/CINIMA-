@@ -793,6 +793,7 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_SEASON_NUM", target.seasonNumber ?: 0)
             putExtra("EXTRA_EPISODE_NUM", target.episodeNumber ?: 0)
             putExtra("EXTRA_EPISODE_TITLE", target.episodeTitle)
+            putExtra("EXTRA_PREFERRED_QUALITY", preferredQuality)
             if (selected.headers.isNotEmpty()) {
                 val bundle = Bundle()
                 selected.headers.forEach { (k, v) -> bundle.putString(k, v) }
@@ -843,10 +844,16 @@ private fun AvoPlayNativeApp(
             raw.replace(Regex("[\\r\\n\\u0000-\\u001F\\u007F]"), "").trim()
 
         musicController.pauseForVideoPlayback()
-        fun describeLiveMirror(url: String, fmt: String, prefix: String, sourceHint: String = ""): String {
+        fun resolveMirrorLanguage(url: String, explicitLang: String = "", sourceHint: String = ""): String {
+            return explicitLang.trim().ifBlank {
+                AvoRepository.detectLiveFeedLanguage(channel.name, sourceHint, channel.playlistName, channel.group, url)
+            }
+        }
+        fun describeLiveMirror(url: String, fmt: String, prefix: String, sourceHint: String = "", feedLang: String = ""): String {
+            val langSuffix = feedLang.trim().takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
             if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
                 val src = sourceHint.ifBlank { channel.playlistName.ifBlank { "CricFy" } }
-                return "${channel.name} ($src)"
+                return "${channel.name} ($src$langSuffix)"
             }
             val tag = when {
                 url.contains("remux=1", ignoreCase = true) -> "Remux"
@@ -855,15 +862,17 @@ private fun AvoPlayNativeApp(
                 fmt.equals("hls", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true) -> "Direct HLS"
                 else -> "Direct"
             }
-            return "${channel.name} ($prefix · $tag)"
+            return "${channel.name} ($prefix · $tag$langSuffix)"
         }
 
+        val primaryLang = resolveMirrorLanguage(primaryUrl, channel.language, channel.playlistName)
         val seenUrls = HashSet<String>().apply { add(primaryUrl) }
         val maxFallbacks = 12
         val cleanFallbackUrls = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
         val fallbackHeaderBundles = ArrayList<Bundle>(minOf(channel.fallbackUrls.size, maxFallbacks))
         val fallbackFormats = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
         val fallbackNames = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
+        val fallbackLanguages = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
         val fallbackDrmJsons = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
 
         channel.fallbackUrls.forEachIndexed { idx, rawUrl ->
@@ -876,9 +885,10 @@ private fun AvoPlayNativeApp(
             cleanFallbackUrls.add(clean)
             val hdrs = channel.fallbackHeaders.getOrNull(idx).orEmpty()
             val sourceHint = hdrs["X-Source-Label"].orEmpty()
+            val feedLangHint = resolveMirrorLanguage(clean, hdrs["X-Feed-Language"].orEmpty(), sourceHint)
             fallbackHeaderBundles.add(Bundle().apply {
                 hdrs.forEach { (k, v) ->
-                    if (!k.equals("X-Source-Label", true)) {
+                    if (!k.equals("X-Source-Label", true) && !k.equals("X-Feed-Language", true)) {
                         val sk = sanitizeHeaderText(k)
                         val sv = sanitizeHeaderText(v)
                         if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) putString(sk, sv)
@@ -887,7 +897,8 @@ private fun AvoPlayNativeApp(
             })
             val fmt = channel.fallbackFormats.getOrNull(idx).orEmpty()
             fallbackFormats.add(fmt)
-            fallbackNames.add(describeLiveMirror(clean, fmt, "Mirror ${cleanFallbackUrls.size + 1}", sourceHint))
+            fallbackLanguages.add(feedLangHint)
+            fallbackNames.add(describeLiveMirror(clean, fmt, "Mirror ${cleanFallbackUrls.size + 1}", sourceHint, feedLangHint))
             val d = channel.fallbackDrms.getOrNull(idx)
             fallbackDrmJsons.add(
                 if (d == null) "" else runCatching {
@@ -906,11 +917,13 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_URL", primaryUrl)
             putExtra("EXTRA_FORMAT", channel.format)
             putExtra("EXTRA_TITLE", "${channel.name} · LIVE")
-            putExtra("EXTRA_PROVIDER_NAME", describeLiveMirror(primaryUrl, channel.format, "Primary"))
+            putExtra("EXTRA_PROVIDER_NAME", describeLiveMirror(primaryUrl, channel.format, "Primary", feedLang = primaryLang))
+            putExtra("EXTRA_PRIMARY_SERVER_LANGUAGE", primaryLang)
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putExtra("EXTRA_IS_LIVE", true)
             putStringArrayListExtra("EXTRA_FALLBACK_URLS", cleanFallbackUrls)
             putStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES", fallbackNames)
+            putStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES", fallbackLanguages)
             putParcelableArrayListExtra("EXTRA_FALLBACK_HEADER_BUNDLES", fallbackHeaderBundles)
             putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", fallbackFormats)
             putStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS", fallbackDrmJsons)

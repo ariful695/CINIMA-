@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.SportsCricket
 import androidx.compose.material.icons.rounded.SportsMma
 import androidx.compose.material.icons.rounded.SportsMotorsports
 import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Whatshot
@@ -122,6 +123,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.LiveChannel
 import com.ariful.euthopiar.data.LiveEventItem
@@ -306,6 +308,78 @@ private fun scoreLiveFeedPriority(ch: LiveChannel): Int {
     return score
 }
 
+private fun resolveLiveLanguageLabel(ch: LiveChannel, fallbackContext: String = ""): String {
+    return ch.language.trim().ifBlank {
+        AvoRepository.detectLiveFeedLanguage(ch.name, ch.playlistName, ch.group, fallbackContext, ch.streamUrl)
+    }
+}
+
+private fun rankLiveFeedsWithLanguage(
+    feeds: List<LiveChannel>,
+    selectedLangFilter: String,
+    preferredAudioCodes: List<String>,
+    eventTitle: String = ""
+): List<LiveChannel> {
+    return feeds.sortedWith(
+        compareByDescending<LiveChannel> { ch ->
+            val lang = resolveLiveLanguageLabel(ch, eventTitle)
+            AvoRepository.scoreLiveFeedLanguageMatch(lang, selectedLangFilter, preferredAudioCodes) * 4 +
+                scoreLiveFeedPriority(ch)
+        }
+    )
+}
+
+private fun resolveEventBroadcastLanguages(ev: LiveEventItem): List<String> {
+    val found = linkedSetOf<String>()
+    ev.channels.forEach { ch ->
+        val lang = resolveLiveLanguageLabel(ch, ev.title)
+        if (lang.isNotBlank()) found.add(lang)
+    }
+    if (found.isEmpty()) {
+        val fallback = AvoRepository.detectLiveFeedLanguage(ev.title, ev.league, ev.matchType)
+        if (fallback.isNotBlank()) found.add(fallback)
+    }
+    return found.toList()
+}
+
+private fun eventMatchesLanguageFilter(ev: LiveEventItem, filterLang: String): Boolean {
+    if (filterLang.equals("All", true) || filterLang.isBlank()) return true
+    val langs = resolveEventBroadcastLanguages(ev)
+    if (langs.isEmpty()) return false
+    val fLow = filterLang.trim().lowercase()
+    return langs.any { l ->
+        val lLow = l.lowercase()
+        lLow == fLow ||
+            lLow.contains(fLow) ||
+            (lLow == "dual audio" && (fLow == "hindi" || fLow == "english")) ||
+            (lLow.contains("hindi / english") && (fLow == "hindi" || fLow == "english"))
+    }
+}
+
+private fun liveLanguageBadgeStyle(lang: String): Triple<Color, Color, Color> {
+    val l = lang.lowercase()
+    return when {
+        l.contains("hindi") && !l.contains("english") ->
+            Triple(Color(0x2BF97316), Color(0x70FB923C), Color(0xFFFDBA74))
+        l.contains("bengali") || l.contains("bangla") ->
+            Triple(Color(0x2B10B981), Color(0x7034D399), Color(0xFF6EE7B7))
+        l.contains("dual") || l.contains("hindi / english") ->
+            Triple(Color(0x2BA855F7), Color(0x70C084FC), Color(0xFFE9D5FF))
+        l.contains("urdu") ->
+            Triple(Color(0x2B22C55E), Color(0x704ADE80), Color(0xFF86EFAC))
+        l.contains("english") ->
+            Triple(Color(0x2B3B82F6), Color(0x7060A5FA), Color(0xFF93C5FD))
+        l.contains("tamil") || l.contains("telugu") || l.contains("malayalam") || l.contains("kannada") ->
+            Triple(Color(0x2BEC4899), Color(0x70F472B6), Color(0xFFF9A8D4))
+        l.contains("arabic") ->
+            Triple(Color(0x2BF59E0B), Color(0x70FBBF24), Color(0xFFFDE68A))
+        l.contains("spanish") || l.contains("portuguese") || l.contains("french") ->
+            Triple(Color(0x2B06B6D4), Color(0x7022D3EE), Color(0xFFA5F3FC))
+        else ->
+            Triple(Color(0x2294A3B8), Color(0x4494A3B8), Color(0xFFCBD5E1))
+    }
+}
+
 private fun normalizeCatKey(raw: String): String =
     raw.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
 
@@ -467,6 +541,8 @@ fun LiveTvScreen(
     val accent = LocalAccentColor.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs = remember(context) { AppPreferences(context) }
+    val preferredAudioCodes = remember(prefs) { prefs.getPreferredAudioLanguages() }
     val serverBase = remember(repository) { repository.baseUrl() }
 
     val initialChannels = remember(repository) { repository.getCachedLiveChannelsSnapshot().orEmpty() }
@@ -495,6 +571,7 @@ fun LiveTvScreen(
 
     var selectedSportFilter by remember { mutableStateOf("All") }
     var selectedStatusFilter by remember { mutableStateOf("All") } // "All" | "live" | "upcoming" | "recent"
+    var selectedLanguageFilter by remember { mutableStateOf(prefs.getLiveMatchLanguage()) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -578,12 +655,17 @@ fun LiveTvScreen(
             hdrs: Map<String, String>,
             fmt: String,
             drmCfg: com.ariful.euthopiar.data.LiveDrmConfig?,
-            sourceLabel: String = ""
+            sourceLabel: String = "",
+            feedLanguage: String = ""
         ) {
             if (url.isBlank() || !seen.add(url)) return
-            val enrichedHdrs = if (url.startsWith("stremio-lazy://", ignoreCase = true) && sourceLabel.isNotBlank()) {
-                hdrs + ("X-Source-Label" to sourceLabel)
-            } else hdrs
+            var enrichedHdrs = hdrs
+            if (url.startsWith("stremio-lazy://", ignoreCase = true) && sourceLabel.isNotBlank()) {
+                enrichedHdrs = enrichedHdrs + ("X-Source-Label" to sourceLabel)
+            }
+            if (feedLanguage.isNotBlank()) {
+                enrichedHdrs = enrichedHdrs + ("X-Feed-Language" to feedLanguage)
+            }
             val entry = Triple(url, enrichedHdrs, fmt to drmCfg)
             if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
                 if (lazyBackups.size < 8) lazyBackups.add(entry)
@@ -592,18 +674,21 @@ fun LiveTvScreen(
             }
         }
 
+        val primaryLang = resolveLiveLanguageLabel(primary, displayTitle)
         primary.fallbackUrls.forEachIndexed { idx, fUrl ->
             pushMirror(
                 fUrl,
                 primary.fallbackHeaders.getOrNull(idx) ?: primary.headers,
                 primary.fallbackFormats.getOrNull(idx) ?: primary.format,
                 primary.fallbackDrms.getOrNull(idx),
-                primary.playlistName
+                primary.playlistName,
+                primaryLang
             )
         }
-        siblingFeeds.forEach { sib ->
+        rankLiveFeedsWithLanguage(siblingFeeds, selectedLanguageFilter, preferredAudioCodes, displayTitle).forEach { sib ->
+            val sibLang = resolveLiveLanguageLabel(sib, displayTitle)
             if (sib.streamUrl != primary.streamUrl) {
-                pushMirror(sib.streamUrl, sib.headers, sib.format, sib.drm, sib.playlistName)
+                pushMirror(sib.streamUrl, sib.headers, sib.format, sib.drm, sib.playlistName, sibLang)
             }
             sib.fallbackUrls.forEachIndexed { idx, fUrl ->
                 pushMirror(
@@ -611,7 +696,8 @@ fun LiveTvScreen(
                     sib.fallbackHeaders.getOrNull(idx) ?: sib.headers,
                     sib.fallbackFormats.getOrNull(idx) ?: sib.format,
                     sib.fallbackDrms.getOrNull(idx),
-                    sib.playlistName
+                    sib.playlistName,
+                    sibLang
                 )
             }
         }
@@ -772,30 +858,41 @@ fun LiveTvScreen(
             scope.launch {
                 resolvingEventId = ev.id
                 try {
-                    val streams = repository.resolveLiveStreams(chId)
+                    val streams = rankLiveFeedsWithLanguage(
+                        repository.resolveLiveStreams(chId),
+                        selectedLanguageFilter,
+                        preferredAudioCodes,
+                        ev.title
+                    )
+                    val rankedEvChannels = rankLiveFeedsWithLanguage(
+                        ev.channels,
+                        selectedLanguageFilter,
+                        preferredAudioCodes,
+                        ev.title
+                    )
                     when {
                         streams.size == 1 -> {
                             val s = streams.first()
                             launchChannelWithFailover(
                                 primary = s.copy(logo = ev.imageUrl ?: ev.teamAFlag ?: s.logo),
-                                siblingFeeds = ev.channels,
+                                siblingFeeds = rankedEvChannels,
                                 overrideTitle = ev.title
                             )
                         }
                         streams.size > 1 -> {
                             pickerTitle = ev.title
                             pickerSubtitle = "Verified match feeds (${streams.size} servers)"
-                            pickerPendingSiblings = ev.channels
+                            pickerPendingSiblings = rankedEvChannels
                             pickerFeeds = streams
                         }
-                        ev.channels.isNotEmpty() -> {
-                            if (ev.channels.size == 1) {
-                                openChannelPlayback(ev.channels.first(), overrideTitle = ev.title, siblingFeeds = ev.channels)
+                        rankedEvChannels.isNotEmpty() -> {
+                            if (rankedEvChannels.size == 1) {
+                                openChannelPlayback(rankedEvChannels.first(), overrideTitle = ev.title, siblingFeeds = rankedEvChannels)
                             } else {
                                 pickerTitle = ev.title
-                                pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
+                                pickerSubtitle = "Select match broadcast feed (${rankedEvChannels.size} available)"
                                 pickerPendingSiblings = emptyList()
-                                pickerFeeds = ev.channels
+                                pickerFeeds = rankedEvChannels
                             }
                         }
                         else -> {
@@ -816,17 +913,23 @@ fun LiveTvScreen(
             return
         }
 
-        if (ev.channels.size > 1) {
+        val rankedEvChannels = rankLiveFeedsWithLanguage(
+            ev.channels,
+            selectedLanguageFilter,
+            preferredAudioCodes,
+            ev.title
+        )
+        if (rankedEvChannels.size > 1) {
             pickerTitle = ev.title
-            pickerSubtitle = "Select match broadcast feed (${ev.channels.size} available)"
+            pickerSubtitle = "Select match broadcast feed (${rankedEvChannels.size} available)"
             pickerPendingSiblings = emptyList()
-            pickerFeeds = ev.channels
+            pickerFeeds = rankedEvChannels
             return
         }
 
-        val singleCh = ev.channels.firstOrNull()
+        val singleCh = rankedEvChannels.firstOrNull()
         if (singleCh != null) {
-            openChannelPlayback(singleCh, overrideTitle = ev.title, siblingFeeds = ev.channels)
+            openChannelPlayback(singleCh, overrideTitle = ev.title, siblingFeeds = rankedEvChannels)
             return
         }
 
@@ -834,7 +937,12 @@ fun LiveTvScreen(
             scope.launch {
                 resolvingEventId = ev.id
                 try {
-                    val streams = repository.resolveLiveStreams(chId)
+                    val streams = rankLiveFeedsWithLanguage(
+                        repository.resolveLiveStreams(chId),
+                        selectedLanguageFilter,
+                        preferredAudioCodes,
+                        ev.title
+                    )
                     when {
                         streams.size == 1 -> launchChannelWithFailover(streams.first(), overrideTitle = ev.title)
                         streams.size > 1 -> {
@@ -1191,7 +1299,7 @@ fun LiveTvScreen(
         } ?: groupedChannels.firstOrNull()
     }
 
-    // PlayFy + CricFy Events filtered by sport & search
+    // PlayFy + CricFy Events filtered by sport, language & search
     val sportFilteredEvents = remember(events, selectedSportFilter, searchQuery) {
         val q = searchQuery.trim()
         events.filter { ev ->
@@ -1208,18 +1316,42 @@ fun LiveTvScreen(
                 ev.title.contains(q, true) ||
                 ev.league.contains(q, true) ||
                 ev.teamA.contains(q, true) ||
-                ev.teamB.contains(q, true)
+                ev.teamB.contains(q, true) ||
+                ev.channels.any { ch ->
+                    ch.name.contains(q, true) ||
+                        resolveLiveLanguageLabel(ch, ev.title).contains(q, true)
+                }
             sportOk && searchOk
         }
     }
 
-    val liveCount = remember(sportFilteredEvents) { sportFilteredEvents.count { it.status == "live" } }
-    val upcomingCount = remember(sportFilteredEvents) { sportFilteredEvents.count { it.status == "upcoming" } }
-    val recentCount = remember(sportFilteredEvents) { sportFilteredEvents.count { it.status == "recent" } }
+    val availableEventLanguages = remember(sportFilteredEvents) {
+        val priorityOrder = listOf(
+            "Hindi", "English", "Bengali", "Dual Audio", "Hindi / English",
+            "Urdu", "Tamil", "Telugu", "Arabic", "Spanish", "Portuguese", "French"
+        )
+        val counts = linkedMapOf<String, Int>()
+        sportFilteredEvents.forEach { ev ->
+            val langs = resolveEventBroadcastLanguages(ev)
+            langs.forEach { l -> counts[l] = (counts[l] ?: 0) + 1 }
+        }
+        val ordered = priorityOrder.mapNotNull { l -> counts[l]?.let { l to it } } +
+            counts.entries.filter { it.key !in priorityOrder }.map { it.key to it.value }
+        ordered
+    }
 
-    val displayedEvents = remember(sportFilteredEvents, selectedStatusFilter) {
-        if (selectedStatusFilter == "All") sportFilteredEvents
-        else sportFilteredEvents.filter { it.status == selectedStatusFilter }
+    val languageFilteredEvents = remember(sportFilteredEvents, selectedLanguageFilter) {
+        if (selectedLanguageFilter.equals("All", true)) sportFilteredEvents
+        else sportFilteredEvents.filter { eventMatchesLanguageFilter(it, selectedLanguageFilter) }
+    }
+
+    val liveCount = remember(languageFilteredEvents) { languageFilteredEvents.count { it.status == "live" } }
+    val upcomingCount = remember(languageFilteredEvents) { languageFilteredEvents.count { it.status == "upcoming" } }
+    val recentCount = remember(languageFilteredEvents) { languageFilteredEvents.count { it.status == "recent" } }
+
+    val displayedEvents = remember(languageFilteredEvents, selectedStatusFilter) {
+        if (selectedStatusFilter == "All") languageFilteredEvents
+        else languageFilteredEvents.filter { it.status == selectedStatusFilter }
     }
 
     val liveTransition = rememberInfiniteTransition(label = "liveSectionPulse")
@@ -1731,7 +1863,7 @@ fun LiveTvScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val statusItems = listOf(
-                        Triple("All", "All (${sportFilteredEvents.size})", Color(0xFF38BDF8)),
+                        Triple("All", "All (${languageFilteredEvents.size})", Color(0xFF38BDF8)),
                         Triple("live", "Live ($liveCount)", Color(0xFFEF4444)),
                         Triple("upcoming", "Upcoming ($upcomingCount)", Color(0xFF3B82F6)),
                         Triple("recent", "Recent ($recentCount)", Color(0xFF10B981))
@@ -1790,6 +1922,67 @@ fun LiveTvScreen(
                         }
                     }
                 }
+
+                if (availableEventLanguages.isNotEmpty() || !selectedLanguageFilter.equals("All", true)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        val langOptions = buildList {
+                            add("All" to sportFilteredEvents.size)
+                            addAll(availableEventLanguages)
+                            if (!selectedLanguageFilter.equals("All", true) &&
+                                availableEventLanguages.none { it.first.equals(selectedLanguageFilter, true) }
+                            ) {
+                                add(selectedLanguageFilter to 0)
+                            }
+                        }
+                        items(langOptions, key = { it.first }) { (langName, langCount) ->
+                            val selected = selectedLanguageFilter.equals(langName, true)
+                            val (langTap, _) = rememberLiveTapState(
+                                onClick = {
+                                    selectedLanguageFilter = langName
+                                    prefs.setLiveMatchLanguage(langName)
+                                },
+                                pressedScale = 0.94f
+                            )
+                            val (_, badgeBorder, badgeText) = if (langName == "All") {
+                                Triple(Color(0xFF1F2A44), Color(0xFF38BDF8), Color(0xFF7DD3FC))
+                            } else {
+                                liveLanguageBadgeStyle(langName)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .then(langTap)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) Color(0xFF1B2742) else Color(0xA60B101C))
+                                    .border(
+                                        1.dp,
+                                        if (selected) badgeBorder else Color.White.copy(alpha = 0.11f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 5.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (langName == "All") {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = null,
+                                        tint = if (selected) badgeText else AvoColors.TextMuted,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (langName == "All") "All Languages" else "$langName ($langCount)",
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             AnimatedContent(
@@ -1830,7 +2023,7 @@ fun LiveTvScreen(
                                     textAlign = TextAlign.Center
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (selectedSportFilter != "All" || selectedStatusFilter != "All" || searchQuery.isNotBlank()) {
+                                    if (selectedSportFilter != "All" || selectedStatusFilter != "All" || !selectedLanguageFilter.equals("All", true) || searchQuery.isNotBlank()) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(10.dp))
@@ -1839,6 +2032,8 @@ fun LiveTvScreen(
                                                 .clickable {
                                                     selectedSportFilter = "All"
                                                     selectedStatusFilter = "All"
+                                                    selectedLanguageFilter = "All"
+                                                    prefs.setLiveMatchLanguage("All")
                                                     searchQuery = ""
                                                 }
                                                 .padding(horizontal = 14.dp, vertical = 9.dp)
@@ -2490,6 +2685,7 @@ fun LiveTvScreen(
             title = pickerTitle,
             subtitle = pickerSubtitle,
             feeds = pickerFeeds,
+            initialLanguageFilter = selectedLanguageFilter,
             resolvingChannelId = resolvingChannelId,
             serverBase = serverBase,
             liveAlpha = liveBadgePulse,
@@ -2515,6 +2711,7 @@ private fun LiveTvServerPickerSheet(
     title: String,
     subtitle: String,
     feeds: List<LiveChannel>,
+    initialLanguageFilter: String = "All",
     resolvingChannelId: String?,
     serverBase: String,
     liveAlpha: Float,
@@ -2524,6 +2721,31 @@ private fun LiveTvServerPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val firstLogo = remember(feeds) { feeds.firstOrNull { !it.logo.isNullOrBlank() }?.logo }
     val logoCandidates = remember(firstLogo, serverBase) { buildLogoCandidates(firstLogo, serverBase) }
+    val feedLanguages = remember(feeds, title) {
+        feeds.map { resolveLiveLanguageLabel(it, title) }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    var sheetLanguageFilter by remember(feeds, initialLanguageFilter) {
+        mutableStateOf(
+            if (!initialLanguageFilter.equals("All", true) &&
+                feedLanguages.any { it.contains(initialLanguageFilter, true) }
+            ) {
+                initialLanguageFilter
+            } else {
+                "All"
+            }
+        )
+    }
+    val visibleFeeds = remember(feeds, sheetLanguageFilter, title) {
+        if (sheetLanguageFilter.equals("All", true)) feeds
+        else feeds.filter { ch ->
+            val lang = resolveLiveLanguageLabel(ch, title)
+            lang.contains(sheetLanguageFilter, true) ||
+                (lang.equals("Dual Audio", true) &&
+                    (sheetLanguageFilter.equals("Hindi", true) || sheetLanguageFilter.equals("English", true)))
+        }.ifEmpty { feeds }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2661,12 +2883,48 @@ private fun LiveTvServerPickerSheet(
                     )
                 }
 
+                if (feedLanguages.size > 1) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val langTabs = listOf("All") + feedLanguages
+                        items(langTabs, key = { it }) { langOpt ->
+                            val isSel = sheetLanguageFilter.equals(langOpt, true)
+                            val (_, bBorder, bText) = if (langOpt == "All") {
+                                Triple(Color(0xFF1F2A44), Color(0xFF38BDF8), Color(0xFF7DD3FC))
+                            } else {
+                                liveLanguageBadgeStyle(langOpt)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (isSel) Color(0xFF1E293B) else Color.White.copy(alpha = 0.06f))
+                                    .border(
+                                        1.dp,
+                                        if (isSel) bBorder else Color.White.copy(alpha = 0.12f),
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .clickable { sheetLanguageFilter = langOpt }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = if (langOpt == "All") "All Languages (${feeds.size})" else langOpt,
+                                    color = if (isSel) Color.White else bText.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
-                    itemsIndexed(feeds, key = { idx, feed -> "${idx}-${feed.id}-${feed.streamUrl}" }) { idx, feed ->
+                    itemsIndexed(visibleFeeds, key = { idx, feed -> "${idx}-${feed.id}-${feed.streamUrl}" }) { idx, feed ->
                         val isResolvingThis = resolvingChannelId == feed.id
                         val isLazy = feed.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
                         val isPrimaryBest = idx == 0
@@ -2678,6 +2936,8 @@ private fun LiveTvServerPickerSheet(
                             else -> "STREAM"
                         }
                         val sourceName = sanitizeSourceDisplayName(feed.playlistName, "Broadcast")
+                        val feedLanguage = resolveLiveLanguageLabel(feed, title).ifBlank { "Global" }
+                        val (langBg, langBorder, langText) = liveLanguageBadgeStyle(feedLanguage)
                         val totalFallbacks = feed.fallbackUrls.size + 1
                         val (rowTap, pressed) = rememberLiveTapState(
                             onClick = { if (resolvingChannelId == null) onSelectFeed(feed) },
@@ -2776,8 +3036,26 @@ private fun LiveTvServerPickerSheet(
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    // Language badge on server
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(langBg)
+                                            .border(1.dp, langBorder, RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = feedLanguage.uppercase(),
+                                            color = langText,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.3.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+
                                     // Source pill
                                     Box(
                                         modifier = Modifier
@@ -2791,7 +3069,8 @@ private fun LiveTvServerPickerSheet(
                                             color = Color(0xFFCBD5E1),
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
@@ -2808,7 +3087,7 @@ private fun LiveTvServerPickerSheet(
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = if (isLazy) "$formatTag · Fast Resolve" else "$formatTag · Direct ($totalFallbacks)",
+                                            text = if (isLazy) "$formatTag · Fast" else "$formatTag · ($totalFallbacks)",
                                             color = if (isLazy) Color(0xFF7DD3FC) else Color(0xFF6EE7B7),
                                             fontSize = 9.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -3361,20 +3640,63 @@ private fun LiveEventMatchCard(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(7.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = event.matchType.ifBlank { event.category }.uppercase(),
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.7.sp
-                )
+                val eventLangs = remember(event.id, event.channels, event.title) {
+                    resolveEventBroadcastLanguages(event)
+                }
+                eventLangs.take(2).forEach { langTag ->
+                    val (lBg, lBorder, lText) = liveLanguageBadgeStyle(langTag)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(lBg)
+                            .border(1.dp, lBorder, RoundedCornerShape(7.dp))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = langTag.uppercase(),
+                            color = lText,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.5.sp
+                        )
+                    }
+                }
+                if (event.channels.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0x2238BDF8))
+                            .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(7.dp))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "${event.channels.size} SRV",
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = event.matchType.ifBlank { event.category }.uppercase(),
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp
+                    )
+                }
             }
         }
 

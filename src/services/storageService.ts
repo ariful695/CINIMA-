@@ -811,12 +811,17 @@ export const storageService = {
   },
 
   getP2PTorrentEnabled(): boolean {
-    const val = localStorage.getItem('kinostream_p2p_torrent_enabled');
-    if (val === 'false') return false;
-    return true;
+    const migrationKey = 'kinostream_fast_direct_nop2p_v1';
+    if (localStorage.getItem(migrationKey) !== '1') {
+      localStorage.setItem(migrationKey, '1');
+      localStorage.setItem('kinostream_p2p_torrent_enabled', 'false');
+      return false;
+    }
+    return localStorage.getItem('kinostream_p2p_torrent_enabled') === 'true';
   },
 
   setP2PTorrentEnabled(enabled: boolean): void {
+    localStorage.setItem('kinostream_fast_direct_nop2p_v1', '1');
     localStorage.setItem('kinostream_p2p_torrent_enabled', String(enabled));
   },
 

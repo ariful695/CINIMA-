@@ -404,7 +404,7 @@ fun SettingsScreen(
     var playerAspectRatio by remember { mutableStateOf(prefs.getSettingString("player_aspect_ratio", "FIT")) }
     var smartFailover by remember { mutableStateOf(prefs.getSettingBoolean("smart_failover", true)) }
     var audioPassthrough by remember { mutableStateOf(prefs.getSettingBoolean("audio_passthrough", false)) }
-    var allowP2p by remember { mutableStateOf(prefs.getSettingBoolean("allow_p2p", true)) }
+    var allowP2p by remember { mutableStateOf(prefs.isAllowP2pEnabled()) }
     var p2pEnableUpload by remember { mutableStateOf(prefs.getSettingBoolean("p2p_enable_upload", true)) }
     var p2pHideStats by remember { mutableStateOf(prefs.getSettingBoolean("p2p_hide_torrent_stats", false)) }
     var p2pTorrentProfile by remember { mutableStateOf(prefs.getSettingString("p2p_torrent_profile", "BALANCED")) }
@@ -540,7 +540,7 @@ fun SettingsScreen(
                 playerAspectRatio = prefs.getSettingString("player_aspect_ratio", "FIT")
                 smartFailover = prefs.getSettingBoolean("smart_failover", true)
                 audioPassthrough = prefs.getSettingBoolean("audio_passthrough", false)
-                allowP2p = prefs.getSettingBoolean("allow_p2p", true)
+                allowP2p = prefs.isAllowP2pEnabled()
                 p2pEnableUpload = prefs.getSettingBoolean("p2p_enable_upload", true)
                 p2pHideStats = prefs.getSettingBoolean("p2p_hide_torrent_stats", false)
                 p2pTorrentProfile = prefs.getSettingString("p2p_torrent_profile", "BALANCED")
@@ -1028,7 +1028,7 @@ fun SettingsScreen(
                             Text("Default stream quality", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text("Preferred video resolution when playback begins", color = Color.White.copy(alpha = 0.52f), fontSize = 11.5.sp)
                             EuthopiarChoiceGrid(
-                                options = listOf("Auto", "4K", "1080p", "720p", "480p"),
+                                options = listOf("Auto", "4K", "1080p", "720p", "480p", "360p"),
                                 selected = preferredQuality,
                                 accent = accent,
                                 controlBg = controlBgColor,

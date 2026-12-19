@@ -312,9 +312,8 @@ private fun isPriorityDirectSource(source: StreamSource): Boolean {
         hay.contains("raghav") ||
         hay.contains("hianime") ||
         hay.contains("showbox") ||
-        hay.contains("nuviostreams") ||
-        hay.contains("webstreamr") ||
         source.id.startsWith("cs-") ||
+        source.id.startsWith("nuvio-") ||
         isDirectMp4Source(source)
 }
 
@@ -330,15 +329,15 @@ private fun scoreServerChoice(
     val directMp4 = isDirectMp4Source(source)
     val isPriority = isPriorityDirectSource(source)
     var score = 0
-    if (isPlavioHdSource(source)) score += if (remux) 450 else 750
+    if (isPlavioHdSource(source)) score += if (remux) 120 else 220
     if (isPriority) score += 420
     if (source.isVerified) score += 500
     if (source.isDirectPlayable && !p2p) score += 480
-    if (directMp4) score += 420
-    else if (hls && !p2p) score += 200
+    if (directMp4) score += 440
+    else if (hls && !p2p) score += 260
     if (remux) score -= 240
     if (!source.isDirectPlayable) score -= 350
-    if (p2p) score -= 650 // Heavily demote P2P so direct streams always win
+    if (p2p) score -= 950 // Strictly keep P2P behind every direct stream
     if (preferredLanguage != "All") {
         score += if (websiteLanguageTags("${source.audioLanguage} ${source.label} ${source.url}").contains(preferredLanguage)) 620 else -240
     }
@@ -348,8 +347,9 @@ private fun scoreServerChoice(
         val qualityMatched = (prefQ.contains("4k") || prefQ.contains("2160")) && (srcQ.contains("4k") || srcQ.contains("2160")) ||
             prefQ.contains("1080") && srcQ.contains("1080") ||
             prefQ.contains("720") && srcQ.contains("720") ||
-            prefQ.contains("480") && srcQ.contains("480")
-        if (qualityMatched) score += 260
+            prefQ.contains("480") && srcQ.contains("480") ||
+            prefQ.contains("360") && srcQ.contains("360")
+        if (qualityMatched) score += 320
     }
     val words = targetTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").split(Regex("\\s+")).filter { it.length >= 3 }
     if (words.isNotEmpty() && words.all { source.label.lowercase().contains(it) }) score += 120
@@ -365,18 +365,16 @@ private fun isP2pSource(source: StreamSource): Boolean =
 
 private fun autoplayTier(source: StreamSource): Int {
     val p2p = isP2pSource(source)
-    if (p2p) return 5 // P2P Torrent is strictly Tier 5 (always after all direct streams!)
-    val plavio = isPlavioHdSource(source)
+    if (p2p) return 5 // P2P Torrent is strictly Tier 5 (excluded from fast autoplay!)
     val directMp4 = isDirectMp4Source(source)
-    val cncOrFast = isPriorityDirectSource(source)
+    val isFastDirect = isPriorityDirectSource(source)
+    val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
-        plavio && directMp4 -> 0 // PALVIO HD Direct MP4
-        plavio -> 1 // PALVIO HD Direct
-        cncOrFast && directMp4 -> 2 // CNCVerse / Direct Fast MP4
-        cncOrFast -> 3 // CNCVerse / HiAnime / Showbox Direct HLS
-        directMp4 -> 3 // Other direct MP4
-        source.isDirectPlayable -> 4 // Other direct stream
-        else -> 4
+        directMp4 -> 0 // Any fastest direct MP4 (Plavio, CNCVerse, DesiFlix, HdHub, Showbox, etc.)
+        isFastDirect && !isRemux -> 1 // Fast direct HLS/stream
+        source.isDirectPlayable && !isRemux -> 2 // Other direct HTTP playable stream
+        !isRemux -> 3
+        else -> 4 // Proxy remux fallback
     }
 }
 
@@ -441,7 +439,8 @@ private fun qualityPreferenceMatch(source: StreamSource, preferredQuality: Strin
     val matched = (prefQ.contains("4k") || prefQ.contains("2160")) && (srcQ.contains("4k") || srcQ.contains("2160")) ||
         prefQ.contains("1080") && srcQ.contains("1080") ||
         prefQ.contains("720") && srcQ.contains("720") ||
-        prefQ.contains("480") && srcQ.contains("480")
+        prefQ.contains("480") && srcQ.contains("480") ||
+        prefQ.contains("360") && srcQ.contains("360")
     return if (matched) 0 else 1
 }
 
@@ -553,8 +552,8 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 6_500L,
-    directFallbackTimeoutMs: Long = 750L,
+    plavioWaitTimeoutMs: Long = 380L,
+    directFallbackTimeoutMs: Long = 160L,
     initialSourceTimeoutMs: Long = 7_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
@@ -613,14 +612,14 @@ suspend fun resolveBestAutoplayStream(
 
 private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(2200, TimeUnit.MILLISECONDS)
-        .readTimeout(2200, TimeUnit.MILLISECONDS)
+        .connectTimeout(650, TimeUnit.MILLISECONDS)
+        .readTimeout(650, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
             !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
             src.url.startsWith("http", ignoreCase = true)
-    }.take(5)
+    }.take(3)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val probedMap = targets.map { (idx, src) ->
@@ -688,9 +687,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 6_500L,
-    directFallbackTimeoutMs: Long = 750L,
-    initialSourceTimeoutMs: Long = 7_500L
+    plavioWaitTimeoutMs: Long = 380L,
+    directFallbackTimeoutMs: Long = 160L,
+    initialSourceTimeoutMs: Long = 8_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -710,35 +709,39 @@ private suspend fun resolveBestAutoplayStreamUncached(
     val startedAt = System.currentTimeMillis()
     var firstSourceAt: Long? = null
     var firstHindiDirectAt: Long? = null
+    val settlePreferredMs = directFallbackTimeoutMs.coerceIn(100L, 240L)
+    val maxFastSiblingWaitMs = plavioWaitTimeoutMs.coerceIn(220L, 420L)
     try {
         while (true) {
-            val allowedNow = latest.sources.filter { AvoRepository.isAllowedStreamLanguage(it) }
-            val hasPlavioHindi = allowedNow.any {
-                isPlavioHdSource(it) && !isP2pSource(it) && it.isDirectPlayable && hasHindiAudio(it)
+            val directAllowedNow = latest.sources.filter {
+                AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable
             }
-            val hasPlavioDirect = allowedNow.any { isPlavioHdSource(it) && !isP2pSource(it) && it.isDirectPlayable }
-            val hasCncOrPriorityHindi = allowedNow.any {
-                isPriorityDirectSource(it) && !isP2pSource(it) && it.isDirectPlayable && hasHindiAudio(it)
-            }
-            val hasHindiDirect = allowedNow.any { !isP2pSource(it) && it.isDirectPlayable && hasHindiAudio(it) }
-            val hasAnyDirect = allowedNow.any { !isP2pSource(it) && it.isDirectPlayable }
-            val hasDirectMp4 = allowedNow.any { isDirectMp4Source(it) && !isP2pSource(it) }
-
-            // Instant play conditions:
-            if (hasPlavioHindi) break
-            if (hasCncOrPriorityHindi && hasDirectMp4) break
-            if (hasHindiDirect && latest.plavioCompleted) break
-            if (hasAnyDirect && hasDirectMp4 && latest.plavioCompleted) break
+            val hasHindiDirect = directAllowedNow.any(::hasHindiAudio)
+            val hasAnyDirect = directAllowedNow.isNotEmpty()
+            val hasDirectMp4 = directAllowedNow.any(::isDirectMp4Source)
+            val hasMatchedQuality = preferredQuality.equals("Auto", true) ||
+                directAllowedNow.any { qualityPreferenceMatch(it, preferredQuality) == 0 }
 
             val now = System.currentTimeMillis()
+            // Start playback on ANY fastest verified direct provider without blocking for slower providers (like PALVIO HD).
+            // Only coalesce ~160ms-320ms max after the very first direct stream so simultaneous wave responses merge cleanly.
+            if (hasHindiDirect && hasDirectMp4 && hasMatchedQuality && firstSourceAt != null && now - firstSourceAt >= 90L) {
+                break
+            }
+            if (hasHindiDirect && firstHindiDirectAt != null && now - firstHindiDirectAt >= settlePreferredMs) {
+                break
+            }
+            if (hasAnyDirect && firstSourceAt != null && now - firstSourceAt >= maxFastSiblingWaitMs) {
+                break
+            }
+            if (hasAnyDirect && latest.plavioCompleted && firstSourceAt != null && now - firstSourceAt >= settlePreferredMs) {
+                break
+            }
+
             val deadline = when {
-                allowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
-                hasHindiDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstHindiDirectAt ?: now) + 550L)
-                hasPlavioDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 650L)
-                hasAnyDirect -> minOf(startedAt + plavioWaitTimeoutMs, (firstSourceAt ?: now) + 1_100L)
-                !latest.plavioCompleted -> startedAt + maxOf(plavioWaitTimeoutMs, initialSourceTimeoutMs)
-                // Only P2P sources exist so far — wait full window for Nuvio Fast-Lane / CloudStream direct streams!
-                else -> startedAt + initialSourceTimeoutMs
+                directAllowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
+                hasHindiDirect -> (firstHindiDirectAt ?: now) + settlePreferredMs
+                else -> (firstSourceAt ?: now) + maxFastSiblingWaitMs
             }
             val remaining = deadline - now
             if (remaining <= 0L) break
@@ -746,8 +749,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 updates.receiveCatching().getOrNull()
             } ?: break
             latest = next
-            val nextAllowed = next.sources.filter { AvoRepository.isAllowedStreamLanguage(it) }
-            val nextDirect = nextAllowed.filter { !isP2pSource(it) && it.isDirectPlayable }
+            val nextDirect = next.sources.filter {
+                AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable
+            }
             if (firstSourceAt == null && nextDirect.isNotEmpty()) {
                 firstSourceAt = System.currentTimeMillis()
             }
@@ -759,14 +763,15 @@ private suspend fun resolveBestAutoplayStreamUncached(
         resolverJob.cancelAndJoin()
     }
 
+    // Strictly exclude P2P/torrent links from fast direct autoplay!
     val available = latest.sources
-        .filter { AvoRepository.isAllowedStreamLanguage(it) }
+        .filter { AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable }
         .distinctBy { "${it.id}::${it.url}::${it.audioLanguage}" }
     if (available.isEmpty()) return@coroutineScope null
 
     val hasHindi = available.any(::hasHindiAudio)
     val initialOrdered = rankAutoplaySources(available, preferHindi = hasHindi, preferredQuality = preferredQuality)
-    val probedList = withTimeoutOrNull(2_400L) {
+    val probedList = withTimeoutOrNull(750L) {
         probeTopAutoplayCandidates(initialOrdered)
     } ?: initialOrdered
     val ordered = rankAutoplaySources(probedList, preferHindi = hasHindi, preferredQuality = preferredQuality)

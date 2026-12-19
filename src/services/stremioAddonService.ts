@@ -566,6 +566,33 @@ export const stremioAddonService = {
     onBatch?: (batch: StreamSource[]) => void
   ): Promise<StreamSource[]> {
     const toggles = storageService.getProviderToggles();
+    const p2pEnabled = storageService.getP2PTorrentEnabled();
+    const isTorrentOnlyAddonUrl = (manifestLower: string, addonId = '', addonName = '') => {
+      if (
+        manifestLower.includes('plavio.site') ||
+        manifestLower.includes('desitvhub') ||
+        manifestLower.includes('hdhub.') ||
+        manifestLower.includes('cncverse') ||
+        manifestLower.includes('raghav-sources') ||
+        manifestLower.includes('showbox') ||
+        manifestLower.includes('hianime')
+      ) {
+        return false;
+      }
+      return (
+        manifestLower.includes('torrentio.strem.fun') ||
+        manifestLower.includes('meteorfortheweebs') ||
+        manifestLower.includes('torrentsdb.com') ||
+        manifestLower.includes('stremthru') ||
+        manifestLower.includes('filtorrent') ||
+        manifestLower.includes('pipe.boringways') ||
+        manifestLower.includes('ytztvio') ||
+        manifestLower.includes('torrentclaw') ||
+        manifestLower.includes('peerflix.mov') ||
+        manifestLower.includes('bollywood-streams') ||
+        /\bp2p\b|\btorrent\b/i.test(`${addonId} ${addonName}`)
+      );
+    };
     const addons = storageService
       .getStremioAddons()
       .filter((a) => {
@@ -574,6 +601,8 @@ export const stremioAddonService = {
         // Skip CloudStream repo.json entries and metadata/subtitle-only endpoints
         if (m.endsWith('/repo.json') || m.endsWith('/cs.json')) return false;
         if (m.includes('cinemeta.strem.io') || m.includes('opensubtitles')) return false;
+        if (m.includes('nuviostreams.hayd.uk') || m.includes('webstreamr.hayd.uk') || m.includes('webstreamrmbg.baby-beamup.club')) return false;
+        if (!p2pEnabled && isTorrentOnlyAddonUrl(m, a.id, a.name)) return false;
         // Respect core provider toggles from SettingsScreen
         if (m.includes('torrentio.strem.fun') && toggles.torrentio === false) return false;
         if (m.includes('meteorfortheweebs') && toggles.meteor === false) return false;
@@ -613,15 +642,16 @@ export const stremioAddonService = {
       });
     if (addons.length === 0) return [];
 
-    // Query Hindi/Indian addons first, then newest user-added addons, then general P2P addons
+    // Query direct Hindi/Indian & fast HTTP addons first, without serial blocking
     const getAddonLanguagePriority = (addon: { id?: string; manifestUrl?: string; name?: string }) => {
       const hay = `${addon.id || ''} ${addon.manifestUrl || ''} ${addon.name || ''}`.toLowerCase();
+      if (hay.includes('desiflix') || hay.includes('desitvhub')) return 0;
       if (hay.includes('plavio')) return 0;
-      if (hay.includes('desiflix') || hay.includes('desitvhub')) return 1;
-      if (hay.includes('hdhub')) return 2;
-      if (hay.includes('cncverse')) return 3;
-      if (hay.includes('bollywood')) return 4;
-      if (hay.includes('raghav')) return 5;
+      if (hay.includes('hdhub')) return 1;
+      if (hay.includes('cncverse')) return 2;
+      if (hay.includes('raghav')) return 3;
+      if (hay.includes('showbox')) return 4;
+      if (hay.includes('bollywood')) return 5;
       return 6;
     };
     const orderedAddons = [...addons].sort((a, b) => {
@@ -632,38 +662,51 @@ export const stremioAddonService = {
 
     let targetImdbId = params.imdbId;
     if (!targetImdbId && params.tmdbId) {
-      targetImdbId = await tmdbService.getImdbId(params.tmdbId, params.mediaType);
-      if (!targetImdbId) {
-        try {
-          const yearQ = params.releaseYear ? `&year=${params.releaseYear}` : '';
-          const titleQ = params.title ? `&title=${encodeURIComponent(params.title)}` : '';
-          const res = await fetch(
-            `/api/resolve-imdb?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}${titleQ}${yearQ}`
-          );
-          if (res.ok) {
-            const j = (await res.json()) as { imdbId?: string | null };
-            if (j?.imdbId) targetImdbId = j.imdbId;
+      const yearQ = params.releaseYear ? `&year=${params.releaseYear}` : '';
+      const titleQ = params.title ? `&title=${encodeURIComponent(params.title)}` : '';
+      const cinemetaType = params.mediaType === 'tv' ? 'series' : 'movie';
+      const resolveFastFirst = <T,>(promises: Array<Promise<T | null | undefined>>): Promise<T | undefined> =>
+        new Promise((resolve) => {
+          let pending = promises.length;
+          let resolved = false;
+          if (pending === 0) {
+            resolve(undefined);
+            return;
           }
-        } catch {
-          // Ignore server fallback failure
-        }
-      }
-      if (!targetImdbId && params.title) {
-        try {
-          const cinemetaType = params.mediaType === 'tv' ? 'series' : 'movie';
-          const cRes = await fetch(
-            `https://v3-cinemeta.strem.io/catalog/${cinemetaType}/top/search=${encodeURIComponent(params.title)}.json`
-          );
-          if (cRes.ok) {
-            const cJson = (await cRes.json()) as { metas?: Array<{ id?: string; imdb_id?: string }> };
-            const foundId = cJson.metas?.[0]?.imdb_id || cJson.metas?.[0]?.id;
-            if (foundId && /^tt\d+$/i.test(foundId)) {
-              targetImdbId = foundId;
-            }
-          }
-        } catch {
-          // Ignore
-        }
+          promises.forEach((p) => {
+            Promise.resolve(p)
+              .then((val) => {
+                if (!resolved && val) {
+                  resolved = true;
+                  resolve(val);
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                pending -= 1;
+                if (!resolved && pending === 0) {
+                  resolve(undefined);
+                }
+              });
+          });
+        });
+
+      const racedImdb = await resolveFastFirst<string>([
+        tmdbService.getImdbId(params.tmdbId, params.mediaType).then((id) => (id && /^tt\d+$/i.test(id) ? id : undefined)),
+        fetch(`/api/resolve-imdb?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}${titleQ}${yearQ}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j: { imdbId?: string | null } | null) => (j?.imdbId && /^tt\d+$/i.test(j.imdbId) ? j.imdbId : undefined)),
+        params.title
+          ? fetch(`https://v3-cinemeta.strem.io/catalog/${cinemetaType}/top/search=${encodeURIComponent(params.title)}.json`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((cJson: { metas?: Array<{ id?: string; imdb_id?: string }> } | null) => {
+                const foundId = cJson?.metas?.[0]?.imdb_id || cJson?.metas?.[0]?.id;
+                return foundId && /^tt\d+$/i.test(foundId) ? foundId : undefined;
+              })
+          : Promise.resolve(undefined),
+      ]);
+      if (racedImdb) {
+        targetImdbId = racedImdb;
       }
     }
 
@@ -735,10 +778,10 @@ export const stremioAddonService = {
         }
       };
 
-      const isCnc = /cncverse/i.test(endpointUrl);
-      const timeoutMs = isSlowAddon ? 14500 : 12000;
-      if (isCnc) {
-        // CNCVerse allows CORS (*); try direct browser IP first so users never hit Render's shared 429 IP
+      const isDirectCorsFriendly = /cncverse|plavio|palvio|desitvhub|raghav-sources/i.test(endpointUrl);
+      const timeoutMs = isSlowAddon ? 15500 : 10500;
+      if (isDirectCorsFriendly) {
+        // PlavioHD, CNCVerse, DesiFlix & Raghav support direct CORS (*): bypass Render proxy latency & 429 limits first
         const direct = await tryUrl(endpointUrl, timeoutMs);
         if (direct.data) return direct.data;
         if (direct.fatalStatus) return null;
@@ -749,7 +792,7 @@ export const stremioAddonService = {
       const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, timeoutMs);
       if (proxied.data) return proxied.data;
       if (proxied.fatalStatus) return null;
-      const direct = await tryUrl(endpointUrl, isSlowAddon ? 13000 : 9000);
+      const direct = await tryUrl(endpointUrl, isSlowAddon ? 14000 : 9000);
       return direct.data;
     };
 
@@ -759,8 +802,15 @@ export const stremioAddonService = {
           const [, manifestQuery] = (addon.manifestUrl || '').split('?');
           const cleanBase = addon.baseUrl.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/+$/, '');
           const addonHint = `${addon.manifestUrl || ''} ${addon.name || ''}`;
-          const isPlavioOrCnc = /plavio|palvio|cncverse/i.test(addonHint);
-          const usesImdb = shouldUseImdbNumberingForStremioAddon(addonHint);
+          const isPlavio = /plavio|palvio/i.test(addonHint);
+          const isPlavioOrCnc = isPlavio || /cncverse/i.test(addonHint);
+          const usesImdb = isPlavio || shouldUseImdbNumberingForStremioAddon(addonHint);
+          const tmdbFallbackSeg =
+            params.mediaType === 'tv' && params.tmdbId
+              ? `tmdb:${params.tmdbId}:${params.seasonNumber || 1}:${params.episodeNumber || 1}`
+              : params.tmdbId
+              ? `tmdb:${params.tmdbId}`
+              : tmdbSegment;
           const primarySegment =
             params.mediaType === 'tv' && episodeMapping?.differsFromTmdb && usesImdb
               ? imdbSegment
@@ -771,17 +821,19 @@ export const stremioAddonService = {
           const data = await fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc);
           let streams = data?.streams || [];
 
-          // If a movie on Plavio/CNCVerse queried tmdb: first without IMDb streams and we have an imdbId, try tt: fallback too
-          if (
-            streams.length === 0 &&
-            params.mediaType === 'movie' &&
-            isPlavioOrCnc &&
-            baseId.startsWith('tt') &&
-            primarySegment !== baseId
-          ) {
-            const ttData = await fetchAddonJson(buildEndpoint(baseId), isPlavioOrCnc);
-            if (ttData?.streams?.length) {
-              streams = ttData.streams;
+          // Fallback to tmdb: if IMDb returned empty (or tt: if tmdb: ran first)
+          if (streams.length === 0 && isPlavioOrCnc) {
+            const altSeg =
+              primarySegment.startsWith('tt') && tmdbFallbackSeg && primarySegment !== tmdbFallbackSeg
+                ? tmdbFallbackSeg
+                : baseId.startsWith('tt') && primarySegment !== baseId
+                ? (params.mediaType === 'tv' ? imdbSegment : baseId)
+                : '';
+            if (altSeg) {
+              const altData = await fetchAddonJson(buildEndpoint(altSeg), true);
+              if (altData?.streams?.length) {
+                streams = altData.streams;
+              }
             }
           }
 
@@ -1084,6 +1136,9 @@ export const stremioAddonService = {
             }
 
             if (resolvedInfoHash) {
+              if (!p2pEnabled) {
+                return;
+              }
               const filename = s.behaviorHints?.filename || s.title || '';
               const isMp4 = /\.mp4\b/i.test(filename);
               const isHevc = /\b(x265|hevc|10bit)\b/i.test(rawText);

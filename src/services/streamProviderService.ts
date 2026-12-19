@@ -351,11 +351,29 @@ function matchesEpisodeFilter(
   });
 }
 
+function getQualityMatchDelta(qualityStr: string, preferredQuality: string): number {
+  const pref = (preferredQuality || 'Auto').toLowerCase().trim();
+  const q = (qualityStr || '').toLowerCase();
+  if (!pref || pref === 'auto') {
+    if (q.includes('1080') || q.includes('fhd')) return -1.5;
+    if (q.includes('720') || q === 'hd') return -0.8;
+    if (q.includes('2160') || q.includes('4k')) return -0.4;
+    return 0;
+  }
+  if ((pref.includes('4k') || pref.includes('2160')) && (q.includes('4k') || q.includes('2160'))) return -4.0;
+  if (pref.includes('1080') && q.includes('1080')) return -4.0;
+  if (pref.includes('720') && q.includes('720')) return -4.0;
+  if (pref.includes('480') && q.includes('480')) return -4.0;
+  if (pref.includes('360') && q.includes('360')) return -4.0;
+  return 0.6;
+}
+
 function rankSource(
   s: StreamSource,
   preferredRegex: RegExp | null,
   originalRegex: RegExp,
-  mediaType?: MediaType
+  mediaType?: MediaType,
+  preferredQuality = 'Auto'
 ): number {
   if (s.format === 'youtube' && !s.isFullEpisode) return 50;
   if (s.format === 'youtube' && s.isFullEpisode) return 1.5;
@@ -365,28 +383,27 @@ function rankSource(
   const isRemux = s.url.includes('remux=1');
   const isDirectInstant = !isP2P && !isRemux && s.isDirectPlayable !== false;
 
-  // Instant direct HTTP/HLS streams always outrank remux=1 and P2P torrents so playback starts immediately
-  let score = isDirectInstant ? (s.isVerified ? -12 : -9) : !isP2P ? 2 : 14;
+  // Instant direct HTTP/HLS/MP4 streams from ANY fast provider outrank remux=1 and P2P torrents so playback starts immediately
+  let score = isDirectInstant ? (s.isVerified ? -12 : -9.5) : !isP2P ? 2 : 14;
   if (mediaType === 'tv') {
     const epSig = extractEpisodeSignals(s.label || '');
     const hasExplicitEpTag = Boolean(s.isVerified || epSig.pairs.length > 0 || epSig.episodesOnly.length > 0);
     if (hasExplicitEpTag) {
       score -= 4.5;
     } else if (/^\s*(?:1080p|720p|480p|2160p|4k)\b/i.test(s.label || '') && !isP2P) {
-      // Penalize untagged generic CDN labels so verified single-episode sources rank first
       score += 5.0;
     }
   }
   if (isDirectInstant && s.format === 'mp4') {
     score -= 3.2;
   } else if (isDirectInstant && (s.format === 'hls' || s.url.includes('.m3u8'))) {
-    score -= 2.0;
+    score -= 2.4;
   }
 
   const isStrictHindi =
-    /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|cncverse|playimdb|animesalt|toonstream|puretoons|animelok|animedekho/i.test(meta);
+    /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|palvio|cncverse|playimdb|animesalt|toonstream|puretoons|animelok|animedekho/i.test(meta);
   if (isStrictHindi) {
-    score -= isP2P ? 6.0 : 15.0; // Strictly prioritize Hindi streams first within direct & P2P tiers
+    score -= isP2P ? 6.0 : 15.0;
   } else if (preferredRegex && preferredRegex.test(meta)) {
     score -= 2.0;
   } else if (/(dual|multi)|\+/i.test(meta)) {
@@ -401,6 +418,7 @@ function rankSource(
     score += 1.0;
   }
 
+  score += getQualityMatchDelta(s.quality, preferredQuality);
   if (/(cam|hdcam|ts|telesync|hdts)/i.test(meta)) score += 6;
   if (/(hevc|x265|h265|\.mkv)/i.test(meta) && isRemux) score += 1.5;
   return score;
@@ -413,10 +431,13 @@ function mergeResults(
 ): StreamSource[] {
   const deduplicated = new Map<string, StreamSource>();
   const seenIds = new Set<string>();
+  const p2pEnabled = storageService.getP2PTorrentEnabled();
+  const preferredQuality = storageService.getPreferredQuality();
 
   for (const list of lists) {
     for (const s of list) {
       if (!s.url || !matchesEpisodeFilter(s, params, mapping)) continue;
+      if (!p2pEnabled && s.url.includes('/api/torrent/stream')) continue;
       if (!isAllowedStreamLanguage(s.audioLanguage, s.label)) continue;
       if (
         isLiveTvProviderMetadata({
@@ -456,26 +477,15 @@ function mergeResults(
   const allSources = Array.from(deduplicated.values()).sort((a, b) => {
     const aIsP2P = a.url.includes('/api/torrent/stream');
     const bIsP2P = b.url.includes('/api/torrent/stream');
-    const aIsDirect = !aIsP2P && a.isDirectPlayable !== false;
-    const bIsDirect = !bIsP2P && b.isDirectPlayable !== false;
+    const aIsDirect = !aIsP2P && a.isDirectPlayable !== false && !a.url.includes('remux=1');
+    const bIsDirect = !bIsP2P && b.isDirectPlayable !== false && !b.url.includes('remux=1');
     if (aIsDirect !== bIsDirect) {
-      // Direct HTTP/HLS/MP4 providers must always be attempted before P2P.
+      // Any fast direct non-remux HTTP/HLS/MP4 provider beats remux and P2P
       return aIsDirect ? -1 : 1;
     }
-    const aPlavio = isPlavioHdSource(a);
-    const bPlavio = isPlavioHdSource(b);
-    if (aPlavio !== bPlavio) {
-      // Keep episode-verified PlavioHD on top; don't force untagged generic PlavioHD above verified episode streams
-      const aSig = extractEpisodeSignals(a.label || '');
-      const bSig = extractEpisodeSignals(b.label || '');
-      const aVerified = params.mediaType !== 'tv' || Boolean(a.isVerified || aSig.pairs.length > 0 || aSig.episodesOnly.length > 0);
-      const bVerified = params.mediaType !== 'tv' || Boolean(b.isVerified || bSig.pairs.length > 0 || bSig.episodesOnly.length > 0);
-      if (aPlavio && aVerified) return -1;
-      if (bPlavio && bVerified) return 1;
-    }
     const diff =
-      rankSource(a, preferredRegex, originalRegex, params.mediaType) -
-      rankSource(b, preferredRegex, originalRegex, params.mediaType);
+      rankSource(a, preferredRegex, originalRegex, params.mediaType, preferredQuality) -
+      rankSource(b, preferredRegex, originalRegex, params.mediaType, preferredQuality);
     if (Math.abs(diff) > 0.01) return diff;
     if (a.format !== b.format) {
       if (a.format === 'mp4') return -1;

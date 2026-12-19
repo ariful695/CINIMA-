@@ -72,24 +72,25 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Exact Metrolist scroll physics from LyricsScrollAnimation.kt
-private val MetrolistScrollEasing = CubicBezierEasing(0.41f, 0f, 0.12f, 0.99f)
-private const val METROLIST_SCROLL_DURATION_MS = 500
-private const val METROLIST_MIN_WORD_MS = 85L
-private const val METROLIST_UNFOCUSED_ALPHA = 0.35f
+// Smooth Apple-Music / Metrolist scroll physics anchored cleanly in the center of the viewport
+private val MetrolistScrollEasing = CubicBezierEasing(0.32f, 0.0f, 0.14f, 1.0f)
+private const val METROLIST_SCROLL_DURATION_MS = 460
+private const val METROLIST_MIN_WORD_MS = 90L
+private const val METROLIST_UNFOCUSED_ALPHA = 0.36f
 private const val METROLIST_FINISH_SWEEP_MS = 220
 private const val METROLIST_EXIT_FADE_MS = 320
 
-// Exact Metrolist Apple word-level emphasis constants from Apple.kt
-private const val APPLE_ELEVATION_EM = 0.05f
-private const val APPLE_EMPHASIS_LIFT_EM = 0.05f
-private const val APPLE_EMPHASIS_RISE_EM = 0.032f
-private const val APPLE_EMPHASIS_SCALE_GAIN = 0.075f
-private const val APPLE_EMPHASIS_MIN_WORD_MS = 1_000L
-private const val APPLE_EMPHASIS_MAX_LEN = 7
+// Gentle Apple Music word emphasis constants (smooth, zero jitter)
+private const val APPLE_ELEVATION_EM = 0.042f
+private const val APPLE_EMPHASIS_LIFT_EM = 0.045f
+private const val APPLE_EMPHASIS_RISE_EM = 0.028f
+private const val APPLE_EMPHASIS_SCALE_GAIN = 0.065f
+private const val APPLE_EMPHASIS_MIN_WORD_MS = 950L
+private const val APPLE_EMPHASIS_MAX_LEN = 8
 
 private val ClearTextShadow = Shadow(color = Color.Transparent, offset = Offset.Zero, blurRadius = 0f)
 
@@ -100,16 +101,22 @@ private data class MetrolistWordTiming(
     val spaceBefore: Boolean
 )
 
+private data class ClusterSubTiming(
+    val startMs: Long,
+    val endMs: Long,
+    val fracStart: Float,
+    val fracEnd: Float
+)
+
 private data class PreparedWordCluster(
     val text: String,
     val charStart: Int,
     val charEnd: Int,
     val lineIdx: Int,
-    val localStartX: Float,
-    val localEndX: Float,
     val baseX: Float,
     val baseY: Float,
     val subLayout: TextLayoutResult,
+    val widthPx: Float,
     val startMs: Long,
     val endMs: Long,
     val isHeavy: Boolean,
@@ -117,39 +124,21 @@ private data class PreparedWordCluster(
     val subTimings: List<ClusterSubTiming>
 )
 
-private data class ClusterSubTiming(
-    val startMs: Long,
-    val endMs: Long,
-    val localStartX: Float,
-    val localEndX: Float
-)
-
 private data class PreparedLyricLineBase(
     val displayText: String,
     val timings: List<MetrolistWordTiming>,
     val fullLayout: TextLayoutResult,
     val lineCount: Int,
-    val lineLefts: FloatArray,
-    val lineStarts: FloatArray,
-    val lineWidths: FloatArray,
-    val totalLineWidth: Float,
     val rowWidthPx: Int,
     val heightPx: Int
 )
 
-/**
- * Critically damped spring curve matching Metrolist Apple.kt:
- *   f(t) = 1 - (1 + i) * exp(-i), where i = 2*pi*t / responseSec
- */
 private fun appleEmphasisSpring(tSec: Float, responseSec: Float): Float {
     if (tSec <= 0f) return 0f
     val i = (2f * PI.toFloat() * tSec) / max(0.001f, responseSec)
     return 1f - (1f + i) * exp(-i)
 }
 
-/**
- * Soft glow envelope matching Metrolist Apple.kt emphasisGlowOpacity()
- */
 private fun appleEmphasisGlowOpacity(fraction: Float): Float = when {
     fraction <= 0f || fraction >= 1f -> 0f
     fraction < 0.15f -> 0.8f * (fraction / 0.15f)
@@ -162,8 +151,6 @@ private fun buildNormalizedTimings(
     line: SyncedLyricLine,
     nextLineTimeMs: Long
 ): Pair<String, List<MetrolistWordTiming>> {
-    // Only use authentic word timings when present!
-    // Line-synced LRC must NOT synthesize fake word durations across quiet gaps.
     if (line.words.isEmpty()) {
         return line.text to emptyList()
     }
@@ -194,8 +181,8 @@ private fun buildNormalizedTimings(
 }
 
 /**
- * Lightweight base layout preparation: measures ONLY fullLayout (1 pass per row),
- * keeping LazyColumn scroll frame times fast even on huge songs.
+ * Measures fullLayout with Constraints(minWidth = safeWidth, maxWidth = safeWidth) so
+ * TextAlign.Center reliably centers every lyric line symmetrically across the full row width.
  */
 private fun prepareLyricLineBase(
     line: SyncedLyricLine,
@@ -210,39 +197,22 @@ private fun prepareLyricLineBase(
         text = displayText,
         style = style,
         softWrap = true,
-        constraints = Constraints(maxWidth = safeWidth)
+        constraints = Constraints(minWidth = safeWidth, maxWidth = safeWidth)
     )
-    val lineCount = fullLayout.lineCount.coerceAtLeast(1)
-    val lineLefts = FloatArray(lineCount)
-    val lineStarts = FloatArray(lineCount)
-    val lineWidths = FloatArray(lineCount)
-    var runningStart = 0f
-    for (li in 0 until lineCount) {
-        val left = fullLayout.getLineLeft(li)
-        val right = fullLayout.getLineRight(li)
-        val w = (right - left).coerceAtLeast(1f)
-        lineLefts[li] = left
-        lineStarts[li] = runningStart
-        lineWidths[li] = w
-        runningStart += w
-    }
     return PreparedLyricLineBase(
         displayText = displayText,
         timings = timings,
         fullLayout = fullLayout,
-        lineCount = lineCount,
-        lineLefts = lineLefts,
-        lineStarts = lineStarts,
-        lineWidths = lineWidths,
-        totalLineWidth = runningStart.coerceAtLeast(1f),
+        lineCount = fullLayout.lineCount.coerceAtLeast(1),
         rowWidthPx = safeWidth,
         heightPx = fullLayout.size.height.coerceAtLeast(1)
     )
 }
 
 /**
- * Lazily measures word-by-word subLayouts ONLY for rows that actually have real word timing
- * and are currently active or finishing.
+ * Measures each word cluster cleanly using fullLayout's exact centered glyph X/Y coordinates
+ * and stores normalized [0f..1f] syllable fractions in each word's OWN local coordinate space.
+ * That guarantees accurate left-to-right wipes on centered and multi-line wrapped lyrics.
  */
 private fun buildWordClusters(
     base: PreparedLyricLineBase,
@@ -256,9 +226,7 @@ private fun buildWordClusters(
     val displayText = base.displayText
     val fullLayout = base.fullLayout
     val lineCount = base.lineCount
-    val lineLefts = base.lineLefts
-    val lineStarts = base.lineStarts
-    val lineWidths = base.lineWidths
+    val centeredSubStyle = style.copy(textAlign = TextAlign.Start)
 
     data class RawCluster(
         val text: String,
@@ -303,37 +271,30 @@ private fun buildWordClusters(
     }
     flushCluster()
 
-    fun globalXForOffset(offset: Int): Float {
-        if (displayText.isEmpty()) return 0f
-        val safeOff = offset.coerceIn(0, displayText.length)
-        val lineIdx = if (safeOff >= displayText.length) {
-            lineCount - 1
-        } else {
-            fullLayout.getLineForOffset(safeOff).coerceIn(0, lineCount - 1)
-        }
-        val xInLine = if (safeOff >= displayText.length) {
-            fullLayout.getLineRight(lineIdx)
-        } else {
-            fullLayout.getHorizontalPosition(safeOff, usePrimaryDirection = true)
-        }
-        return lineStarts[lineIdx] + (xInLine - lineLefts[lineIdx]).coerceIn(0f, lineWidths[lineIdx])
-    }
-
     val clusters = ArrayList<PreparedWordCluster>(rawClusters.size)
     for (rc in rawClusters) {
         if (rc.text.isEmpty() || rc.charStart >= displayText.length) continue
-        val lineIdx = fullLayout.getLineForOffset(rc.charStart.coerceIn(0, displayText.length - 1))
-            .coerceIn(0, lineCount - 1)
-        val baseX = fullLayout.getHorizontalPosition(rc.charStart, usePrimaryDirection = true)
+        val safeCharStart = rc.charStart.coerceIn(0, displayText.length - 1)
+        val lineIdx = fullLayout.getLineForOffset(safeCharStart).coerceIn(0, lineCount - 1)
+        // Because fullLayout is measured with minWidth == maxWidth and TextAlign.Center,
+        // getHorizontalPosition already returns the centered X position on that wrapped line.
+        val rawStartX = fullLayout.getHorizontalPosition(safeCharStart, usePrimaryDirection = true)
+        val safeCharEnd = rc.charEnd.coerceIn(safeCharStart + 1, displayText.length)
+        val endLineIdx = fullLayout.getLineForOffset((safeCharEnd - 1).coerceAtLeast(safeCharStart)).coerceIn(0, lineCount - 1)
+        val boxLeft = min(
+            rawStartX,
+            if (endLineIdx == lineIdx) fullLayout.getHorizontalPosition(safeCharEnd, usePrimaryDirection = true) else rawStartX
+        )
+        val baseX = boxLeft.coerceIn(0f, max(0f, base.rowWidthPx.toFloat() - 2f))
         val baseY = fullLayout.getLineTop(lineIdx)
+
         val subLayout = textMeasurer.measure(
             text = rc.text,
-            style = style,
+            style = centeredSubStyle,
             softWrap = false,
             maxLines = 1
         )
-        val localStartX = lineStarts[lineIdx] + (baseX - lineLefts[lineIdx]).coerceIn(0f, lineWidths[lineIdx])
-        val localEndX = (localStartX + subLayout.size.width.toFloat()).coerceAtMost(lineStarts[lineIdx] + lineWidths[lineIdx] + 2f)
+        val wordWidthPx = subLayout.size.width.toFloat().coerceAtLeast(1f)
 
         val wordStartMs = rc.parts.first().first.startMs
         val wordEndMs = rc.parts.last().first.endMs
@@ -345,17 +306,31 @@ private fun buildWordClusters(
             graphemeCount in 1..APPLE_EMPHASIS_MAX_LEN &&
             wordDurMs >= APPLE_EMPHASIS_MIN_WORD_MS
         val durSec = (wordDurMs / 1000f).coerceAtLeast(0.001f)
-        val glowMax = 0.44f * ((durSec - 1f) / 0.5f).coerceIn(0f, 1f)
+        val glowMax = 0.42f * ((durSec - 0.95f) / 0.55f).coerceIn(0f, 1f)
 
-        val subTimings = rc.parts.map { (tok, sOff, eOff) ->
-            val sx = if (rc.parts.size == 1) localStartX else globalXForOffset(sOff).coerceIn(localStartX, localEndX)
-            val ex = if (rc.parts.size == 1) localEndX else max(sx + 1f, globalXForOffset(eOff).coerceIn(sx, localEndX))
-            ClusterSubTiming(
-                startMs = tok.startMs,
-                endMs = tok.endMs,
-                localStartX = sx,
-                localEndX = ex
+        val totalChars = rc.text.length.coerceAtLeast(1).toFloat()
+        val subTimings = if (rc.parts.size <= 1) {
+            listOf(
+                ClusterSubTiming(
+                    startMs = wordStartMs,
+                    endMs = wordEndMs,
+                    fracStart = 0f,
+                    fracEnd = 1f
+                )
             )
+        } else {
+            var charAcc = 0
+            rc.parts.mapIndexed { pIdx, (tok, _, _) ->
+                val fStart = (charAcc / totalChars).coerceIn(0f, 1f)
+                charAcc += tok.text.length
+                val fEnd = if (pIdx == rc.parts.lastIndex) 1f else (charAcc / totalChars).coerceIn(fStart, 1f)
+                ClusterSubTiming(
+                    startMs = tok.startMs,
+                    endMs = tok.endMs,
+                    fracStart = fStart,
+                    fracEnd = fEnd
+                )
+            }
         }
 
         clusters.add(
@@ -364,11 +339,10 @@ private fun buildWordClusters(
                 charStart = rc.charStart,
                 charEnd = rc.charEnd,
                 lineIdx = lineIdx,
-                localStartX = localStartX,
-                localEndX = max(localStartX + 1f, localEndX),
                 baseX = baseX,
                 baseY = baseY,
                 subLayout = subLayout,
+                widthPx = wordWidthPx,
                 startMs = wordStartMs,
                 endMs = wordEndMs,
                 isHeavy = isHeavy,
@@ -381,37 +355,44 @@ private fun buildWordClusters(
     return clusters
 }
 
-private fun computeLineWiperX(
-    posMs: Long,
-    totalLineWidth: Float,
-    clusters: List<PreparedWordCluster>
-): Float {
-    if (clusters.isEmpty()) return 0f
-    val firstStart = clusters.first().startMs
-    if (posMs <= firstStart) return 0f
-    val last = clusters.last()
-    if (posMs >= last.endMs) return totalLineWidth
-
-    for (ci in clusters.indices) {
-        val cluster = clusters[ci]
-        val subs = cluster.subTimings
-        for (si in subs.indices) {
-            val sub = subs[si]
-            if (posMs < sub.startMs) {
-                return if (si > 0) subs[si - 1].localEndX else if (ci > 0) clusters[ci - 1].localEndX else 0f
-            }
-            if (posMs <= sub.endMs) {
-                val dur = (sub.endMs - sub.startMs).coerceAtLeast(METROLIST_MIN_WORD_MS)
-                val progress = ((posMs - sub.startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                return sub.localStartX + (sub.localEndX - sub.localStartX) * progress
-            }
+/**
+ * Computes [0f..1f] wipe progress strictly inside THIS word's local sub-timing span.
+ * Completely independent of line wrapping or TextAlign.Center!
+ */
+private fun computeWordProgress(posMs: Long, cluster: PreparedWordCluster): Float {
+    if (posMs <= cluster.startMs) return 0f
+    if (posMs >= cluster.endMs) return 1f
+    val subs = cluster.subTimings
+    if (subs.isEmpty()) {
+        val dur = (cluster.endMs - cluster.startMs).coerceAtLeast(METROLIST_MIN_WORD_MS)
+        return ((posMs - cluster.startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+    }
+    for (si in subs.indices) {
+        val sub = subs[si]
+        if (posMs <= sub.startMs) {
+            return if (si > 0) subs[si - 1].fracEnd else 0f
         }
-        val nextStart = clusters.getOrNull(ci + 1)?.startMs
-        if (nextStart != null && posMs < nextStart) {
-            return cluster.localEndX
+        if (posMs <= sub.endMs) {
+            val dur = (sub.endMs - sub.startMs).coerceAtLeast(METROLIST_MIN_WORD_MS)
+            val t = ((posMs - sub.startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            return (sub.fracStart + (sub.fracEnd - sub.fracStart) * t).coerceIn(0f, 1f)
         }
     }
-    return totalLineWidth
+    return 1f
+}
+
+private fun computeOverallLineProgress(posMs: Long, clusters: List<PreparedWordCluster>): Float {
+    if (clusters.isEmpty()) return 0f
+    val first = clusters.first()
+    val last = clusters.last()
+    if (posMs <= first.startMs) return 0f
+    if (posMs >= last.endMs) return 1f
+    val total = clusters.size.toFloat()
+    var sum = 0f
+    for (c in clusters) {
+        sum += computeWordProgress(posMs, c)
+    }
+    return (sum / total).coerceIn(0f, 1f)
 }
 
 @Composable
@@ -442,7 +423,7 @@ fun MetrolistLyricsView(
         }
     }
 
-    // Metrolist exact scroll behavior: anchor active line at 35% of viewport height
+    // Center active lyric smoothly in the middle (~47%) of the viewport
     LaunchedEffect(activeLineIdx, lyricsLines.size) {
         if (activeLineIdx < 0 || lyricsLines.isEmpty()) return@LaunchedEffect
         val nowMs = SystemClock.elapsedRealtime()
@@ -456,7 +437,7 @@ fun MetrolistLyricsView(
                 listState.scrollToItem(activeLineIdx)
                 return@LaunchedEffect
             }
-            val anchorY = (viewportH * 0.35f)
+            val anchorY = viewportH * 0.47f
             val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeLineIdx }
             if (visibleItem != null) {
                 val targetTop = anchorY - (visibleItem.size / 2f)
@@ -482,11 +463,11 @@ fun MetrolistLyricsView(
 
     val wordAccent = Color.White
     val glowTint = remember(accentColor) {
-        lerp(Color.White, accentColor, 0.25f)
+        lerp(Color.White, accentColor, 0.28f)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Minimal provider & sync offset bar
+        // Centered / Balanced provider & sync offset bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -500,7 +481,7 @@ fun MetrolistLyricsView(
             }
             Text(
                 text = sourceLabel,
-                color = Color.White.copy(alpha = 0.45f),
+                color = Color.White.copy(alpha = 0.48f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -543,14 +524,13 @@ fun MetrolistLyricsView(
             }
         }
 
-        // Lightweight edge scrim fades (zero offscreen FBO allocation!)
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
             val density = LocalDensity.current
-            val horizontalPad = 14.dp
+            val horizontalPad = 18.dp
             val lineMaxWidthPx = remember(constraints.maxWidth, density) {
                 with(density) { (constraints.maxWidth - (horizontalPad * 2).roundToPx()).coerceAtLeast(80) }
             }
@@ -558,8 +538,8 @@ fun MetrolistLyricsView(
             if (showIntroDots) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = horizontalPad + 4.dp, top = 26.dp)
+                        .align(Alignment.TopCenter)
+                        .padding(top = maxHeight * 0.24f)
                 ) {
                     MetrolistInterludeDotsV2(
                         color = Color.White.copy(alpha = 0.85f),
@@ -571,9 +551,10 @@ fun MetrolistLyricsView(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 contentPadding = PaddingValues(
-                    top = maxHeight * 0.28f,
-                    bottom = maxHeight * 0.52f,
+                    top = maxHeight * 0.36f,
+                    bottom = maxHeight * 0.44f,
                     start = horizontalPad,
                     end = horizontalPad
                 ),
@@ -587,18 +568,13 @@ fun MetrolistLyricsView(
                             ?: (line.timeMs + 4_000L)
                     }
                     val hasRealWordSync = lyricsData?.hasWordSync == true && line.words.isNotEmpty()
-                    val rowMaxWidthPx = if (line.isBackground) {
-                        (lineMaxWidthPx - with(density) { 12.dp.roundToPx() }).coerceAtLeast(80)
-                    } else {
-                        lineMaxWidthPx
-                    }
                     MetrolistLyricRow(
                         line = line,
                         nextLineTimeMs = nextLineTimeMs,
                         isActive = isActive,
                         isPast = activeLineIdx >= 0 && idx < activeLineIdx,
                         hasRealWordSync = hasRealWordSync,
-                        maxWidthPx = rowMaxWidthPx,
+                        maxWidthPx = lineMaxWidthPx,
                         textMeasurer = textMeasurer,
                         clockPosMsProvider = clockPosMsProvider,
                         litColor = wordAccent,
@@ -611,15 +587,15 @@ fun MetrolistLyricsView(
                 }
             }
 
-            // Soft top & bottom fade scrims without Offscreen DstIn FBO penalty
+            // Soft top & bottom fade scrims
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(26.dp)
+                    .height(34.dp)
                     .background(
                         Brush.verticalGradient(
-                            0f to topEdgeColor.copy(alpha = 0.88f),
+                            0f to topEdgeColor.copy(alpha = 0.90f),
                             1f to Color.Transparent
                         )
                     )
@@ -628,11 +604,11 @@ fun MetrolistLyricsView(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(34.dp)
+                    .height(42.dp)
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            1f to bottomEdgeColor.copy(alpha = 0.90f)
+                            1f to bottomEdgeColor.copy(alpha = 0.92f)
                         )
                     )
             )
@@ -656,21 +632,19 @@ private fun MetrolistLyricRow(
 ) {
     val density = LocalDensity.current
     val isBg = line.isBackground
-    // Exact SAME TextStyle across active/past/upcoming — zero jump, zero reflow!
+    // Centered lyric typography aligned cleanly in the middle across all lines
     val lyricStyle = remember(isBg) {
         TextStyle(
-            fontSize = if (isBg) 20.sp else 27.sp,
-            lineHeight = if (isBg) 27.sp else 35.sp,
+            fontSize = if (isBg) 19.sp else 26.sp,
+            lineHeight = if (isBg) 26.sp else 35.sp,
             fontFamily = FontFamily.SansSerif,
             fontWeight = if (isBg) FontWeight.SemiBold else FontWeight.Bold,
             fontStyle = if (isBg) FontStyle.Italic else FontStyle.Normal,
-            textAlign = TextAlign.Start,
-            letterSpacing = (-0.3).sp
+            textAlign = TextAlign.Center,
+            letterSpacing = (-0.25).sp
         )
     }
     val fontSizePx = remember(lyricStyle, density) { with(density) { lyricStyle.fontSize.toPx() } }
-    val gradientWidthPx = fontSizePx * 1.0f
-    val halfGradPx = gradientWidthPx * 0.5f
 
     val preparedBase = remember(line, nextLineTimeMs, lyricStyle, maxWidthPx) {
         prepareLyricLineBase(
@@ -682,10 +656,10 @@ private fun MetrolistLyricRow(
         )
     }
 
-    val finishWipeX = remember(line.timeMs) { Animatable(0f) }
+    val finishProgress = remember(line.timeMs) { Animatable(0f) }
     val exitColorFade = remember(line.timeMs) { Animatable(if (isActive) 0f else 1f) }
     var wasActiveOnce by remember(line.timeMs) { mutableStateOf(false) }
-    val lastActiveXRef = remember(line.timeMs) { FloatArray(1) }
+    val lastLineProgressRef = remember(line.timeMs) { FloatArray(1) }
 
     LaunchedEffect(isActive, hasRealWordSync) {
         if (!hasRealWordSync) {
@@ -697,18 +671,18 @@ private fun MetrolistLyricRow(
             wasActiveOnce = true
             exitColorFade.snapTo(0f)
         } else if (wasActiveOnce) {
-            val startX = lastActiveXRef[0].coerceIn(0f, preparedBase.totalLineWidth)
-            if (startX in 1f..(preparedBase.totalLineWidth - 1f)) {
-                finishWipeX.snapTo(startX)
-                finishWipeX.animateTo(
-                    targetValue = preparedBase.totalLineWidth,
+            val startP = lastLineProgressRef[0].coerceIn(0f, 1f)
+            if (startP < 0.99f) {
+                finishProgress.snapTo(startP)
+                finishProgress.animateTo(
+                    targetValue = 1f,
                     animationSpec = tween(
                         durationMillis = METROLIST_FINISH_SWEEP_MS,
-                        easing = LinearEasing
+                        easing = FastOutSlowInEasing
                     )
                 )
             } else {
-                finishWipeX.snapTo(preparedBase.totalLineWidth)
+                finishProgress.snapTo(1f)
             }
             exitColorFade.animateTo(
                 targetValue = 1f,
@@ -727,7 +701,6 @@ private fun MetrolistLyricRow(
     }
     val useActiveWordCanvas = hasRealWordSync && (isActive || isFinishing)
 
-    // Lazily measure individual word clusters ONLY once this line actually becomes active!
     val clusters = remember(preparedBase, useActiveWordCanvas) {
         if (useActiveWordCanvas) {
             buildWordClusters(
@@ -742,11 +715,10 @@ private fun MetrolistLyricRow(
     }
 
     val lineScale by animateFloatAsState(
-        targetValue = if (isActive) 1.0f else 0.965f,
-        animationSpec = tween(durationMillis = 320, easing = MetrolistScrollEasing),
+        targetValue = if (isActive) 1.02f else 0.93f,
+        animationSpec = tween(durationMillis = 360, easing = MetrolistScrollEasing),
         label = "mlLineScale"
     )
-    // Smooth full-line highlight alpha (used both for inactive lines AND active line-synced LRC lines!)
     val lineAlpha by animateFloatAsState(
         targetValue = when {
             isActive -> 1.0f
@@ -754,7 +726,7 @@ private fun MetrolistLyricRow(
             isPast -> 0.30f
             else -> METROLIST_UNFOCUSED_ALPHA
         },
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "mlLineAlpha"
     )
 
@@ -763,25 +735,25 @@ private fun MetrolistLyricRow(
     }
     val unlitBrush = remember(unlitColor) { SolidColor(unlitColor) }
     val litBrush = remember(litColor) { SolidColor(litColor) }
-    val extraPadPx = with(density) { 8.dp.toPx() }
+    val extraPadPx = with(density) { 10.dp.toPx() }
     val heightDp = with(density) { (preparedBase.heightPx + extraPadPx * 2f).toDp() }
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = if (isBg) 12.dp else 0.dp)
             .graphicsLayer {
-                transformOrigin = TransformOrigin(0f, 0.5f)
+                transformOrigin = TransformOrigin(0.5f, 0.5f)
                 scaleX = lineScale
                 scaleY = lineScale
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
-            )
+            ),
+        contentAlignment = Alignment.Center
     ) {
         Canvas(
             modifier = Modifier
@@ -789,21 +761,26 @@ private fun MetrolistLyricRow(
                 .height(heightDp)
         ) {
             if (!useActiveWordCanvas || clusters.isEmpty()) {
-                // Crisp, ultra-fast single draw pass for line-synced LRC & inactive lines
+                val layoutW = preparedBase.fullLayout.size.width.toFloat()
+                val horizontalOffset = ((size.width - layoutW) * 0.5f).coerceAtLeast(0f)
+                if (isActive) {
+                    drawText(
+                        textLayoutResult = preparedBase.fullLayout,
+                        color = glowTint.copy(alpha = 0.16f),
+                        topLeft = Offset(horizontalOffset, extraPadPx + 1.5f)
+                    )
+                }
                 drawText(
                     textLayoutResult = preparedBase.fullLayout,
                     color = litColor.copy(alpha = lineAlpha),
-                    topLeft = Offset(0f, extraPadPx)
+                    topLeft = Offset(horizontalOffset, extraPadPx)
                 )
                 return@Canvas
             }
 
-            // ONLY reads live frame clock inside DrawScope when drawing active/finishing word-sync line!
             val posMs = clockPosMsProvider()
-            val curGX = if (isActive) {
-                computeLineWiperX(posMs, preparedBase.totalLineWidth, clusters).also { lastActiveXRef[0] = it }
-            } else {
-                finishWipeX.value
+            if (isActive) {
+                lastLineProgressRef[0] = computeOverallLineProgress(posMs, clusters)
             }
 
             val fadeOut = exitColorFade.value.coerceIn(0f, 1f)
@@ -811,16 +788,23 @@ private fun MetrolistLyricRow(
             val pastBrush = if (fadeOut <= 0.001f) litBrush else SolidColor(pastColor)
             val elevAmount = fontSizePx * APPLE_ELEVATION_EM
             val releaseFactor = if (isActive) 1f else (1f - fadeOut)
+            val layoutShiftX = ((size.width - preparedBase.rowWidthPx.toFloat()) * 0.5f).coerceAtLeast(0f)
 
             for (i in clusters.indices) {
                 val c = clusters[i]
+                val progress = if (isActive) {
+                    computeWordProgress(posMs, c)
+                } else {
+                    max(computeWordProgress(posMs, c), finishProgress.value)
+                }
+
                 var scale = 1f
                 var offsetY = 0f
                 var heavyGlowAlpha = 0f
 
                 if (c.isHeavy && posMs >= c.startMs) {
-                    val responseSec = ((c.endMs - c.startMs) / 1000f).coerceIn(0.25f, 3f)
-                    val spanMs = max(600f, responseSec * 2000f)
+                    val responseSec = ((c.endMs - c.startMs) / 1000f).coerceIn(0.28f, 2.8f)
+                    val spanMs = max(620f, responseSec * 1950f)
                     val frac = ((posMs - c.startMs).toFloat() / spanMs).coerceIn(0f, 1f)
                     heavyGlowAlpha = c.glowMax * appleEmphasisGlowOpacity(frac) * releaseFactor
                     val elapsedSec = ((posMs - c.startMs).toFloat() / 1000f).coerceAtLeast(0f)
@@ -830,26 +814,25 @@ private fun MetrolistLyricRow(
                     scale = 1f + APPLE_EMPHASIS_SCALE_GAIN * pulse * releaseFactor
                     offsetY = -(APPLE_EMPHASIS_LIFT_EM * fontSizePx * liftSp + APPLE_EMPHASIS_RISE_EM * fontSizePx * pulse) * releaseFactor
                 } else if (posMs >= c.startMs) {
-                    val riseT = ((posMs - c.startMs).toFloat() / 320f).coerceIn(0f, 1f)
+                    val riseT = ((posMs - c.startMs).toFloat() / 280f).coerceIn(0f, 1f)
                     val easedRise = FastOutSlowInEasing.transform(riseT)
                     offsetY = -elevAmount * easedRise * releaseFactor
                 }
 
-                val topLeft = Offset(c.baseX, c.baseY + extraPadPx + offsetY)
-                val pivot = Offset(c.subLayout.size.width * 0.5f, c.subLayout.size.height * 0.55f)
+                val topLeft = Offset(c.baseX + layoutShiftX, c.baseY + extraPadPx + offsetY)
+                val pivot = Offset(c.widthPx * 0.5f, c.subLayout.size.height * 0.55f)
 
                 val drawWordBlock: androidx.compose.ui.graphics.drawscope.DrawScope.(Offset) -> Unit = { origin ->
-                    // Lightweight soft tint halo instead of slow BlurMaskFilter
-                    if (heavyGlowAlpha > 0.03f) {
+                    if (heavyGlowAlpha > 0.025f) {
                         drawText(
                             textLayoutResult = c.subLayout,
                             topLeft = Offset(origin.x, origin.y + 1.5f),
-                            color = glowTint.copy(alpha = (heavyGlowAlpha * 0.40f).coerceIn(0f, 0.35f)),
+                            color = glowTint.copy(alpha = (heavyGlowAlpha * 0.42f).coerceIn(0f, 0.36f)),
                             shadow = ClearTextShadow
                         )
                     }
                     when {
-                        curGX >= c.localEndX + halfGradPx -> {
+                        progress >= 0.995f -> {
                             drawText(
                                 textLayoutResult = c.subLayout,
                                 topLeft = origin,
@@ -857,7 +840,7 @@ private fun MetrolistLyricRow(
                                 shadow = ClearTextShadow
                             )
                         }
-                        curGX <= c.localStartX - halfGradPx -> {
+                        progress <= 0.005f -> {
                             drawText(
                                 textLayoutResult = c.subLayout,
                                 topLeft = origin,
@@ -866,25 +849,17 @@ private fun MetrolistLyricRow(
                             )
                         }
                         else -> {
-                            val bandStart: Float
-                            val bandEnd: Float
-                            if (curGX < halfGradPx) {
-                                val growProgress = (curGX / max(1f, halfGradPx)).coerceIn(0f, 1f)
-                                val growWidth = max(0.5f, gradientWidthPx * growProgress)
-                                bandStart = origin.x - c.localStartX
-                                bandEnd = origin.x + growWidth - c.localStartX
-                            } else {
-                                val relX = curGX - c.localStartX
-                                bandStart = origin.x + relX - halfGradPx
-                                bandEnd = origin.x + relX + halfGradPx
-                            }
+                            // Local word-space karaoke wipe: sweeps seamlessly from left edge to right edge
+                            val featherPx = min(fontSizePx * 0.72f, max(10f, c.widthPx * 0.38f))
+                            val sweepEdgeX = origin.x - featherPx * 0.5f + (c.widthPx + featherPx) * progress
+                            val halfFeather = featherPx * 0.5f
                             val wipeBrush = Brush.linearGradient(
                                 0.0f to pastColor,
-                                0.1f to pastColor,
-                                0.9f to unlitColor,
+                                0.15f to pastColor,
+                                0.85f to unlitColor,
                                 1.0f to unlitColor,
-                                start = Offset(bandStart, 0f),
-                                end = Offset(max(bandStart + 0.5f, bandEnd), 0f)
+                                start = Offset(sweepEdgeX - halfFeather, 0f),
+                                end = Offset(sweepEdgeX + halfFeather, 0f)
                             )
                             drawText(
                                 textLayoutResult = c.subLayout,
@@ -896,7 +871,7 @@ private fun MetrolistLyricRow(
                     }
                 }
 
-                if (scale != 1f) {
+                if (scale > 1.001f) {
                     withTransform({
                         translate(topLeft.x, topLeft.y)
                         scale(scale, scale, pivot = pivot)
@@ -927,7 +902,7 @@ private fun MetrolistInterludeDotsV2(
         label = "mlInterludePhaseV2"
     )
     Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(3) { idx ->
@@ -935,7 +910,6 @@ private fun MetrolistInterludeDotsV2(
                 modifier = Modifier
                     .size(9.dp)
                     .graphicsLayer {
-                        // Read animated state ONLY inside graphicsLayer transform phase!
                         val wave = if (isPlaying) {
                             ((sin((phaseState.value * 2f * PI - idx * 0.85f)).toFloat() + 1f) * 0.5f)
                         } else {

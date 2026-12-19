@@ -135,6 +135,94 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val sharedPlayFyCategoryLogos = ConcurrentHashMap<String, String>()
         private val sharedPlayFyCategoriesOrdered = mutableListOf<PlayFyCategoryMeta>()
 
+        fun detectLiveFeedLanguage(vararg hints: String?): String {
+            val rawJoined = hints.filterNotNull()
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .joinToString(" | ")
+            if (rawJoined.isBlank()) return ""
+            val lower = rawJoined.lowercase()
+
+            // Explicit dual / multi audio markers
+            if (Regex("\\b(dual\\s*audio|multi\\s*audio|hin\\s*[+/&]\\s*eng|eng\\s*[+/&]\\s*hin|hindi\\s*[+/&]\\s*english)\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
+                return "Dual Audio"
+            }
+
+            // Explicit language / country broadcast tags (check high-signal channel & stream markers first)
+            val hasHindi = Regex("\\b(hindi|hin|hnd|hi)\\b|star\\s*sports\\s*(?:1\\s*)?hindi|sports\\s*18\\s*(?:1\\s*)?hindi|willow\\s*hindi|sony\\s*ten\\s*3|aaj\\s*tak|abp\\s*news|zee\\s*news|dd\\s*sports|dd\\s*national|colors\\s*cineplex|sab\\s*tv|star\\s*plus|star\\s*gold|zee\\s*cinema|set\\s*max", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasBengali = Regex("\\b(bengali|bangla|bng|ben|bn)\\b|t\\s*sports|tsports|gtv\\b|gazi\\s*tv|toffee|ayna|akash\\s*go|jagobd|bdix|somoy|jamuna|ekattor|star\\s*jalsha|zee\\s*bangla|colors\\s*bangla|sony\\s*aath|maasranga|deepto|channel\\s*i|rtv|ntv\\s*bd|banglavision", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasUrdu = Regex("\\b(urdu|urd)\\b|ptv\\s*sports|ptv\\s*home|tapmad|a\\s*sports|geo\\s*super|geo\\s*news|ary\\s*news|hum\\s*tv|ten\\s*sports\\s*pk|samaa", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasTamil = Regex("\\b(tamil|tam|ta)\\b|star\\s*sports\\s*(?:1\\s*)?tamil|sun\\s*tv|sun\\s*nxt|vijay\\s*tv|kalaignar|jaya\\s*tv", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasTelugu = Regex("\\b(telugu|tel|te)\\b|star\\s*sports\\s*(?:1\\s*)?telugu|gemini\\s*tv|etv\\s*telugu|star\\s*maa", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasMalayalam = Regex("\\b(malayalam|mal|ml)\\b|asianet|mazhavil|surya\\s*tv", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasKannada = Regex("\\b(kannada|kan|kn)\\b|star\\s*sports\\s*(?:1\\s*)?kannada|star\\s*suvarna|udaya\\s*tv", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasMarathi = Regex("\\b(marathi|mar|mr)\\b|zee\\s*marathi|star\\s*pravah|colors\\s*marathi", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasPunjabi = Regex("\\b(punjabi|pun|pa)\\b|ptc\\s*punjabi", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasArabic = Regex("\\b(arabic|arab|ara|ar)\\b|be\\s*in\\s*sports\\s*(?:ar|arabic|mena|\\d)|ad\\s*sports|abu\\s*dhabi\\s*sports|dubai\\s*sports|alkass|ssc\\s*sport|mbc\\b|al\\s*jazeera\\s*ar", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasSpanish = Regex("\\b(spanish|espanol|espa[nñ]ol|castellano|esp|es|latino|es-mx|es-es)\\b|dazn\\s*(?:es|laliga)|movistar|laliga\\s*tv|tyc\\s*sports|tudn|univision|espn\\s*deportes|fox\\s*deportes|gol\\s*tv", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasPortuguese = Regex("\\b(portuguese|portugu[eê]s|pt|pt-br|brasil|brazil)\\b|sport\\s*tv\\s*\\d|sportv|caze\\s*tv|globo|band\\s*sports|premiere\\s*fc", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasFrench = Regex("\\b(french|fran[cç]ais|fra|fr)\\b|canal\\s*\\+|be\\s*in\\s*sports\\s*fr|rmc\\s*sport|tf1|france\\s*2", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            val hasEnglish = Regex("\\b(english|eng|en|en-us|en-gb)\\b|sky\\s*sports|tnt\\s*sports|bt\\s*sport|fox\\s*sports|fox\\s*cricket|espn\\b|willow\\b|premier\\s*sports|bbc\\b|cnn\\b|nbc\\b|cbs\\b|abc\\b|astro\\s*(?:cricket|super\\s*sport)|super\\s*sport\\s*(?:cricket|premier|variety|grandstand)|hub\\s*premier|optus\\s*sport|stan\\s*sport|usa\\s*network|united\\s*states|\\buk\\b|\\busa\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+
+            return when {
+                hasHindi && hasEnglish -> "Dual Audio"
+                hasHindi -> "Hindi"
+                hasBengali -> "Bengali"
+                hasUrdu -> "Urdu"
+                hasTamil -> "Tamil"
+                hasTelugu -> "Telugu"
+                hasMalayalam -> "Malayalam"
+                hasKannada -> "Kannada"
+                hasMarathi -> "Marathi"
+                hasPunjabi -> "Punjabi"
+                hasArabic -> "Arabic"
+                hasSpanish -> "Spanish"
+                hasPortuguese -> "Portuguese"
+                hasFrench -> "French"
+                hasEnglish -> "English"
+                Regex("\\b(fancode|jio\\s*tv|jiohotstar|jio\\s*cinema|tataplay|sonyliv|sony\\s*ten\\s*[125]|india\\s*tv|voot|india|ind)\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower) -> "Hindi / English"
+                Regex("\\b(bd|bangladesh)\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower) -> "Bengali"
+                Regex("\\b(pak|pakistan)\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower) -> "Urdu"
+                else -> ""
+            }
+        }
+
+        fun scoreLiveFeedLanguageMatch(
+            feedLanguage: String,
+            selectedFilter: String,
+            preferredCodes: List<String> = emptyList()
+        ): Int {
+            val langLow = feedLanguage.trim().lowercase()
+            if (selectedFilter.isNotBlank() && !selectedFilter.equals("All", true)) {
+                val filterLow = selectedFilter.trim().lowercase()
+                if (langLow == filterLow) return 400
+                if (langLow.contains(filterLow)) return 320
+                if (langLow == "dual audio" && (filterLow == "hindi" || filterLow == "english")) return 280
+                if (langLow.contains("hindi / english") && (filterLow == "hindi" || filterLow == "english")) return 240
+                return 0
+            }
+            if (langLow.isBlank()) return 0
+            preferredCodes.forEachIndexed { idx, code ->
+                val target = when (code.lowercase()) {
+                    "hi", "hin" -> "hindi"
+                    "bn", "ben", "bng" -> "bengali"
+                    "en", "eng" -> "english"
+                    "ur", "urd" -> "urdu"
+                    "ta", "tam" -> "tamil"
+                    "te", "tel" -> "telugu"
+                    "ar", "ara" -> "arabic"
+                    "es", "spa" -> "spanish"
+                    "pt", "por" -> "portuguese"
+                    "fr", "fra" -> "french"
+                    else -> code.lowercase()
+                }
+                if (langLow.contains(target) || (langLow == "dual audio" && (target == "hindi" || target == "english"))) {
+                    return (120 - idx * 25).coerceAtLeast(30)
+                }
+            }
+            return 10
+        }
+
         fun tmdbImageUrl(path: String?, size: String = "w500"): String? {
             val clean = path?.trim().orEmpty()
             if (clean.isBlank()) return null
@@ -1093,7 +1181,11 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val isCncVerse = addon.id.equals("stremio-cncverse", true) || cleanBase.contains("cncverse", true)
         val isPlavioOrCnc = isPlavio || isCncVerse
-        val directTimeoutSec = if (isPlavioOrCnc) 13L else 8L
+        val directTimeoutSec = when {
+            isPlavio -> 15L
+            isCncVerse -> 13L
+            else -> 8L
+        }
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
             "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
@@ -1114,8 +1206,16 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val cacheTtlMs = if (isCncVerse) 30 * 60 * 1000L else STREMIO_CACHE_TTL_MS
-        val proxyTimeoutSec = if (isPlavioOrCnc) 14L else 9L
-        val raceTimeoutMs = if (isPlavioOrCnc) 14_000L else 8_500L
+        val proxyTimeoutSec = when {
+            isPlavio -> 16L
+            isCncVerse -> 14L
+            else -> 9L
+        }
+        val raceTimeoutMs = when {
+            isPlavio -> 15_500L
+            isCncVerse -> 14_000L
+            else -> 8_500L
+        }
 
         suspend fun trySegments(segs: List<String>): String? = coroutineScope {
             val now = System.currentTimeMillis()
@@ -1355,6 +1455,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
 
                     if (hexHash.isNotBlank() && (rawUrl.isBlank() || rawUrl.startsWith("magnet:", true))) {
+                        if (!prefs.isAllowP2pEnabled()) continue
                         val fileIdx = s.optInt("fileIdx", -1)
                         val trackers = extractTrackersFromStream(s, rawUrl)
                         val p2pUrl = buildString {
@@ -1678,16 +1779,17 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val priorityAddonOrder = listOf(
-            "stremio-plaviohd", "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
+            "stremio-desiflix", "stremio-hdhub", "stremio-cncverse", "stremio-plaviohd",
             "stremio-raghav-sources", "stremio-showbox", "stremio-hianime", "stremio-torrentio",
-            "stremio-torrentsdb", "stremio-torrentclaw", "stremio-ytztvio", "stremio-peerflix",
-            "stremio-stremionet-nuvio-streams", "stremio-stremionet-webstreamr-mbg"
+            "stremio-torrentsdb", "stremio-torrentclaw", "stremio-ytztvio", "stremio-peerflix"
         )
+        val deprecatedAddonHosts = setOf("nuviostreams.hayd.uk", "webstreamr.hayd.uk", "webstreamrmbg")
         val enabledStremio = (DefaultProviders.STREMIO_ADDONS + customProviders)
             .filter { addon ->
                 addon.kind == ProviderKind.STREMIO &&
                     !disabledIds.contains(addon.id) &&
-                    addon.category !in setOf("Catalogs", "Subtitles", "Music", "Live TV & Sports")
+                    addon.category !in setOf("Catalogs", "Subtitles", "Music", "Live TV & Sports") &&
+                    deprecatedAddonHosts.none { addon.manifestUrl.contains(it, true) || addon.id.contains(it, true) }
             }
             .sortedBy { addon ->
                 val idx = priorityAddonOrder.indexOf(addon.id)
@@ -1695,17 +1797,14 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         val directStremioIds = setOf(
             "stremio-plaviohd", "stremio-cncverse", "stremio-desiflix", "stremio-hdhub",
-            "stremio-raghav-sources", "stremio-showbox", "stremio-hianime",
-            "stremio-stremionet-nuvio-streams", "stremio-stremionet-webstreamr-mbg"
+            "stremio-raghav-sources", "stremio-showbox", "stremio-hianime"
         )
         val directStremioAddons = enabledStremio.filter { addon ->
             addon.id in directStremioIds ||
                 addon.manifestUrl.contains("plavio", true) ||
-                addon.manifestUrl.contains("cncverse", true) ||
-                addon.manifestUrl.contains("nuviostreams", true) ||
-                addon.manifestUrl.contains("webstreamr", true)
+                addon.manifestUrl.contains("cncverse", true)
         }
-        val allowP2p = prefs.getSettingBoolean("allow_p2p", true)
+        val allowP2p = prefs.isAllowP2pEnabled()
         val hasActiveDebrid = prefs.getSettingBoolean("debrid_enabled", false) && (
             prefs.getSettingString("debrid_rd_key", "").isNotBlank() ||
                 prefs.getSettingString("debrid_ad_key", "").isNotBlank() ||
@@ -1776,9 +1875,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                     plavioCompleted.set(true)
                 } else {
                     launch {
+                        // Fire PALVIO HD at t=0ms with tmdb:/cached IMDb; sharedLazyMapping automatically retries with IMDb if needed
                         val quickImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                            ?: withTimeoutOrNull(850L) { imdbJob.await() }
+                            ?: withTimeoutOrNull(250L) { imdbJob.await() }
                         val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb)
                         try {
                             plavioAddons.map { addon ->
@@ -1801,11 +1901,12 @@ class AvoRepository(private val prefs: AppPreferences) {
 
                 if (otherDirectAddons.isNotEmpty()) {
                     launch {
+                        // Fire ALL direct addons immediately at t=0ms without blocking behind slow 3.2s IMDb resolution
                         val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                            ?: withTimeoutOrNull(3_200L) { imdbJob.await() }
+                            ?: withTimeoutOrNull(250L) { imdbJob.await() }
                         val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
-                        val directGate = Semaphore(6)
+                        val directGate = Semaphore(8)
                         otherDirectAddons.map { addon ->
                             async {
                                 directGate.withPermit {
@@ -2463,13 +2564,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val seenVariantUrls = hashSetOf<String>()
                 // Keep authoritative PlayFy category or CricFy genre as playlistName so network logos & grouping stay accurate
                 val playlistTitle = addonName.ifBlank { group }
+                val streamLangHints = mutableListOf<String>()
+                m.optString("language").takeIf { it.isNotBlank() }?.let { streamLangHints.add(it) }
+                m.optString("lang").takeIf { it.isNotBlank() }?.let { streamLangHints.add(it) }
                 if (streams != null) {
                     for (sIdx in 0 until streams.length()) {
                         val st = streams.optJSONObject(sIdx) ?: continue
                         val rawUrl = st.optString("url").trim()
                         val stTitle = st.optString("title").ifBlank { st.optString("name") }
+                        st.optString("language").takeIf { it.isNotBlank() }?.let { streamLangHints.add(it) }
+                        st.optString("lang").takeIf { it.isNotBlank() }?.let { streamLangHints.add(it) }
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
                         if (isUnplayableLiveUrl(rawUrl, "$cleanedName $stTitle", group, drmCfg, st)) continue
+                        if (stTitle.isNotBlank()) streamLangHints.add(stTitle)
                         val hdrs = parseBehaviorHeaders(st, rawUrl)
                         val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
                         val feedVariants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
@@ -2484,6 +2591,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                 // Skip broken CricFy blank-name placeholder entries that have no inline streams (dead upstream scrapers)
                 if (rawMetaName.isBlank() && variants.isEmpty()) continue
                 val name = if (rawMetaName.isBlank()) "Live Channel" else cleanedName
+                val detectedLanguage = detectLiveFeedLanguage(
+                    streamLangHints.joinToString(" "),
+                    rawMetaName,
+                    cleanedName,
+                    group,
+                    playlistTitle
+                )
 
                 if (variants.isNotEmpty()) {
                     val primary = variants.first()
@@ -2502,7 +2616,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                             drm = primary.drm,
                             fallbackHeaders = fallbacks.map { it.headers },
                             fallbackFormats = fallbacks.map { it.format },
-                            fallbackDrms = fallbacks.map { it.drm }
+                            fallbackDrms = fallbacks.map { it.drm },
+                            language = detectedLanguage
                         )
                     )
                 } else {
@@ -2515,7 +2630,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                             logo = logo,
                             streamUrl = "stremio-lazy://$encodedAddon|$id",
                             headers = emptyMap(),
-                            playlistName = playlistTitle
+                            playlistName = playlistTitle,
+                            language = detectedLanguage
                         )
                     )
                 }
@@ -2778,6 +2894,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                         mergedVariants.add(LiveFeedVariant(lc.streamUrl, lc.headers, lc.format, lc.drm))
                     }
                 }
+                val bestLanguage = sortedCopies
+                    .firstOrNull { it.language.isNotBlank() }?.language
+                    ?: primary.language
                 if (mergedVariants.isNotEmpty()) {
                     val firstVar = mergedVariants.first()
                     val rest = mergedVariants.drop(1).take(14)
@@ -2790,10 +2909,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                         fallbackUrls = rest.map { it.url },
                         fallbackHeaders = rest.map { it.headers },
                         fallbackFormats = rest.map { it.format },
-                        fallbackDrms = rest.map { it.drm }
+                        fallbackDrms = rest.map { it.drm },
+                        language = bestLanguage
                     )
                 } else {
-                    primary.copy(logo = bestLogo)
+                    primary.copy(logo = bestLogo, language = bestLanguage)
                 }
             }
         if (grouped.isNotEmpty()) {
@@ -3015,6 +3135,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val srv = srvArr.optJSONObject(sIdx) ?: continue
                             val rawUrl = srv.optString("url").trim()
                             val srvName = srv.optString("name").ifBlank { srv.optString("title") }.ifBlank { "Stream ${sIdx + 1}" }
+                            val srvLangRaw = srv.optString("language")
+                                .ifBlank { srv.optString("lang") }
+                                .ifBlank { srv.optString("audio") }
+                                .ifBlank { srv.optString("audioLanguage") }
+                            val srvLang = detectLiveFeedLanguage(srvLangRaw, srvName, srv.optString("description"), rawTitle, cat)
                             val drmCfg = parseLiveDrmConfig(srv, rawUrl)
                             if (isUnplayableLiveUrl(rawUrl, "$rawTitle $srvName", cat, drmCfg, srv)) continue
                             val hdrs = parseBehaviorHeaders(srv, rawUrl)
@@ -3031,13 +3156,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                                         logo = bannerImg ?: flagA,
                                         streamUrl = firstVar.url,
                                         headers = firstVar.headers,
-                                        playlistName = "PlayFy Event",
+                                        playlistName = srv.optString("provider").ifBlank { srv.optString("source") }.ifBlank { "PlayFy Event" },
                                         fallbackUrls = rest.map { it.url },
                                         format = firstVar.format,
                                         drm = firstVar.drm,
                                         fallbackHeaders = rest.map { it.headers },
                                         fallbackFormats = rest.map { it.format },
-                                        fallbackDrms = rest.map { it.drm }
+                                        fallbackDrms = rest.map { it.drm },
+                                        language = srvLang
                                     )
                                 )
                             }
@@ -3221,6 +3347,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val st = streams.optJSONObject(i) ?: continue
                         val rawUrl = st.optString("url").trim()
                         val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Server ${i + 1}" }
+                        val stLangRaw = st.optString("language")
+                            .ifBlank { st.optString("lang") }
+                            .ifBlank { st.optString("audioLanguage") }
+                        val stLang = detectLiveFeedLanguage(stLangRaw, stName, st.optString("name"), st.optString("description"))
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
                         if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
                         val hdrs = parseBehaviorHeaders(st, rawUrl)
@@ -3242,7 +3372,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     drm = firstVar.drm,
                                     fallbackHeaders = rest.map { it.headers },
                                     fallbackFormats = rest.map { it.format },
-                                    fallbackDrms = rest.map { it.drm }
+                                    fallbackDrms = rest.map { it.drm },
+                                    language = stLang
                                 )
                             )
                         }
@@ -3274,6 +3405,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val st = streams.optJSONObject(i) ?: continue
                         val rawUrl = st.optString("url").trim()
                         val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Live Feed ${i + 1}" }
+                        val stLangRaw = st.optString("language")
+                            .ifBlank { st.optString("lang") }
+                            .ifBlank { st.optString("audioLanguage") }
+                        val stLang = detectLiveFeedLanguage(stLangRaw, stName, st.optString("name"), st.optString("description"))
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
                         if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
                         val hdrs = parseBehaviorHeaders(st, rawUrl)
@@ -3295,7 +3430,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     drm = firstVar.drm,
                                     fallbackHeaders = rest.map { it.headers },
                                     fallbackFormats = rest.map { it.format },
-                                    fallbackDrms = rest.map { it.drm }
+                                    fallbackDrms = rest.map { it.drm },
+                                    language = stLang
                                 )
                             )
                         }
