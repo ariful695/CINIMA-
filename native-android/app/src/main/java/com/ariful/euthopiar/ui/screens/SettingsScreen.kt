@@ -1569,10 +1569,10 @@ fun SettingsScreen(
                                             .size(28.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(when (style) {
-                                                ThemeStyle.MATERIAL3 -> Color(0xFF5865A8)
+                                                ThemeStyle.OBSIDIAN -> Color(0xFF1B2033)
                                                 ThemeStyle.AMOLED -> Color.Black
-                                                ThemeStyle.GLASS -> Color(0xFF6973A8)
-                                                ThemeStyle.CINEMATIC -> Color(0xFF272B38)
+                                                ThemeStyle.GLASS -> Color(0xFF39467A)
+                                                ThemeStyle.CINEMATIC -> Color(0xFF281D2B)
                                             })
                                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                                     )
@@ -2884,12 +2884,12 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     prefs.resetAppearanceDefaults()
-                    trueBlack = true; reduceMotion = false; uiBlurEnabled = true
+                    trueBlack = false; reduceMotion = false; uiBlurEnabled = true
                     cardScaleMode = "flagship"; sectionLabelStyle = "accent_bar"
                     top10Style = "poster_tinted"; glassStyle = "liquid"; navbarStyle = "floating"
                     longPressStyle = "glass_menu"; extraContentEnabled = false
                     catalogRegionsCsv = "global"; appLanguageTag = ""
-                    onSelectThemeStyle(ThemeStyle.AMOLED)
+                    onSelectThemeStyle(ThemeStyle.OBSIDIAN)
                     showResetAppearanceDialog = false
                     Toast.makeText(context, "Appearance reset", Toast.LENGTH_SHORT).show()
                 }) { Text("Reset", color = accent, fontWeight = FontWeight.Bold) }

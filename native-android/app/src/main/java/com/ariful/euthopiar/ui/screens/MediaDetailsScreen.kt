@@ -2,6 +2,7 @@ package com.ariful.euthopiar.ui.screens
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +73,7 @@ import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.ui.components.EuthopiarMotionTokens
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.ResilientTmdbImage
 import com.ariful.euthopiar.ui.components.ResilientUrlImage
@@ -80,6 +83,8 @@ import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -100,8 +105,12 @@ fun MediaDetailsScreen(
     var details by remember(seedItem.id, seedItem.mediaType) {
         mutableStateOf(MediaDetails(item = seedItem))
     }
+    var resolvedLogoUrls by remember(seedItem.id, seedItem.mediaType) {
+        mutableStateOf(repository.getCachedMediaLogoUrls(seedItem.id, seedItem.mediaType, seedItem.imdbId))
+    }
     var isLoadingDetails by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
     var showSplash by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
+    var splashLogoRendered by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(false) }
     val serverBase = remember(repository) { repository.baseUrl() }
 
     var selectedTab by remember(seedItem.id, seedItem.mediaType) {
@@ -113,36 +122,68 @@ fun MediaDetailsScreen(
     var episodes by remember(seedItem.id, seedItem.mediaType) { mutableStateOf<List<Episode>>(emptyList()) }
     var isLoadingSeason by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(false) }
 
+    // Fetch details and logo candidates in parallel so banners/cards never block on credits/similar
     LaunchedEffect(seedItem.id, seedItem.mediaType) {
         showSplash = true
+        splashLogoRendered = false
         isLoadingDetails = true
         try {
-            val fetched = repository.getMediaDetails(seedItem.id, seedItem.mediaType, seedItem)
-            if (fetched != null) {
-                details = fetched
-                if (fetched.item.mediaType == MediaType.TV && fetched.seasons.isNotEmpty()) {
-                    val hasCurrentSeason = fetched.seasons.any { it.seasonNumber == selectedSeason }
-                    if (!hasCurrentSeason) {
-                        selectedSeason = fetched.seasons.first().seasonNumber
-                    }
+            coroutineScope {
+                val logoDef = async {
+                    repository.getMediaLogoUrls(
+                        id = seedItem.id,
+                        mediaType = seedItem.mediaType,
+                        imdbId = seedItem.imdbId,
+                        originalLanguage = seedItem.originalLanguage
+                    )
+                }
+                val detailsDef = async {
+                    repository.getMediaDetails(seedItem.id, seedItem.mediaType, seedItem)
                 }
 
-                // The details endpoint can omit artwork logos. Query the dedicated
-                // images endpoint as a fallback so every tapped banner gets its logo.
-                if (fetched.logoUrl.isNullOrBlank()) {
-                    val logo = repository.getMediaLogoUrl(
+                val quickLogos = logoDef.await()
+                if (quickLogos.isNotEmpty()) {
+                    resolvedLogoUrls = quickLogos
+                }
+
+                val fetched = detailsDef.await()
+                if (fetched != null) {
+                    details = fetched
+                    if (fetched.item.mediaType == MediaType.TV && fetched.seasons.isNotEmpty()) {
+                        val hasCurrentSeason = fetched.seasons.any { it.seasonNumber == selectedSeason }
+                        if (!hasCurrentSeason) {
+                            selectedSeason = fetched.seasons.first().seasonNumber
+                        }
+                    }
+                    val merged = repository.getCachedMediaLogoUrls(
                         seedItem.id,
                         seedItem.mediaType,
                         fetched.item.imdbId ?: seedItem.imdbId
                     )
-                    if (!logo.isNullOrBlank()) {
-                        details = fetched.copy(logoUrl = logo)
+                    if (merged.isNotEmpty()) {
+                        resolvedLogoUrls = (quickLogos + merged).distinct()
+                    } else if (!fetched.logoUrl.isNullOrBlank()) {
+                        resolvedLogoUrls = AvoRepository.buildLogoImageCandidates(
+                            listOf(fetched.logoUrl!!),
+                            fetched.item.imdbId ?: seedItem.imdbId,
+                            serverBase
+                        )
                     }
                 }
             }
         } finally {
             isLoadingDetails = false
-            delay(350L)
+        }
+    }
+
+    // Dismiss cinematic logo splash once the logo image has rendered cleanly (or after a short safety timeout)
+    LaunchedEffect(seedItem.id, seedItem.mediaType, splashLogoRendered, isLoadingDetails) {
+        if (!showSplash) return@LaunchedEffect
+        if (splashLogoRendered) {
+            delay(460L)
+            showSplash = false
+        } else if (!isLoadingDetails) {
+            delay(if (resolvedLogoUrls.isNotEmpty()) 950L else 420L)
             showSplash = false
         }
     }
@@ -157,22 +198,12 @@ fun MediaDetailsScreen(
 
     val activeItem = details.item
     val saved = isInWatchlist(activeItem)
-    val logoCandidates = remember(details.logoUrl, activeItem.imdbId, serverBase) {
-        buildList {
-            val lUrl = details.logoUrl
-            if (!lUrl.isNullOrBlank()) {
-                if (AvoRepository.preferTmdbImageProxy) {
-                    AvoRepository.tmdbImageProxyUrl(serverBase, lUrl)?.let { add(it) }
-                    add(lUrl)
-                } else {
-                    add(lUrl)
-                    AvoRepository.tmdbImageProxyUrl(serverBase, lUrl)?.let { add(it) }
-                }
-            }
-            activeItem.imdbId?.takeIf { it.startsWith("tt") }?.let {
-                add("https://images.metahub.space/logo/medium/$it/img")
-            }
-        }.distinct()
+    val logoCandidates = remember(resolvedLogoUrls, details.logoUrl, activeItem.imdbId, serverBase) {
+        val seeds = buildList {
+            addAll(resolvedLogoUrls)
+            details.logoUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
+        AvoRepository.buildLogoImageCandidates(seeds, activeItem.imdbId, serverBase)
     }
 
     val preferredQuality = remember(context) { AppPreferences(context).getPreferredQuality() }
@@ -370,9 +401,20 @@ fun MediaDetailsScreen(
                                 contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart,
                                 modifier = detailLogoRubber
-                                    .height(74.dp)
-                                    .widthIn(max = 260.dp)
+                                    .height(76.dp)
+                                    .widthIn(max = 264.dp)
                                     .padding(bottom = 10.dp),
+                                loadingContent = {
+                                    Text(
+                                        text = activeItem.title,
+                                        color = Color.White.copy(alpha = 0.84f),
+                                        fontSize = 26.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        lineHeight = 30.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 fallbackContent = {
                                     Text(
                                         text = activeItem.title,
@@ -767,49 +809,87 @@ fun MediaDetailsScreen(
             }
         }
 
-        // Quick Cinematic Logo Splash Overlay (tappable to dismiss immediately)
+        // Euthopiar Cinematic Logo Reveal Overlay (tappable to dismiss immediately)
         AnimatedVisibility(
             visible = showSplash,
             enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(260))
+            exit = fadeOut(tween(280))
         ) {
+            val splashScale = remember(seedItem.id, seedItem.mediaType) { Animatable(0.90f) }
+            LaunchedEffect(showSplash, seedItem.id) {
+                if (showSplash) {
+                    splashScale.animateTo(
+                        targetValue = 1.0f,
+                        animationSpec = tween(durationMillis = 420, easing = EuthopiarMotionTokens.EaseOutQuint)
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xF5050609))
+                    .background(Color(0xFA040508))
                     .clickable { showSplash = false },
                 contentAlignment = Alignment.Center
             ) {
-                if (logoCandidates.isNotEmpty()) {
-                    ResilientUrlImage(
-                        urls = logoCandidates,
-                        contentDescription = activeItem.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .height(92.dp)
-                            .widthIn(max = 260.dp),
-                        fallbackContent = {
-                            Text(
-                                text = activeItem.title,
-                                color = Color.White,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 28.dp)
+                Box(
+                    modifier = Modifier
+                        .size(320.dp)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(accent.copy(alpha = 0.14f), Color.Transparent)
                             )
-                        }
-                    )
-                } else {
-                    Text(
-                        text = activeItem.title,
-                        color = Color.White,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 28.dp)
-                    )
+                        )
+                )
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = splashScale.value
+                        scaleY = splashScale.value
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (logoCandidates.isNotEmpty()) {
+                        ResilientUrlImage(
+                            urls = logoCandidates,
+                            contentDescription = activeItem.title,
+                            contentScale = ContentScale.Fit,
+                            onImageLoaded = { splashLogoRendered = true },
+                            modifier = Modifier
+                                .height(104.dp)
+                                .widthIn(max = 280.dp),
+                            loadingContent = {
+                                Text(
+                                    text = activeItem.title,
+                                    color = Color.White.copy(alpha = 0.42f),
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 28.dp)
+                                )
+                            },
+                            fallbackContent = {
+                                Text(
+                                    text = activeItem.title,
+                                    color = Color.White,
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 28.dp)
+                                )
+                            }
+                        )
+                    } else {
+                        Text(
+                            text = activeItem.title,
+                            color = Color.White.copy(alpha = if (isLoadingDetails) 0.55f else 1f),
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 28.dp)
+                        )
+                    }
                 }
             }
         }

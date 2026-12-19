@@ -59,12 +59,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -82,10 +86,11 @@ fun HeroCarouselBanner(
         return
     }
 
+    val accent = LocalAccentColor.current
     val pagerState = rememberPagerState(pageCount = { slides.size })
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val heroLogos = remember { mutableStateMapOf<String, String?>() }
+    val heroLogos = remember { mutableStateMapOf<String, List<String>>() }
     var pauseAutoRotate by remember { mutableStateOf(false) }
 
     // Auto-rotate slides every 7 seconds unless user is interacting with the banner or dragging the logo
@@ -97,22 +102,45 @@ fun HeroCarouselBanner(
     }
 
     val currentItem = slides[pagerState.currentPage.coerceIn(slides.indices)]
-    val heroKey = "${currentItem.mediaType.value}:${currentItem.id}"
 
-    LaunchedEffect(heroKey) {
-        if (!heroLogos.containsKey(heroKey)) {
-            heroLogos[heroKey] = repository.getMediaLogoUrl(
-                currentItem.id,
-                currentItem.mediaType,
-                currentItem.imdbId
-            )
+    // Pre-fetch logos for ALL hero slides and warm Coil's memory cache so clicking any banner shows its logo instantaneously
+    LaunchedEffect(slides) {
+        slides.forEach { slide ->
+            val key = "${slide.mediaType.value}:${slide.id}"
+            val cached = repository.getCachedMediaLogoUrls(slide.id, slide.mediaType, slide.imdbId)
+            if (cached.isNotEmpty()) {
+                heroLogos[key] = cached
+            }
+        }
+        coroutineScope {
+            slides.map { slide ->
+                async {
+                    val key = "${slide.mediaType.value}:${slide.id}"
+                    val urls = repository.getMediaLogoUrls(
+                        id = slide.id,
+                        mediaType = slide.mediaType,
+                        imdbId = slide.imdbId,
+                        originalLanguage = slide.originalLanguage
+                    )
+                    if (urls.isNotEmpty()) {
+                        heroLogos[key] = urls
+                        urls.firstOrNull()?.let { primary ->
+                            context.imageLoader.enqueue(
+                                ImageRequest.Builder(context)
+                                    .data(primary)
+                                    .build()
+                            )
+                        }
+                    }
+                }
+            }.awaitAll()
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(470.dp)
+            .height(490.dp)
             .background(AvoColors.VoidBlack)
     ) {
         val serverBase = remember(repository) { repository.baseUrl() }
@@ -122,7 +150,14 @@ fun HeroCarouselBanner(
         ) { page ->
             val slide = slides[page]
             val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) { onDetailsClick(slide) }
+            ) {
                 ResilientTmdbImage(
                     primaryPath = slide.posterPath,
                     secondaryPath = slide.backdropPath,
@@ -146,7 +181,7 @@ fun HeroCarouselBanner(
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                                        listOf(Color(0xFF171B2A), Color(0xFF070910))
                                     )
                                 )
                         )
@@ -155,15 +190,15 @@ fun HeroCarouselBanner(
             }
         }
 
-        // Top & Bottom cinema contrast scrims matching HomeScreen.tsx
+        // Multi-layer Obsidian Cinema Scrims
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(148.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                        listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
                     )
                 )
         )
@@ -171,13 +206,13 @@ fun HeroCarouselBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp)
+                .height(310.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
-                            AvoColors.VoidBlack.copy(alpha = 0.68f),
+                            AvoColors.VoidBlack.copy(alpha = 0.72f),
                             AvoColors.VoidBlack
                         )
                     )
@@ -206,29 +241,17 @@ fun HeroCarouselBanner(
                 label = "heroInfo"
             ) { item ->
                 val itemHeroKey = "${item.mediaType.value}:${item.id}"
-                val logoUrl = heroLogos[itemHeroKey]
+                val logoCandidates = remember(heroLogos[itemHeroKey], item.imdbId, serverBase) {
+                    val cached = heroLogos[itemHeroKey].orEmpty()
+                    if (cached.isNotEmpty()) cached
+                    else repository.getCachedMediaLogoUrls(item.id, item.mediaType, item.imdbId)
+                }
                 val logoRubberModifier = Modifier.elasticLogoRubber(
                     activeKey = itemHeroKey,
                     onPauseAutoRotate = { pauseAutoRotate = it }
                 )
 
                 Column {
-                    val logoCandidates = remember(logoUrl, item.imdbId, serverBase) {
-                        buildList {
-                            if (!logoUrl.isNullOrBlank()) {
-                                if (AvoRepository.preferTmdbImageProxy) {
-                                    AvoRepository.tmdbImageProxyUrl(serverBase, logoUrl)?.let { add(it) }
-                                    add(logoUrl)
-                                } else {
-                                    add(logoUrl)
-                                    AvoRepository.tmdbImageProxyUrl(serverBase, logoUrl)?.let { add(it) }
-                                }
-                            }
-                            item.imdbId?.takeIf { it.startsWith("tt") }?.let {
-                                add("https://images.metahub.space/logo/medium/$it/img")
-                            }
-                        }.distinct()
-                    }
                     if (logoCandidates.isNotEmpty()) {
                         ResilientUrlImage(
                             urls = logoCandidates,
@@ -236,9 +259,20 @@ fun HeroCarouselBanner(
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.CenterStart,
                             modifier = logoRubberModifier
-                                .height(74.dp)
-                                .widthIn(max = 246.dp)
+                                .height(76.dp)
+                                .widthIn(max = 250.dp)
                                 .padding(bottom = 10.dp),
+                            loadingContent = {
+                                Text(
+                                    text = item.title,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    lineHeight = 30.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             fallbackContent = {
                                 Text(
                                     text = item.title,
@@ -264,7 +298,7 @@ fun HeroCarouselBanner(
                         )
                     }
 
-                    // Banner metadata: year and content type only; ratings are intentionally omitted.
+                    // Banner metadata: year and content type only
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -286,9 +320,10 @@ fun HeroCarouselBanner(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Hero keeps its primary Play action; Save remains removed.
             val playTap = rememberSpringTapModifier(onClick = { onPlayClick(currentItem) })
             val detailTap = rememberSpringTapModifier(onClick = { onDetailsClick(currentItem) })
+            val watchTap = rememberSpringTapModifier(onClick = { onToggleWatchlist(currentItem) })
+            val heroSaved = isInWatchlist(currentItem)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -297,35 +332,45 @@ fun HeroCarouselBanner(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(46.dp)
                         .then(playTap)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White),
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.White, Color(0xFFE9EEF7))
+                            )
+                        ),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = Color(0xFF080B12),
-                        modifier = Modifier.size(20.dp)
+                        tint = Color(0xFF06070B),
+                        modifier = Modifier.size(21.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Play",
-                        color = Color(0xFF080B12),
+                        text = "Play Now",
+                        color = Color(0xFF06070B),
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
                 Row(
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(46.dp)
                         .then(detailTap)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
-                        .padding(horizontal = 20.dp),
+                        .background(Color(0xB80E111B))
+                        .border(
+                            1.dp,
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.12f))
+                            ),
+                            RoundedCornerShape(50)
+                        )
+                        .padding(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -343,6 +388,26 @@ fun HeroCarouselBanner(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .then(watchTap)
+                        .clip(CircleShape)
+                        .background(if (heroSaved) accent.copy(alpha = 0.24f) else Color(0xB80E111B))
+                        .border(
+                            1.dp,
+                            if (heroSaved) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.26f),
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (heroSaved) Icons.Rounded.Check else Icons.Rounded.Add,
+                        contentDescription = "My List",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             // Centered Hero Carousel Dash Indicators
@@ -356,7 +421,7 @@ fun HeroCarouselBanner(
                     slides.forEachIndexed { idx, _ ->
                         val active = idx == pagerState.currentPage
                         val dashWidth by animateDpAsState(
-                            targetValue = if (active) 28.dp else 18.dp,
+                            targetValue = if (active) 28.dp else 16.dp,
                             animationSpec = tween(220),
                             label = "dashWidth"
                         )
@@ -367,7 +432,7 @@ fun HeroCarouselBanner(
                                 .height(3.5.dp)
                                 .clip(RoundedCornerShape(50))
                                 .background(
-                                    if (active) Color.White else Color.White.copy(alpha = 0.30f)
+                                    if (active) accent else Color.White.copy(alpha = 0.28f)
                                 )
                                 .clickable {
                                     scope.launch { pagerState.animateScrollToPage(idx) }

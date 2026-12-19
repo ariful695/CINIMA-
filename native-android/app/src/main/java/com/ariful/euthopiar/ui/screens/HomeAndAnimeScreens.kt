@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,9 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.CuratedCatalog
 import com.ariful.euthopiar.data.MediaItem
@@ -37,11 +41,13 @@ import com.ariful.euthopiar.ui.components.GenreChipsRow
 import com.ariful.euthopiar.ui.components.HeroCarouselBanner
 import com.ariful.euthopiar.ui.components.LandscapeContinueCard
 import com.ariful.euthopiar.ui.components.PosterMediaCard
+import com.ariful.euthopiar.ui.components.RankedPosterMediaCard
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 private fun continueProgressRatio(progress: WatchProgressItem): Float =
     if (progress.durationSec > 0L) {
@@ -91,6 +97,8 @@ fun HomeScreen(
         }
     }
 
+    val context = LocalContext.current
+
     LaunchedEffect(Unit) {
         isLoading = true
         coroutineScope {
@@ -103,6 +111,21 @@ fun HomeScreen(
             popularSeries = tvDef.await()
             topRated = topDef.await()
             isLoading = false
+
+            // Silently pre-warm top trending logos so tapping any movie/series banner renders its logo immediately
+            launch {
+                trendingToday.take(8).forEach { item ->
+                    val urls = repository.getMediaLogoUrls(
+                        id = item.id,
+                        mediaType = item.mediaType,
+                        imdbId = item.imdbId,
+                        originalLanguage = item.originalLanguage
+                    )
+                    urls.firstOrNull()?.let { primary ->
+                        context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                    }
+                }
+            }
 
             val hiDef = async { repository.getMoviesByLanguage("hi") }
             val bnDef = async { repository.getMoviesByLanguage("bn") }
@@ -155,27 +178,6 @@ fun HomeScreen(
         }
 
         if (smartContinueWatching.isNotEmpty()) {
-            item(key = "upNext") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CarouselRowHeader(
-                        title = "Up Next",
-                        subtitle = "Resume your most recent title",
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        item(key = "up-next-primary") {
-                            val progress = smartContinueWatching.first()
-                            LandscapeContinueCard(
-                                progress = progress,
-                                onResume = { onResumeProgress(progress) },
-                                onRemove = { onRemoveProgress(progress.key) }
-                            )
-                        }
-                    }
-                }
-            }
             item(key = "continue") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CarouselRowHeader(
@@ -227,9 +229,10 @@ fun HomeScreen(
         item(key = "trendingToday") {
             MediaCarouselSection(
                 title = "Trending Today",
-                subtitle = "Top trending movies & series today",
-                items = trendingToday,
+                subtitle = "Top 10 trending movies & series today",
+                items = trendingToday.take(10),
                 isLoading = isLoading,
+                ranked = true,
                 isInWatchlist = isInWatchlist,
                 onOpenDetails = onOpenDetails,
                 onQuickPlay = onQuickPlay,
@@ -559,6 +562,7 @@ private fun MediaCarouselSection(
     subtitle: String? = null,
     items: List<MediaItem>,
     isLoading: Boolean,
+    ranked: Boolean = false,
     isInWatchlist: (MediaItem) -> Boolean,
     onOpenDetails: (MediaItem) -> Unit,
     onQuickPlay: (MediaItem) -> Unit,
@@ -582,16 +586,27 @@ private fun MediaCarouselSection(
         } else {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (ranked) 14.dp else 12.dp)
             ) {
-                items(items, key = { "${it.mediaType.value}-${it.id}" }) { item ->
-                    PosterMediaCard(
-                        item = item,
-                        isInWatchlist = isInWatchlist(item),
-                        onCardClick = { onOpenDetails(item) },
-                        onQuickPlay = { onQuickPlay(item) },
-                        onToggleWatchlist = { onToggleWatchlist(item) }
-                    )
+                itemsIndexed(items, key = { _, it -> "${it.mediaType.value}-${it.id}" }) { index, item ->
+                    if (ranked) {
+                        RankedPosterMediaCard(
+                            rank = index + 1,
+                            item = item,
+                            isInWatchlist = isInWatchlist(item),
+                            onCardClick = { onOpenDetails(item) },
+                            onQuickPlay = { onQuickPlay(item) },
+                            onToggleWatchlist = { onToggleWatchlist(item) }
+                        )
+                    } else {
+                        PosterMediaCard(
+                            item = item,
+                            isInWatchlist = isInWatchlist(item),
+                            onCardClick = { onOpenDetails(item) },
+                            onQuickPlay = { onQuickPlay(item) },
+                            onToggleWatchlist = { onToggleWatchlist(item) }
+                        )
+                    }
                 }
             }
         }

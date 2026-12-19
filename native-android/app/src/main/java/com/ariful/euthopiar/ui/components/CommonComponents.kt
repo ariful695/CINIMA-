@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -82,7 +83,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -93,6 +96,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -101,6 +105,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -567,6 +572,10 @@ fun CarouselRowHeader(
     rightAction: (@Composable () -> Unit)? = null
 ) {
     val accent = LocalAccentColor.current
+    val context = LocalContext.current
+    val headerStyle = remember(context) {
+        AppPreferences(context).getSettingString("section_label_style", "accent_bar")
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -574,33 +583,90 @@ fun CarouselRowHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(20.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(accent)
-                )
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp
-                )
-            }
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    color = AvoColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                    modifier = Modifier.padding(start = 14.dp, top = 2.dp)
-                )
+        Column(modifier = Modifier.weight(1f)) {
+            when (headerStyle) {
+                "eyebrow" -> {
+                    Text(
+                        text = (subtitle ?: "CURATED").uppercase(),
+                        color = accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp
+                    )
+                }
+                "rule_line" -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 18.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(1.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(accent.copy(alpha = 0.65f), Color.White.copy(alpha = 0.14f), Color.Transparent)
+                                    )
+                                )
+                        )
+                    }
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = AvoColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                }
+                else -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.5.dp)
+                                .height(20.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(accent, accent.copy(alpha = 0.55f))
+                                    )
+                                )
+                        )
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 18.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp
+                        )
+                    }
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = AvoColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(start = 13.5.dp, top = 2.dp)
+                        )
+                    }
+                }
             }
         }
         if (rightAction != null) {
@@ -618,6 +684,8 @@ fun ResilientUrlImage(
     alignment: Alignment = Alignment.Center,
     shape: Shape? = null,
     showShimmerWhileLoading: Boolean = false,
+    onImageLoaded: (() -> Unit)? = null,
+    loadingContent: (@Composable () -> Unit)? = null,
     fallbackContent: (@Composable () -> Unit)? = null
 ) {
     val cleanUrls = remember(urls) { urls.map { it.trim() }.filter { it.isNotBlank() }.distinct() }
@@ -647,13 +715,16 @@ fun ResilientUrlImage(
     }
 
     Box(modifier = modifier, contentAlignment = alignment) {
-        if (showShimmerWhileLoading &&
-            (state is AsyncImagePainter.State.Loading || state is AsyncImagePainter.State.Empty)
-        ) {
-            ShimmerBox(
-                modifier = Modifier.fillMaxSize(),
-                shape = shape ?: RoundedCornerShape(0.dp)
-            )
+        val isLoadingState = state is AsyncImagePainter.State.Loading || state is AsyncImagePainter.State.Empty
+        if (isLoadingState) {
+            if (showShimmerWhileLoading) {
+                ShimmerBox(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = shape ?: RoundedCornerShape(0.dp)
+                )
+            } else {
+                loadingContent?.invoke()
+            }
         }
         AsyncImage(
             model = request,
@@ -661,7 +732,10 @@ fun ResilientUrlImage(
             contentScale = contentScale,
             alignment = alignment,
             onLoading = { state = it },
-            onSuccess = { state = it },
+            onSuccess = {
+                state = it
+                onImageLoaded?.invoke()
+            },
             onError = { err ->
                 state = err
                 if (activeUrl.contains("image.tmdb.org", ignoreCase = true)) {
@@ -720,25 +794,32 @@ fun PosterMediaCard(
     width: Dp = 142.dp
 ) {
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
-    val scaleContext = androidx.compose.ui.platform.LocalContext.current
+    val scaleContext = LocalContext.current
     val cardScaleMode = remember(scaleContext) {
-        com.ariful.euthopiar.data.AppPreferences(scaleContext).getSettingString("card_scale_mode", "flagship")
+        AppPreferences(scaleContext).getSettingString("card_scale_mode", "flagship")
     }
     val effectiveWidth = when (cardScaleMode) {
         "compact" -> width * 0.80f
         "balanced" -> width * 0.91f
         else -> width
     }
+    val cardShape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = Modifier
             .width(effectiveWidth)
             .aspectRatio(2f / 3f)
             .then(tapMod)
-            .shadow(10.dp, MaterialTheme.shapes.medium, spotColor = Color.Black)
-            .clip(MaterialTheme.shapes.medium)
+            .shadow(14.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.85f))
+            .clip(cardShape)
             .background(AvoColors.CardDark)
-            .border(1.dp, AvoColors.GlassBorder, MaterialTheme.shapes.medium)
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f))
+                ),
+                cardShape
+            )
     ) {
         ResilientTmdbImage(
             primaryPath = item.posterPath,
@@ -746,7 +827,7 @@ fun PosterMediaCard(
             size = "w500",
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
-            shape = MaterialTheme.shapes.medium,
+            shape = cardShape,
             showShimmerWhileLoading = true,
             modifier = Modifier.fillMaxSize(),
             fallbackContent = {
@@ -755,7 +836,7 @@ fun PosterMediaCard(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF192033), Color(0xFF0A0D16))
+                                listOf(Color(0xFF171B2A), Color(0xFF080A10))
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -773,23 +854,172 @@ fun PosterMediaCard(
             }
         )
 
-        // Bottom subtle contrast gradient for badges
+        // Subtle cinema edge scrim
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(60.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
                     )
                 )
         )
+    }
+}
 
-        // Ratings are intentionally hidden across all movie, series and anime poster cards.
+/**
+ * Euthopiar-style Ranked Top-10 Poster Card with large overlapping stylized rank numerals.
+ */
+@Composable
+fun RankedPosterMediaCard(
+    rank: Int,
+    item: MediaItem,
+    isInWatchlist: Boolean,
+    onCardClick: () -> Unit,
+    onQuickPlay: () -> Unit,
+    onToggleWatchlist: () -> Unit,
+    width: Dp = 136.dp
+) {
+    val accent = LocalAccentColor.current
+    val context = LocalContext.current
+    val top10Style = remember(context) {
+        AppPreferences(context).getSettingString("top10_style", "poster_tinted")
+    }
+    val cardScaleMode = remember(context) {
+        AppPreferences(context).getSettingString("card_scale_mode", "flagship")
+    }
+    val effectivePosterWidth = when (cardScaleMode) {
+        "compact" -> width * 0.82f
+        "balanced" -> width * 0.91f
+        else -> width
+    }
+    val posterHeight = effectivePosterWidth * 1.5f
+    val rankLeftGutter = if (rank >= 10) 44.dp else 30.dp
+    val totalWidth = effectivePosterWidth + rankLeftGutter
+    val cardShape = RoundedCornerShape(14.dp)
+    val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
+    val rankText = rank.toString()
 
-        // Poster cards open details on tap; no Play or Save buttons here.
+    Box(
+        modifier = Modifier
+            .width(totalWidth)
+            .height(posterHeight)
+            .then(tapMod)
+    ) {
+        // Poster sits slightly to the right so the monumental rank numeral overlaps the bottom-left corner cleanly
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(effectivePosterWidth)
+                .fillMaxHeight()
+                .shadow(14.dp, cardShape, spotColor = Color.Black)
+                .clip(cardShape)
+                .background(AvoColors.CardDark)
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
+                    ),
+                    cardShape
+                )
+        ) {
+            ResilientTmdbImage(
+                primaryPath = item.posterPath,
+                secondaryPath = item.backdropPath,
+                size = "w500",
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                shape = cardShape,
+                showShimmerWhileLoading = true,
+                modifier = Modifier.fillMaxSize(),
+                fallbackContent = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF171B2A), Color(0xFF080A10))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = item.title,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                        )
+                    )
+            )
+        }
 
+        // Euthopiar Monumental Rank Numeral (stroke + gradient fill)
+        val numeralFontSize = if (rank >= 10) 68.sp else 78.sp
+        val fillBrush = if (top10Style == "poster_tinted") {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White,
+                    accent.copy(alpha = 0.88f),
+                    Color(0xFF181A24)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color(0xFF0A0C12).copy(alpha = 0.92f)
+                )
+            )
+        }
+        val strokeColor = if (top10Style == "poster_tinted") {
+            Color(0xFF050508).copy(alpha = 0.95f)
+        } else {
+            Color.White.copy(alpha = 0.84f)
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = (-2).dp, y = 10.dp)
+                .zIndex(2f)
+        ) {
+            Text(
+                text = rankText,
+                style = TextStyle(
+                    fontSize = numeralFontSize,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = if (rank >= 10) (-5).sp else (-2).sp,
+                    color = strokeColor,
+                    drawStyle = Stroke(width = 7f, join = StrokeJoin.Round)
+                )
+            )
+            Text(
+                text = rankText,
+                style = TextStyle(
+                    fontSize = numeralFontSize,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = if (rank >= 10) (-5).sp else (-2).sp,
+                    brush = fillBrush
+                )
+            )
+        }
     }
 }
 
@@ -978,14 +1208,15 @@ fun FloatingMobileTopBar(
     onSearchClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
+    val accent = LocalAccentColor.current
     val bgModifier = if (scrolled) {
         Modifier
-            .background(Color(0xF207090E))
-            .border(0.5.dp, Color.White.copy(alpha = 0.08f))
+            .background(Color(0xEB07080D))
+            .border(0.6.dp, Color.White.copy(alpha = 0.10f))
     } else {
         Modifier.background(
             Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.32f), Color.Transparent)
+                listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.30f), Color.Transparent)
             )
         )
     }
@@ -995,31 +1226,48 @@ fun FloatingMobileTopBar(
             .fillMaxWidth()
             .then(bgModifier)
             .statusBarsPadding()
-            .height(58.dp)
+            .height(60.dp)
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.clickable { onLogoClick() },
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { onLogoClick() }
+                .padding(vertical = 4.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.avoplay_logo),
-                contentDescription = "AVOPLAY",
+            Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0E1424))
-            )
-            Text(
-                text = "AVOPLAY",
-                color = Color.White,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 3.2.sp
-            )
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xFF0E111B))
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.32f), accent.copy(alpha = 0.35f))
+                        ),
+                        RoundedCornerShape(11.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.avoplay_logo),
+                    contentDescription = "AVOPLAY",
+                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
+                )
+            }
+            Column {
+                Text(
+                    text = "AVOPLAY",
+                    color = Color.White,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 3.sp
+                )
+            }
         }
 
         Row(
@@ -1030,8 +1278,14 @@ fun FloatingMobileTopBar(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color(0xE00D1220))
-                    .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                    .background(Color(0xBF0E111B))
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
+                        ),
+                        CircleShape
+                    )
                     .clickable { onSearchClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -1039,7 +1293,7 @@ fun FloatingMobileTopBar(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = "Search",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -1049,18 +1303,18 @@ fun FloatingMobileTopBar(
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFFA5B4FC), Color(0xFF7DD3FC), Color(0xFFC4B5FD))
+                            listOf(accent, Color(0xFF7C3AED))
                         )
                     )
-                    .border(1.8.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.42f), CircleShape)
                     .clickable { onProfileClick() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Person,
                     contentDescription = "Profile & Settings",
-                    tint = Color(0xFF1E1B4B),
-                    modifier = Modifier.size(22.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -1092,18 +1346,20 @@ fun FloatingBottomDock(
     glassStyle: String = "liquid",
     uiBlurEnabled: Boolean = true
 ) {
+    val accent = LocalAccentColor.current
     val isDocked = navbarStyle.equals("docked", ignoreCase = true)
-    val dockShape = if (isDocked) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp)
+    val dockShape = if (isDocked) RoundedCornerShape(0.dp) else RoundedCornerShape(22.dp)
     val dockBg = when {
-        !uiBlurEnabled -> Color(0xFF0E1016)
-        glassStyle.equals("frosted", ignoreCase = true) -> Color(0xDF14161F)
+        !uiBlurEnabled -> Color(0xFF0A0B10)
+        glassStyle.equals("frosted", ignoreCase = true) -> Color(0xE810131D)
         else -> AvoColors.DockBg
     }
-    val borderColor = if (glassStyle.equals("frosted", ignoreCase = true)) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.White.copy(alpha = 0.24f)
-    }
+    val borderBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (glassStyle.equals("frosted", true)) 0.22f else 0.34f),
+            Color.White.copy(alpha = 0.08f)
+        )
+    )
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
@@ -1120,12 +1376,12 @@ fun FloatingBottomDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = if (isDocked) 0.dp else 12.dp, vertical = if (isDocked) 0.dp else 8.dp)
-                .height(62.dp)
-                .shadow(if (isDocked) 8.dp else 18.dp, dockShape, spotColor = Color.Black)
+                .padding(horizontal = if (isDocked) 0.dp else 14.dp, vertical = if (isDocked) 0.dp else 10.dp)
+                .height(64.dp)
+                .shadow(if (isDocked) 10.dp else 22.dp, dockShape, spotColor = Color.Black)
                 .clip(dockShape)
                 .background(dockBg)
-                .border(1.dp, borderColor, dockShape)
+                .border(1.dp, borderBrush, dockShape)
                 .padding(horizontal = if (isDocked) 14.dp else 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -1136,29 +1392,44 @@ fun FloatingBottomDock(
                     onClick = { onSelectTab(entry.tab) },
                     scaleDown = 0.92f
                 )
-                val bgColor = if (isSelected) Color.White else Color.Transparent
-                val fgColor = if (isSelected) Color(0xFF020617) else Color(0xFF94A3B8)
+                val pillBg = if (isSelected) {
+                    Brush.horizontalGradient(
+                        listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.14f))
+                    )
+                } else {
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                }
+                val fgColor = if (isSelected) Color.White else AvoColors.TextSecondary
 
                 Row(
                     modifier = Modifier
                         .height(44.dp)
                         .then(tapMod)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(bgColor)
-                        .padding(horizontal = if (isSelected) 13.dp else 11.dp),
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(pillBg)
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(
+                                    1.dp,
+                                    accent.copy(alpha = 0.60f),
+                                    RoundedCornerShape(15.dp)
+                                )
+                            } else Modifier
+                        )
+                        .padding(horizontal = if (isSelected) 13.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = entry.icon,
                         contentDescription = entry.label,
-                        tint = fgColor,
-                        modifier = Modifier.size(21.dp)
+                        tint = if (isSelected) Color.White else fgColor,
+                        modifier = Modifier.size(20.dp)
                     )
                     AnimatedVisibility(visible = isSelected) {
                         Text(
                             text = entry.label,
-                            color = Color(0xFF020617),
+                            color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -1176,6 +1447,7 @@ fun GenreChipsRow(
     selectedId: Int,
     onSelect: (Int) -> Unit
 ) {
+    val accent = LocalAccentColor.current
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1188,10 +1460,13 @@ fun GenreChipsRow(
                     .height(38.dp)
                     .then(tapMod)
                     .clip(RoundedCornerShape(50))
-                    .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
+                    .background(
+                        if (selected) accent.copy(alpha = 0.22f)
+                        else Color.White.copy(alpha = 0.05f)
+                    )
                     .border(
                         1.dp,
-                        if (selected) Color.White.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.10f),
+                        if (selected) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.12f),
                         RoundedCornerShape(50)
                     )
                     .padding(horizontal = 16.dp),
@@ -1199,9 +1474,9 @@ fun GenreChipsRow(
             ) {
                 Text(
                     text = genre.name,
-                    color = if (selected) Color.White else Color(0xFFCBD5E1),
+                    color = if (selected) Color.White else AvoColors.TextSecondary,
                     fontSize = 12.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 )
             }
         }

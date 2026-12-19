@@ -130,10 +130,10 @@ fun SearchScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(AvoColors.TileDark)
-                        .border(1.dp, AvoColors.GlassBorderStrong, RoundedCornerShape(14.dp))
+                        .border(1.dp, if (query.isNotEmpty()) accent.copy(alpha = 0.6f) else AvoColors.GlassBorderStrong, RoundedCornerShape(16.dp))
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -141,7 +141,7 @@ fun SearchScreen(
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = AvoColors.TextSecondary,
+                        tint = if (query.isNotEmpty()) accent else AvoColors.TextSecondary,
                         modifier = Modifier.size(20.dp)
                     )
                     BasicTextField(
@@ -177,16 +177,20 @@ fun SearchScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (active) Color.White else AvoColors.TileDark)
-                                .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(50))
+                                .background(if (active) accent.copy(alpha = 0.24f) else AvoColors.TileDark)
+                                .border(
+                                    1.dp,
+                                    if (active) accent.copy(alpha = 0.72f) else AvoColors.GlassBorder,
+                                    RoundedCornerShape(50)
+                                )
                                 .clickable { typeFilter = id }
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                .padding(horizontal = 16.dp, vertical = 7.dp)
                         ) {
                             Text(
                                 text = label,
-                                color = if (active) Color(0xFF020617) else Color.White,
+                                color = Color.White,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                             )
                         }
                     }
@@ -199,18 +203,22 @@ fun SearchScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (active) accent else Color.White.copy(alpha = 0.06f))
-                                .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(50))
+                                .background(if (active) accent else Color.White.copy(alpha = 0.05f))
+                                .border(
+                                    1.dp,
+                                    if (active) accent else AvoColors.GlassBorder,
+                                    RoundedCornerShape(50)
+                                )
                                 .clickable {
                                     selectedGenreId = if (active) null else g.id
                                 }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 13.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = g.name,
                                 color = Color.White,
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                             )
                         }
                     }

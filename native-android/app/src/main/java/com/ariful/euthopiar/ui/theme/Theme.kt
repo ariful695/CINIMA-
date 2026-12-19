@@ -33,11 +33,18 @@ data class AvoThemePalette(
 )
 
 private val DefaultAvoPalette = AvoThemePalette(
-    background = Color(0xFF050609), surface = Color(0xFF0B0E16),
-    card = Color(0xFF111520), tile = Color(0xFF101422), dock = Color(0xF50D1220),
-    border = Color(0x24FFFFFF), borderStrong = Color(0x38FFFFFF),
-    fill = Color(0x14FFFFFF), fillStrong = Color(0x26FFFFFF),
-    textPrimary = Color(0xFFF1F5F9), textSecondary = Color(0xFF94A3B8), textMuted = Color(0xFF64748B)
+    background = Color(0xFF050508),
+    surface = Color(0xFF0B0D14),
+    card = Color(0xFF0F121B),
+    tile = Color(0xFF141824),
+    dock = Color(0xEB0B0D14),
+    border = Color(0x26FFFFFF),
+    borderStrong = Color(0x42FFFFFF),
+    fill = Color(0x14FFFFFF),
+    fillStrong = Color(0x24FFFFFF),
+    textPrimary = Color(0xFFF8FAFC),
+    textSecondary = Color(0xFFA8B3C5),
+    textMuted = Color(0xFF6B778C)
 )
 val LocalAvoThemePalette = compositionLocalOf { DefaultAvoPalette }
 
@@ -81,7 +88,7 @@ private val AvoTypography = Typography(
         fontWeight = FontWeight.ExtraBold,
         fontSize = 28.sp,
         lineHeight = 32.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -113,77 +120,99 @@ private val AvoTypography = Typography(
 @Composable
 fun AvoPlayTheme(
     accent: ThemeAccent = ThemeAccent.RED,
-    style: ThemeStyle = ThemeStyle.MATERIAL3,
+    style: ThemeStyle = ThemeStyle.OBSIDIAN,
     content: @Composable () -> Unit
 ) {
-    val background = when (style) {
-        ThemeStyle.AMOLED -> Color.Black
-        ThemeStyle.GLASS -> Color(0xFF10131D)
-        ThemeStyle.CINEMATIC -> Color(0xFF080A10)
-        ThemeStyle.MATERIAL3 -> AvoColors.BgDark
-    }
-    val surface = when (style) {
-        ThemeStyle.AMOLED -> Color(0xFF080808)
-        ThemeStyle.GLASS -> Color(0xFF191D2A)
-        ThemeStyle.CINEMATIC -> Color(0xFF10131A)
-        ThemeStyle.MATERIAL3 -> AvoColors.CardDark
-    }
-    val variant = when (style) {
-        ThemeStyle.AMOLED -> Color(0xFF111111)
-        ThemeStyle.GLASS -> Color(0xFF242A3A)
-        ThemeStyle.CINEMATIC -> Color(0xFF191D27)
-        ThemeStyle.MATERIAL3 -> AvoColors.TileDark
-    }
     val palette = when (style) {
-        ThemeStyle.MATERIAL3 -> AvoThemePalette(
-            background = Color(0xFF101218), surface = Color(0xFF191D26), card = Color(0xFF202631),
-            tile = Color(0xFF292F3B), dock = Color(0xF51A202B), border = Color(0x30FFFFFF),
-            borderStrong = Color(0x48FFFFFF), fill = Color(0x18FFFFFF), fillStrong = Color(0x2AFFFFFF),
-            textPrimary = Color(0xFFF5F5FA), textSecondary = Color(0xFFB4BAC8), textMuted = Color(0xFF858D9D)
+        ThemeStyle.OBSIDIAN -> AvoThemePalette(
+            background = Color(0xFF050508),
+            surface = Color(0xFF0B0D14),
+            card = Color(0xFF0F121B),
+            tile = Color(0xFF141824),
+            dock = Color(0xEB0B0D14),
+            border = Color(0x28FFFFFF),
+            borderStrong = Color(0x46FFFFFF),
+            fill = Color(0x14FFFFFF),
+            fillStrong = Color(0x24FFFFFF),
+            textPrimary = Color(0xFFF8FAFC),
+            textSecondary = Color(0xFFA8B3C5),
+            textMuted = Color(0xFF6B778C)
         )
         ThemeStyle.AMOLED -> AvoThemePalette(
-            background = Color.Black, surface = Color(0xFF050505), card = Color(0xFF080808),
-            tile = Color(0xFF111111), dock = Color(0xF5000000), border = Color(0x26FFFFFF),
-            borderStrong = Color(0x40FFFFFF), fill = Color(0x12FFFFFF), fillStrong = Color(0x22FFFFFF),
-            textPrimary = Color.White, textSecondary = Color(0xFFB0B0B0), textMuted = Color(0xFF777777)
+            background = Color(0xFF000000),
+            surface = Color(0xFF060609),
+            card = Color(0xFF0A0A0F),
+            tile = Color(0xFF101118),
+            dock = Color(0xF0050508),
+            border = Color(0x26FFFFFF),
+            borderStrong = Color(0x44FFFFFF),
+            fill = Color(0x12FFFFFF),
+            fillStrong = Color(0x22FFFFFF),
+            textPrimary = Color.White,
+            textSecondary = Color(0xFFB4BAC6),
+            textMuted = Color(0xFF727B8C)
         )
         ThemeStyle.GLASS -> AvoThemePalette(
-            background = Color(0xFF10131D), surface = Color(0xFF191D2A), card = Color(0xFF22283A),
-            tile = Color(0xFF2A3146), dock = Color(0xE51A2030), border = Color(0x55FFFFFF),
-            borderStrong = Color(0x70FFFFFF), fill = Color(0x20FFFFFF), fillStrong = Color(0x32FFFFFF),
-            textPrimary = Color(0xFFF7F5FF), textSecondary = Color(0xFFC0BED0), textMuted = Color(0xFF9290A5)
+            background = Color(0xFF070913),
+            surface = Color(0xFF0E1324),
+            card = Color(0xFF141A2E),
+            tile = Color(0xFF1A223B),
+            dock = Color(0xE60F1528),
+            border = Color(0x3EFFFFFF),
+            borderStrong = Color(0x62FFFFFF),
+            fill = Color(0x1CFFFFFF),
+            fillStrong = Color(0x30FFFFFF),
+            textPrimary = Color(0xFFF8F7FF),
+            textSecondary = Color(0xFFB9BFE0),
+            textMuted = Color(0xFF7F88AD)
         )
         ThemeStyle.CINEMATIC -> AvoThemePalette(
-            background = Color(0xFF080A10), surface = Color(0xFF10131A), card = Color(0xFF171C26),
-            tile = Color(0xFF202633), dock = Color(0xF50C1018), border = Color(0x30FFFFFF),
-            borderStrong = Color(0x48FFFFFF), fill = Color(0x16FFFFFF), fillStrong = Color(0x28FFFFFF),
-            textPrimary = Color(0xFFF4F3F0), textSecondary = Color(0xFFB5B4B2), textMuted = Color(0xFF858585)
+            background = Color(0xFF070609),
+            surface = Color(0xFF100E15),
+            card = Color(0xFF16131D),
+            tile = Color(0xFF1E1A28),
+            dock = Color(0xEE0D0B12),
+            border = Color(0x2CFFFFFF),
+            borderStrong = Color(0x48FFFFFF),
+            fill = Color(0x16FFFFFF),
+            fillStrong = Color(0x26FFFFFF),
+            textPrimary = Color(0xFFF7F4F2),
+            textSecondary = Color(0xFFB8B0B2),
+            textMuted = Color(0xFF81797D)
         )
     }
     val scheme = darkColorScheme(
         primary = accent.color,
         onPrimary = Color.White,
-        secondary = if (style == ThemeStyle.GLASS) Color(0xFFB8A7FF) else AvoColors.BlueAccent,
-        background = background,
-        onBackground = AvoColors.TextPrimary,
-        surface = surface,
-        onSurface = AvoColors.TextPrimary,
-        surfaceVariant = variant,
-        onSurfaceVariant = AvoColors.TextSecondary,
-        outline = if (style == ThemeStyle.GLASS) Color(0x55FFFFFF) else AvoColors.GlassBorder
+        secondary = if (style == ThemeStyle.GLASS) Color(0xFFA78BFA) else Color(0xFF38BDF8),
+        background = palette.background,
+        onBackground = palette.textPrimary,
+        surface = palette.surface,
+        onSurface = palette.textPrimary,
+        surfaceVariant = palette.tile,
+        onSurfaceVariant = palette.textSecondary,
+        outline = palette.border
     )
     val shapes = when (style) {
-        ThemeStyle.MATERIAL3 -> Shapes(
-            small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp)
+        ThemeStyle.OBSIDIAN -> Shapes(
+            small = RoundedCornerShape(10.dp),
+            medium = RoundedCornerShape(16.dp),
+            large = RoundedCornerShape(24.dp)
         )
         ThemeStyle.AMOLED -> Shapes(
-            small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp)
+            small = RoundedCornerShape(10.dp),
+            medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(20.dp)
         )
         ThemeStyle.GLASS -> Shapes(
-            small = RoundedCornerShape(16.dp), medium = RoundedCornerShape(24.dp), large = RoundedCornerShape(32.dp)
+            small = RoundedCornerShape(14.dp),
+            medium = RoundedCornerShape(20.dp),
+            large = RoundedCornerShape(28.dp)
         )
         ThemeStyle.CINEMATIC -> Shapes(
-            small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(20.dp)
+            small = RoundedCornerShape(8.dp),
+            medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(22.dp)
         )
     }
     val typography = when (style) {
@@ -198,7 +227,7 @@ fun AvoPlayTheme(
         ThemeStyle.AMOLED -> AvoTypography.copy(
             bodyMedium = AvoTypography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp)
         )
-        ThemeStyle.MATERIAL3 -> AvoTypography
+        ThemeStyle.OBSIDIAN -> AvoTypography
     }
 
     CompositionLocalProvider(

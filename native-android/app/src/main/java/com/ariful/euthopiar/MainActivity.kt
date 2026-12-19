@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -104,6 +105,7 @@ import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
 import com.ariful.euthopiar.ui.screens.triggerAutoplayPrefetch
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.AvoPlayTheme
+import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import com.ariful.euthopiar.update.UpdateAvailableBanner
 import com.ariful.euthopiar.update.UpdateDialog
 import com.ariful.euthopiar.update.UpdateManager
@@ -170,9 +172,13 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         super.onCreate(savedInstanceState)
 
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.decorView.isForceDarkAllowed = false
+        }
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -996,11 +1002,32 @@ private fun AvoPlayNativeApp(
         }
     }
 
+    val rootBg = if (liveTrueBlack && currentThemeStyle == ThemeStyle.AMOLED) {
+        Color.Black
+    } else {
+        AvoColors.VoidBlack
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (liveTrueBlack) Color.Black else Color(0xFF0A0B10))
+            .background(rootBg)
     ) {
+        // Subtle bespoke Euthopiar ambient obsidian glow independent of OS theme
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(
+                            currentAccent.color.copy(alpha = 0.08f),
+                            Color(0xFF101628).copy(alpha = 0.16f),
+                            Color.Transparent
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(540f, 0f),
+                        radius = 1250f
+                    )
+                )
+        )
         // Primary Tab Content with smooth crossfade
         AnimatedContent(
             targetState = activeTab,

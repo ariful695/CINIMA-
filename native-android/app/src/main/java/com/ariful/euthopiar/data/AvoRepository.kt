@@ -45,7 +45,6 @@ class AvoRepository(private val prefs: AppPreferences) {
         val imageUrl: String?
     )
 
-    private val logoCache = mutableMapOf<String, String?>()
     private val imdbCache = mutableMapOf<String, String?>()
     private val csPluginCache = ConcurrentHashMap<String, Pair<Long, List<CloudStreamPluginMeta>>>()
 
@@ -112,6 +111,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
+        private val sharedLogoCache = ConcurrentHashMap<String, List<String>>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
         private val cncVerseRequestMutex = Mutex()
@@ -240,6 +240,33 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (base.isBlank() || directUrl.isBlank()) return null
             if (directUrl.contains("/api/proxy", ignoreCase = true)) return directUrl
             return "$base/api/proxy?url=${encode(directUrl)}"
+        }
+
+        fun buildLogoImageCandidates(
+            primaryUrls: List<String>,
+            imdbId: String? = null,
+            serverBaseUrl: String? = null
+        ): List<String> {
+            val out = linkedSetOf<String>()
+            val base = serverBaseUrl?.trim()?.trimEnd('/').orEmpty()
+            primaryUrls.forEach { raw ->
+                val clean = raw.trim()
+                if (clean.isBlank()) return@forEach
+                val isTmdb = clean.contains("image.tmdb.org", ignoreCase = true)
+                val proxied = if (isTmdb && base.isNotBlank()) tmdbImageProxyUrl(base, clean) else null
+                if (preferTmdbImageProxy && proxied != null) {
+                    out.add(proxied)
+                    out.add(clean)
+                } else {
+                    out.add(clean)
+                    if (proxied != null) out.add(proxied)
+                }
+            }
+            imdbId?.trim()?.takeIf { it.startsWith("tt") }?.let { tt ->
+                out.add("https://images.metahub.space/logo/large/$tt/img")
+                out.add("https://images.metahub.space/logo/medium/$tt/img")
+            }
+            return out.toList()
         }
 
         fun tmdbImageCandidates(
@@ -580,38 +607,94 @@ class AvoRepository(private val prefs: AppPreferences) {
         return parseMediaArray(json?.optJSONArray("results"), MediaType.TV).ifEmpty { CuratedCatalog.FALLBACK_ANIME }
     }
 
-    suspend fun getMediaLogoUrl(id: Int, mediaType: MediaType, imdbId: String? = null): String? {
-        val cacheKey = "${mediaType.value}:$id"
-        if (logoCache.containsKey(cacheKey)) return logoCache[cacheKey]
-
-        val json = getTmdbJson("/${mediaType.value}/$id/images", mapOf("include_image_language" to "en,null"))
-        val logos = json?.optJSONArray("logos")
-        var bestPath: String? = null
-        if (logos != null && logos.length() > 0) {
-            for (i in 0 until logos.length()) {
-                val logo = logos.optJSONObject(i) ?: continue
-                val filePath = logo.optString("file_path")
-                if (filePath.isNotBlank() && !filePath.endsWith(".svg", ignoreCase = true)) {
-                    bestPath = filePath
-                    break
-                }
+    private fun buildRankedTmdbLogoUrls(
+        logos: JSONArray?,
+        originalLanguage: String = "en"
+    ): List<String> {
+        if (logos == null || logos.length() == 0) return emptyList()
+        val origLang = originalLanguage.trim().lowercase()
+        val scored = mutableListOf<Pair<Int, String>>()
+        for (i in 0 until logos.length()) {
+            val logo = logos.optJSONObject(i) ?: continue
+            val filePath = logo.optString("file_path").trim()
+            if (filePath.isBlank() || filePath == "null") continue
+            val iso = logo.optString("iso_639_1").trim().lowercase()
+            val isSvg = filePath.endsWith(".svg", ignoreCase = true)
+            val aspect = logo.optDouble("aspect_ratio", 1.0)
+            val voteAvg = logo.optDouble("vote_average", 0.0)
+            val langScore = when {
+                iso == "en" -> 1000
+                iso.isBlank() || iso == "null" -> 800
+                origLang.isNotBlank() && iso == origLang -> 720
+                else -> 150
             }
-            if (bestPath == null) {
-                bestPath = logos.optJSONObject(0)?.optString("file_path")?.takeIf { it.isNotBlank() }
+            val formatScore = if (!isSvg) 300 else 80
+            val aspectScore = if (aspect >= 1.35) 50 else 0
+            val voteScore = (voteAvg * 8.0).toInt().coerceIn(0, 80)
+            val url = tmdbImageUrl(filePath, if (isSvg) "original" else "w500") ?: continue
+            scored.add((langScore + formatScore + aspectScore + voteScore) to url)
+        }
+        return scored
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinct()
+            .take(5)
+    }
+
+    fun getCachedMediaLogoUrls(id: Int, mediaType: MediaType, imdbId: String? = null): List<String> {
+        val cacheKey = "${mediaType.value}:$id"
+        val cached = sharedLogoCache[cacheKey].orEmpty()
+        val resolvedImdb = imdbId?.takeIf { it.startsWith("tt") } ?: sharedImdbCache[cacheKey]
+        return buildLogoImageCandidates(cached, resolvedImdb, baseUrl())
+    }
+
+    suspend fun getMediaLogoUrls(
+        id: Int,
+        mediaType: MediaType,
+        imdbId: String? = null,
+        originalLanguage: String = "en"
+    ): List<String> {
+        val cacheKey = "${mediaType.value}:$id"
+        val existing = sharedLogoCache[cacheKey]
+        var activeImdb = imdbId?.takeIf { it.startsWith("tt") } ?: sharedImdbCache[cacheKey]
+        if (!existing.isNullOrEmpty()) {
+            return buildLogoImageCandidates(existing, activeImdb, baseUrl())
+        }
+
+        val json = getTmdbJson(
+            "/${mediaType.value}/$id/images",
+            mapOf("include_image_language" to "en,hi,bn,ja,null")
+        )
+        val rankedTmdb = buildRankedTmdbLogoUrls(json?.optJSONArray("logos"), originalLanguage)
+
+        if (activeImdb == null && rankedTmdb.isEmpty()) {
+            val extJson = getTmdbJson("/${mediaType.value}/$id/external_ids")
+            val fetchedImdb = extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
+            if (!fetchedImdb.isNullOrBlank()) {
+                activeImdb = fetchedImdb
+                sharedImdbCache[cacheKey] = fetchedImdb
+                imdbCache[cacheKey] = fetchedImdb
             }
         }
-        val resolved = tmdbImageUrl(bestPath, "w500")
-            ?: imdbId?.takeIf { it.startsWith("tt") }?.let { "https://images.metahub.space/logo/medium/$it/img" }
-        logoCache[cacheKey] = resolved
-        return resolved
+
+        if (rankedTmdb.isNotEmpty()) {
+            sharedLogoCache[cacheKey] = rankedTmdb
+        }
+        return buildLogoImageCandidates(rankedTmdb, activeImdb, baseUrl())
     }
+
+    suspend fun getMediaLogoUrl(id: Int, mediaType: MediaType, imdbId: String? = null): String? =
+        getMediaLogoUrls(id, mediaType, imdbId).firstOrNull()
 
     // ==================== DETAILS & SEASONS ====================
 
     suspend fun getMediaDetails(id: Int, mediaType: MediaType, seed: MediaItem? = null): MediaDetails? {
         val json = getTmdbJson(
             "/${mediaType.value}/$id",
-            mapOf("append_to_response" to "credits,similar,images,external_ids")
+            mapOf(
+                "append_to_response" to "credits,similar,images,external_ids",
+                "include_image_language" to "en,hi,bn,ja,null"
+            )
         )
         if (json == null) {
             return seed?.let { MediaDetails(item = it) }
@@ -628,7 +711,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         val imdbId = json.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
             ?: seed?.imdbId
         if (!imdbId.isNullOrBlank()) {
-            imdbCache["${mediaType.value}:$id"] = imdbId
+            val cacheKey = "${mediaType.value}:$id"
+            imdbCache[cacheKey] = imdbId
+            sharedImdbCache[cacheKey] = imdbId
         }
 
         val cast = mutableListOf<CastMember>()
@@ -666,20 +751,17 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        var logoUrl: String? = null
-        json.optJSONObject("images")?.optJSONArray("logos")?.let { logos ->
-            for (i in 0 until logos.length()) {
-                val l = logos.optJSONObject(i) ?: continue
-                val fp = l.optString("file_path")
-                if (fp.isNotBlank() && !fp.endsWith(".svg", ignoreCase = true)) {
-                    logoUrl = tmdbImageUrl(fp, "w500")
-                    break
-                }
-            }
+        val origLang = json.optString("original_language", seed?.originalLanguage ?: "en")
+        val rankedTmdbLogos = buildRankedTmdbLogoUrls(
+            json.optJSONObject("images")?.optJSONArray("logos"),
+            origLang
+        )
+        if (rankedTmdbLogos.isNotEmpty()) {
+            sharedLogoCache["${mediaType.value}:$id"] = rankedTmdbLogos
         }
-        if (logoUrl == null && imdbId != null) {
-            logoUrl = "https://images.metahub.space/logo/medium/$imdbId/img"
-        }
+        val logoUrl: String? = rankedTmdbLogos.firstOrNull()
+            ?: sharedLogoCache["${mediaType.value}:$id"]?.firstOrNull()
+            ?: imdbId?.takeIf { it.startsWith("tt") }?.let { "https://images.metahub.space/logo/large/$it/img" }
 
         val epRun = json.optJSONArray("episode_run_time")?.optInt(0)
         val runtime = json.optInt("runtime").takeIf { it > 0 } ?: epRun?.takeIf { it > 0 }

@@ -23,14 +23,14 @@ enum class ThemeAccent(val key: String, val label: String, val color: Color) {
 }
 
 enum class ThemeStyle(val key: String, val label: String, val description: String) {
-    MATERIAL3("material3", "Material 3", "Balanced surfaces, rounded components and clear hierarchy"),
-    AMOLED("amoled", "AMOLED Black", "True-black surfaces with compact, high-contrast UI"),
-    GLASS("glass", "Glass Studio", "Layered translucent-style cards with softer, larger shapes"),
-    CINEMATIC("cinematic", "Cinematic", "Deep theatre surfaces, bold titles and tighter geometry");
+    OBSIDIAN("obsidian", "Obsidian Glass", "Velvet-black obsidian canvas with crisp liquid glass surfaces"),
+    AMOLED("amoled", "AMOLED Pure Black", "True #000000 OLED canvas with high-contrast specular borders"),
+    GLASS("glass", "Midnight Prism", "Translucent midnight indigo glass with luminous highlights"),
+    CINEMATIC("cinematic", "Velvet Theatre", "Warm deep-obsidian cinema room with razor-sharp geometry");
 
     companion object {
         fun fromKey(key: String?): ThemeStyle =
-            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: MATERIAL3
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: OBSIDIAN
     }
 }
 

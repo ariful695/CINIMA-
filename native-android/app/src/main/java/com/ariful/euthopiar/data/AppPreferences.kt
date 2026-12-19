@@ -283,7 +283,7 @@ class AppPreferences(context: Context) {
     }
 
     fun getThemeStyle(): ThemeStyle =
-        ThemeStyle.fromKey(prefs.getString("theme_style", "material3"))
+        ThemeStyle.fromKey(prefs.getString("theme_style", "obsidian"))
 
     fun setThemeStyle(style: ThemeStyle) {
         prefs.edit().putString("theme_style", style.key).apply()
@@ -1039,7 +1039,8 @@ class AppPreferences(context: Context) {
 
     fun resetAppearanceDefaults() {
         prefs.edit()
-            .putBoolean("setting_true_black", true)
+            .putString("theme_style", "obsidian")
+            .putBoolean("setting_true_black", false)
             .putBoolean("setting_reduce_motion", false)
             .putBoolean("setting_ui_blur_enabled", true)
             .putString("setting_card_scale_mode", "flagship")
