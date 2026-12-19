@@ -1563,12 +1563,6 @@ fun LiveTvScreen(
                         onClick = { if (!refreshing) loadAll(true) },
                         pressedScale = 0.88f
                     )
-                    val refreshSpin by liveTransition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = 360f,
-                        animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing), RepeatMode.Restart),
-                        label = "refreshSpin"
-                    )
                     Box(
                         modifier = Modifier
                             .size(39.dp)
@@ -1582,16 +1576,7 @@ fun LiveTvScreen(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh",
-                            tint = if (refreshing) Color(0xFF7DD3FC) else Color.White,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .graphicsLayer {
-                                    if (refreshing) rotationZ = refreshSpin
-                                }
-                        )
+                        RefreshOrbIcon(refreshing = refreshing)
                     }
                 }
             }
@@ -3358,6 +3343,34 @@ private fun LiveChannelGridCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RefreshOrbIcon(refreshing: Boolean) {
+    if (refreshing) {
+        val spinTransition = rememberInfiniteTransition(label = "refreshSpinTransition")
+        val refreshSpin by spinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing), RepeatMode.Restart),
+            label = "refreshSpin"
+        )
+        Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = "Refresh",
+            tint = Color(0xFF7DD3FC),
+            modifier = Modifier
+                .size(18.dp)
+                .graphicsLayer { rotationZ = refreshSpin }
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = "Refresh",
+            tint = Color.White,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
