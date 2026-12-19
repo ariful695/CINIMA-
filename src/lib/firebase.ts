@@ -15,6 +15,9 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   doc,
   getDoc,
   getDocFromServer,
@@ -23,10 +26,30 @@ import {
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || '(default)');
+const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
+
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      databaseId
+    );
+  } catch {
+    return getFirestore(app, databaseId);
+  }
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -85,11 +108,11 @@ export function handleFirestoreError(
 
 export async function testConnection(): Promise<void> {
   if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
-    const ref = doc(db, 'test', 'connection');
-    await getDoc(ref).catch(() => {});
+    await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('offline')) {
+    if (error instanceof Error && error.message.toLowerCase().includes('offline')) {
       console.warn('Firebase client is operating in offline mode.');
     }
   }

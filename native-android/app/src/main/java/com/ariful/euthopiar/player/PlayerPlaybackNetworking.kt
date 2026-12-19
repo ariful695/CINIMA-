@@ -406,13 +406,25 @@ object PlayerPlaybackNetworking {
         }
     }
 
+    private val validHeaderNameRegex = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+
+    private fun cleanHeaderValue(raw: String): String {
+        return raw.replace(Regex("[\\r\\n\\t\\u0000-\\u001F\\u007F]"), "")
+            .filter { ch -> ch.code in 0x20..0x7E || ch.code in 0xA0..0xFF }
+            .trim()
+    }
+
     fun parseUrlAndInlineHeaders(
         rawUrl: String,
         baseHeaders: Map<String, String> = emptyMap()
     ): Pair<String, Map<String, String>> {
         val merged = LinkedHashMap<String, String>(baseHeaders.size + 4)
         baseHeaders.forEach { (k, v) ->
-            if (k.isNotBlank() && v.isNotBlank()) merged[canonicalHeaderName(k)] = v.trim()
+            val key = canonicalHeaderName(k)
+            val value = cleanHeaderValue(v)
+            if (key.isNotBlank() && validHeaderNameRegex.matches(key) && value.isNotBlank()) {
+                merged[key] = value
+            }
         }
         val pipeIdx = rawUrl.indexOf('|')
         if (pipeIdx <= 0) return rawUrl.trim() to merged
@@ -422,12 +434,16 @@ object PlayerPlaybackNetworking {
             headerPart.split('&').forEach { pair ->
                 val eq = pair.indexOf('=')
                 if (eq > 0) {
-                    val key = runCatching { Uri.decode(pair.substring(0, eq)).trim() }
-                        .getOrDefault(pair.substring(0, eq).trim())
-                    val value = runCatching { Uri.decode(pair.substring(eq + 1)).trim() }
-                        .getOrDefault(pair.substring(eq + 1).trim())
-                    if (key.isNotBlank() && value.isNotBlank()) {
-                        merged[canonicalHeaderName(key)] = value
+                    val key = canonicalHeaderName(
+                        runCatching { Uri.decode(pair.substring(0, eq)).trim() }
+                            .getOrDefault(pair.substring(0, eq).trim())
+                    )
+                    val value = cleanHeaderValue(
+                        runCatching { Uri.decode(pair.substring(eq + 1)).trim() }
+                            .getOrDefault(pair.substring(eq + 1).trim())
+                    )
+                    if (key.isNotBlank() && validHeaderNameRegex.matches(key) && value.isNotBlank()) {
+                        merged[key] = value
                     }
                 }
             }
@@ -440,8 +456,8 @@ object PlayerPlaybackNetworking {
         headers.forEach { (k, v) ->
             if (k.equals("X-Source-Label", ignoreCase = true)) return@forEach
             val key = canonicalHeaderName(k)
-            val value = v.trim()
-            if (key.isNotBlank() && value.isNotBlank()) {
+            val value = cleanHeaderValue(v)
+            if (key.isNotBlank() && validHeaderNameRegex.matches(key) && value.isNotBlank()) {
                 out[key] = value
             }
         }

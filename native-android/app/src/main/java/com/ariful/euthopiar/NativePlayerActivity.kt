@@ -805,32 +805,32 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun buildClearKeyDrmManager(drm: LiveDrmConfig): DefaultDrmSessionManager? {
         if (drm.clearKeys.isEmpty()) return null
-        val keysArray = JSONArray()
-        drm.clearKeys.forEach { (kidRaw, keyRaw) ->
-            val kidB64 = hexOrB64ToBase64Url(kidRaw)
-            val keyB64 = hexOrB64ToBase64Url(keyRaw)
-            if (kidB64.isNotBlank() && keyB64.isNotBlank()) {
-                keysArray.put(
-                    JSONObject().apply {
-                        put("kty", "oct")
-                        put("k", keyB64)
-                        put("kid", kidB64)
-                    }
-                )
-            }
-        }
-        if (keysArray.length() == 0) return null
-        val jsonPayload = JSONObject().apply {
-            put("keys", keysArray)
-            put("type", "temporary")
-        }.toString().toByteArray(Charsets.UTF_8)
-
         return try {
+            val keysArray = JSONArray()
+            drm.clearKeys.forEach { (kidRaw, keyRaw) ->
+                val kidB64 = runCatching { hexOrB64ToBase64Url(kidRaw) }.getOrDefault("")
+                val keyB64 = runCatching { hexOrB64ToBase64Url(keyRaw) }.getOrDefault("")
+                if (kidB64.isNotBlank() && keyB64.isNotBlank()) {
+                    keysArray.put(
+                        JSONObject().apply {
+                            put("kty", "oct")
+                            put("k", keyB64)
+                            put("kid", kidB64)
+                        }
+                    )
+                }
+            }
+            if (keysArray.length() == 0) return null
+            val jsonPayload = JSONObject().apply {
+                put("keys", keysArray)
+                put("type", "temporary")
+            }.toString().toByteArray(Charsets.UTF_8)
+
             DefaultDrmSessionManager.Builder()
                 .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
                 .setMultiSession(true)
                 .build(LocalMediaDrmCallback(jsonPayload))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -845,7 +845,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val ds = disguisedHlsFactory ?: okHttpSourceFactory ?: return null
         return try {
             val drmCallback = HttpMediaDrmCallback(cleanUrl, ds)
-            headers.forEach { (k, v) ->
+            PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers).forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank()) {
                     drmCallback.setKeyRequestProperty(k, v)
                 }
@@ -855,7 +855,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 .setUuidAndExoMediaDrmProvider(uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
                 .setMultiSession(true)
                 .build(drmCallback)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -1935,9 +1935,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
             // Transparent Smoked Glass Side Panel (slides in from the right)
             var retainedSheetType by remember { mutableStateOf("quality") }
-            if (uiActiveSheet != null) {
-                retainedSheetType = uiActiveSheet!!
-            }
+            uiActiveSheet?.let { retainedSheetType = it }
 
             AnimatedVisibility(
                 visible = uiActiveSheet != null,
@@ -2920,12 +2918,13 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun buildMediaItem(url: String, mimeOverride: String? = null): MediaItem {
-        val uri = Uri.parse(url)
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: Uri.EMPTY
         val decodedInnerUrl = try {
-            Uri.decode(uri.getQueryParameter("url").orEmpty())
+            if (uri.isHierarchical) Uri.decode(uri.getQueryParameter("url").orEmpty()) else ""
         } catch (_: Exception) {
             ""
         }
+        val effectiveTargetUrl = decodedInnerUrl.ifBlank { url }
         val probe = "$url $decodedInnerUrl"
         val format = streamFormatHint.lowercase()
         val isRemuxMp4 = url.contains("remux=1", ignoreCase = true)
@@ -2938,33 +2937,37 @@ class NativePlayerActivity : AppCompatActivity() {
             builder.setSubtitleConfigurations(subtitleConfigs)
         }
 
-        val cleanPath = probe.substringBefore("?").lowercase()
+        val cleanPath = effectiveTargetUrl.substringBefore("#").substringBefore("?").lowercase()
         val isDisguisedTextOrAsset = cleanPath.endsWith(".txt") ||
             cleanPath.endsWith(".png") ||
             cleanPath.endsWith(".js") ||
             cleanPath.endsWith(".html") ||
             cleanPath.contains("pixeldrain", ignoreCase = true)
+        val hasTsExtension = cleanPath.endsWith(".ts") ||
+            Regex("\\.ts(?:\\?|$|&|#)", RegexOption.IGNORE_CASE).containsMatchIn(effectiveTargetUrl)
+        val drm = activeDrmConfig()
         val effectiveMime = mimeOverride ?: when {
             isRemuxMp4 -> MimeTypes.VIDEO_MP4
             format in listOf("hls", "m3u8", "application/vnd.apple.mpegurl", "application/x-mpegurl") ||
                 probe.contains(".m3u8", ignoreCase = true) || probe.contains("chunklist", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
             format in listOf("dash", "mpd", "application/dash+xml") ||
-                probe.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
-            format in listOf("ts", "mpegts", "video/mp2t") || cleanPath.endsWith(".ts") || probe.contains(".ts", ignoreCase = true) -> MimeTypes.VIDEO_MP2T
+                probe.contains(".mpd", ignoreCase = true) ||
+                (drm != null && drm.clearKeys.isNotEmpty()) -> MimeTypes.APPLICATION_MPD
+            format in listOf("ts", "mpegts", "video/mp2t") || hasTsExtension -> MimeTypes.VIDEO_MP2T
             format in listOf("mkv", "matroska", "video/x-matroska") || cleanPath.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
             format in listOf("webm", "video/webm") || cleanPath.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
             !isDisguisedTextOrAsset && (cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4v") || format in listOf("mp4", "video/mp4", "direct mp4")) -> MimeTypes.VIDEO_MP4
-            isLive -> MimeTypes.APPLICATION_M3U8
+            isLive && drm == null -> MimeTypes.APPLICATION_M3U8
             else -> null
         }
         if (effectiveMime != null) {
             builder.setMimeType(effectiveMime)
         }
 
-        val drm = activeDrmConfig()
         if (drm != null && drm.clearKeys.isEmpty() && !drm.licenseUrl.isNullOrBlank()) {
+            val drmUuid = if (drm.type.equals("widevine", ignoreCase = true)) C.WIDEVINE_UUID else C.CLEARKEY_UUID
             builder.setDrmConfiguration(
-                MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID)
+                MediaItem.DrmConfiguration.Builder(drmUuid)
                     .setLicenseUri(drm.licenseUrl)
                     .setMultiSession(true)
                     .build()
@@ -3494,26 +3497,30 @@ class NativePlayerActivity : AppCompatActivity() {
 
         // Bidirectional fallback: if already proxied via /api/stream-proxy, unwrap to direct URL + decoded headers
         if (cleanUrl.contains("/api/stream-proxy", true)) {
-            val uri = Uri.parse(cleanUrl)
-            val innerUrl = uri.getQueryParameter("url")?.trim().orEmpty()
+            val uri = runCatching { Uri.parse(cleanUrl) }.getOrNull()
+            val innerUrl = if (uri != null && uri.isHierarchical) {
+                runCatching { uri.getQueryParameter("url")?.trim().orEmpty() }.getOrDefault("")
+            } else ""
             if (innerUrl.startsWith("http", true) && !innerUrl.contains("/api/stream-proxy", true)) {
                 proxyRelayAttempted = true
-                uri.getQueryParameter("h")?.let { b64 ->
-                    try {
-                        val decoded = String(Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
-                        val j = JSONObject(decoded)
-                        val it = j.keys()
-                        while (it.hasNext()) {
-                            val k = it.next()
-                            val v = j.optString(k)
-                            if (v.isNotBlank()) customHeaders[k] = v
+                if (uri != null && uri.isHierarchical) {
+                    uri.getQueryParameter("h")?.let { b64 ->
+                        try {
+                            val decoded = String(Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
+                            val j = JSONObject(decoded)
+                            val it = j.keys()
+                            while (it.hasNext()) {
+                                val k = it.next()
+                                val v = j.optString(k)
+                                if (v.isNotBlank()) customHeaders[k] = v
+                            }
+                        } catch (_: Exception) {
                         }
-                    } catch (_: Exception) {
                     }
+                    uri.getQueryParameter("referer")?.takeIf { it.isNotBlank() }?.let { customHeaders["Referer"] = it }
+                    uri.getQueryParameter("origin")?.takeIf { it.isNotBlank() }?.let { customHeaders["Origin"] = it }
+                    uri.getQueryParameter("ua")?.takeIf { it.isNotBlank() }?.let { customHeaders["User-Agent"] = it }
                 }
-                uri.getQueryParameter("referer")?.takeIf { it.isNotBlank() }?.let { customHeaders["Referer"] = it }
-                uri.getQueryParameter("origin")?.takeIf { it.isNotBlank() }?.let { customHeaders["Origin"] = it }
-                uri.getQueryParameter("ua")?.takeIf { it.isNotBlank() }?.let { customHeaders["User-Agent"] = it }
                 activePlaybackUrlOverride = innerUrl
                 showFailoverPill("Trying direct stream...")
                 startPlaybackUrl(innerUrl)
@@ -3774,7 +3781,10 @@ class NativePlayerActivity : AppCompatActivity() {
         var effectiveUrl = parsedCleanUrl
         val safeStartPos: Long
         if (!isLive && effectiveUrl.contains("remux=1", true)) {
-            val urlSeekSec = Uri.parse(effectiveUrl).getQueryParameter("ss")?.toLongOrNull() ?: 0L
+            val parsedRemux = runCatching { Uri.parse(effectiveUrl) }.getOrNull()
+            val urlSeekSec = if (parsedRemux != null && parsedRemux.isHierarchical) {
+                runCatching { parsedRemux.getQueryParameter("ss")?.toLongOrNull() ?: 0L }.getOrDefault(0L)
+            } else 0L
             if (urlSeekSec > 0L) {
                 remuxBaseOffsetMs = urlSeekSec * 1000L
             } else if (preservedPos >= 1_500L) {
@@ -3801,59 +3811,72 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         }
 
-        val drm = activeDrmConfig()
-        val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
-        okHttpSourceFactory?.setDefaultRequestProperties(safeHeaders)
-        disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids)
-        activeServerStartedAt = System.currentTimeMillis()
+        try {
+            val drm = activeDrmConfig()
+            val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
+            okHttpSourceFactory?.setDefaultRequestProperties(safeHeaders)
+            disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids)
+            activeServerStartedAt = System.currentTimeMillis()
 
-        val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)
-        val isRemuxOrP2P = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("/api/torrent/stream", true)
-        val isSegmentedStream = effectiveUrl.contains(".m3u8", true) ||
-            effectiveUrl.contains(".mpd", true) ||
-            effectiveUrl.contains("chunklist", true) ||
-            forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
-            forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
-            streamFormatHint.equals("hls", true) ||
-            streamFormatHint.equals("dash", true)
-        // Progressive files (.mkv/.mp4/pixeldrain) must bypass SimpleCache so byte-range seeks never stall or lock spans
-        val useDirectOnly = isLive || isRemuxOrP2P || !isSegmentedStream
-        val dsFactory: DataSource.Factory? = if (useDirectOnly) disguisedHlsFactory else cachedDataSourceFactory
-        val extractors = sharedExtractorsFactory
-        val sourceFactory = if (dsFactory != null && extractors != null) {
-            DefaultMediaSourceFactory(dsFactory, extractors).apply {
-                if (drm != null) {
-                    val drmManager = when {
-                        drm.clearKeys.isNotEmpty() -> buildClearKeyDrmManager(drm)
-                        !drm.licenseUrl.isNullOrBlank() -> buildLicenseUrlDrmManager(drm.licenseUrl, drm.type, safeHeaders)
-                        else -> null
-                    }
-                    if (drmManager != null) {
-                        setDrmSessionManagerProvider { _ -> drmManager }
+            val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)
+            val isRemuxOrP2P = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("/api/torrent/stream", true)
+            val isSegmentedStream = effectiveUrl.contains(".m3u8", true) ||
+                effectiveUrl.contains(".mpd", true) ||
+                effectiveUrl.contains("chunklist", true) ||
+                forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
+                forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
+                streamFormatHint.equals("hls", true) ||
+                streamFormatHint.equals("dash", true) ||
+                clearKeyKids.isNotEmpty()
+            // Progressive files (.mkv/.mp4/pixeldrain) must bypass SimpleCache so byte-range seeks never stall or lock spans
+            val useDirectOnly = isLive || isRemuxOrP2P || !isSegmentedStream
+            val dsFactory: DataSource.Factory? = if (useDirectOnly) disguisedHlsFactory else cachedDataSourceFactory
+            val extractors = sharedExtractorsFactory
+            val sourceFactory = if (dsFactory != null && extractors != null) {
+                DefaultMediaSourceFactory(dsFactory, extractors).apply {
+                    if (drm != null) {
+                        val drmManager = when {
+                            drm.clearKeys.isNotEmpty() -> buildClearKeyDrmManager(drm)
+                            !drm.licenseUrl.isNullOrBlank() -> buildLicenseUrlDrmManager(drm.licenseUrl, drm.type, safeHeaders)
+                            else -> null
+                        }
+                        if (drmManager != null) {
+                            setDrmSessionManagerProvider { _ -> drmManager }
+                        }
                     }
                 }
+            } else {
+                null
             }
-        } else {
-            null
-        }
 
-        val mediaSource = sourceFactory?.createMediaSource(mediaItem)
-        exo.setSeekParameters(SeekParameters.EXACT)
-        if (mediaSource != null) {
-            if (safeStartPos > 0L) {
-                exo.setMediaSource(mediaSource, safeStartPos)
+            val mediaSource = sourceFactory?.createMediaSource(mediaItem)
+            exo.setSeekParameters(SeekParameters.EXACT)
+            if (mediaSource != null) {
+                if (safeStartPos > 0L) {
+                    exo.setMediaSource(mediaSource, safeStartPos)
+                } else {
+                    exo.setMediaSource(mediaSource, true)
+                }
             } else {
-                exo.setMediaSource(mediaSource, true)
+                if (safeStartPos > 0L) {
+                    exo.setMediaItem(mediaItem, safeStartPos)
+                } else {
+                    exo.setMediaItem(mediaItem)
+                }
             }
-        } else {
-            if (safeStartPos > 0L) {
-                exo.setMediaItem(mediaItem, safeStartPos)
+            exo.prepare()
+            exo.playWhenReady = true
+        } catch (t: Throwable) {
+            recordServerResult(rawUrl, false)
+            if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Stream init error")) {
+                return
+            }
+            if (prefs.getSettingBoolean("smart_failover", true) && currentFallbackIdx + 1 < fallbackUrls.size) {
+                advanceToNextFallbackOrError(t.message ?: "Unable to open this stream.")
             } else {
-                exo.setMediaItem(mediaItem)
+                showPlaybackError(t.message ?: "Unable to open this stream.")
             }
         }
-        exo.prepare()
-        exo.playWhenReady = true
     }
 
     private fun startP2PPrebufferAndPlay(torrentStreamUrl: String) {

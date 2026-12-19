@@ -489,6 +489,8 @@ fun LiveTvScreen(
     var selectedNetworkId by remember { mutableStateOf<String?>(null) }
     var favoritesOnly by remember { mutableStateOf(false) }
     var visibleCount by remember { mutableIntStateOf(LIVE_PAGE_SIZE) }
+    val channelsHubListState = rememberLazyListState()
+    val channelsDrillListState = rememberLazyListState()
 
     var selectedSportFilter by remember { mutableStateOf("All") }
     var selectedStatusFilter by remember { mutableStateOf("All") } // "All" | "live" | "upcoming" | "recent"
@@ -613,16 +615,46 @@ fun LiveTvScreen(
             }
         }
 
-        val allBackups = (directBackups + lazyBackups).take(16)
-        onPlayLiveChannel(
-            primary.copy(
-                name = displayTitle,
-                fallbackUrls = allBackups.map { it.first },
-                fallbackHeaders = allBackups.map { it.second },
-                fallbackFormats = allBackups.map { it.third.first },
-                fallbackDrms = allBackups.map { it.third.second }
+        val allBackups = (directBackups + lazyBackups).take(12)
+        if (primary.streamUrl.isBlank()) {
+            val promoted = allBackups.firstOrNull()
+            if (promoted == null) {
+                Toast.makeText(context, "No playable stream link for $displayTitle.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val rest = allBackups.drop(1)
+            runCatching {
+                onPlayLiveChannel(
+                    primary.copy(
+                        name = displayTitle,
+                        streamUrl = promoted.first,
+                        headers = promoted.second,
+                        format = promoted.third.first,
+                        drm = promoted.third.second,
+                        fallbackUrls = rest.map { it.first },
+                        fallbackHeaders = rest.map { it.second },
+                        fallbackFormats = rest.map { it.third.first },
+                        fallbackDrms = rest.map { it.third.second }
+                    )
+                )
+            }.onFailure {
+                Toast.makeText(context, "Unable to launch player for $displayTitle.", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        runCatching {
+            onPlayLiveChannel(
+                primary.copy(
+                    name = displayTitle,
+                    fallbackUrls = allBackups.map { it.first },
+                    fallbackHeaders = allBackups.map { it.second },
+                    fallbackFormats = allBackups.map { it.third.first },
+                    fallbackDrms = allBackups.map { it.third.second }
+                )
             )
-        )
+        }.onFailure {
+            Toast.makeText(context, "Unable to launch player for $displayTitle.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun openChannelPlayback(
@@ -666,6 +698,8 @@ fun LiveTvScreen(
                             pickerFeeds = streams.map { s -> s.copy(logo = ch.logo ?: s.logo) }
                         }
                     }
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Failed to load stream for $displayTitle. Try again.", Toast.LENGTH_SHORT).show()
                 } finally {
                     resolvingChannelId = null
                 }
@@ -772,6 +806,8 @@ fun LiveTvScreen(
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Failed to load match feeds. Please try again.", Toast.LENGTH_SHORT).show()
                 } finally {
                     resolvingEventId = null
                 }
@@ -815,6 +851,8 @@ fun LiveTvScreen(
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Failed to load match feeds. Please try again.", Toast.LENGTH_SHORT).show()
                 } finally {
                     resolvingEventId = null
                 }
@@ -1092,10 +1130,11 @@ fun LiveTvScreen(
         // 2. Filter channels matching active category / network / search terms
         val filtered = channels.filter { ch ->
             if (selectedNetworkId != null && getNormalizedSourceKey(ch) != selectedNetworkId) return@filter false
-            val matchesCat = if (terms.isNotEmpty() || selectedCategoryId == null) {
+            val activeCatId = selectedCategoryId
+            val matchesCat = if (terms.isNotEmpty() || activeCatId == null) {
                 true
             } else {
-                channelMatchesCategory(ch, selectedCategoryId!!, favoriteChannelIds)
+                channelMatchesCategory(ch, activeCatId, favoriteChannelIds)
             }
             if (!matchesCat) return@filter false
             if (terms.isEmpty()) return@filter true
@@ -1852,7 +1891,7 @@ fun LiveTvScreen(
 
                     if (!showChannelDrilldown) {
                         LazyColumn(
-                            state = listState,
+                            state = channelsHubListState,
                             modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 165.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1998,7 +2037,7 @@ fun LiveTvScreen(
                     } else {
                         // Inside TV Channels Drilldown — matching LiveTvScreen.tsx lines 1019-1572
                         LazyColumn(
-                            state = listState,
+                            state = channelsDrillListState,
                             modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)

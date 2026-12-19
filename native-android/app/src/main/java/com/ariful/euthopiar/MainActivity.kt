@@ -831,10 +831,17 @@ private fun AvoPlayNativeApp(
     }
 
     fun launchLivePlayer(channel: LiveChannel) {
-        if (channel.streamUrl.isBlank()) {
+        val primaryUrl = channel.streamUrl.trim()
+        val isSupportedScheme = primaryUrl.startsWith("http://", ignoreCase = true) ||
+            primaryUrl.startsWith("https://", ignoreCase = true) ||
+            primaryUrl.startsWith("stremio-lazy://", ignoreCase = true)
+        if (primaryUrl.isBlank() || !isSupportedScheme) {
             Toast.makeText(context, "Live stream link unavailable", Toast.LENGTH_SHORT).show()
             return
         }
+        fun sanitizeHeaderText(raw: String): String =
+            raw.replace(Regex("[\\r\\n\\u0000-\\u001F\\u007F]"), "").trim()
+
         musicController.pauseForVideoPlayback()
         fun describeLiveMirror(url: String, fmt: String, prefix: String, sourceHint: String = ""): String {
             if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
@@ -851,42 +858,55 @@ private fun AvoPlayNativeApp(
             return "${channel.name} ($prefix · $tag)"
         }
 
-        val seenUrls = HashSet<String>().apply { add(channel.streamUrl.trim()) }
-        val cleanFallbackUrls = ArrayList<String>(channel.fallbackUrls.size)
-        val fallbackHeaderBundles = ArrayList<Bundle>(channel.fallbackUrls.size)
-        val fallbackFormats = ArrayList<String>(channel.fallbackUrls.size)
-        val fallbackNames = ArrayList<String>(channel.fallbackUrls.size)
-        val fallbackDrmJsons = ArrayList<String>(channel.fallbackUrls.size)
+        val seenUrls = HashSet<String>().apply { add(primaryUrl) }
+        val maxFallbacks = 12
+        val cleanFallbackUrls = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
+        val fallbackHeaderBundles = ArrayList<Bundle>(minOf(channel.fallbackUrls.size, maxFallbacks))
+        val fallbackFormats = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
+        val fallbackNames = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
+        val fallbackDrmJsons = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
 
         channel.fallbackUrls.forEachIndexed { idx, rawUrl ->
+            if (cleanFallbackUrls.size >= maxFallbacks) return@forEachIndexed
             val clean = rawUrl.trim()
-            if (clean.isBlank() || !seenUrls.add(clean)) return@forEachIndexed
+            val okScheme = clean.startsWith("http://", true) ||
+                clean.startsWith("https://", true) ||
+                clean.startsWith("stremio-lazy://", true)
+            if (clean.isBlank() || !okScheme || !seenUrls.add(clean)) return@forEachIndexed
             cleanFallbackUrls.add(clean)
             val hdrs = channel.fallbackHeaders.getOrNull(idx).orEmpty()
             val sourceHint = hdrs["X-Source-Label"].orEmpty()
             fallbackHeaderBundles.add(Bundle().apply {
-                hdrs.forEach { (k, v) -> if (!k.equals("X-Source-Label", true)) putString(k, v) }
+                hdrs.forEach { (k, v) ->
+                    if (!k.equals("X-Source-Label", true)) {
+                        val sk = sanitizeHeaderText(k)
+                        val sv = sanitizeHeaderText(v)
+                        if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) putString(sk, sv)
+                    }
+                }
             })
             val fmt = channel.fallbackFormats.getOrNull(idx).orEmpty()
             fallbackFormats.add(fmt)
             fallbackNames.add(describeLiveMirror(clean, fmt, "Mirror ${cleanFallbackUrls.size + 1}", sourceHint))
             val d = channel.fallbackDrms.getOrNull(idx)
             fallbackDrmJsons.add(
-                if (d == null) "" else org.json.JSONObject().apply {
-                    put("type", d.type)
-                    if (!d.licenseUrl.isNullOrBlank()) put("licenseUrl", d.licenseUrl)
-                    if (d.clearKeys.isNotEmpty()) {
-                        put("clearKeys", org.json.JSONObject(d.clearKeys as Map<*, *>))
-                    }
-                }.toString()
+                if (d == null) "" else runCatching {
+                    org.json.JSONObject().apply {
+                        put("type", d.type)
+                        if (!d.licenseUrl.isNullOrBlank()) put("licenseUrl", d.licenseUrl)
+                        if (d.clearKeys.isNotEmpty()) {
+                            put("clearKeys", org.json.JSONObject(d.clearKeys as Map<*, *>))
+                        }
+                    }.toString()
+                }.getOrDefault("")
             )
         }
 
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
-            putExtra("EXTRA_URL", channel.streamUrl)
+            putExtra("EXTRA_URL", primaryUrl)
             putExtra("EXTRA_FORMAT", channel.format)
             putExtra("EXTRA_TITLE", "${channel.name} · LIVE")
-            putExtra("EXTRA_PROVIDER_NAME", describeLiveMirror(channel.streamUrl, channel.format, "Primary"))
+            putExtra("EXTRA_PROVIDER_NAME", describeLiveMirror(primaryUrl, channel.format, "Primary"))
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putExtra("EXTRA_IS_LIVE", true)
             putStringArrayListExtra("EXTRA_FALLBACK_URLS", cleanFallbackUrls)
@@ -896,20 +916,32 @@ private fun AvoPlayNativeApp(
             putStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS", fallbackDrmJsons)
             if (channel.headers.isNotEmpty()) {
                 val bundle = Bundle()
-                channel.headers.forEach { (k, v) -> bundle.putString(k, v) }
+                channel.headers.forEach { (k, v) ->
+                    val sk = sanitizeHeaderText(k)
+                    val sv = sanitizeHeaderText(v)
+                    if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) bundle.putString(sk, sv)
+                }
                 putExtra("EXTRA_HEADERS", bundle)
             }
             channel.drm?.let { d ->
                 putExtra("EXTRA_DRM_TYPE", d.type)
-                d.licenseUrl?.let { putExtra("EXTRA_DRM_LICENSE_URL", it) }
+                d.licenseUrl?.takeIf { it.isNotBlank() }?.let { putExtra("EXTRA_DRM_LICENSE_URL", it) }
                 if (d.clearKeys.isNotEmpty()) {
                     val ckBundle = Bundle()
-                    d.clearKeys.forEach { (k, v) -> ckBundle.putString(k, v) }
+                    d.clearKeys.forEach { (k, v) ->
+                        val sk = sanitizeHeaderText(k)
+                        val sv = sanitizeHeaderText(v)
+                        if (sk.isNotBlank() && sv.isNotBlank()) ckBundle.putString(sk, sv)
+                    }
                     putExtra("EXTRA_DRM_CLEAR_KEYS", ckBundle)
                 }
             }
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Unable to open Live TV player.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun resumeWatchProgress(progress: WatchProgressItem) {

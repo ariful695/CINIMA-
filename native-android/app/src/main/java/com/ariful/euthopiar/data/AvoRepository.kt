@@ -2355,7 +2355,7 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     private fun isExpiredLiveTokenUrl(rawUrl: String): Boolean {
-        val m = Regex("[?&](?:e|exp|expires)=(\\d{9,11})(?:&|~|$)", RegexOption.IGNORE_CASE).find(rawUrl)
+        val m = Regex("[?&~](?:e|exp|expires)=(\\d{9,11})(?:&|~|$)", RegexOption.IGNORE_CASE).find(rawUrl)
             ?: return false
         val expSec = m.groupValues[1].toLongOrNull() ?: return false
         val nowSec = System.currentTimeMillis() / 1000L
@@ -2700,6 +2700,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     compareBy<LiveChannel>(
                         { if (it.streamUrl.startsWith("stremio-lazy://", true)) 1 else 0 },
                         { if (isExpiredLiveTokenUrl(it.streamUrl)) 1 else 0 },
+                        { if (it.streamUrl.contains("tiger-hub.vercel.app", true)) 2 else 0 },
                         { if (it.streamUrl.contains("slivcdn.com", true) && !it.streamUrl.contains("hdnea=", true) && !it.streamUrl.contains("token=", true)) 1 else 0 },
                         { if (it.streamUrl.startsWith("https://", true)) 0 else 1 }
                     )

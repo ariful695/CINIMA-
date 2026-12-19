@@ -111,7 +111,7 @@ class DisguisedHlsDataSource(
             val rawBytes = baos.toByteArray()
             val rawXml = String(rawBytes, Charsets.UTF_8).replace("\uFEFF", "")
             val outBytes = if (rawXml.contains("<MPD", ignoreCase = true)) {
-                val rewritten = injectClearKeyContentProtection(rawXml, ckKids)
+                val rewritten = runCatching { injectClearKeyContentProtection(rawXml, ckKids) }.getOrDefault(rawXml)
                 rewritten.toByteArray(Charsets.UTF_8)
             } else {
                 rawBytes
@@ -321,7 +321,7 @@ class DisguisedHlsDataSource(
         return Base64.encodeToString(buf.array(), Base64.NO_WRAP)
     }
 
-    private fun injectClearKeyContentProtection(mpdXml: String, configuredKids: List<String>): String {
+    private fun injectClearKeyContentProtection(mpdXml: String, configuredKids: List<String>): String = try {
         fun stripUuid(uuid: String, xml: String): String {
             val re = Regex(
                 "<ContentProtection\\b[^>]*$uuid[^>]*(?:/>|>[\\s\\S]*?</ContentProtection>)",
@@ -338,47 +338,51 @@ class DisguisedHlsDataSource(
         val hasPsshOrCommon = out.contains("<cenc:pssh", ignoreCase = true) ||
             out.contains("1077efec-c0b2-4d02-ace3-3c1e52e2fb4b", ignoreCase = true)
         if (hasClearKeyUuid && hasPsshOrCommon) {
-            return out
-        }
-
-        val mpdKids = Regex("(?:[a-z0-9_]+:)?default_KID=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-            .findAll(out)
-            .map { it.groupValues[1] }
-            .toList()
-        val firstKid = mpdKids.firstOrNull()
-        val kidAttr = if (!firstKid.isNullOrBlank()) " cenc:default_KID=\"$firstKid\"" else ""
-        val psshB64 = buildCommonPsshBase64(mpdKids.ifEmpty { configuredKids })
-
-        val clearKeyBlocks = if (!psshB64.isNullOrBlank()) {
-            """
-            <ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013">
-              <cenc:pssh>$psshB64</cenc:pssh>
-            </ContentProtection>
-            <ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013">
-              <cenc:pssh>$psshB64</cenc:pssh>
-            </ContentProtection>
-            """.trimIndent()
+            out
         } else {
-            """
-            <ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013"/>
-            <ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013"/>
-            """.trimIndent()
-        }
+            val mpdKids = Regex("(?:[a-z0-9_]+:)?default_KID=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+                .findAll(out)
+                .map { it.groupValues[1] }
+                .toList()
+            val safeFirstKid = mpdKids.firstOrNull()
+                ?.replace(Regex("[^0-9a-fA-F\\-]"), "")
+                ?.takeIf { it.isNotBlank() }
+            val kidAttr = if (!safeFirstKid.isNullOrBlank()) " cenc:default_KID=\"$safeFirstKid\"" else ""
+            val psshB64 = buildCommonPsshBase64(mpdKids.ifEmpty { configuredKids })
 
-        val mp4ProtRegex = Regex(
-            "(<ContentProtection\\b[^>]*urn:mpeg:dash:mp4protection:2011[^>]*(?:/>|>[\\s\\S]*?</ContentProtection>))",
-            RegexOption.IGNORE_CASE
-        )
-        var injected = false
-        out = mp4ProtRegex.replace(out) { m ->
-            injected = true
-            "${m.value}\n$clearKeyBlocks"
+            val clearKeyBlocks = if (!psshB64.isNullOrBlank()) {
+                """
+                <ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013">
+                  <cenc:pssh>$psshB64</cenc:pssh>
+                </ContentProtection>
+                <ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013">
+                  <cenc:pssh>$psshB64</cenc:pssh>
+                </ContentProtection>
+                """.trimIndent()
+            } else {
+                """
+                <ContentProtection schemeIdUri="urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013"/>
+                <ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b" value="ClearKey1.0"$kidAttr xmlns:cenc="urn:mpeg:cenc:2013"/>
+                """.trimIndent()
+            }
+
+            val mp4ProtRegex = Regex(
+                "(<ContentProtection\\b[^>]*urn:mpeg:dash:mp4protection:2011[^>]*(?:/>|>[\\s\\S]*?</ContentProtection>))",
+                RegexOption.IGNORE_CASE
+            )
+            var injected = false
+            out = mp4ProtRegex.replace(out) { m ->
+                injected = true
+                "${m.value}\n$clearKeyBlocks"
+            }
+            if (!injected) {
+                val adaptRegex = Regex("(<AdaptationSet\\b[^>]*>)", RegexOption.IGNORE_CASE)
+                out = adaptRegex.replace(out) { m -> "${m.value}\n$clearKeyBlocks" }
+            }
+            out
         }
-        if (!injected) {
-            val adaptRegex = Regex("(<AdaptationSet\\b[^>]*>)", RegexOption.IGNORE_CASE)
-            out = adaptRegex.replace(out) { m -> "${m.value}\n$clearKeyBlocks" }
-        }
-        return out
+    } catch (_: Throwable) {
+        mpdXml
     }
 
     class Factory(
