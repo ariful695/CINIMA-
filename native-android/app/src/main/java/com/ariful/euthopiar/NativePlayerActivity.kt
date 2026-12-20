@@ -677,7 +677,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 backdropPath = backdropPath,
                 releaseDate = intent.getStringExtra("EXTRA_RELEASE_DATE").orEmpty(),
                 originalLanguage = intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE").orEmpty().ifBlank { "en" },
-                imdbId = intent.getStringExtra("EXTRA_IMDB_ID")?.takeIf { it.startsWith("tt", true) }
+                imdbId = intent.getStringExtra("EXTRA_IMDB_ID")?.takeIf { it.startsWith("tt", true) },
+                genreIds = intent.getIntegerArrayListExtra("EXTRA_GENRE_IDS")?.toList().orEmpty()
             ),
             seasonNumber = seasonNumber.takeIf { it > 0 },
             episodeNumber = episodeNumber.takeIf { it > 0 },
@@ -764,6 +765,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 posterPath = posterPath,
                 backdropPath = backdropPath,
                 releaseDate = mediaReleaseDate ?: intent.getStringExtra("EXTRA_RELEASE_DATE").orEmpty(),
+                genreIds = intent.getIntegerArrayListExtra("EXTRA_GENRE_IDS")?.toList().orEmpty(),
                 originalLanguage = intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE").orEmpty().ifBlank { "en" },
                 imdbId = mediaImdbId ?: intent.getStringExtra("EXTRA_IMDB_ID")?.takeIf { it.startsWith("tt", true) }
             ),

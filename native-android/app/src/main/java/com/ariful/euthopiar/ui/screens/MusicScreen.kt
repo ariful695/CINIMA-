@@ -129,7 +129,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -2535,7 +2534,7 @@ fun MusicMiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 7.dp),
+                    .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2571,7 +2570,7 @@ fun MusicMiniPlayerBar(
                     )
                 }
 
-                // Metrolist Prev | Accent Play/Pause | Next cluster
+                // Metrolist Prev | Material 3 Circular Wave Progress + Play/Pause | Next cluster
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2593,25 +2592,71 @@ fun MusicMiniPlayerBar(
                     }
 
                     Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(playBtnCorner))
-                            .background(palette.accentContainer)
-                            .clickable { controller.togglePlayPause() },
+                        modifier = Modifier.size(48.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (controller.isBuffering) {
-                            Material3ExpressiveLoader(
-                                size = 20.dp,
-                                color = palette.onAccentContent
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            val cx = size.width * 0.5f
+                            val cy = size.height * 0.5f
+                            val strokePx = 2.6.dp.toPx()
+                            val baseRadius = min(cx, cy) - strokePx
+                            drawCircle(
+                                color = palette.inactiveTrack.copy(alpha = 0.32f),
+                                radius = baseRadius,
+                                center = Offset(cx, cy),
+                                style = Stroke(width = strokePx)
                             )
-                        } else {
-                            Icon(
-                                imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = palette.onAccentContent,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            val prog = displayProgress.coerceIn(0f, 1f)
+                            if (prog > 0.004f) {
+                                wavyPath.reset()
+                                val totalAngle = prog * 2f * PI.toFloat()
+                                val steps = (prog * 90f).roundToInt().coerceIn(10, 90)
+                                val maxWaveAmp = 1.65.dp.toPx() * waveAmpFactor
+                                val lobeCount = 7f
+                                val fullLoop = prog >= 0.992f
+                                for (i in 0..steps) {
+                                    val t = i.toFloat() / steps.toFloat()
+                                    val theta = -PI.toFloat() * 0.5f + t * totalAngle
+                                    // Taper amplitude smoothly near open ends when partial arc so StrokeCap.Round sits flush
+                                    val endTaper = if (fullLoop) 1f else sin(t * PI.toFloat()).coerceIn(0.18f, 1f)
+                                    val r = baseRadius + maxWaveAmp * endTaper * sin(lobeCount * theta - wavePhase)
+                                    val px = cx + r * cos(theta)
+                                    val py = cy + r * sin(theta)
+                                    if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
+                                }
+                                drawPath(
+                                    path = wavyPath,
+                                    color = palette.accentContainer,
+                                    style = Stroke(
+                                        width = strokePx,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(playBtnCorner))
+                                .background(palette.accentContainer)
+                                .clickable { controller.togglePlayPause() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (controller.isBuffering) {
+                                Material3ExpressiveLoader(
+                                    size = 18.dp,
+                                    color = palette.onAccentContent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = palette.onAccentContent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -2632,17 +2677,6 @@ fun MusicMiniPlayerBar(
                     }
                 }
             }
-
-            // Material 3 LinearProgressIndicator docked directly at bottom edge
-            LinearProgressIndicator(
-                progress = { displayProgress.coerceIn(0f, 1f) },
-                color = palette.accentContainer,
-                trackColor = palette.inactiveTrack.copy(alpha = 0.35f),
-                strokeCap = StrokeCap.Round,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.5.dp)
-            )
         }
     }
 }
@@ -2745,7 +2779,7 @@ fun MusicNowPlayingSheet(
     val lyricClockState = remember(track.id) {
         mutableLongStateOf((controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L))
     }
-    LaunchedEffect(track.id, controller.isPlaying, activeModalView, lyricsLines.size) {
+    LaunchedEffect(track.id, controller.isPlaying, activeModalView, lyricsLines.size, controller.seekSequence) {
         if (activeModalView == "lyrics" && lyricsLines.isNotEmpty() && controller.isPlaying) {
             var smoothedPos = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
             var lastFrameElapsed = SystemClock.elapsedRealtime()
@@ -2775,7 +2809,7 @@ fun MusicNowPlayingSheet(
         }
     }
 
-    LaunchedEffect(controller.currentPosMs, controller.lyricsSyncOffsetMs, controller.isPlaying) {
+    LaunchedEffect(controller.currentPosMs, controller.lyricsSyncOffsetMs, controller.isPlaying, controller.seekSequence) {
         if (!controller.isPlaying) {
             lyricClockState.longValue = (controller.currentPosMs + controller.lyricsSyncOffsetMs).coerceAtLeast(0L)
         }

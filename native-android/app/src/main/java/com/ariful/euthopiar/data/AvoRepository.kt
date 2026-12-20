@@ -135,6 +135,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
+        private val sharedKitsuCache = ConcurrentHashMap<String, String>()
         private val sharedLogoCache = ConcurrentHashMap<String, List<String>>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
@@ -320,8 +321,31 @@ class AvoRepository(private val prefs: AppPreferences) {
             return candidates.toList()
         }
 
-        fun isAllowedStreamLanguage(source: StreamSource): Boolean {
-            return !source.isP2P || source.isDirectPlayable || true
+        private val disallowedForeignDubRegex = Regex(
+            "(?<![a-z0-9])(german|deutsch|french|vostfr|truefrench|spanish|espa[nñ]ol|castellano|latino|italian|portuguese|pt-br|russian|ukrainian|turkish|arabic|indonesian|thai|tamil|telugu|malayalam|kannada|marathi|punjabi)(?![a-z0-9])",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun isAllowedStreamLanguage(source: StreamSource, isAnime: Boolean = true): Boolean {
+            val lang = source.audioLanguage.trim()
+            val combined = "$lang ${source.label}".lowercase()
+            if (Regex("(?<![a-z0-9])(hindi|hin|bengali|bangla)(?![a-z0-9])|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined)) {
+                return true
+            }
+            if (Regex("(?<![a-z0-9])(english|eng|dual[\\s._-]*audio|multi[\\s._-]*audio)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(combined)) {
+                // Allow Dual/Multi/English unless explicitly marked with ONLY foreign non-target languages
+                val foreignHit = disallowedForeignDubRegex.containsMatchIn(lang)
+                if (!foreignHit) return true
+            }
+            if (isAnime && Regex("(?<![a-z0-9])(japanese|jpn|jap|sub|subbed|esub|esubs)(?![a-z0-9])|🇯🇵", RegexOption.IGNORE_CASE).containsMatchIn(combined)) {
+                if (!disallowedForeignDubRegex.containsMatchIn(lang)) return true
+            }
+            if (disallowedForeignDubRegex.containsMatchIn(lang) ||
+                (source.isP2P && disallowedForeignDubRegex.containsMatchIn(source.label))
+            ) {
+                return false
+            }
+            return true
         }
 
         private fun encode(v: String): String =
@@ -344,13 +368,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 url.contains("cncverse", true) ||
                 url.contains("desitvhub", true) ||
                 url.contains("desiflix", true) ||
-                url.contains("einthusan", true) ||
-                url.contains("mediafusion", true) ||
-                url.contains("comet", true) ||
                 url.contains("hdhub", true) ||
                 url.contains("torrentio", true) ||
+                url.contains("torrentsdb", true) ||
+                url.contains("torrentclaw", true) ||
                 url.contains("stremio", true) ||
-                url.contains("raghav-sources", true)
+                url.contains("raghav-sources", true) ||
+                url.contains("anime-kitsu", true) ||
+                url.contains("nyaa.si", true)
             val ua = if (isStremioTarget || !url.startsWith(baseUrl(), true)) {
                 PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT
             } else {
@@ -992,7 +1017,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         val imdbId: String? = null,
         val absoluteEpisode: Int? = null,
         val altSeason: Int? = null,
-        val altEpisode: Int? = null
+        val altEpisode: Int? = null,
+        val kitsuId: String? = null
     )
 
     private suspend fun resolveEpisodeMapping(
@@ -1080,6 +1106,87 @@ class AvoRepository(private val prefs: AppPreferences) {
                     imdbCache[cacheKey] = id
                     sharedImdbCache[cacheKey] = id
                     return@coroutineScope id
+                }
+            } catch (_: Exception) {
+            }
+        }
+        null
+    }
+
+    private suspend fun resolveAnimeKitsuId(item: MediaItem, imdbId: String? = null): String? = coroutineScope {
+        val cacheKey = "${item.mediaType.value}:${item.id}"
+        sharedKitsuCache[cacheKey]?.let { return@coroutineScope it }
+        val cleanTitle = item.title
+            .replace(Regex("[:\\-–—/]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleanTitle.isBlank()) return@coroutineScope null
+        val targetTokens = cleanTitle.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 && it !in setOf("the", "and", "no", "wa", "ni", "wo") }
+            .toSet()
+
+        fun matchesKitsuEntry(name: String?, metaImdb: String?, yearStr: String?): Boolean {
+            if (!imdbId.isNullOrBlank() && !metaImdb.isNullOrBlank() && imdbId.equals(metaImdb, true)) {
+                return true
+            }
+            val n = name?.lowercase()?.replace(Regex("[^a-z0-9\\s]"), " ")?.trim().orEmpty()
+            if (n.isBlank() || targetTokens.isEmpty()) return false
+            val hit = targetTokens.count { n.contains(it) }
+            if (hit < maxOf(1, (targetTokens.size * 2) / 3)) return false
+            val itemYear = item.releaseDate.take(4).toIntOrNull()
+            val mYear = yearStr?.take(4)?.toIntOrNull()
+            if (itemYear != null && mYear != null && kotlin.math.abs(itemYear - mYear) > 2) return false
+            return true
+        }
+
+        val stremioBody = getText("https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-airing/search=${encode(cleanTitle)}.json", 5)
+        if (!stremioBody.isNullOrBlank()) {
+            try {
+                val metas = JSONObject(stremioBody).optJSONArray("metas")
+                if (metas != null) {
+                    for (i in 0 until metas.length()) {
+                        val m = metas.optJSONObject(i) ?: continue
+                        val rawId = m.optString("kitsu_id").ifBlank { m.optString("id").removePrefix("kitsu:") }.trim()
+                        if (!Regex("^\\d+$").matches(rawId)) continue
+                        val aliasesArr = m.optJSONArray("aliases")
+                        val aliasHit = aliasesArr != null && (0 until aliasesArr.length()).any { idx ->
+                            matchesKitsuEntry(aliasesArr.optString(idx), m.optString("imdb_id"), m.optString("releaseInfo"))
+                        }
+                        if (aliasHit || matchesKitsuEntry(m.optString("name"), m.optString("imdb_id"), m.optString("releaseInfo"))) {
+                            sharedKitsuCache[cacheKey] = rawId
+                            return@coroutineScope rawId
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val edgeBody = getText("https://kitsu.io/api/edge/anime?filter[text]=${encode(cleanTitle)}&page[limit]=5", 5)
+        if (!edgeBody.isNullOrBlank()) {
+            try {
+                val data = JSONObject(edgeBody).optJSONArray("data")
+                if (data != null) {
+                    for (i in 0 until data.length()) {
+                        val d = data.optJSONObject(i) ?: continue
+                        val id = d.optString("id").trim()
+                        if (!Regex("^\\d+$").matches(id)) continue
+                        val attrs = d.optJSONObject("attributes") ?: continue
+                        val titlesObj = attrs.optJSONObject("titles")
+                        val canonical = attrs.optString("canonicalTitle")
+                        val enTitle = titlesObj?.optString("en").orEmpty()
+                        val enJpTitle = titlesObj?.optString("en_jp").orEmpty()
+                        val startDate = attrs.optString("startDate")
+                        if (matchesKitsuEntry(canonical, null, startDate) ||
+                            matchesKitsuEntry(enTitle, null, startDate) ||
+                            matchesKitsuEntry(enJpTitle, null, startDate)
+                        ) {
+                            sharedKitsuCache[cacheKey] = id
+                            return@coroutineScope id
+                        }
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -1210,7 +1317,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         target: ServerPickerTarget,
         imdbId: String?,
         initialMapping: EpisodeMappingInfo,
-        lazyMappingProvider: (suspend () -> EpisodeMappingInfo)? = null
+        lazyMappingProvider: (suspend () -> EpisodeMappingInfo)? = null,
+        kitsuId: String? = null
     ): List<StreamSource> {
         val season = target.seasonNumber ?: 1
         val episode = target.episodeNumber ?: 1
@@ -1231,6 +1339,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                     add(activeImdb)
                 }
             }
+            val activeKitsu = m.kitsuId?.takeIf { it.isNotBlank() } ?: kitsuId?.takeIf { it.isNotBlank() }
+            if (!activeKitsu.isNullOrBlank()) {
+                if (target.item.mediaType == MediaType.TV) {
+                    val kitsuEp = m.absoluteEpisode ?: episode
+                    add("kitsu:$activeKitsu:$kitsuEp")
+                    if (kitsuEp != episode) add("kitsu:$activeKitsu:$episode")
+                } else {
+                    add("kitsu:$activeKitsu")
+                }
+            }
             val tmdbSeg = if (target.item.mediaType == MediaType.TV) "tmdb:${target.item.id}:$season:$episode" else "tmdb:${target.item.id}"
             add(tmdbSeg)
         }.distinct()
@@ -1239,13 +1357,26 @@ class AvoRepository(private val prefs: AppPreferences) {
         val cleanBase = parts[0].replace(Regex("/manifest\\.json$", RegexOption.IGNORE_CASE), "").trimEnd('/')
         val querySuffix = if (parts.size > 1 && parts[1].isNotBlank()) "?${parts[1]}" else ""
         val isPlavio = addon.id.equals("stremio-plaviohd", true) || cleanBase.contains("plavio", true)
+        val isRaghavCatalogAddon = addon.id.equals("stremio-raghav-sources", true) || cleanBase.contains("raghav-sources", true)
+
+        if (isRaghavCatalogAddon) {
+            return queryCatalogSearchStremioAddon(
+                addon = addon,
+                cleanBase = cleanBase,
+                querySuffix = querySuffix,
+                target = target,
+                catalogId = "raghav-search",
+                season = season,
+                episode = episode
+            )
+        }
 
         fun selectCandidates(m: EpisodeMappingInfo): List<String> {
             val all = buildIdCandidates(m)
             return if (isPlavio) {
                 all.filter { it.startsWith("tt", true) || it.startsWith("tmdb:", true) }.take(4).ifEmpty { all.take(2) }
             } else {
-                all.take(4)
+                all.take(5)
             }
         }
 
@@ -1259,7 +1390,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
             "stremio-desiflix-v2", "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
-            "stremio-einthusan", "stremio-showbox", "stremio-raghav-sources", "stremio-hianime"
+            "stremio-raghav-sources"
         )
         var activeMapping = initialMapping
         val attemptedSegs = HashSet<String>()
@@ -1649,6 +1780,158 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    private suspend fun queryCatalogSearchStremioAddon(
+        addon: ProviderConfig,
+        cleanBase: String,
+        querySuffix: String,
+        target: ServerPickerTarget,
+        catalogId: String,
+        season: Int,
+        episode: Int
+    ): List<StreamSource> {
+        val stremioType = if (target.item.mediaType == MediaType.TV) "series" else "movie"
+        val cleanTitle = target.item.title
+            .replace(Regex("[:\\-–—/]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleanTitle.isBlank()) return emptyList()
+
+        val targetTokens = cleanTitle.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 && it !in setOf("the", "and", "for", "with", "part", "season") }
+        val targetNorm = cleanTitle.lowercase().replace(Regex("[^a-z0-9]"), "")
+
+        fun titleMatches(candidateName: String): Boolean {
+            val candNorm = candidateName.lowercase().replace(Regex("[^a-z0-9]"), "")
+            if (candNorm.isBlank()) return false
+            if (candNorm == targetNorm) return true
+            if (targetTokens.isEmpty()) return candNorm.contains(targetNorm) || targetNorm.contains(candNorm)
+            val candSpaced = candidateName.lowercase().replace(Regex("[^a-z0-9\\s]"), " ")
+            val matched = targetTokens.count { candSpaced.contains(it) }
+            val required = if (targetTokens.size <= 2) targetTokens.size else maxOf(2, (targetTokens.size * 2) / 3)
+            return matched >= required
+        }
+
+        val catalogUrl = "$cleanBase/catalog/$stremioType/$catalogId/search=${encode(cleanTitle)}.json$querySuffix"
+        val catBody = sharedStremioBodyCache[catalogUrl]?.takeIf {
+            System.currentTimeMillis() - it.first < STREMIO_CACHE_TTL_MS
+        }?.second ?: (getText(catalogUrl, 7) ?: getText("${baseUrl()}/api/proxy?url=${encode(catalogUrl)}", 8))
+            ?.also { sharedStremioBodyCache[catalogUrl] = System.currentTimeMillis() to it }
+            ?: return emptyList()
+
+        val matchingMetas = try {
+            val metas = JSONObject(catBody).optJSONArray("metas") ?: return emptyList()
+            buildList {
+                for (i in 0 until metas.length()) {
+                    val m = metas.optJSONObject(i) ?: continue
+                    val id = m.optString("id").trim()
+                    val name = m.optString("name").trim()
+                    if (id.isNotBlank() && titleMatches(name)) {
+                        add(id to name)
+                    }
+                }
+            }.take(2)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        if (matchingMetas.isEmpty()) return emptyList()
+
+        val out = mutableListOf<StreamSource>()
+        for ((metaId, _) in matchingMetas) {
+            var streamTargetId = metaId
+            if (target.item.mediaType == MediaType.TV) {
+                val metaUrl = "$cleanBase/meta/$stremioType/${encode(metaId)}.json$querySuffix"
+                val metaBody = getText(metaUrl, 7) ?: getText("${baseUrl()}/api/proxy?url=${encode(metaUrl)}", 8)
+                if (!metaBody.isNullOrBlank()) {
+                    runCatching {
+                        val videos = JSONObject(metaBody).optJSONObject("meta")?.optJSONArray("videos")
+                        if (videos != null) {
+                            var matchedEpId: String? = null
+                            for (vIdx in 0 until videos.length()) {
+                                val v = videos.optJSONObject(vIdx) ?: continue
+                                val vSeason = v.optInt("season", 1)
+                                val vEp = v.optInt("episode", v.optInt("number", -1))
+                                val vId = v.optString("id").trim()
+                                if (vId.isNotBlank() && vSeason == season && vEp == episode) {
+                                    matchedEpId = vId
+                                    break
+                                }
+                                if (matchedEpId == null && vId.isNotBlank() && vEp == episode && season == 1) {
+                                    matchedEpId = vId
+                                }
+                            }
+                            if (!matchedEpId.isNullOrBlank()) {
+                                streamTargetId = matchedEpId
+                            }
+                        }
+                    }
+                }
+            }
+            val streamUrl = "$cleanBase/stream/$stremioType/${encode(streamTargetId)}.json$querySuffix"
+            val streamBody = getText(streamUrl, 8) ?: getText("${baseUrl()}/api/proxy?url=${encode(streamUrl)}", 9)
+            if (streamBody.isNullOrBlank()) continue
+            runCatching {
+                val arr = JSONObject(streamBody).optJSONArray("streams") ?: return@runCatching
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    var rawUrl = s.optString("url").trim()
+                    if (rawUrl.isBlank() || !rawUrl.startsWith("http", true)) continue
+                    val name = s.optString("name")
+                    val title = s.optString("title").ifBlank { s.optString("description") }
+                    val combined = "$name $title $rawUrl"
+                    val quality = when {
+                        Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "4K"
+                        Regex("1080p|fhd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "1080p"
+                        Regex("720p|hd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "720p"
+                        Regex("480p|sd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "480p"
+                        else -> "1080p"
+                    }
+                    val lang = detectAudioLanguageLabel(combined, addon.name).let {
+                        if (it == "Original" && Regex("\\bsub\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined)) "Japanese"
+                        else if (it == "Original" && Regex("\\bdub\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined)) "English"
+                        else it
+                    }
+                    val headersMap = mutableMapOf<String, String>()
+                    s.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { hObj ->
+                        val keys = hObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = hObj.optString(k)
+                            if (v.isNotBlank()) headersMap[k] = v
+                        }
+                    }
+                    val isHls = rawUrl.contains(".m3u8", true) || rawUrl.contains("/m3u8", true) ||
+                        Regex("\\bhls\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+                    val cleanPath = rawUrl.substringBefore("?").lowercase()
+                    val fmt = when {
+                        isHls -> "hls"
+                        cleanPath.endsWith(".mp4") -> "mp4"
+                        else -> ""
+                    }
+                    val finalUrl = wrapStreamProxyIfNeeded(rawUrl, headersMap, forceRemux = false, isHevc = false, preferredAudioLang = lang)
+                    out.add(
+                        StreamSource(
+                            id = "stremio-${addon.id}-${out.size}",
+                            providerName = addon.name,
+                            label = title.ifBlank { name }.ifBlank { "${addon.name} · $quality" }.replace("\n", " · ").take(108),
+                            quality = quality,
+                            url = finalUrl,
+                            format = fmt,
+                            audioLanguage = lang,
+                            isDirectPlayable = true,
+                            isVerified = true,
+                            headers = headersMap,
+                            note = "Stremio · ${addon.name}",
+                            isP2P = false
+                        )
+                    )
+                }
+            }
+        }
+        return out.distinctBy { it.url }
+    }
+
     private suspend fun fetchCloudStreamPluginsForRepo(repo: ProviderConfig): List<CloudStreamPluginMeta> {
         val now = System.currentTimeMillis()
         csPluginCache[repo.manifestUrl]?.let { (fetchedAt, cached) ->
@@ -1849,18 +2132,22 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val priorityAddonOrder = listOf(
-            "stremio-desiflix-v2", "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
-            "stremio-plaviohd", "stremio-einthusan", "stremio-raghav-sources", "stremio-showbox",
-            "stremio-hianime", "stremio-mediafusion", "stremio-torrentio", "stremio-comet",
-            "stremio-torrentsdb", "stremio-syncler-knaben", "stremio-weyd-solidtorrents",
-            "stremio-kodi-bitsearch", "stremio-torrentclaw", "stremio-ytztvio", "stremio-peerflix"
+            "stremio-plaviohd", "stremio-desiflix-v2", "stremio-desiflix", "stremio-hdhub",
+            "stremio-cncverse", "stremio-raghav-sources", "stremio-torrentio", "stremio-torrentclaw",
+            "stremio-torrentsdb", "stremio-kodi-nyaa", "stremio-syncler-knaben",
+            "stremio-weyd-solidtorrents", "stremio-kodi-bitsearch"
         )
         val synclerWeydKodiIds = setOf(
             "stremio-syncler-knaben",
             "stremio-weyd-solidtorrents",
-            "stremio-kodi-bitsearch"
+            "stremio-kodi-bitsearch",
+            "stremio-kodi-nyaa"
         )
-        val deprecatedAddonHosts = setOf("nuviostreams.hayd.uk", "webstreamr.hayd.uk", "webstreamrmbg")
+        val deprecatedAddonHosts = setOf(
+            "nuviostreams.hayd.uk", "webstreamr.hayd.uk", "webstreamrmbg",
+            "bollywood-streams.onrender.com", "streamio-hianime.onrender.com",
+            "ytztvio.onrender.com", "einthusan.asaddon.com"
+        )
         val enabledStremio = (DefaultProviders.STREMIO_ADDONS + customProviders)
             .filter { addon ->
                 addon.kind == ProviderKind.STREMIO &&
@@ -1874,8 +2161,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         val directStremioIds = setOf(
             "stremio-plaviohd", "stremio-cncverse", "stremio-desiflix-v2", "stremio-desiflix",
-            "stremio-hdhub", "stremio-einthusan", "stremio-raghav-sources", "stremio-showbox",
-            "stremio-hianime"
+            "stremio-hdhub", "stremio-raghav-sources"
         )
         val directStremioAddons = enabledStremio.filter { addon ->
             (addon.id !in synclerWeydKodiIds) && (
@@ -1905,7 +2191,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         suspend fun emitBatch(newSources: List<StreamSource>, newSubs: List<SubtitleTrack>, forceEmit: Boolean = false) {
             val allowedSources = newSources.filter {
-                isAllowedStreamLanguage(it) && (allowTorrentSources || !it.isP2P)
+                isAllowedStreamLanguage(it, isAnimeMedia) && (allowTorrentSources || !it.isP2P)
             }
             if (!forceEmit && allowedSources.isEmpty() && newSubs.isEmpty()) return
             val snapshot = mutex.withLock {
@@ -1931,21 +2217,24 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         coroutineScope {
-            // Resolve IMDb ID immediately so PALVIO HD & Direct Providers fire without waiting for episode mapping
+            // Resolve IMDb ID & Anime Kitsu ID in parallel so direct providers fire immediately
             val imdbJob = async { resolveImdbId(item) }
+            val kitsuJob = if (isAnimeMedia) async { resolveAnimeKitsuId(item, item.imdbId) } else null
             val epMappingJob = if (item.mediaType == MediaType.TV) {
                 async {
                     val resolvedImdb = imdbJob.await()
-                    resolveEpisodeMapping(item, resolvedImdb, season, episode)
+                    val base = resolveEpisodeMapping(item, resolvedImdb, season, episode)
+                    val resolvedKitsu = kitsuJob?.await()
+                    if (resolvedKitsu != null) base.copy(kitsuId = resolvedKitsu) else base
                 }
             } else null
 
             // Wave 0 (Highest Priority): Fire PALVIO HD IMMEDIATELY at t=0ms with tmdb: or cached IMDb,
-            // and supply lazyMappingProvider so both Movies and TV automatically retry with tt<imdbId> once imdbJob resolves!
+            // and supply lazyMappingProvider so both Movies and TV automatically retry with tt<imdbId>/kitsu: once ready!
             val sharedLazyMapping: (suspend () -> EpisodeMappingInfo) = if (epMappingJob != null) {
                 { epMappingJob.await() }
             } else {
-                { EpisodeMappingInfo(imdbId = imdbJob.await()) }
+                { EpisodeMappingInfo(imdbId = imdbJob.await(), kitsuId = kitsuJob?.await()) }
             }
             if (directStremioAddons.isNotEmpty()) {
                 val plavioAddons = directStremioAddons.filter {
@@ -2067,11 +2356,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 3: P2P Torrent Addons (MediaFusion, Torrentio, Comet, TorrentsDB, Peerflix, etc.)
+            // Wave 3: P2P Torrent Addons (Torrentio, TorrentClaw, TorrentsDB) with IMDb + Kitsu anime IDs
             if (torrentStremioAddons.isNotEmpty()) {
                 launch {
                     val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
-                    val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
+                    val resolvedKitsu = kitsuJob?.await()
+                    val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb, kitsuId = resolvedKitsu)
                     val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
                         { epMappingJob.await() }
                     } else null
@@ -2079,7 +2369,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     torrentStremioAddons.map { addon ->
                         async {
                             stremioGate.withPermit {
-                                val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, lazyEpMap)
+                                val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, lazyEpMap, resolvedKitsu)
                                 if (list.isNotEmpty()) {
                                     emitBatch(list, emptyList())
                                 }
@@ -2089,7 +2379,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 3B: Syncler / Weyd / Kodi OpenScrapers JSON APIs (Knaben, SolidTorrents, BitSearch)
+            // Wave 3B: Syncler / Weyd / Kodi OpenScrapers JSON & RSS APIs (Knaben, SolidTorrents, BitSearch, Nyaa.si)
             if (allowTorrentSources && enabledCustomScrapers.isNotEmpty()) {
                 launch {
                     val initialEpMap = if (epMappingJob != null) {
@@ -2102,7 +2392,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         season = season,
                         episode = episode,
                         mapping = initialEpMap,
-                        enabledIds = enabledCustomScrapers.map { it.id }.toSet()
+                        enabledIds = enabledCustomScrapers.map { it.id }.toSet(),
+                        isAnimeMedia = isAnimeMedia
                     )
                     if (scraperSources.isNotEmpty()) {
                         emitBatch(scraperSources, emptyList())
@@ -2136,7 +2427,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         season: Int,
         episode: Int,
         mapping: EpisodeMappingInfo,
-        enabledIds: Set<String>
+        enabledIds: Set<String>,
+        isAnimeMedia: Boolean = false
     ): List<StreamSource> = coroutineScope {
         if (!prefs.isAllowP2pEnabled()) return@coroutineScope emptyList()
         val rawTitle = item.title
@@ -2148,12 +2440,22 @@ class AvoRepository(private val prefs: AppPreferences) {
         val year = item.releaseDate.take(4).takeIf { it.length == 4 }.orEmpty()
         val sPad = season.toString().padStart(2, '0')
         val ePad = episode.toString().padStart(2, '0')
-        val primaryQuery = if (item.mediaType == MediaType.TV) {
-            "$rawTitle S${sPad}E${ePad} Hindi"
+        val absPad = mapping.absoluteEpisode?.toString()?.padStart(2, '0')
+        val epQuery = if (item.mediaType == MediaType.TV) "$rawTitle S${sPad}E${ePad}" else listOf(rawTitle, year).filter { it.isNotBlank() }.joinToString(" ")
+        val hindiEpQuery = "$epQuery Hindi"
+        val animeAbsQuery = if (item.mediaType == MediaType.TV) {
+            listOfNotNull(
+                if (absPad != null) "$rawTitle $absPad" else null,
+                "$rawTitle $ePad"
+            ).firstOrNull() ?: epQuery
         } else {
-            listOf(rawTitle, year, "Hindi").filter { it.isNotBlank() }.joinToString(" ")
+            epQuery
         }
-        val broadQuery = "$rawTitle Hindi"
+        val queryList = if (isAnimeMedia) {
+            listOf(epQuery, animeAbsQuery, hindiEpQuery).distinct()
+        } else {
+            listOf(hindiEpQuery, epQuery, "$rawTitle Hindi").distinct()
+        }
 
         val titleTokens = rawTitle.lowercase()
             .replace(Regex("[^a-z0-9\\s]"), " ")
@@ -2207,7 +2509,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             rawHash: String,
             magnetUri: String,
             bytes: Long,
-            seeders: Int
+            seeders: Int,
+            sizeOverrideLabel: String? = null
         ): StreamSource? {
             val hexHash = normalizeInfoHashToHex(
                 rawHash.ifBlank {
@@ -2253,7 +2556,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     append("&lang=${encode(firstLang)}")
                 }
             }
-            val sizeStr = formatScraperBytesLabel(bytes)
+            val sizeStr = sizeOverrideLabel?.takeIf { it.isNotBlank() } ?: formatScraperBytesLabel(bytes)
             val seedTag = if (seeders > 0) " · 👤 $seeders" else ""
             val cleanDisplay = torrentTitle.replace("\n", " ").take(96)
             return StreamSource(
@@ -2277,9 +2580,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         if ("stremio-syncler-knaben" in enabledIds) {
             jobs.add(async {
-                val queries = listOf(primaryQuery, broadQuery).distinct()
                 val out = mutableListOf<StreamSource>()
-                for (q in queries) {
+                for (q in queryList) {
                     val payload = JSONObject().apply {
                         put("search_field", "title")
                         put("search_type", "100%")
@@ -2319,9 +2621,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         if ("stremio-weyd-solidtorrents" in enabledIds) {
             jobs.add(async {
-                val queries = listOf(primaryQuery, broadQuery).distinct()
                 val out = mutableListOf<StreamSource>()
-                for (q in queries) {
+                for (q in queryList) {
                     val url = "https://solidtorrents.to/api/v1/search?q=${encode(q)}&sort=seeders"
                     val body = getText(url, 7) ?: continue
                     try {
@@ -2349,9 +2650,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         if ("stremio-kodi-bitsearch" in enabledIds) {
             jobs.add(async {
-                val queries = listOf(primaryQuery, broadQuery).distinct()
                 val out = mutableListOf<StreamSource>()
-                for (q in queries) {
+                for (q in queryList) {
                     val url = "https://bitsearch.to/api/v1/search?q=${encode(q)}"
                     val body = getText(url, 7) ?: continue
                     try {
@@ -2374,6 +2674,48 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
                 out.take(10)
+            })
+        }
+
+        if ("stremio-kodi-nyaa" in enabledIds && isAnimeMedia) {
+            jobs.add(async {
+                val out = mutableListOf<StreamSource>()
+                val nyaaQueries = listOf(epQuery, animeAbsQuery).distinct()
+                val itemRegex = Regex("<item>([\\s\\S]*?)</item>")
+                val titleRegex = Regex("<title>([^<]+)</title>")
+                val hashRegex = Regex("<nyaa:infoHash>([a-fA-F0-9]{40})</nyaa:infoHash>")
+                val seedRegex = Regex("<nyaa:seeders>(\\d+)</nyaa:seeders>")
+                val sizeRegex = Regex("<nyaa:size>([^<]+)</nyaa:size>")
+
+                for (q in nyaaQueries) {
+                    val url = "https://nyaa.si/?page=rss&q=${encode(q)}&c=1_2&f=0"
+                    val xml = getText(url, 7) ?: getText("${baseUrl()}/api/proxy?url=${encode(url)}", 8) ?: continue
+                    var idx = 0
+                    for (itemMatch in itemRegex.findAll(xml)) {
+                        val block = itemMatch.groupValues[1]
+                        val tTitle = titleRegex.find(block)?.groupValues?.getOrNull(1)
+                            ?.replace("&amp;", "&")?.replace("&#34;", "\"")?.replace("&quot;", "\"")?.trim()
+                            ?: continue
+                        val infoHash = hashRegex.find(block)?.groupValues?.getOrNull(1) ?: continue
+                        val seeders = seedRegex.find(block)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                        if (seeders <= 0) continue
+                        val sizeStr = sizeRegex.find(block)?.groupValues?.getOrNull(1)?.trim()
+                        buildTorrentStreamSource(
+                            idx = idx++,
+                            scraperId = "nyaa",
+                            providerLabel = "Nyaa.si Anime (Kodi)",
+                            torrentTitle = tTitle,
+                            rawHash = infoHash,
+                            magnetUri = "",
+                            bytes = 0L,
+                            seeders = seeders,
+                            sizeOverrideLabel = sizeStr
+                        )?.let { out.add(it) }
+                        if (out.size >= 10) break
+                    }
+                    if (out.isNotEmpty()) break
+                }
+                out.sortedByDescending { it.seeders ?: 0 }.take(10)
             })
         }
 

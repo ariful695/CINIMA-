@@ -611,8 +611,8 @@ suspend fun resolveBestAutoplayStream(
 
 private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(650, TimeUnit.MILLISECONDS)
-        .readTimeout(650, TimeUnit.MILLISECONDS)
+        .connectTimeout(420, TimeUnit.MILLISECONDS)
+        .readTimeout(420, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -621,8 +621,12 @@ private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): 
     }.take(3)
     if (targets.isEmpty()) return@coroutineScope candidates
 
-    val probedMap = targets.map { (idx, src) ->
-        async(Dispatchers.IO) {
+    val topTargetIdx = targets.first().index
+    val completed = java.util.concurrent.ConcurrentHashMap<Int, StreamSource>()
+    val firstWinner = CompletableDeferred<Unit>()
+
+    val jobs = targets.map { (idx, src) ->
+        launch(Dispatchers.IO) {
             val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(src.url, src.headers)
             val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
             val timing = ProbeTiming()
@@ -675,19 +679,32 @@ private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): 
             } catch (_: Exception) {
                 src.copy(isReachable = false)
             }
-            idx to updated
+            completed[idx] = updated
+            // Fast-winner exit: if highest-priority candidate #0 is reachable, or all probes finished, or #0 failed & another reachable mirror succeeded
+            val topFinished = completed[topTargetIdx]
+            if ((idx == topTargetIdx && updated.isReachable == true) ||
+                (topFinished?.isReachable == false && updated.isReachable == true) ||
+                completed.size >= targets.size
+            ) {
+                firstWinner.complete(Unit)
+            }
         }
-    }.awaitAll().toMap()
+    }
 
-    candidates.mapIndexed { idx, src -> probedMap[idx] ?: src }
+    withTimeoutOrNull(460L) {
+        firstWinner.await()
+    }
+    jobs.forEach { it.cancel() }
+
+    candidates.mapIndexed { idx, src -> completed[idx] ?: src }
 }
 
 private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 380L,
-    directFallbackTimeoutMs: Long = 160L,
+    plavioWaitTimeoutMs: Long = 280L,
+    directFallbackTimeoutMs: Long = 120L,
     initialSourceTimeoutMs: Long = 8_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
@@ -707,9 +724,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val startedAt = System.currentTimeMillis()
     var firstSourceAt: Long? = null
-    var firstHindiDirectAt: Long? = null
-    val settlePreferredMs = directFallbackTimeoutMs.coerceIn(100L, 240L)
-    val maxFastSiblingWaitMs = plavioWaitTimeoutMs.coerceIn(220L, 420L)
+    var prewarmedUrl: String? = null
     try {
         while (true) {
             val directAllowedNow = latest.sources.filter {
@@ -717,14 +732,14 @@ private suspend fun resolveBestAutoplayStreamUncached(
             }
             val hasAnyDirect = directAllowedNow.isNotEmpty()
             val now = System.currentTimeMillis()
-            // Instantly play on the first available fast direct stream (any language) with minimal coalesce window
-            if (hasAnyDirect && firstSourceAt != null && now - firstSourceAt >= 35L) {
+            // Start immediately with minimal coalesce window once first fast direct stream arrives
+            if (hasAnyDirect && firstSourceAt != null && now - firstSourceAt >= 20L) {
                 break
             }
             if (hasAnyDirect && latest.plavioCompleted) {
                 break
             }
-            val deadline = if (directAllowedNow.isEmpty()) startedAt + initialSourceTimeoutMs else (firstSourceAt ?: now) + 100L
+            val deadline = if (directAllowedNow.isEmpty()) startedAt + initialSourceTimeoutMs else (firstSourceAt ?: now) + 70L
             val remaining = deadline - now
             if (remaining <= 0L) break
             val next = withTimeoutOrNull(remaining) {
@@ -734,8 +749,22 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val nextDirect = next.sources.filter {
                 AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable
             }
-            if (firstSourceAt == null && nextDirect.isNotEmpty()) {
-                firstSourceAt = System.currentTimeMillis()
+            if (nextDirect.isNotEmpty()) {
+                if (firstSourceAt == null) {
+                    firstSourceAt = System.currentTimeMillis()
+                }
+                // Warm up TCP/TLS + HLS manifest/first segment in parallel right on first emission
+                if (prewarmedUrl == null) {
+                    val topDirect = rankAutoplaySources(
+                        nextDirect,
+                        preferHindi = nextDirect.any(::hasHindiAudio),
+                        preferredQuality = preferredQuality
+                    ).firstOrNull()
+                    if (topDirect != null && topDirect.url.startsWith("http", true)) {
+                        prewarmedUrl = topDirect.url
+                        StreamingPlaybackCacheManager.prebufferHeadAsync(topDirect.url, topDirect.headers)
+                    }
+                }
             }
         }
     } finally {

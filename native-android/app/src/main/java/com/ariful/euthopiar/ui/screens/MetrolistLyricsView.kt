@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -758,13 +759,14 @@ private fun MetrolistLyricRow(
         }
     }
 
-    val isFinishing by remember(isActive) {
+    val isFinishing by remember(line.timeMs) {
         derivedStateOf { hasRealWordSync && !isActive && wasActiveOnce && exitColorFade.value < 0.999f }
     }
     val useActiveWordCanvas = hasRealWordSync && (isActive || isFinishing)
 
-    val clusters = remember(preparedBase, useActiveWordCanvas) {
-        if (useActiveWordCanvas) {
+    // Pre-compute word clusters once per prepared line so activation never stutters on layout measurement
+    val clusters = remember(preparedBase, hasRealWordSync) {
+        if (hasRealWordSync) {
             buildWordClusters(
                 base = preparedBase,
                 style = lyricStyle,
@@ -787,6 +789,21 @@ private fun MetrolistLyricRow(
         },
         animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "mlLineAlpha"
+    )
+    val lineScale by animateFloatAsState(
+        targetValue = when {
+            isActive && !isBg -> 1.055f
+            isActive -> 1.03f
+            else -> 0.975f
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 320f),
+        label = "mlLineScale"
+    )
+    val liftTargetPx = with(density) { if (isActive) (-2.5).dp.toPx() else 0f }
+    val lineLiftPx by animateFloatAsState(
+        targetValue = liftTargetPx,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 340f),
+        label = "mlLineLift"
     )
 
     val unlitColor = remember(litColor, isBg) {
@@ -814,20 +831,59 @@ private fun MetrolistLyricRow(
                 .height(heightDp)
         ) {
             if (!useActiveWordCanvas || clusters.isEmpty()) {
-                val layoutW = preparedBase.fullLayout.size.width.toFloat()
+                val layoutW = preparedBase.fullLayout.size.width.toFloat().coerceAtLeast(1f)
+                val layoutH = preparedBase.fullLayout.size.height.toFloat().coerceAtLeast(1f)
                 val horizontalOffset = ((size.width - layoutW) * 0.5f).coerceAtLeast(0f)
-                if (isActive) {
-                    drawText(
-                        textLayoutResult = preparedBase.fullLayout,
-                        color = glowTint.copy(alpha = 0.16f),
-                        topLeft = Offset(horizontalOffset, extraPadPx + 1.5f)
-                    )
+                val posMs = clockPosMsProvider()
+                val lineSpanMs = (nextLineTimeMs - line.timeMs).coerceAtLeast(400L).toFloat()
+                val lineProgress = if (isActive) ((posMs - line.timeMs).toFloat() / lineSpanMs).coerceIn(0f, 1f) else 1f
+                val pivot = Offset(size.width * 0.5f, size.height * 0.5f)
+                withTransform({
+                    translate(0f, lineLiftPx)
+                    scale(lineScale, lineScale, pivot = pivot)
+                }) {
+                    if (isActive) {
+                        drawText(
+                            textLayoutResult = preparedBase.fullLayout,
+                            color = glowTint.copy(alpha = 0.14f + 0.10f * lineProgress),
+                            topLeft = Offset(horizontalOffset, extraPadPx + 1.5f)
+                        )
+                        val feather = max(24f, layoutW * 0.18f)
+                        val activeBrush = if (preparedBase.lineCount <= 1) {
+                            val edgeX = horizontalOffset - feather * 0.5f + (layoutW + feather) * lineProgress
+                            Brush.linearGradient(
+                                0.0f to litColor,
+                                0.25f to litColor,
+                                0.85f to litColor.copy(alpha = 0.50f),
+                                1.0f to litColor.copy(alpha = 0.50f),
+                                start = Offset(edgeX - feather * 0.5f, 0f),
+                                end = Offset(edgeX + feather * 0.5f, 0f)
+                            )
+                        } else {
+                            val edgeY = extraPadPx - feather * 0.4f + (layoutH + feather * 0.8f) * lineProgress
+                            Brush.verticalGradient(
+                                0.0f to litColor,
+                                0.30f to litColor,
+                                0.85f to litColor.copy(alpha = 0.55f),
+                                1.0f to litColor.copy(alpha = 0.55f),
+                                startY = edgeY - feather * 0.5f,
+                                endY = edgeY + feather * 0.5f
+                            )
+                        }
+                        drawText(
+                            textLayoutResult = preparedBase.fullLayout,
+                            brush = activeBrush,
+                            topLeft = Offset(horizontalOffset, extraPadPx),
+                            shadow = ClearTextShadow
+                        )
+                    } else {
+                        drawText(
+                            textLayoutResult = preparedBase.fullLayout,
+                            color = litColor.copy(alpha = lineAlpha),
+                            topLeft = Offset(horizontalOffset, extraPadPx)
+                        )
+                    }
                 }
-                drawText(
-                    textLayoutResult = preparedBase.fullLayout,
-                    color = litColor.copy(alpha = lineAlpha),
-                    topLeft = Offset(horizontalOffset, extraPadPx)
-                )
                 return@Canvas
             }
 

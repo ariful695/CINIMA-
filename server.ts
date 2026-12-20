@@ -174,7 +174,11 @@ const DISALLOWED_SERVER_LANGS = new Set([
   'indonesian', 'thai', 'chinese',
 ]);
 
-function isAllowedServerStreamLangs(langs: string[], textHint = ''): boolean {
+function isAllowedServerStreamLangs(
+  langs: string[],
+  textHint = '',
+  allowJapanese = false
+): boolean {
   const combined = `${langs.join(' ')} ${textHint}`.trim();
   const detectedFromHint = detectAllLanguagesInText(combined);
   const allLangs = Array.from(
@@ -183,10 +187,23 @@ function isAllowedServerStreamLangs(langs: string[], textHint = ''): boolean {
   if (allLangs.includes('hindi') || allLangs.includes('bengali')) {
     return true;
   }
+  if (allowJapanese && allLangs.includes('japanese')) {
+    const blockedNonTarget = allLangs.filter(
+      (l) => l !== 'japanese' && DISALLOWED_SERVER_LANGS.has(l)
+    );
+    if (blockedNonTarget.length === 0) return true;
+  }
   if (allLangs.some((l) => DISALLOWED_SERVER_LANGS.has(l))) {
     return false;
   }
-  if (/(?<![a-z0-9])(dual|multi)(?:[\s._-]?(?:audio|lang|language))?(?![a-z0-9])|\+/i.test(combined)) {
+  const hasExplicitDualMulti = /(?<![a-z0-9])(dual|multi)(?:[\s._-]?(?:audio|lang|language))?(?![a-z0-9])|\+/i.test(combined);
+  if (hasExplicitDualMulti) {
+    // Allow Dual/Multi Audio when English or (for anime) Japanese is present, or no disallowed dub is detected
+    const hasPreferredBase =
+      allLangs.includes('english') ||
+      allLangs.includes('english (dub)') ||
+      (allowJapanese && allLangs.includes('japanese'));
+    if (hasPreferredBase || allowJapanese) return true;
     return false;
   }
   return true;
@@ -894,8 +911,11 @@ function isStreamTitleRelevant(
   if (expectedTokens.length > 0 && candidateTokens.length >= 1) {
     const genericPrefixes = new Set([
       scraperId.toLowerCase(),
-      'vidrock', 'castle', 'netmirror', 'desiflix', 'moviebox', 'hdhub4u', '4khdhub',
+      'vidrock', 'castle', 'netmirror', 'desiflix', 'moviebox', 'hdhub4u', '4khdhub', 'hdhub',
       'vegamovies', 'moviesdrive', 'moviesmod', 'torrentio',
+      'anikage', 'anikoto', 'reanime', 'anizen', 'anilight', 'kurage', 'anizone',
+      'toonstream', 'animesalt', 'animeworld', 'animedekho', 'animepahe',
+      'megaplay', 'softsub', 'hardsub', 'adaptive', 'koto', 'flixcloud', 'satella', 'bakayaro',
       'stream', 'server', 'direct', 'mirror', 'watch', 'master', 'index', 'video',
       'playlist', 'shared', 'vip', 'fast', 'proxy', 'cloud', 'link', 'play', 'cdn',
       'hindi', 'english', 'bengali', 'tamil', 'telugu', 'malayalam', 'japanese', 'korean',
@@ -6857,15 +6877,17 @@ async function startServer() {
 
               const isHls =
                 streamUrl.toLowerCase().includes('.m3u8') ||
-                rawText.toUpperCase().includes('M3U8');
+                /\/m3u8(?:\/|\?|$)/i.test(streamUrl) ||
+                /\b(?:m3u8|hls)\b/i.test(rawText);
 
               const isExplicitMp4Cdn =
-                /\.(mp4|m4v)(\?|$)/i.test(streamUrl) ||
-                /(?:pixeldrain\.|sssrr\.org|googleusercontent\.)/i.test(streamUrl) ||
-                /\.mp4(?![a-z0-9])/i.test(`${raw.name || ''} ${raw.title || ''} ${hintFilename}`);
+                !isHls &&
+                (/\.(mp4|m4v)(\?|$)/i.test(streamUrl) ||
+                  /(?:pixeldrain\.|sssrr\.org|googleusercontent\.|flixcloud\.)/i.test(streamUrl) ||
+                  /\.mp4(?![a-z0-9])/i.test(`${raw.name || ''} ${raw.title || ''} ${hintFilename}`));
 
               const isHevc = /(?<![a-z0-9])(x265|hevc|10bit)(?![a-z0-9])/i.test(rawText);
-              // Android ExoPlayer plays H.264/HEVC MP4 hardware-natively; never wrap explicit MP4/PixelDrain/AnimeSalt/ToonStream CDNs into ffmpeg remux=1
+              // Android ExoPlayer plays H.264/HEVC MP4 hardware-natively; never wrap explicit MP4/PixelDrain/HLS CDNs into ffmpeg remux=1
               const isLikelyMkvOrUnsupportedCodec =
                 !isHls &&
                 !isExplicitMp4Cdn &&
@@ -7131,13 +7153,15 @@ async function startServer() {
 
           const ct = (probeRes.headers.get('content-type') || '').toLowerCase();
           const isSlowValidCdnHost =
-            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.)/i.test(
+            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fcxmb\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.|flixcloud\.|bakayaro\.|satella\.|anikage\.|anikoto\.|reanime\.|anilight\.|megacloud\.|rabbitstream\.)/i.test(
               cand._rawUrl
-            ) || isHindiSource(cand);
+            ) ||
+            isHindiSource(cand) ||
+            isAnimationOrAnime;
           if (probeRes.status >= 400 || ct.includes('text/html') || ct.includes('application/json')) {
             void probeRes.body?.cancel().catch(() => {});
-            // Server-IP 403/429 WAF challenges on known Hindi direct CDNs (e.g. DesiFlix fyvio / AnimeSalt) still work from mobile client IPs
-            if ((probeRes.status === 403 || probeRes.status === 429) && isSlowValidCdnHost && isHindiSource(cand)) {
+            // Server-IP 403/429 WAF challenges on known direct/anime CDNs still work from mobile client IPs with headers
+            if ((probeRes.status === 403 || probeRes.status === 429) && isSlowValidCdnHost) {
               timedOutFallbackOk.add(cand.id);
               return;
             }
@@ -7303,7 +7327,7 @@ async function startServer() {
             }
 
             const firstSegUrl = new URL(firstSegLine, mediaBaseUrl).toString();
-            const segRes = await fetch(firstSegUrl, {
+            let segRes = await fetch(firstSegUrl, {
               headers: {
                 'User-Agent': DEFAULT_UA,
                 ...(cand._rawHeaders || {}),
@@ -7312,9 +7336,24 @@ async function startServer() {
               redirect: 'follow',
               signal: AbortSignal.timeout(isFastLane ? 1800 : 2400),
             });
+            if ((segRes.status === 403 || segRes.status === 405 || segRes.status === 416)) {
+              void segRes.body?.cancel().catch(() => {});
+              segRes = await fetch(firstSegUrl, {
+                headers: {
+                  'User-Agent': DEFAULT_UA,
+                  ...(cand._rawHeaders || {}),
+                },
+                redirect: 'follow',
+                signal: AbortSignal.timeout(isFastLane ? 1800 : 2400),
+              });
+            }
             const segCt = (segRes.headers.get('content-type') || '').toLowerCase();
             if (segRes.status >= 400 || segCt.includes('text/html') || segCt.includes('application/json')) {
               void segRes.body?.cancel().catch(() => {});
+              if ((segRes.status === 403 || segRes.status === 429) && isSlowValidCdnHost) {
+                timedOutFallbackOk.add(cand.id);
+                return;
+              }
               rejectedUrls.add(cand.id);
               return;
             }
@@ -7381,11 +7420,13 @@ async function startServer() {
             (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
             /timeout|aborted|terminated|econnreset|etimedout/i.test(errMsg);
           const isSlowValidCdn =
-            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.)/i.test(
+            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fcxmb\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.|flixcloud\.|bakayaro\.|satella\.|anikage\.|anikoto\.|reanime\.|anilight\.|megacloud\.|rabbitstream\.)/i.test(
               cand._rawUrl
-            ) || isHindiSource(cand);
+            ) ||
+            isHindiSource(cand) ||
+            isAnimationOrAnime;
           if (isTimeoutErr && isSlowValidCdn) {
-            // Slow-TTFB Hindi/direct CDNs (e.g. G-Direct, AnimeSalt sssrr.org, Castle hscow) can exceed probe window under batch concurrency; do not drop them on timeout
+            // Slow-TTFB Hindi/anime direct CDNs can exceed probe window under batch concurrency; do not drop them on timeout
             timedOutFallbackOk.add(cand.id);
           } else {
             rejectedUrls.add(cand.id);
@@ -7419,8 +7460,8 @@ async function startServer() {
         probedOk.size === 0 && timedOutFallbackOk.size === 0 && preferredUnrejected.length > 0;
       const unprobedHindiFallbackIds = new Set(
         preferredUnrejected
-          .filter((c) => !attemptedProbeIds.has(c.id) && isHindiSource(c))
-          .slice(0, 12)
+          .filter((c) => !attemptedProbeIds.has(c.id) && (isHindiSource(c) || isAnimationOrAnime))
+          .slice(0, 14)
           .map((c) => c.id)
       );
       const poolToExpand = useFallbackUnverified
@@ -7469,7 +7510,9 @@ async function startServer() {
       }
 
       const verifiedSources = expandedCandidates
-        .filter((c) => isAllowedServerStreamLangs([c.audioLanguage, ...c._detectedLangs], c.label))
+        .filter((c) =>
+          isAllowedServerStreamLangs([c.audioLanguage, ...c._detectedLangs], c.label, isAnimationOrAnime)
+        )
         .sort((a, b) => {
           const langDiff = languagePriority(a.audioLanguage) - languagePriority(b.audioLanguage);
           if (langDiff !== 0) return langDiff;
@@ -7751,7 +7794,7 @@ async function startServer() {
         /bangla|bengali|bdix|redowan/i.test(name);
 
       const allowedRawCandidates = rawCandidates.filter((c) =>
-        isAllowedServerStreamLangs([c.audioLanguage || ''], c.label || '')
+        isAllowedServerStreamLangs([c.audioLanguage || ''], c.label || '', isAnime)
       );
       if (allowedRawCandidates.length === 0) {
         return res.json({

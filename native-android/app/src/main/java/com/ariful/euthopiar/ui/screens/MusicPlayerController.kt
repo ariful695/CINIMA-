@@ -123,6 +123,8 @@ class MusicPlayerController(
         private set
     var lyricsSyncOffsetMs by mutableLongStateOf(0L)
         private set
+    var seekSequence by mutableIntStateOf(0)
+        private set
     val lyrics: String?
         get() = lyricsData?.plainLyrics
     var errorMessage by mutableStateOf<String?>(null)
@@ -791,10 +793,12 @@ class MusicPlayerController(
 
     fun adjustLyricsSync(deltaMs: Long) {
         lyricsSyncOffsetMs = (lyricsSyncOffsetMs + deltaMs).coerceIn(-5000L, 5000L)
+        seekSequence++
     }
 
     fun resetLyricsSync() {
         lyricsSyncOffsetMs = 0L
+        seekSequence++
     }
 
     fun startSleepTimer(minutes: Int) {
@@ -821,6 +825,7 @@ class MusicPlayerController(
         playbackSnapshotPosMs = clamped
         playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
         playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
+        seekSequence++
         persistPlaybackSnapshot()
     }
 
