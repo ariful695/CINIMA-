@@ -385,6 +385,11 @@ class NativePlayerActivity : AppCompatActivity() {
 
     // Bottom Sheet control: null | "servers" | "speed" | "quality" | "audio" | "subtitles" | "subtitleStyle"
     private var uiActiveSheet by mutableStateOf<String?>(null)
+    private var uiShowDownloadPicker by mutableStateOf(false)
+    private var uiDownloadCandidates by mutableStateOf<List<com.ariful.euthopiar.ui.components.DownloadQualityCandidate>>(emptyList())
+    private var uiDownloadLoading by mutableStateOf(false)
+    private var uiDownloadStatus by mutableStateOf("")
+    private var uiDownloadError by mutableStateOf<String?>(null)
     private var uiSubtitleScaleState by mutableFloatStateOf(1.0f)
     private var uiSubtitleColorState by mutableIntStateOf(AndroidColor.WHITE)
     private var uiSubtitleBgDarkState by mutableStateOf(false)
@@ -1680,7 +1685,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     contentDescription = "Download",
                                     size = 42.dp,
                                     iconSize = 19.dp,
-                                    onClick = { enqueueCurrentDownload() }
+                                    onClick = { openDownloadQualityPicker() }
                                 )
                             }
                         }
@@ -2140,6 +2145,29 @@ class NativePlayerActivity : AppCompatActivity() {
                     onDismiss = { uiActiveSheet = null }
                 )
             }
+
+            // Animated Download Quality Picker (Landscape Compact Glass Modal)
+            val playerDlSubtitle = if (seasonNumber > 0 && episodeNumber > 0) {
+                listOfNotNull("S$seasonNumber · E$episodeNumber", episodeTitle?.ifBlank { null }).joinToString(" · ")
+            } else {
+                currentActiveProviderLabel()
+            }
+            com.ariful.euthopiar.ui.components.DownloadQualityPickerOverlay(
+                visible = uiShowDownloadPicker,
+                title = streamTitle.ifBlank { "AVOPLAY Media" },
+                subtitle = playerDlSubtitle,
+                posterPath = posterPath,
+                candidates = uiDownloadCandidates,
+                isLoading = uiDownloadLoading,
+                statusText = uiDownloadStatus,
+                errorMessage = uiDownloadError,
+                defaultTurbo = com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(applicationContext).settings.value.turboMode,
+                isLandscapeCompact = true,
+                onDismiss = { uiShowDownloadPicker = false },
+                onConfirmDownload = { candidate, turbo ->
+                    startDownloadFromCandidate(candidate, turbo)
+                }
+            )
         }
     }
 
@@ -3342,20 +3370,107 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun enqueueCurrentDownload() {
-        val (url, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(currentActiveUrl(), customHeaders)
-        if (url.isBlank() || !url.startsWith("http", ignoreCase = true) || url.contains("/api/torrent/stream", true)) {
+    private fun openDownloadQualityPicker() {
+        val (activeUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(currentActiveUrl(), customHeaders)
+        val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+        val baseCandidates = buildList {
+            if (com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(activeUrl)) {
+                val activeLabel = currentActiveProviderLabel().ifBlank { "Current Stream" }
+                val rank = com.ariful.euthopiar.ui.components.inferQualityRankFromText("$uiActiveQualityLabel $activeLabel $activeUrl")
+                val tag = if (rank > 0) "${rank}p" else uiActiveQualityLabel.ifBlank { "BEST" }
+                add(
+                    com.ariful.euthopiar.ui.components.DownloadQualityCandidate(
+                        id = "active_stream",
+                        label = com.ariful.euthopiar.ui.components.qualityLabelForRank(rank, "Best Available"),
+                        qualityTag = tag,
+                        detail = listOf(activeLabel, "Playing now").filter { it.isNotBlank() }.joinToString(" · "),
+                        url = activeUrl,
+                        headers = safeHeaders,
+                        selectedVariantId = "__auto_best__",
+                        selectedVariantLabel = tag,
+                        qualityRank = rank,
+                        isRecommended = true
+                    )
+                )
+            }
+            fallbackUrls.forEachIndexed { idx, rawFallback ->
+                val bundleHeaders = LinkedHashMap<String, String>()
+                fallbackHeaderBundles.getOrNull(idx)?.let { b ->
+                    b.keySet().forEach { k -> b.getString(k)?.let { bundleHeaders[k] = it } }
+                }
+                val (fUrl, fHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawFallback, bundleHeaders)
+                if (fUrl != activeUrl && com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(fUrl)) {
+                    val fName = fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Mirror ${idx + 2}" }
+                    val rank = com.ariful.euthopiar.ui.components.inferQualityRankFromText("$fName $fUrl")
+                    val tag = if (rank > 0) "${rank}p" else "AUTO"
+                    add(
+                        com.ariful.euthopiar.ui.components.DownloadQualityCandidate(
+                            id = "fb_$idx",
+                            label = com.ariful.euthopiar.ui.components.qualityLabelForRank(rank, fName),
+                            qualityTag = tag,
+                            detail = fName,
+                            url = fUrl,
+                            headers = PlayerPlaybackNetworking.sanitizeOutboundHeaders(fHeaders),
+                            selectedVariantId = "__auto_best__",
+                            selectedVariantLabel = fName,
+                            qualityRank = rank,
+                            isRecommended = false
+                        )
+                    )
+                }
+            }
+        }.distinctBy { it.url.substringBefore('#').trim() }
+
+        uiDownloadCandidates = baseCandidates
+        uiDownloadError = if (baseCandidates.isEmpty()) "This source cannot be downloaded inside the app vault." else null
+        uiDownloadLoading = com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(activeUrl)
+        uiDownloadStatus = "Scanning available resolutions..."
+        uiShowDownloadPicker = true
+
+        if (com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(activeUrl)) {
+            lifecycleScope.launch {
+                try {
+                    val engine = com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(applicationContext)
+                    val probed = engine.probeSourceForQualityPicker(activeUrl, safeHeaders)
+                    if (probed.variants.isNotEmpty()) {
+                        val variantCandidates = com.ariful.euthopiar.ui.components.buildCandidatesFromVariants(
+                            baseUrl = probed.resolvedUrl.ifBlank { activeUrl },
+                            headers = safeHeaders,
+                            variants = probed.variants,
+                            sourceLabel = currentActiveProviderLabel()
+                        )
+                        uiDownloadCandidates = variantCandidates + baseCandidates.filter { it.id != "active_stream" }
+                    } else if (probed.contentLength > 0L && uiDownloadCandidates.isNotEmpty()) {
+                        uiDownloadCandidates = uiDownloadCandidates.map { c ->
+                            if (c.id == "active_stream") c.copy(sizeBytes = probed.contentLength) else c
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    uiDownloadLoading = false
+                    uiDownloadStatus = ""
+                }
+            }
+        }
+    }
+
+    private fun startDownloadFromCandidate(
+        candidate: com.ariful.euthopiar.ui.components.DownloadQualityCandidate,
+        turboMode: Boolean
+    ) {
+        if (!com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(candidate.url)) {
             Toast.makeText(this, "This source cannot be downloaded inside the app vault.", Toast.LENGTH_LONG).show()
             return
         }
         try {
             val engine = com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(applicationContext)
-            val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
             engine.enqueueUrl(
-                url = url,
+                url = candidate.url,
                 title = streamTitle.ifBlank { "AVOPLAY Media" },
-                headers = safeHeaders,
-                autoPickBestQuality = true,
+                headers = candidate.headers,
+                turboMode = turboMode,
+                selectedVariantId = candidate.selectedVariantId,
+                selectedVariantLabel = candidate.selectedVariantLabel,
                 meta = com.ariful.euthopiar.downloads.DownloadMediaMeta(
                     mediaId = mediaId,
                     mediaType = com.ariful.euthopiar.data.MediaType.from(mediaTypeRaw),
@@ -3363,11 +3478,13 @@ class NativePlayerActivity : AppCompatActivity() {
                     backdropPath = backdropPath?.ifBlank { null },
                     seasonNumber = seasonNumber.takeIf { it > 0 },
                     episodeNumber = episodeNumber.takeIf { it > 0 },
-                    episodeTitle = episodeTitle?.ifBlank { null }
+                    episodeTitle = episodeTitle?.ifBlank { null },
+                    quality = candidate.qualityTag
                 )
             )
+            uiShowDownloadPicker = false
             val msg = if (isLive) "Recording live stream into App Vault..."
-            else "High-speed download started inside App Vault."
+            else "Downloading ${candidate.qualityTag} inside App Vault."
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             Toast.makeText(this, "Unable to start this download.", Toast.LENGTH_SHORT).show()

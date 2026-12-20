@@ -1,7 +1,5 @@
 package com.ariful.euthopiar.ui.screens
 
-import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -42,16 +40,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -92,13 +87,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,7 +99,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.ariful.euthopiar.downloads.DownloadDetector
 import com.ariful.euthopiar.downloads.DownloadEngineSettings
 import com.ariful.euthopiar.downloads.DownloadJob
 import com.ariful.euthopiar.downloads.DownloadSourceType
@@ -146,23 +138,11 @@ fun DownloadsScreen(
     val settings by engine.settings.collectAsState()
     val storageStats by engine.storageStats.collectAsState()
     val speedHistory by engine.aggregateSpeedHistory.collectAsState()
-    val pendingSharedUrl by engine.pendingSharedUrl.collectAsState()
 
     var selectedFilter by remember { mutableStateOf(DownloadsTabFilter.ACTIVE) }
-    var showAddSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var choiceJobId by remember { mutableStateOf<String?>(null) }
-    var prefillUrl by remember { mutableStateOf("") }
     val expandedIds = remember { mutableStateMapOf<String, Boolean>() }
-
-    // Open Add Link sheet automatically when a URL is shared into AVOPLAY
-    LaunchedEffect(pendingSharedUrl) {
-        val shared = engine.consumePendingSharedUrl()
-        if (!shared.isNullOrBlank()) {
-            prefillUrl = shared
-            showAddSheet = true
-        }
-    }
 
     val activeJobs = remember(jobs) { jobs.filter { it.state.isActive || it.state == DownloadState.PAUSED } }
     val completedJobs = remember(jobs) { jobs.filter { it.state == DownloadState.COMPLETED } }
@@ -242,28 +222,6 @@ fun DownloadsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Outlined.Tune, contentDescription = "Downloader settings", tint = Color.White, modifier = Modifier.size(19.dp))
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(accent.copy(alpha = 0.92f), Color(0xFF4F46E5))
-                                    )
-                                )
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                                .then(rememberSpringTapModifier(onClick = {
-                                    prefillUrl = ""
-                                    showAddSheet = true
-                                }, scaleDown = 0.93f))
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text("Add Link", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -369,11 +327,7 @@ fun DownloadsScreen(
                 item(key = "dl_empty") {
                     EmptyDownloadsVaultCard(
                         filter = selectedFilter,
-                        accent = accent,
-                        onAddClick = {
-                            prefillUrl = ""
-                            showAddSheet = true
-                        }
+                        accent = accent
                     )
                 }
             } else {
@@ -400,28 +354,6 @@ fun DownloadsScreen(
                 }
             }
         }
-    }
-
-    // Add Link Bottom Sheet
-    if (showAddSheet) {
-        AddDownloadLinkSheet(
-            initialUrl = prefillUrl,
-            defaultTurbo = settings.turboMode,
-            accent = accent,
-            onDismiss = { showAddSheet = false },
-            onStartDownload = { url, title, headers, audioOnly, turbo ->
-                engine.enqueueUrl(
-                    url = url,
-                    title = title,
-                    headers = headers,
-                    audioOnly = audioOnly,
-                    turboMode = turbo
-                )
-                selectedFilter = DownloadsTabFilter.ACTIVE
-                showAddSheet = false
-                Toast.makeText(context, "Added to high-speed App Vault queue", Toast.LENGTH_SHORT).show()
-            }
-        )
     }
 
     // Quality / Variant Picker Sheet
@@ -1262,8 +1194,7 @@ private fun ActionPillButton(
 @Composable
 private fun EmptyDownloadsVaultCard(
     filter: DownloadsTabFilter,
-    accent: Color,
-    onAddClick: () -> Unit
+    accent: Color
 ) {
     Column(
         modifier = Modifier
@@ -1306,229 +1237,15 @@ private fun EmptyDownloadsVaultCard(
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Paste any direct MP4/MKV, HLS (.m3u8), DASH (.mpd), or ICY audio URL. Everything saves securely inside the app — never in phone storage.",
+            text = when (filter) {
+                DownloadsTabFilter.ACTIVE -> "Tap Download on any movie, series, or episode inside the app to save it privately here — never in phone storage."
+                DownloadsTabFilter.COMPLETED -> "Finished in-app downloads appear here for instant offline playback inside the app vault."
+                DownloadsTabFilter.FAILED -> "Any interrupted downloads will show up here so you can retry with one tap."
+            },
             color = Color.White.copy(alpha = 0.52f),
             fontSize = 12.5.sp,
             textAlign = TextAlign.Center,
             lineHeight = 18.sp
-        )
-        if (filter == DownloadsTabFilter.ACTIVE) {
-            Spacer(Modifier.height(2.dp))
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.22f))
-                    .border(1.dp, accent.copy(alpha = 0.6f), CircleShape)
-                    .then(rememberSpringTapModifier(onClick = onAddClick, scaleDown = 0.94f))
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Text("Add Download Link", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// ADD LINK MODAL SHEET
-// ──────────────────────────────────────────────────────────────────────────────
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AddDownloadLinkSheet(
-    initialUrl: String,
-    defaultTurbo: Boolean,
-    accent: Color,
-    onDismiss: () -> Unit,
-    onStartDownload: (String, String, Map<String, String>, Boolean, Boolean) -> Unit
-) {
-    val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var urlInput by remember { mutableStateOf(initialUrl) }
-    var titleInput by remember { mutableStateOf("") }
-    var refererInput by remember { mutableStateOf("") }
-    var userAgentInput by remember { mutableStateOf("") }
-    var cookieInput by remember { mutableStateOf("") }
-    var showHeaders by remember { mutableStateOf(false) }
-    var audioOnly by remember { mutableStateOf(false) }
-    var turbo by remember { mutableStateOf(defaultTurbo) }
-
-    val clipboardUrl = remember {
-        runCatching {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-                ?.takeIf { it.startsWith("http", true) || it.startsWith("magnet:", true) }
-        }.getOrNull()
-    }
-    val detectedType = remember(urlInput) { DownloadDetector.quickDetectHint(urlInput) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF0E1018)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("Add Download Link", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Saves directly into AVOPLAY private storage", color = Color.White.copy(alpha = 0.52f), fontSize = 11.5.sp)
-                }
-                if (urlInput.isNotBlank() && detectedType != DownloadSourceType.UNKNOWN) {
-                    Text(
-                        text = detectedType.label,
-                        color = accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(accent.copy(alpha = 0.18f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (!clipboardUrl.isNullOrBlank() && urlInput != clipboardUrl) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.14f))
-                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .clickable { urlInput = clipboardUrl }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.ContentPaste, null, tint = accent, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "Paste clipboard: $clipboardUrl",
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            GlassTextField(
-                value = urlInput,
-                onValueChange = { urlInput = it },
-                placeholder = "https://... (.mp4, .mkv, .m3u8, .mpd, icy audio)",
-                accent = accent
-            )
-            GlassTextField(
-                value = titleInput,
-                onValueChange = { titleInput = it },
-                placeholder = "Optional title",
-                accent = accent
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.05f))
-                    .clickable { showHeaders = !showHeaders }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Custom Headers & Cookies (optional)", color = Color.White.copy(alpha = 0.78f), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                Icon(if (showHeaders) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Color.White.copy(alpha = 0.65f))
-            }
-
-            AnimatedVisibility(visible = showHeaders) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassTextField(refererInput, { refererInput = it }, "Referer (optional)", accent)
-                    GlassTextField(userAgentInput, { userAgentInput = it }, "User-Agent (optional)", accent)
-                    GlassTextField(cookieInput, { cookieInput = it }, "Cookie (optional)", accent)
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.Bolt, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
-                    Column {
-                        Text("Turbo Mode", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text("Up to 24 parallel streams + work stealing", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
-                    }
-                }
-                Switch(
-                    checked = turbo,
-                    onCheckedChange = { turbo = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF0284C7))
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("Audio Only", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("Save direct audio as M4A when supported", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
-                }
-                Switch(
-                    checked = audioOnly,
-                    onCheckedChange = { audioOnly = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (urlInput.trim().isNotBlank()) Brush.horizontalGradient(listOf(accent, Color(0xFF4F46E5)))
-                        else Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.08f)))
-                    )
-                    .clickable(enabled = urlInput.trim().isNotBlank()) {
-                        val hdrs = linkedMapOf<String, String>()
-                        if (refererInput.isNotBlank()) hdrs["Referer"] = refererInput.trim()
-                        if (userAgentInput.isNotBlank()) hdrs["User-Agent"] = userAgentInput.trim()
-                        if (cookieInput.isNotBlank()) hdrs["Cookie"] = cookieInput.trim()
-                        onStartDownload(urlInput.trim(), titleInput.trim(), hdrs, audioOnly, turbo)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Start High-Speed Download", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun GlassTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    accent: Color
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 12.dp)
-    ) {
-        if (value.isEmpty()) {
-            Text(placeholder, color = Color.White.copy(alpha = 0.36f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            cursorBrush = SolidColor(accent),
-            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-            modifier = Modifier.fillMaxWidth()
         )
     }
 }

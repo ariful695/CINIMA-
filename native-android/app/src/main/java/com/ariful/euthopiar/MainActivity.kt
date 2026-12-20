@@ -88,8 +88,12 @@ import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.ui.components.DownloadQualityCandidate
+import com.ariful.euthopiar.ui.components.DownloadQualityPickerOverlay
 import com.ariful.euthopiar.ui.components.FloatingBottomDock
 import com.ariful.euthopiar.ui.components.FloatingMobileTopBar
+import com.ariful.euthopiar.ui.components.buildCandidatesFromStreamSources
+import com.ariful.euthopiar.ui.components.buildCandidatesFromVariants
 import com.ariful.euthopiar.downloads.DownloadForegroundService
 import com.ariful.euthopiar.downloads.DownloadMediaMeta
 import com.ariful.euthopiar.downloads.UniversalDownloadEngine
@@ -277,19 +281,8 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        when (intent.action) {
-            DownloadForegroundService.ACTION_OPEN_DOWNLOADS -> {
-                openDownloadsSignal++
-            }
-            Intent.ACTION_SEND -> {
-                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-                val extractedUrl = Regex("""https?://\S+|magnet:\?\S+""", RegexOption.IGNORE_CASE)
-                    .find(sharedText)?.value?.trim().orEmpty()
-                if (extractedUrl.isNotBlank()) {
-                    downloadEngine.submitSharedUrl(extractedUrl)
-                    openDownloadsSignal++
-                }
-            }
+        if (intent.action == DownloadForegroundService.ACTION_OPEN_DOWNLOADS) {
+            openDownloadsSignal++
         }
     }
 
@@ -364,9 +357,59 @@ private fun AvoPlayNativeApp(
 
     val detailStack = remember { mutableStateListOf<MediaItem>() }
     var autoPlayTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
+    var downloadPickerTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
+    var downloadPickerCandidates by remember { mutableStateOf<List<DownloadQualityCandidate>>(emptyList()) }
+    var downloadPickerLoading by remember { mutableStateOf(false) }
+    var downloadPickerStatus by remember { mutableStateOf("") }
+    var downloadPickerError by remember { mutableStateOf<String?>(null) }
+    val downloadSettings by downloadEngine.settings.collectAsState()
     var showNowPlayingSheet by remember { mutableStateOf(false) }
     var nowPlayingInitialView by remember { mutableStateOf("player") }
     var lastBackTapMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(downloadPickerTarget) {
+        val target = downloadPickerTarget ?: return@LaunchedEffect
+        downloadPickerCandidates = emptyList()
+        downloadPickerError = null
+        downloadPickerLoading = true
+        downloadPickerStatus = "Finding downloadable qualities..."
+        var probedMasterUrl: String? = null
+        try {
+            repository.resolveStreamsProgressive(target).collect { res ->
+                val streamCandidates = buildCandidatesFromStreamSources(res.sources)
+                if (streamCandidates.isNotEmpty() && probedMasterUrl == null) {
+                    downloadPickerCandidates = streamCandidates
+                    downloadPickerStatus = "Checking HLS/DASH resolution tiers..."
+                    val top = streamCandidates.first()
+                    if (top.url.contains(".m3u8", true) || top.url.contains(".mpd", true)) {
+                        probedMasterUrl = top.url
+                        val probed = downloadEngine.probeSourceForQualityPicker(top.url, top.headers)
+                        if (probed.variants.isNotEmpty()) {
+                            val variantCandidates = buildCandidatesFromVariants(
+                                baseUrl = probed.resolvedUrl.ifBlank { top.url },
+                                headers = top.headers,
+                                variants = probed.variants,
+                                sourceLabel = top.detail.substringBefore(" · ")
+                            )
+                            downloadPickerCandidates = (variantCandidates + streamCandidates.drop(1))
+                        }
+                    }
+                } else if (streamCandidates.isNotEmpty() && downloadPickerCandidates.none { it.selectedVariantId != null && it.selectedVariantId != "__auto_best__" }) {
+                    downloadPickerCandidates = streamCandidates
+                }
+            }
+            if (downloadPickerCandidates.isEmpty()) {
+                downloadPickerError = "No downloadable stream was found for this title right now."
+            }
+        } catch (_: Exception) {
+            if (downloadPickerCandidates.isEmpty()) {
+                downloadPickerError = "Unable to inspect streams for download."
+            }
+        } finally {
+            downloadPickerLoading = false
+            downloadPickerStatus = ""
+        }
+    }
 
     var showWalkthrough by remember { mutableStateOf(prefs.getSettingInt("walkthrough_completed_version", 1) == 0) }
     var walkthroughStep by remember { mutableIntStateOf(0) }
@@ -600,40 +643,16 @@ private fun AvoPlayNativeApp(
     }
 
     fun downloadVideo(source: StreamSource, target: ServerPickerTarget, availableSources: List<StreamSource> = listOf(source)) {
-        val preferredQuality = prefs.getDownloadQuality()
-        val selectedSource = chooseDownloadSource(availableSources, preferredQuality) ?: source
-        val url = selectedSource.url.trim()
-        val isUnsupported = url.isBlank() ||
-            !url.startsWith("http", ignoreCase = true) ||
-            selectedSource.isP2P ||
-            url.contains("/embed", ignoreCase = true) ||
-            url.contains("youtube.com", ignoreCase = true)
-        if (isUnsupported) {
+        val seedList = (listOf(source) + availableSources).distinctBy { it.url.trim() }
+        val candidates = buildCandidatesFromStreamSources(seedList)
+        if (candidates.isEmpty()) {
             Toast.makeText(context, "This source cannot be downloaded for offline viewing.", Toast.LENGTH_LONG).show()
             return
         }
-        val title = if (target.item.mediaType == MediaType.TV && target.seasonNumber != null && target.episodeNumber != null) {
-            "${target.item.title} S${target.seasonNumber}E${target.episodeNumber}"
-        } else {
-            target.item.title
-        }
-        downloadEngine.enqueueUrl(
-            url = url,
-            title = title,
-            headers = selectedSource.headers,
-            autoPickBestQuality = true,
-            meta = DownloadMediaMeta(
-                mediaId = target.item.id,
-                mediaType = target.item.mediaType,
-                posterPath = target.item.posterPath,
-                backdropPath = target.item.backdropPath,
-                seasonNumber = target.seasonNumber,
-                episodeNumber = target.episodeNumber,
-                episodeTitle = target.episodeTitle,
-                quality = selectedSource.quality.ifBlank { preferredQuality }
-            )
-        )
-        Toast.makeText(context, "Downloading to App Vault (private storage) in ${selectedSource.quality.ifBlank { preferredQuality }}.", Toast.LENGTH_LONG).show()
+        downloadPickerCandidates = candidates
+        downloadPickerError = null
+        downloadPickerLoading = false
+        downloadPickerTarget = target
     }
 
     fun playDownloadedVideo(item: DownloadedVideo) {
@@ -1259,10 +1278,68 @@ private fun AvoPlayNativeApp(
                     },
                     onToggleWatchlist = ::toggleWatchlist,
                     onSelectTargetToPlay = ::playMediaDirect,
+                    onDownloadTarget = { target ->
+                        downloadPickerTarget = target
+                    },
                     onOpenSimilar = { sim -> detailStack.add(sim) }
                 )
             }
         }
+
+        // Animated Download Quality Picker Overlay (Details & Server Picker)
+        val activeDlTarget = downloadPickerTarget
+        val dlSubtitle = activeDlTarget?.let { t ->
+            if (t.item.mediaType == MediaType.TV && t.seasonNumber != null && t.episodeNumber != null) {
+                listOfNotNull("S${t.seasonNumber} · E${t.episodeNumber}", t.episodeTitle?.ifBlank { null }).joinToString(" · ")
+            } else {
+                t.item.releaseDate.take(4).ifBlank { "Movie" }
+            }
+        }.orEmpty()
+        DownloadQualityPickerOverlay(
+            visible = activeDlTarget != null,
+            title = activeDlTarget?.item?.title.orEmpty(),
+            subtitle = dlSubtitle,
+            posterPath = activeDlTarget?.item?.posterPath,
+            candidates = downloadPickerCandidates,
+            isLoading = downloadPickerLoading,
+            statusText = downloadPickerStatus,
+            errorMessage = downloadPickerError,
+            defaultTurbo = downloadSettings.turboMode,
+            isLandscapeCompact = false,
+            onDismiss = { downloadPickerTarget = null },
+            onConfirmDownload = { candidate, turbo ->
+                val target = activeDlTarget ?: return@DownloadQualityPickerOverlay
+                val title = if (target.item.mediaType == MediaType.TV && target.seasonNumber != null && target.episodeNumber != null) {
+                    "${target.item.title} S${target.seasonNumber}E${target.episodeNumber}"
+                } else {
+                    target.item.title
+                }
+                downloadEngine.enqueueUrl(
+                    url = candidate.url,
+                    title = title,
+                    headers = candidate.headers,
+                    turboMode = turbo,
+                    selectedVariantId = candidate.selectedVariantId,
+                    selectedVariantLabel = candidate.selectedVariantLabel,
+                    meta = DownloadMediaMeta(
+                        mediaId = target.item.id,
+                        mediaType = target.item.mediaType,
+                        posterPath = target.item.posterPath,
+                        backdropPath = target.item.backdropPath,
+                        seasonNumber = target.seasonNumber,
+                        episodeNumber = target.episodeNumber,
+                        episodeTitle = target.episodeTitle,
+                        quality = candidate.qualityTag
+                    )
+                )
+                downloadPickerTarget = null
+                Toast.makeText(
+                    context,
+                    "Downloading ${candidate.qualityTag} inside App Vault.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
 
         // Bottom Floating Chrome: Music Mini Bar + Floating Bottom Dock
         if (detailStack.isEmpty()) {

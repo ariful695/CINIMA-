@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -97,6 +98,7 @@ fun MediaDetailsScreen(
     onBack: () -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
     onSelectTargetToPlay: (ServerPickerTarget) -> Unit,
+    onDownloadTarget: (ServerPickerTarget) -> Unit = {},
     onOpenSimilar: (MediaItem) -> Unit
 ) {
     val accent = LocalAccentColor.current
@@ -532,7 +534,7 @@ fun MediaDetailsScreen(
                                 .clip(RoundedCornerShape(50))
                                 .background(AvoColors.TileDark)
                                 .border(1.dp, AvoColors.GlassBorderStrong, RoundedCornerShape(50))
-                                .padding(horizontal = 18.dp),
+                                .padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -548,6 +550,27 @@ fun MediaDetailsScreen(
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        val downloadTap = rememberSpringTapModifier(
+                            onClick = { onDownloadTarget(primaryPlayTarget) },
+                            scaleDown = 0.9f
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .then(downloadTap)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.18f))
+                                .border(1.dp, accent.copy(alpha = 0.52f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Download",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -677,6 +700,16 @@ fun MediaDetailsScreen(
                             episode = ep,
                             onPlay = {
                                 onSelectTargetToPlay(
+                                    ServerPickerTarget(
+                                        item = activeItem,
+                                        seasonNumber = ep.seasonNumber,
+                                        episodeNumber = ep.episodeNumber,
+                                        episodeTitle = ep.name
+                                    )
+                                )
+                            },
+                            onDownload = {
+                                onDownloadTarget(
                                     ServerPickerTarget(
                                         item = activeItem,
                                         seasonNumber = ep.seasonNumber,
@@ -899,7 +932,8 @@ fun MediaDetailsScreen(
 @Composable
 private fun EpisodeCardRow(
     episode: Episode,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    onDownload: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onPlay, scaleDown = 0.98f)
@@ -985,14 +1019,30 @@ private fun EpisodeCardRow(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(accent),
-            contentAlignment = Alignment.Center
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.PlayArrow, "Play Episode", tint = Color.White, modifier = Modifier.size(20.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .then(rememberSpringTapModifier(onClick = onDownload, scaleDown = 0.88f))
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Download, "Download Episode", tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.PlayArrow, "Play Episode", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
