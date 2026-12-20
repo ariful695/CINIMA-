@@ -1418,17 +1418,15 @@ class AvoRepository(private val prefs: AppPreferences) {
             else -> 8_500L
         }
 
-        suspend fun trySegments(segs: List<String>): String? = coroutineScope {
+        suspend fun trySingleSegment(seg: String): String? {
+            if (!attemptedSegs.add(seg)) return null
             val now = System.currentTimeMillis()
-            for (seg in segs) {
-                if (!attemptedSegs.add(seg)) continue
-                val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
-                val cached = sharedStremioBodyCache[endpointUrl]
-                if (cached != null && now - cached.first < cacheTtlMs) {
-                    if (hasValidStreams(cached.second)) return@coroutineScope cached.second
-                    continue
-                }
-                val candidateBody = if (isFastPriorityDirect) {
+            val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
+            val cached = sharedStremioBodyCache[endpointUrl]
+            if (cached != null && now - cached.first < cacheTtlMs) {
+                return if (hasValidStreams(cached.second)) cached.second else null
+            }
+            val candidateBody = if (isFastPriorityDirect) {
                     val proxyEndpoint = "${baseUrl()}/api/proxy?url=${encode(endpointUrl)}"
                     if (isCncVerse) {
                         // CNCVerse enforces strict anti-burst rate limits (HTTP 429). Serialize requests with a Mutex
@@ -1556,9 +1554,37 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                     fetched
                 }
-                if (hasValidStreams(candidateBody)) {
-                    return@coroutineScope candidateBody
+            return if (hasValidStreams(candidateBody)) candidateBody else null
+        }
+
+        suspend fun trySegments(segs: List<String>): String? = coroutineScope {
+            val cleanSegs = segs.filterNot { attemptedSegs.contains(it) }
+            if (cleanSegs.isEmpty()) return@coroutineScope null
+            // Race the first 2 segment IDs (e.g. tt... and tmdb:...) concurrently unless CNCVerse needs serialized throttling
+            val firstBatch = if (isCncVerse || cleanSegs.size == 1) cleanSegs.take(1) else cleanSegs.take(2)
+            if (firstBatch.size > 1) {
+                val winnerDeferred = CompletableDeferred<String?>()
+                val remaining = java.util.concurrent.atomic.AtomicInteger(firstBatch.size)
+                val jobs = firstBatch.map { seg ->
+                    launch {
+                        val res = runCatching { trySingleSegment(seg) }.getOrNull()
+                        if (hasValidStreams(res)) {
+                            winnerDeferred.complete(res)
+                        } else if (remaining.decrementAndGet() == 0) {
+                            winnerDeferred.complete(null)
+                        }
+                    }
                 }
+                val firstWinner = withTimeoutOrNull(raceTimeoutMs) { winnerDeferred.await() }
+                jobs.forEach { it.cancel() }
+                if (hasValidStreams(firstWinner)) return@coroutineScope firstWinner
+            } else {
+                val singleWinner = trySingleSegment(firstBatch.first())
+                if (hasValidStreams(singleWinner)) return@coroutineScope singleWinner
+            }
+            for (seg in cleanSegs.drop(firstBatch.size)) {
+                val res = trySingleSegment(seg)
+                if (hasValidStreams(res)) return@coroutineScope res
             }
             null
         }
@@ -2164,7 +2190,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             "stremio-hdhub", "stremio-raghav-sources"
         )
         val directStremioAddons = enabledStremio.filter { addon ->
-            (addon.id !in synclerWeydKodiIds) && (
+            (addon.id !in synclerWeydKodiIds) &&
+                !addon.id.equals("stremio-youtube-cinema", true) && (
                 addon.id in directStremioIds ||
                     addon.manifestUrl.contains("plavio", true) ||
                     addon.manifestUrl.contains("cncverse", true)
@@ -2179,7 +2206,11 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         val allowTorrentSources = allowP2p || hasActiveDebrid
         val torrentStremioAddons = if (allowTorrentSources) {
-            enabledStremio.filter { it !in directStremioAddons && it.id !in synclerWeydKodiIds }
+            enabledStremio.filter {
+                it !in directStremioAddons &&
+                    it.id !in synclerWeydKodiIds &&
+                    !it.id.equals("stremio-youtube-cinema", true)
+            }
         } else {
             emptyList()
         }
@@ -2245,10 +2276,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                     plavioCompleted.set(true)
                 } else {
                     launch {
-                        // Fire PALVIO HD at t=0ms with tmdb:/cached IMDb; sharedLazyMapping automatically retries with IMDb if needed
                         val quickImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                            ?: withTimeoutOrNull(250L) { imdbJob.await() }
+                            ?: withTimeoutOrNull(450L) { imdbJob.await() }
                         val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb)
                         try {
                             plavioAddons.map { addon ->
@@ -2271,10 +2301,9 @@ class AvoRepository(private val prefs: AppPreferences) {
 
                 if (otherDirectAddons.isNotEmpty()) {
                     launch {
-                        // Fire ALL direct addons immediately at t=0ms without blocking behind slow 3.2s IMDb resolution
                         val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                            ?: withTimeoutOrNull(250L) { imdbJob.await() }
+                            ?: withTimeoutOrNull(550L) { imdbJob.await() }
                         val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
                         val directGate = Semaphore(8)
                         otherDirectAddons.map { addon ->
@@ -2295,10 +2324,65 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
+            // Wave 0B: Instant-Lane Nuvio (castle, desiflix, hdhub4u, 4khdhub, netmirror, anime) ~0.8s–1.6s
+            if (hindiPriorityUrls.isNotEmpty()) {
+                launch {
+                    val instantRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls.take(3), "&lane=instant"), 5))
+                    if (instantRes.sources.isNotEmpty() || instantRes.subtitles.isNotEmpty()) {
+                        emitBatch(instantRes.sources, instantRes.subtitles, forceEmit = true)
+                    }
+                }
+            }
+
+            // Wave 0C: YouTube Cinema & Anime (Goldmines movies, Gopal Bhar, C.I.D., Death Note, Muse Asia)
+            if (!disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank()) {
+                launch {
+                    val ytUrl = buildString {
+                        append("${baseUrl()}/api/youtube/streams")
+                        append("?title=${encode(item.title)}")
+                        append("&mediaType=${item.mediaType.value}")
+                        if (year.length == 4) append("&year=$year")
+                        if (item.originalLanguage.isNotBlank()) append("&lang=${encode(item.originalLanguage)}")
+                        if (isAnimeMedia) append("&isAnime=1")
+                        if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
+                    }
+                    val rawYt = getText(ytUrl, 6)
+                    if (!rawYt.isNullOrBlank()) {
+                        val ytSources = runCatching {
+                            val arr = JSONObject(rawYt).optJSONArray("sources") ?: return@runCatching emptyList<StreamSource>()
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    val s = arr.optJSONObject(i) ?: continue
+                                    val vid = s.optString("videoId").trim()
+                                    if (vid.length != 11) continue
+                                    add(
+                                        StreamSource(
+                                            id = s.optString("id").ifBlank { "yt-cat-$vid" },
+                                            providerName = s.optString("providerName").ifBlank { "YouTube" },
+                                            label = s.optString("label").ifBlank { item.title },
+                                            quality = s.optString("quality").ifBlank { "1080p HD" },
+                                            url = "stremio-lazy://yt|$vid",
+                                            format = "hls",
+                                            audioLanguage = s.optString("audioLanguage").ifBlank { "Hindi" },
+                                            isDirectPlayable = true,
+                                            isVerified = s.optBoolean("isVerified", false),
+                                            note = s.optString("note").takeIf { it.isNotBlank() }
+                                        )
+                                    )
+                                }
+                            }
+                        }.getOrDefault(emptyList())
+                        if (ytSources.isNotEmpty()) {
+                            emitBatch(ytSources, emptyList())
+                        }
+                    }
+                }
+            }
+
             // Wave 1: Fast-Lane Nuvio (Hindi/Bengali/English priority providers) at t=0ms without IMDb wait
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 10))
+                    val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 8))
                     if (fastRes.sources.isNotEmpty() || fastRes.subtitles.isNotEmpty()) {
                         emitBatch(fastRes.sources, fastRes.subtitles)
                     }
@@ -4497,6 +4581,24 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     suspend fun resolveLiveStreams(metaId: String): List<LiveChannel> {
+        if (metaId.startsWith("stremio-lazy://yt|", ignoreCase = true)) {
+            val rawPayload = metaId.removePrefix("stremio-lazy://yt|").trim()
+            val videoId = rawPayload.substringBefore('&').substringBefore('?').trim()
+            val prefQuality = Regex("(?:^|[?&])q=([^&]+)").find(rawPayload)?.groupValues?.getOrNull(1).orEmpty().ifBlank { "1080p" }
+            val resolved = YouTubePlayerExtractor.resolveDirectVideo(videoId, prefQuality) ?: return emptyList()
+            val fmt = if (resolved.mimeType.contains("mpegurl", true) || resolved.url.contains("hls_playlist", true) || resolved.url.contains(".m3u8", true)) "hls" else "mp4"
+            return listOf(
+                LiveChannel(
+                    id = metaId,
+                    name = "YouTube Video",
+                    group = "YouTube",
+                    streamUrl = resolved.url,
+                    headers = resolved.headers,
+                    playlistName = "YouTube",
+                    format = fmt
+                )
+            )
+        }
         if (metaId.startsWith("stremio-lazy://", ignoreCase = true)) {
             val payload = metaId.removePrefix("stremio-lazy://")
             val pipeIdx = payload.indexOf('|')

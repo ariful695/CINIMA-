@@ -49,10 +49,11 @@ function tokenizeLine(text: string): WordToken[] {
  */
 const KaraokeLineText: React.FC<{
   line: SyncedLyricLine;
+  nextLineTime: number;
   currentTime: number;
   isActive: boolean;
   palette: MetrolistPalette;
-}> = React.memo(({ line, currentTime, isActive, palette }) => {
+}> = React.memo(({ line, nextLineTime, currentTime, isActive }) => {
   // 1. Precise Word-By-Word mode when `words` array is present
   if (line.words && line.words.length > 0) {
     return (
@@ -63,7 +64,6 @@ const KaraokeLineText: React.FC<{
           const wEnd = w.endTime || (nextWord ? nextWord.time : w.time + 0.45);
           const isPassed = currentTime >= wEnd;
           const isFuture = currentTime < wStart;
-          const isCurrent = !isPassed && !isFuture;
 
           if (!isActive) {
             return (
@@ -118,9 +118,12 @@ const KaraokeLineText: React.FC<{
     );
   }
 
-  // 2. Proportional syllable sweep fallback when only line timestamp is present
+  // 2. Proportional normalized [0..1] syllable sweep when only line timestamp is present
   if (isActive) {
-    return <ActiveSweepLine text={line.text} progress={currentTime} />;
+    const lineEnd = line.endTime && line.endTime > line.time ? line.endTime : nextLineTime;
+    const spanSec = Math.max(0.45, lineEnd - line.time);
+    const normalizedProgress = Math.max(0, Math.min(1, (currentTime - line.time) / spanSec));
+    return <ActiveSweepLine text={line.text} progress={normalizedProgress} />;
   }
 
   return <span>{line.text}</span>;
@@ -223,24 +226,25 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
     }, [currentTime]);
 
     const hasWordSync = Boolean(lyricsData?.hasWordSync);
+    const linesCount = lyricsData?.lines?.length || 0;
 
     useEffect(() => {
-      if (!isPlaying || !hasWordSync || !lyricsData?.lines?.length) {
-        setSmoothTime(currentTime);
+      if (!isPlaying || !linesCount) {
+        setSmoothTime(anchorRef.current.time);
         return;
       }
 
       let rafId = 0;
       const tick = (now: number) => {
-        const elapsed = Math.min(0.35, Math.max(0, (now - anchorRef.current.perf) / 1000));
+        const elapsed = Math.min(0.45, Math.max(0, (now - anchorRef.current.perf) / 1000));
         setSmoothTime(anchorRef.current.time + elapsed);
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);
       return () => cancelAnimationFrame(rafId);
-    }, [isPlaying, hasWordSync, lyricsData?.lines?.length, currentTime]);
+    }, [isPlaying, linesCount]);
 
-    const adjustedTime = (hasWordSync ? smoothTime : currentTime) + offsetSec;
+    const adjustedTime = (isPlaying ? smoothTime : currentTime) + offsetSec;
     const lines = lyricsData?.lines || [];
 
     let activeIdx = -1;
@@ -449,18 +453,13 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
                   isActive ? 'font-bold' : 'font-semibold'
                 } ${line.isBackground ? 'italic text-white/70 text-[18px] sm:text-[21px]' : 'text-white'}`}
               >
-                {line.words && line.words.length > 0 ? (
-                  <KaraokeLineText
-                    line={line}
-                    currentTime={adjustedTime}
-                    isActive={isActive}
-                    palette={palette}
-                  />
-                ) : (
-                  <span className={isActive ? 'text-white font-bold drop-shadow-[0_0_12px_rgba(255,255,255,0.35)]' : ''}>
-                    {line.text}
-                  </span>
-                )}
+                <KaraokeLineText
+                  line={line}
+                  nextLineTime={lines[idx + 1]?.time ?? line.time + 4}
+                  currentTime={adjustedTime}
+                  isActive={isActive}
+                  palette={palette}
+                />
               </motion.button>
             );
           })}

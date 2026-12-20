@@ -543,10 +543,17 @@ export const nuvioService = {
 
       const jobs: Promise<void>[] = [];
 
-      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Abinanthankv, Michat88 & custom repos first
+      // Wave 0 (Instant Lane): top 3 Hindi/Direct repos running only instant scrapers (~0.7s–1.5s)
+      const instantGroup = hindiFastGroup.slice(0, 3);
+      if (instantGroup.length > 0) {
+        const ep0 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=instant&manifestUrls=${encodeURIComponent(instantGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
+        jobs.push(processEndpoint(ep0, 0, 5000));
+      }
+
+      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Michat88 & custom repos first
       if (hindiFastGroup.length > 0) {
         const ep1A = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(hindiFastGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1A, 1, 12000));
+        jobs.push(processEndpoint(ep1A, 1, 10000));
       }
 
       // Wave 1B (Remaining Fast-Lane): skips scrapers already claimed by Wave 1A so no scraper executes twice
@@ -556,13 +563,13 @@ export const nuvioService = {
             ? `&claimedRepos=${encodeURIComponent(hindiFastGroup.join(','))}`
             : '';
         const ep1B = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(generalFastGroup.join(','))}${claimedParam}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1B, 2, 12000));
+        jobs.push(processEndpoint(ep1B, 2, 10000));
       }
 
       // Wave 2 (Deep / Multi-hop Scrapers): runs moviesdrive, moviebox, toonstream, moviesmod, uhdmovies, hianime, animekai, etc.
       if (prioritizedUrls.length > 0) {
         const ep2 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&excludeFast=1&manifestUrls=${encodeURIComponent(prioritizedUrls.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep2, 3, 15000));
+        jobs.push(processEndpoint(ep2, 3, 14000));
       }
 
       await Promise.allSettled(jobs);

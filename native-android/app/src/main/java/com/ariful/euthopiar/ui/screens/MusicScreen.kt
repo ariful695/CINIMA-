@@ -2534,19 +2534,75 @@ fun MusicMiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(com.ariful.euthopiar.data.ArtworkUrlUtils.upgradeYtmArtworkUrl(track.coverUrl)).crossfade(true).build(),
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.gradientMid)
-                )
+                // Material 3 Circular Wave Progress Bar wrapped around circular Mini Player Artwork
+                Box(
+                    modifier = Modifier.size(52.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        val strokePx = 2.6.dp.toPx()
+                        val baseRadius = min(cx, cy) - strokePx - 1.dp.toPx()
+                        drawCircle(
+                            color = palette.inactiveTrack.copy(alpha = 0.34f),
+                            radius = baseRadius,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = strokePx)
+                        )
+                        val prog = displayProgress.coerceIn(0f, 1f)
+                        if (prog > 0.004f) {
+                            wavyPath.reset()
+                            val totalAngle = prog * 2f * PI.toFloat()
+                            val steps = (prog * 90f).roundToInt().coerceIn(10, 90)
+                            val maxWaveAmp = 1.65.dp.toPx() * waveAmpFactor
+                            val lobeCount = 7f
+                            val fullLoop = prog >= 0.992f
+                            for (i in 0..steps) {
+                                val t = i.toFloat() / steps.toFloat()
+                                val theta = -PI.toFloat() * 0.5f + t * totalAngle
+                                val endTaper = if (fullLoop) 1f else sin(t * PI.toFloat()).coerceIn(0.18f, 1f)
+                                val r = baseRadius + maxWaveAmp * endTaper * sin(lobeCount * theta - wavePhase)
+                                val px = cx + r * cos(theta)
+                                val py = cy + r * sin(theta)
+                                if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
+                            }
+                            drawPath(
+                                path = wavyPath,
+                                color = palette.accentContainer,
+                                style = Stroke(
+                                    width = strokePx,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
+                        // 12 o'clock accent indicator dot matching M3 expressive circular track
+                        drawCircle(
+                            color = palette.accentContainer,
+                            radius = 2.dp.toPx(),
+                            center = Offset(cx, cy - baseRadius)
+                        )
+                    }
+
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(com.ariful.euthopiar.data.ArtworkUrlUtils.upgradeYtmArtworkUrl(track.coverUrl))
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .background(palette.gradientMid)
+                    )
+                }
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -2570,10 +2626,10 @@ fun MusicMiniPlayerBar(
                     )
                 }
 
-                // Metrolist Prev | Material 3 Circular Wave Progress + Play/Pause | Next cluster
+                // Metrolist Prev | Morphing Squircle Play/Pause | Next cluster
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -2592,71 +2648,25 @@ fun MusicMiniPlayerBar(
                     }
 
                     Box(
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(playBtnCorner))
+                            .background(palette.accentContainer)
+                            .clickable { controller.togglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            val cx = size.width * 0.5f
-                            val cy = size.height * 0.5f
-                            val strokePx = 2.6.dp.toPx()
-                            val baseRadius = min(cx, cy) - strokePx
-                            drawCircle(
-                                color = palette.inactiveTrack.copy(alpha = 0.32f),
-                                radius = baseRadius,
-                                center = Offset(cx, cy),
-                                style = Stroke(width = strokePx)
+                        if (controller.isBuffering) {
+                            Material3ExpressiveLoader(
+                                size = 19.dp,
+                                color = palette.onAccentContent
                             )
-                            val prog = displayProgress.coerceIn(0f, 1f)
-                            if (prog > 0.004f) {
-                                wavyPath.reset()
-                                val totalAngle = prog * 2f * PI.toFloat()
-                                val steps = (prog * 90f).roundToInt().coerceIn(10, 90)
-                                val maxWaveAmp = 1.65.dp.toPx() * waveAmpFactor
-                                val lobeCount = 7f
-                                val fullLoop = prog >= 0.992f
-                                for (i in 0..steps) {
-                                    val t = i.toFloat() / steps.toFloat()
-                                    val theta = -PI.toFloat() * 0.5f + t * totalAngle
-                                    // Taper amplitude smoothly near open ends when partial arc so StrokeCap.Round sits flush
-                                    val endTaper = if (fullLoop) 1f else sin(t * PI.toFloat()).coerceIn(0.18f, 1f)
-                                    val r = baseRadius + maxWaveAmp * endTaper * sin(lobeCount * theta - wavePhase)
-                                    val px = cx + r * cos(theta)
-                                    val py = cy + r * sin(theta)
-                                    if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
-                                }
-                                drawPath(
-                                    path = wavyPath,
-                                    color = palette.accentContainer,
-                                    style = Stroke(
-                                        width = strokePx,
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round
-                                    )
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(playBtnCorner))
-                                .background(palette.accentContainer)
-                                .clickable { controller.togglePlayPause() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (controller.isBuffering) {
-                                Material3ExpressiveLoader(
-                                    size = 18.dp,
-                                    color = palette.onAccentContent
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play/Pause",
-                                    tint = palette.onAccentContent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                        } else {
+                            Icon(
+                                imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = palette.onAccentContent,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
 

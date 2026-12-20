@@ -256,6 +256,7 @@ private fun websiteQualityRank(value: String): Int {
 }
 private fun websiteSourceType(source: StreamSource): String {
     if (source.isP2P || source.url.contains("/api/torrent/stream", true)) return "P2P"
+    if (source.id.startsWith("yt-", true) || source.url.startsWith("stremio-lazy://yt|", true) || source.providerName.contains("(YouTube)", true)) return "YouTube"
     if (source.id.startsWith("cs-", true)) return "CloudStream"
     if (source.id.startsWith("nuvio-", true)) return "Nuvio"
     if (source.id.startsWith("stremio-", true)) return "Stremio"
@@ -277,7 +278,7 @@ private fun parseSizeGb(sizeLabel: String?): Double? {
 
 private fun isDirectMp4Source(source: StreamSource): Boolean {
     val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true) || source.url.contains("infoHash=", true)
-    if (p2p) return false
+    if (p2p || source.url.startsWith("stremio-lazy://", true)) return false
     val lowUrl = source.url.lowercase()
     val fmt = source.format.lowercase()
     val hay = "${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
@@ -366,6 +367,7 @@ private fun isP2pSource(source: StreamSource): Boolean =
 private fun autoplayTier(source: StreamSource): Int {
     val p2p = isP2pSource(source)
     if (p2p) return 5 // P2P Torrent is strictly Tier 5 (excluded from fast autoplay!)
+    if (source.url.startsWith("stremio-lazy://yt|", true)) return 3 // On-device YouTube Cinema/Anime extraction (sits cleanly behind verified HTTP CDN mirrors, ahead of remux & P2P)
     val directMp4 = isDirectMp4Source(source)
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
@@ -1026,7 +1028,7 @@ fun ServerPickerSheet(
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                items(listOf("All", "Direct", "Nuvio", "Stremio", "CloudStream", "P2P", "Verified")) { filter ->
+                items(listOf("All", "Direct", "Nuvio", "Stremio", "YouTube", "CloudStream", "P2P", "Verified")) { filter ->
                     val active = activeTypeFilter == filter
                     Box(Modifier.clip(RoundedCornerShape(10.dp)).background(if (active) Color.White else AvoColors.TileDark)
                         .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp)).clickable { activeTypeFilter = filter }

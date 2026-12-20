@@ -587,6 +587,17 @@ object DefaultProviders {
             category = "Anime"
         ),
         ProviderConfig(
+            id = "stremio-youtube-cinema",
+            name = "YouTube Cinema & Anime (Goldmines · Muse Asia · Sony Aath)",
+            author = "Official YouTube",
+            description = "Full Movies (Goldmines, Shemaroo, Ultra), Cartoons/Series (Gopal Bhar, C.I.D.) & Anime (Death Note, Muse Asia, Ani-One) natively in ExoPlayer.",
+            manifestUrl = "/api/youtube/streams",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Bengali", "Anime", "Movies", "Series"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
             id = "stremio-torrentio",
             name = "Torrentio (Movies, Series & Anime P2P)",
             author = "TheBeastLT",

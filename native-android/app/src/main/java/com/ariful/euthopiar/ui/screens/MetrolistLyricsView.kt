@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -512,8 +513,24 @@ fun MetrolistLyricsView(
                     )
                 }
             } else {
-                val targetOffset = -(anchorY - 48f).roundToInt().coerceAtLeast(0)
-                listState.animateScrollToItem(index = scrollTargetIdx, scrollOffset = targetOffset)
+                listState.scrollToItem(index = scrollTargetIdx, scrollOffset = 0)
+                withFrameNanos { }
+                val freshLayout = listState.layoutInfo
+                val freshAnchorY = freshLayout.viewportSize.height * 0.50f
+                val freshItem = freshLayout.visibleItemsInfo.firstOrNull { it.index == scrollTargetIdx }
+                if (freshItem != null) {
+                    val targetTop = freshAnchorY - (freshItem.size / 2f)
+                    val delta = freshItem.offset - targetTop
+                    if (abs(delta) > 2f) {
+                        listState.animateScrollBy(
+                            value = delta,
+                            animationSpec = tween(
+                                durationMillis = METROLIST_SCROLL_DURATION_MS,
+                                easing = MetrolistScrollEasing
+                            )
+                        )
+                    }
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -630,6 +647,7 @@ fun MetrolistLyricsView(
                     val distanceFromActive = if (activeLineIdx >= 0) abs(idx - activeLineIdx) else 0
                     val hasRealWordSync = lyricsData?.hasWordSync == true && line.words.isNotEmpty()
                     MetrolistLyricRow(
+                        lineIdx = idx,
                         line = line,
                         nextLineTimeMs = nextLineTimeMs,
                         isActive = isActive,
@@ -680,6 +698,7 @@ fun MetrolistLyricsView(
 
 @Composable
 private fun MetrolistLyricRow(
+    lineIdx: Int,
     line: SyncedLyricLine,
     nextLineTimeMs: Long,
     isActive: Boolean,
@@ -709,7 +728,7 @@ private fun MetrolistLyricRow(
     }
     val fontSizePx = remember(lyricStyle, density) { with(density) { lyricStyle.fontSize.toPx() } }
 
-    val preparedBase = remember(line, nextLineTimeMs, lyricStyle, maxWidthPx) {
+    val preparedBase = remember(lineIdx, line, nextLineTimeMs, lyricStyle, maxWidthPx) {
         prepareLyricLineBase(
             line = line,
             nextLineTimeMs = nextLineTimeMs,
@@ -719,10 +738,10 @@ private fun MetrolistLyricRow(
         )
     }
 
-    val finishProgress = remember(line.timeMs) { Animatable(0f) }
-    val exitColorFade = remember(line.timeMs) { Animatable(if (isActive) 0f else 1f) }
-    var wasActiveOnce by remember(line.timeMs) { mutableStateOf(false) }
-    val lastLineProgressRef = remember(line.timeMs) { FloatArray(1) }
+    val finishProgress = remember(lineIdx, line.timeMs) { Animatable(0f) }
+    val exitColorFade = remember(lineIdx, line.timeMs) { Animatable(if (isActive) 0f else 1f) }
+    var wasActiveOnce by remember(lineIdx, line.timeMs) { mutableStateOf(false) }
+    val lastLineProgressRef = remember(lineIdx, line.timeMs) { FloatArray(1) }
 
     LaunchedEffect(isActive, hasRealWordSync) {
         if (!hasRealWordSync) {
@@ -759,7 +778,7 @@ private fun MetrolistLyricRow(
         }
     }
 
-    val isFinishing by remember(line.timeMs) {
+    val isFinishing by remember(lineIdx, line.timeMs) {
         derivedStateOf { hasRealWordSync && !isActive && wasActiveOnce && exitColorFade.value < 0.999f }
     }
     val useActiveWordCanvas = hasRealWordSync && (isActive || isFinishing)
@@ -845,27 +864,31 @@ private fun MetrolistLyricRow(
                     if (isActive) {
                         drawText(
                             textLayoutResult = preparedBase.fullLayout,
-                            color = glowTint.copy(alpha = 0.14f + 0.10f * lineProgress),
+                            color = glowTint.copy(alpha = 0.16f + 0.14f * lineProgress),
                             topLeft = Offset(horizontalOffset, extraPadPx + 1.5f)
                         )
-                        val feather = max(24f, layoutW * 0.18f)
                         val activeBrush = if (preparedBase.lineCount <= 1) {
-                            val edgeX = horizontalOffset - feather * 0.5f + (layoutW + feather) * lineProgress
+                            val glyphLeft = horizontalOffset + preparedBase.fullLayout.getLineLeft(0)
+                            val glyphRight = horizontalOffset + preparedBase.fullLayout.getLineRight(0)
+                            val glyphWidth = (glyphRight - glyphLeft).coerceAtLeast(24f)
+                            val feather = max(24f, glyphWidth * 0.20f)
+                            val edgeX = glyphLeft - feather * 0.5f + (glyphWidth + feather) * lineProgress
                             Brush.linearGradient(
                                 0.0f to litColor,
-                                0.25f to litColor,
-                                0.85f to litColor.copy(alpha = 0.50f),
-                                1.0f to litColor.copy(alpha = 0.50f),
+                                0.22f to litColor,
+                                0.85f to litColor.copy(alpha = 0.36f),
+                                1.0f to litColor.copy(alpha = 0.36f),
                                 start = Offset(edgeX - feather * 0.5f, 0f),
                                 end = Offset(edgeX + feather * 0.5f, 0f)
                             )
                         } else {
+                            val feather = max(28f, layoutH * 0.26f)
                             val edgeY = extraPadPx - feather * 0.4f + (layoutH + feather * 0.8f) * lineProgress
                             Brush.verticalGradient(
                                 0.0f to litColor,
-                                0.30f to litColor,
-                                0.85f to litColor.copy(alpha = 0.55f),
-                                1.0f to litColor.copy(alpha = 0.55f),
+                                0.25f to litColor,
+                                0.85f to litColor.copy(alpha = 0.38f),
+                                1.0f to litColor.copy(alpha = 0.38f),
                                 startY = edgeY - feather * 0.5f,
                                 endY = edgeY + feather * 0.5f
                             )

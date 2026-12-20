@@ -6365,7 +6365,8 @@ async function startServer() {
       new Set(claimedReposParam.split(',').map((u) => u.trim()).filter(Boolean))
     );
     const refresh = req.query.refresh === '1';
-    const isFastLane = req.query.lane === 'fast';
+    const isInstantLane = req.query.lane === 'instant';
+    const isFastLane = isInstantLane || req.query.lane === 'fast';
     const excludeFast = !isFastLane && req.query.excludeFast === '1';
     const skipCb = req.query.skipCb === '1';
     const idsParam = (req.query.ids as string) || '';
@@ -6381,7 +6382,7 @@ async function startServer() {
       return res.json({ sources: [], subtitles: [], scraperResults: [] });
     }
 
-    const cacheKey = `v14::${isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
+    const cacheKey = `v15::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
     if (!refresh) {
       const cachedStreamRes = streamsResultCache.get(cacheKey);
       if (cachedStreamRes && Date.now() - cachedStreamRes.fetchedAt < 4 * 60 * 1000) {
@@ -6643,8 +6644,37 @@ async function startServer() {
         'videasy',
       ]);
 
+      const INSTANT_LANE_SCRAPER_IDS = new Set([
+        'castle',
+        'cb-castle',
+        'desiflix',
+        'cb-desiflix',
+        'netmirror',
+        'cb-netmirror',
+        'hindmoviez',
+        'cb-hindmoviez',
+        '4khdhub',
+        'cb-4khdhub',
+        'hdhub4u',
+        'cb-hdhub4u',
+        'vidrock',
+        'vixsrc',
+        'toonstream',
+        'cb-toonstream',
+        'puretoons',
+        'cb-puretoons',
+        'anikage',
+        'cb-anikage',
+        'anikoto',
+        'cb-anikoto',
+        'reanime',
+        'cb-reanime',
+      ]);
+
       const combinedScrapers = [...primaryScrapers, ...extraCbScrapers];
-      const scrapersToRun = isFastLane
+      const scrapersToRun = isInstantLane
+        ? combinedScrapers.filter((s) => INSTANT_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
+        : isFastLane
         ? combinedScrapers.filter((s) => FAST_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
         : excludeFast
         ? combinedScrapers.filter((s) => !FAST_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
@@ -6696,8 +6726,8 @@ async function startServer() {
         count: number;
       }> = [];
 
-      const scraperFetchTimeout = isFastLane ? 3200 : 3800;
-      const scraperExecTimeout = isFastLane ? 6500 : 8800;
+      const scraperFetchTimeout = isInstantLane ? 1800 : isFastLane ? 2600 : 3500;
+      const scraperExecTimeout = isInstantLane ? 2400 : isFastLane ? 4500 : 8000;
 
       const batchPromise = Promise.allSettled(
         scrapersToRun.map(async (scraper) => {
@@ -6964,15 +6994,17 @@ async function startServer() {
       );
 
       if (scrapersToRun.length > 0) {
-        const softDeadlineMs = isFastLane ? 5400 : 7200;
-        const hardDeadlineMs = isFastLane ? 7400 : 9400;
-        const minWaitMs = isFastLane ? 4200 : 4800;
+        const softDeadlineMs = isInstantLane ? 950 : isFastLane ? 2600 : 5400;
+        const hardDeadlineMs = isInstantLane ? 1550 : isFastLane ? 4200 : 7600;
+        const minWaitMs = isInstantLane ? 220 : isFastLane ? 950 : 2600;
+        const pollMs = isInstantLane ? 90 : 180;
         const batchStart = Date.now();
         await Promise.race([
           batchPromise,
           new Promise<void>((resolve) => {
             const interval = setInterval(() => {
               const elapsed = Date.now() - batchStart;
+              const directAnyReady = candidates.filter((c) => !c._isMkv).length;
               const directHindiReady = candidates.filter(
                 (c) =>
                   !c._isMkv &&
@@ -6981,12 +7013,16 @@ async function startServer() {
               if (elapsed >= hardDeadlineMs || (elapsed >= softDeadlineMs && candidates.length > 0)) {
                 clearInterval(interval);
                 resolve();
-              } else if (elapsed >= minWaitMs && directHindiReady >= 2) {
-                // Only exit early once actual non-remux direct Hindi MP4/HLS streams have landed
+              } else if (
+                elapsed >= minWaitMs &&
+                (isInstantLane
+                  ? directHindiReady >= 1 || directAnyReady >= 2 || (elapsed >= 650 && directAnyReady >= 1)
+                  : directHindiReady >= 2 || (directAnyReady >= 4 && elapsed >= 1800))
+              ) {
                 clearInterval(interval);
                 resolve();
               }
-            }, 220);
+            }, pollMs);
             batchPromise.finally(() => {
               clearInterval(interval);
               resolve();
@@ -7048,7 +7084,7 @@ async function startServer() {
         return out;
       };
 
-      const roundRobinCap = isFastLane ? 64 : 100;
+      const roundRobinCap = isInstantLane ? 8 : isFastLane ? 48 : 96;
       const orderedPool = [
         ...buildRoundRobin(hindiCandidates),
         ...buildRoundRobin(otherCandidates),
@@ -7136,7 +7172,7 @@ async function startServer() {
           let probeRes = await fetch(cand._rawUrl, {
             headers,
             redirect: 'follow',
-            signal: AbortSignal.timeout(isFastLane ? 2400 : 3200),
+            signal: AbortSignal.timeout(isInstantLane ? 950 : isFastLane ? 1800 : 2800),
           });
 
           // Some CDNs reject Range headers with 416/405 — retry once with normal GET and cancel after 512 bytes
@@ -7434,14 +7470,33 @@ async function startServer() {
         }
       };
 
-      const PROBE_BATCH = 20;
-      const probeDeadlineMs = isFastLane ? 3500 : 4500;
+      const PROBE_BATCH = isInstantLane ? 8 : 20;
+      const probeDeadlineMs = isInstantLane ? 1050 : isFastLane ? 2100 : 3800;
       const attemptedProbeIds = new Set<string>();
       for (let i = 0; i < roundRobinPool.length; i += PROBE_BATCH) {
         if (Date.now() - probeStartTime > probeDeadlineMs) break;
         const slice = roundRobinPool.slice(i, i + PROBE_BATCH);
         slice.forEach((c) => attemptedProbeIds.add(c.id));
-        await Promise.allSettled(slice.map(probeCandidate));
+        if (isInstantLane) {
+          await Promise.race([
+            Promise.allSettled(slice.map(probeCandidate)),
+            new Promise<void>((resolve) => {
+              const t = setInterval(() => {
+                if (probedOk.size >= 2 || Date.now() - probeStartTime >= probeDeadlineMs) {
+                  clearInterval(t);
+                  resolve();
+                }
+              }, 80);
+              setTimeout(() => {
+                clearInterval(t);
+                resolve();
+              }, probeDeadlineMs);
+            }),
+          ]);
+          if (probedOk.size >= 1) break;
+        } else {
+          await Promise.allSettled(slice.map(probeCandidate));
+        }
       }
 
       // Surface probed candidates + slow-TTFB unrejected direct Hindi CDNs + any Hindi mirrors skipped if probe deadline hit early
@@ -8543,6 +8598,284 @@ async function startServer() {
       res.json(payload);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to resolve YouTube episode';
+      res.status(502).json({ error: msg, found: false, sources: [] });
+    }
+  });
+
+  // Universal YouTube catalog search for full Movies (Goldmines, Shemaroo, Ultra),
+  // Series/Cartoons (Gopal Bhar, C.I.D., TMKOC), and Anime (Death Note, Muse Asia, Ani-One)
+  const ytCatalogStreamsCache = new Map<string, { fetchedAt: number; data: unknown }>();
+  const TRUSTED_YT_CHANNEL_REGEX =
+    /\b(goldmines|shemaroo|ultra\s*movie|rajshri|venus|pen\s*movies|rkd\s*studios|aditya\s*movies|yrf|t-series|dharma|muse\s*asia|muse\s*india|ani-?one|crunchyroll|set\s*india|sony\s*aath|ssoftoons|green\s*gold|sab\s*tv|colors|zee|hungama|disney|pogo|cartoon\s*network)\b/i;
+  const YT_REJECT_NOISE_REGEX =
+    /\b(trailer|teaser|official\s*promo|promo|reaction|review|explained|ending\s*explained|recap|shorts|#shorts|status|ringtone|jukebox|making\s*of|behind\s*the\s*scenes|blooper|bloopers|best\s*scenes|comedy\s*scenes|climax\s*scene|fight\s*scene|deleted\s*scene)\b/i;
+
+  const parseYtDurationSeconds = (raw: string): number => {
+    const clean = (raw || '').trim();
+    if (!clean || !/^\d+(?::\d{2}){1,2}$/.test(clean)) return 0;
+    const parts = clean.split(':').map((n) => parseInt(n, 10));
+    if (parts.some((n) => Number.isNaN(n))) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return parts[0] * 60 + parts[1];
+  };
+
+  interface YtParsedCandidate {
+    videoId: string;
+    title: string;
+    channel: string;
+    durationText: string;
+    durationSec: number;
+  }
+
+  const searchYouTubeCatalogQuery = async (query: string): Promise<YtParsedCandidate[]> => {
+    try {
+      const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': DEFAULT_UA,
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(4800),
+      });
+      if (!response.ok) return [];
+      const html = await response.text();
+      const m = html.match(/(?:var\s+ytInitialData\s*=|window\["ytInitialData"\]\s*=)\s*(\{.+?\});\s*(?:<\/script>|var\s)/s);
+      if (!m?.[1]) return [];
+      const root = JSON.parse(m[1]) as unknown;
+      const out: YtParsedCandidate[] = [];
+      const seen = new Set<string>();
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+          for (const item of node) {
+            if (out.length >= 24) break;
+            walk(item);
+          }
+          return;
+        }
+        const rec = node as Record<string, unknown>;
+        const vr = rec.videoRenderer as Record<string, unknown> | undefined;
+        if (vr && typeof vr.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(vr.videoId)) {
+          if (!seen.has(vr.videoId)) {
+            const titleRuns = (vr.title as { runs?: Array<{ text?: string }>; simpleText?: string } | undefined);
+            const vTitle = titleRuns?.runs?.map((r) => r.text || '').join('') || titleRuns?.simpleText || '';
+            const ownerRuns = (vr.ownerText as { runs?: Array<{ text?: string }> } | undefined)?.runs;
+            const channel = ownerRuns?.[0]?.text || '';
+            const durationText = (vr.lengthText as { simpleText?: string } | undefined)?.simpleText || '';
+            const durationSec = parseYtDurationSeconds(durationText);
+            if (vTitle && durationSec > 0) {
+              seen.add(vr.videoId);
+              out.push({
+                videoId: vr.videoId,
+                title: vTitle.trim(),
+                channel: channel.trim() || 'YouTube',
+                durationText,
+                durationSec,
+              });
+            }
+          }
+          return;
+        }
+        for (const key of Object.keys(rec)) {
+          if (out.length >= 24) break;
+          walk(rec[key]);
+        }
+      };
+      walk(root);
+      return out;
+    } catch {
+      return [];
+    }
+  };
+
+  app.get('/api/youtube/streams', async (req, res) => {
+    const rawTitle = String(req.query.title || '').trim();
+    const mediaType = req.query.mediaType === 'tv' ? 'tv' : 'movie';
+    const season = Number(req.query.season || 1);
+    const episode = Number(req.query.episode || 1);
+    const year = String(req.query.year || '').trim();
+    const langParam = String(req.query.lang || '').toLowerCase();
+    const isAnime = req.query.isAnime === '1' || req.query.isAnime === 'true';
+    const expectedRuntimeMin = Number(req.query.runtime || 0);
+
+    if (!rawTitle) {
+      return res.json({ found: false, sources: [] });
+    }
+
+    const cacheKey = `ytcat:v1:${mediaType}:${rawTitle.toLowerCase()}:s${season}:e${episode}:${year}:${langParam}:${isAnime ? 1 : 0}`;
+    const cached = ytCatalogStreamsCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < 45 * 60 * 1000) {
+      return res.json(cached.data);
+    }
+
+    try {
+      const cleanTitle = rawTitle.replace(/\s*[:\-–—]+\s*/g, ' ').replace(/\s+/g, ' ').trim();
+      const isBengaliHint =
+        langParam.includes('bn') ||
+        langParam.includes('bengali') ||
+        /\b(gopal\s*bhar|batul|feluda|byomkesh|bengali|bangla)\b/i.test(cleanTitle);
+
+      const queries: string[] =
+        mediaType === 'movie'
+          ? Array.from(
+              new Set(
+                [
+                  `${cleanTitle} ${year} full movie hindi`.trim(),
+                  `${cleanTitle} goldmines full movie`,
+                  isBengaliHint ? `${cleanTitle} bengali full movie` : `${cleanTitle} full movie`,
+                  isAnime ? `${cleanTitle} full anime movie` : '',
+                ].filter(Boolean)
+              )
+            ).slice(0, 3)
+          : isAnime
+          ? [
+              `${cleanTitle} episode ${episode} muse asia`,
+              `${cleanTitle} episode ${episode} hindi full episode`,
+              `${cleanTitle} episode ${episode} full episode`,
+            ]
+          : isBengaliHint
+          ? [
+              `${cleanTitle} episode ${episode} bengali`,
+              `${cleanTitle} episode ${episode} sony aath`,
+              `${cleanTitle} episode ${episode} full episode`,
+            ]
+          : [
+              `${cleanTitle} episode ${episode} full episode`,
+              `${cleanTitle} season ${season} episode ${episode} full episode`,
+              `${cleanTitle} episode ${episode} hindi`,
+            ];
+
+      const batches = await Promise.allSettled(queries.map((q) => searchYouTubeCatalogQuery(q)));
+      const merged: YtParsedCandidate[] = [];
+      const seenIds = new Set<string>();
+      for (const b of batches) {
+        if (b.status === 'fulfilled') {
+          for (const item of b.value) {
+            if (!seenIds.has(item.videoId)) {
+              seenIds.add(item.videoId);
+              merged.push(item);
+            }
+          }
+        }
+      }
+
+      const titleStopWords = new Set(['the', 'and', 'for', 'with', 'part', 'movie', 'film', 'full', 'episode', 'season', 'series']);
+      const titleTokens = cleanTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2 && !titleStopWords.has(w));
+      const allowNoiseQuery = YT_REJECT_NOISE_REGEX.test(cleanTitle);
+
+      const minSec =
+        mediaType === 'movie'
+          ? expectedRuntimeMin > 0 && expectedRuntimeMin < 50
+            ? 900
+            : 2100 // >= 35 min for full movies
+          : isAnime
+          ? 780 // >= 13 min for anime episodes (blocks 8m chopped clips)
+          : 360; // >= 6 min for cartoon/TV series episodes (Gopal Bhar 10-20m)
+      const maxSec = mediaType === 'tv' ? 10800 : 18000;
+
+      const requestedNumMatch = cleanTitle.match(/\b(?:chapter|part|vol|episode)\s*(\d+)\b|\b([2-9])\s*$/i);
+      const requestedSequelNum = requestedNumMatch ? Number(requestedNumMatch[1] || requestedNumMatch[2]) : null;
+
+      const toBengaliDigits = (num: number): string =>
+        String(num).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)] || d);
+
+      const bnEp = toBengaliDigits(episode);
+      const epPad = String(episode).padStart(2, '0');
+      const epExactRegex = new RegExp(
+        `(?:\\b(?:ep|episode|e|পর্ব|part)\\s*[.#:-]?\\s*0*${episode}\\b|#\\s*0*${episode}\\b|s0*${season}\\s*e0*${episode}\\b|\\b${epPad}\\b|${bnEp})`,
+        'i'
+      );
+      const otherEpMatchRegex = /\b(?:ep|episode)\s*[.#:-]?\s*(\d{1,4})\b/gi;
+
+      const scored = merged
+        .filter((cand) => {
+          if (cand.durationSec < minSec || cand.durationSec > maxSec) return false;
+          if (!allowNoiseQuery && YT_REJECT_NOISE_REGEX.test(cand.title)) return false;
+
+          const norm = cand.title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+          if (titleTokens.length > 0) {
+            const matches = titleTokens.filter((tok) => norm.includes(tok)).length;
+            const minRequired = titleTokens.length <= 2 ? titleTokens.length : Math.ceil(titleTokens.length * 0.6);
+            if (matches < minRequired) return false;
+          }
+
+          const candSeqMatch = cand.title.match(/\b(?:chapter|part)\s*(\d+)\b/i);
+          if (requestedSequelNum !== null && candSeqMatch && Number(candSeqMatch[1]) !== requestedSequelNum) {
+            return false;
+          }
+          if (mediaType === 'movie' && requestedSequelNum === null) {
+            if (candSeqMatch && Number(candSeqMatch[1]) > 1) return false;
+          }
+
+          if (mediaType === 'tv') {
+            const foundEps = Array.from(cand.title.matchAll(otherEpMatchRegex)).map((m) => Number(m[1]));
+            if (foundEps.length > 0 && !foundEps.includes(episode)) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .map((cand) => {
+          const hay = `${cand.title} ${cand.channel}`;
+          const isTrusted = TRUSTED_YT_CHANNEL_REGEX.test(hay);
+          const hasEpMatch = mediaType === 'tv' && epExactRegex.test(cand.title);
+          const hasFullKeyword = /\b(full\s*(?:movie|episode|hd)|hindi\s*dubbed|official|muse\s*asia|goldmines)\b/i.test(hay);
+          let langLabel = 'English';
+          if (/\b(bengali|bangla|sony\s*aath|ssoftoons)\b/i.test(hay)) {
+            langLabel = 'Bengali';
+          } else if (/\b(hindi|hin|goldmines|shemaroo|set\s*india|sab\s*tv|muse\s*india|bollywood|south\s*movie)\b/i.test(hay)) {
+            langLabel = 'Hindi';
+          } else if (/\b(muse\s*asia|ani-?one|sub|english\s*sub)\b/i.test(hay)) {
+            langLabel = 'English';
+          } else if (langParam === 'hi') {
+            langLabel = 'Hindi';
+          } else if (langParam === 'bn') {
+            langLabel = 'Bengali';
+          }
+
+          let score = 0;
+          if (isTrusted) score += 40;
+          if (hasFullKeyword) score += 20;
+          if (mediaType === 'tv' && hasEpMatch) score += 35;
+          if (mediaType === 'movie' && cand.durationSec >= 4500) score += 25;
+          if (langLabel === 'Hindi' || langLabel === 'Bengali') score += 10;
+
+          return {
+            cand,
+            isTrusted,
+            langLabel,
+            score,
+          };
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 6);
+
+      const sources = scored.map(({ cand, isTrusted, langLabel }) => ({
+        id: `yt-cat-${cand.videoId}`,
+        providerName: `${cand.channel} (YouTube)`,
+        label: `${cand.title.slice(0, 72)} · ${cand.durationText}`,
+        quality: isTrusted ? '1080p HD' : '720p HD',
+        videoId: cand.videoId,
+        url: `https://www.youtube-nocookie.com/embed/${cand.videoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3`,
+        watchUrl: `https://www.youtube.com/watch?v=${cand.videoId}`,
+        format: 'youtube',
+        isFullEpisode: true,
+        audioLanguage: langLabel,
+        note: `YouTube Full ${mediaType === 'movie' ? 'Movie' : isAnime ? 'Anime' : 'Episode'} · ${cand.channel} · ${cand.durationText}`,
+        isDirectPlayable: true,
+        isVerified: isTrusted,
+        durationSec: cand.durationSec,
+      }));
+
+      const payload = { found: sources.length > 0, sources };
+      ytCatalogStreamsCache.set(cacheKey, { fetchedAt: Date.now(), data: payload });
+      res.json(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to search YouTube catalog';
       res.status(502).json({ error: msg, found: false, sources: [] });
     }
   });

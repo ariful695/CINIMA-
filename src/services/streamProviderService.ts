@@ -699,28 +699,31 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
             .catch(() => [] as StreamSource[])
         : Promise.resolve([] as StreamSource[]),
 
-      effectiveType === 'tv' &&
-      !isCustomBengaliOnly &&
-      (/\b(c\.?i\.?d\.?|crime\s*patrol|taarak\s*mehta|savdhaan)\b/i.test(params.title) ||
-        params.originalLanguage === 'hi')
-        ? Promise.all([
-            fetch(
-              `/api/youtube/episode?title=${encodeURIComponent(params.title)}&season=${params.seasonNumber || 1}&episode=${params.episodeNumber || 1}`
-            ).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-            fetch(
-              `/api/youtube/episode?title=${encodeURIComponent(params.title)}&season=${params.seasonNumber || 1}&episode=${params.episodeNumber || 1}&lang=bengali`
-            ).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-          ])
-            .then(([hiData, bnData]) => {
-              const combinedSources: StreamSource[] = [];
-              if (Array.isArray(hiData?.sources)) combinedSources.push(...hiData.sources);
-              if (Array.isArray(bnData?.sources)) combinedSources.push(...bnData.sources);
-              if (combinedSources.length > 0) {
-                officialEpisodeSources = combinedSources;
-                emitProgress();
-              }
-            })
-            .catch(() => {})
+      !isCustomBengaliOnly
+        ? (() => {
+            const ytQs = new URLSearchParams({
+              title: params.title,
+              mediaType: effectiveType,
+              year: String(params.releaseYear || ''),
+              lang: String(params.originalLanguage || ''),
+              isAnime: isLikelyAnimeTitle(params) ? '1' : '0',
+              ...(effectiveType === 'tv'
+                ? {
+                    season: String(params.seasonNumber || 1),
+                    episode: String(params.episodeNumber || 1),
+                  }
+                : {}),
+            });
+            return fetch(`/api/youtube/streams?${ytQs.toString()}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((ytData) => {
+                if (Array.isArray(ytData?.sources) && ytData.sources.length > 0) {
+                  officialEpisodeSources = ytData.sources;
+                  emitProgress();
+                }
+              })
+              .catch(() => {});
+          })()
         : Promise.resolve(),
     ]);
 
