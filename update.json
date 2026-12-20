@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.348",
-  "latestVersionCode": 348,
+  "latestVersion": "1.2.349",
+  "latestVersionCode": 349,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.348-348/AVOPLAY.apk",
-  "sha256": "442c053f14c14338036ca67f273feead6c7b97ad1577f1cbaaca7efd159d8b89",
-  "fileSizeBytes": 21233663,
-  "releaseNotes": "• fix(android): prevent lyrics row overlap\n• fix(android): refine Metrolist lyrics motion\n• feat(player,repo): optimize player startup, caching, and stream stability",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.349-349/AVOPLAY.apk",
+  "sha256": "c7883520908226b041fa78930962a281a9dc44331c96ddfc5e714d5a70c7f459",
+  "fileSizeBytes": 21250047,
+  "releaseNotes": "• feat: add DesiFlix and Einthusan providers and optimize stream playback latency\n• fix(android): prevent lyrics row overlap\n• fix(android): refine Metrolist lyrics motion",
   "forceUpdate": false,
-  "updatedAt": "2026-12-20T05:01:16.239Z"
+  "updatedAt": "2026-12-20T12:32:45.777Z"
 }
