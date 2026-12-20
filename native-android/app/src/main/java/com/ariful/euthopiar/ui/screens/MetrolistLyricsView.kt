@@ -70,14 +70,16 @@ import com.ariful.euthopiar.data.MusicLyricsData
 import com.ariful.euthopiar.data.SyncedLyricLine
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 // Smooth Apple-Music / Metrolist scroll physics anchored cleanly in the center of the viewport
-private val MetrolistScrollEasing = CubicBezierEasing(0.32f, 0.0f, 0.14f, 1.0f)
+private val MetrolistScrollEasing = CubicBezierEasing(0.41f, 0.0f, 0.12f, 0.99f)
 private const val METROLIST_SCROLL_DURATION_MS = 500
 private const val METROLIST_MIN_WORD_MS = 90L
 private const val METROLIST_UNFOCUSED_ALPHA = 0.36f
@@ -91,6 +93,8 @@ private const val APPLE_EMPHASIS_RISE_EM = 0.028f
 private const val APPLE_EMPHASIS_SCALE_GAIN = 0.065f
 private const val APPLE_EMPHASIS_MIN_WORD_MS = 950L
 private const val APPLE_EMPHASIS_MAX_LEN = 8
+private const val METROLIST_SPRING_ZETA = 0.78f
+private const val METROLIST_SPRING_SETTLE_RATIO = 1.5f
 
 private val ClearTextShadow = Shadow(color = Color.Transparent, offset = Offset.Zero, blurRadius = 0f)
 
@@ -133,10 +137,44 @@ private data class PreparedLyricLineBase(
     val heightPx: Int
 )
 
-private fun appleEmphasisSpring(tSec: Float, responseSec: Float): Float {
-    if (tSec <= 0f) return 0f
-    val i = (2f * PI.toFloat() * tSec) / max(0.001f, responseSec)
-    return 1f - (1f + i) * exp(-i)
+/**
+ * Metrolist's lyric motion uses a damped, eased spring rather than a single
+ * FastOutSlowIn rise. This is sampled directly from the frame clock so it
+ * remains deterministic during seeks and does not accumulate animation drift.
+ */
+private fun metrolistSpringProgress(
+    elapsedMs: Float,
+    peakMs: Float,
+    zeta: Float = METROLIST_SPRING_ZETA,
+    settleRatio: Float = METROLIST_SPRING_SETTLE_RATIO
+): Float {
+    if (elapsedMs <= 0f) return 0f
+    val peak = peakMs.coerceAtLeast(1f)
+    val tail = peak * settleRatio
+    val total = peak + tail
+    if (elapsedMs >= total) return 1f
+
+    val peakSec = peak / 1000f
+    val omegaD = PI.toFloat() / peakSec
+    val omega0 = omegaD / sqrt((1f - zeta * zeta).coerceAtLeast(0.01f))
+    val decay = zeta * omega0
+    val sampleSec = 1f / 120f
+    var peakValue = 1f
+    var sampleT = 0f
+    while (sampleT <= peakSec) {
+        peakValue = 1f - exp(-decay * sampleT) * (
+            cos(omegaD * sampleT) + (decay / omegaD) * sin(omegaD * sampleT)
+        )
+        sampleT += sampleSec
+    }
+
+    return if (elapsedMs < peak) {
+        val t = (elapsedMs / peak).coerceIn(0f, 1f)
+        peakValue * FastOutSlowInEasing.transform(t)
+    } else {
+        val t = ((elapsedMs - peak) / tail).coerceIn(0f, 1f)
+        1f + (peakValue - 1f) * 0.5f * (1f + cos(PI.toFloat() * t))
+    }
 }
 
 private fun appleEmphasisGlowOpacity(fraction: Float): Float = when {
@@ -431,6 +469,13 @@ fun MetrolistLyricsView(
     val textMeasurer = rememberTextMeasurer()
     var manualHoldUntilMs by remember { mutableLongStateOf(0L) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
+    val scrollTargetIdx by remember(lyricsLines) {
+        derivedStateOf {
+            // Let the list settle before the next timed word begins.
+            val presentationLeadMs = 160L
+            lyricsLines.indexOfLast { clockPosMsProvider() + presentationLeadMs >= it.timeMs }
+        }
+    }
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && !isProgrammaticScroll) {
@@ -439,8 +484,8 @@ fun MetrolistLyricsView(
     }
 
     // Keep the active lyric centered like Metrolist's 50% anchor.
-    LaunchedEffect(activeLineIdx, lyricsLines.size) {
-        if (activeLineIdx < 0 || lyricsLines.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(scrollTargetIdx, lyricsLines.size) {
+        if (scrollTargetIdx < 0 || lyricsLines.isEmpty()) return@LaunchedEffect
         val nowMs = SystemClock.elapsedRealtime()
         if (nowMs < manualHoldUntilMs) return@LaunchedEffect
 
@@ -449,11 +494,11 @@ fun MetrolistLyricsView(
             val layoutInfo = listState.layoutInfo
             val viewportH = layoutInfo.viewportSize.height
             if (viewportH <= 0) {
-                listState.scrollToItem(activeLineIdx)
+                listState.scrollToItem(scrollTargetIdx)
                 return@LaunchedEffect
             }
             val anchorY = viewportH * 0.50f
-            val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeLineIdx }
+            val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIdx }
             if (visibleItem != null) {
                 val targetTop = anchorY - (visibleItem.size / 2f)
                 val delta = visibleItem.offset - targetTop
@@ -468,7 +513,7 @@ fun MetrolistLyricsView(
                 }
             } else {
                 val targetOffset = -(anchorY - 48f).roundToInt().coerceAtLeast(0)
-                listState.animateScrollToItem(index = activeLineIdx, scrollOffset = targetOffset)
+                listState.animateScrollToItem(index = scrollTargetIdx, scrollOffset = targetOffset)
             }
         } catch (_: Exception) {
         } finally {
@@ -582,12 +627,14 @@ fun MetrolistLyricsView(
                             ?: lyricsLines.getOrNull(idx + 1)?.timeMs
                             ?: (line.timeMs + 4_000L)
                     }
+                    val distanceFromActive = if (activeLineIdx >= 0) abs(idx - activeLineIdx) else 0
                     val hasRealWordSync = lyricsData?.hasWordSync == true && line.words.isNotEmpty()
                     MetrolistLyricRow(
                         line = line,
                         nextLineTimeMs = nextLineTimeMs,
                         isActive = isActive,
                         isPast = activeLineIdx >= 0 && idx < activeLineIdx,
+                        distanceFromActive = distanceFromActive,
                         hasRealWordSync = hasRealWordSync,
                         maxWidthPx = lineMaxWidthPx,
                         textMeasurer = textMeasurer,
@@ -637,6 +684,7 @@ private fun MetrolistLyricRow(
     nextLineTimeMs: Long,
     isActive: Boolean,
     isPast: Boolean,
+    distanceFromActive: Int,
     hasRealWordSync: Boolean,
     maxWidthPx: Int,
     textMeasurer: TextMeasurer,
@@ -730,7 +778,12 @@ private fun MetrolistLyricRow(
     }
 
     val lineScale by animateFloatAsState(
-        targetValue = if (isActive) 1.02f else 0.93f,
+        targetValue = when {
+            isActive -> 1.02f
+            distanceFromActive <= 1 -> 0.96f
+            distanceFromActive == 2 -> 0.90f
+            else -> 0.86f
+        },
         animationSpec = tween(durationMillis = 360, easing = MetrolistScrollEasing),
         label = "mlLineScale"
     )
@@ -738,8 +791,10 @@ private fun MetrolistLyricRow(
         targetValue = when {
             isActive -> 1.0f
             isBg -> 0.28f
-            isPast -> 0.30f
-            else -> METROLIST_UNFOCUSED_ALPHA
+            distanceFromActive <= 1 -> 0.48f
+            distanceFromActive == 2 -> 0.32f
+            isPast -> 0.24f
+            else -> 0.22f
         },
         animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "mlLineAlpha"
@@ -822,16 +877,24 @@ private fun MetrolistLyricRow(
                     val spanMs = max(620f, responseSec * 1950f)
                     val frac = ((posMs - c.startMs).toFloat() / spanMs).coerceIn(0f, 1f)
                     heavyGlowAlpha = c.glowMax * appleEmphasisGlowOpacity(frac) * releaseFactor
-                    val elapsedSec = ((posMs - c.startMs).toFloat() / 1000f).coerceAtLeast(0f)
-                    val liftSp = appleEmphasisSpring(elapsedSec, responseSec)
-                    val holdSec = (responseSec * 0.45f).coerceIn(0.15f, 0.9f)
-                    val pulse = liftSp * (1f - appleEmphasisSpring(elapsedSec - holdSec, responseSec))
+                    val elapsedMs = (posMs - c.startMs).toFloat().coerceAtLeast(0f)
+                    val liftSp = metrolistSpringProgress(
+                        elapsedMs = elapsedMs,
+                        peakMs = responseSec * 1000f,
+                    )
+                    val holdMs = (responseSec * 450f).coerceIn(150f, 900f)
+                    val pulse = liftSp * (1f - metrolistSpringProgress(
+                        elapsedMs = elapsedMs - holdMs,
+                        peakMs = responseSec * 1000f,
+                    ))
                     scale = 1f + APPLE_EMPHASIS_SCALE_GAIN * pulse * releaseFactor
                     offsetY = -(APPLE_EMPHASIS_LIFT_EM * fontSizePx * liftSp + APPLE_EMPHASIS_RISE_EM * fontSizePx * pulse) * releaseFactor
                 } else if (posMs >= c.startMs) {
-                    val riseT = ((posMs - c.startMs).toFloat() / 280f).coerceIn(0f, 1f)
-                    val easedRise = FastOutSlowInEasing.transform(riseT)
-                    offsetY = -elevAmount * easedRise * releaseFactor
+                    val rise = metrolistSpringProgress(
+                        elapsedMs = (posMs - c.startMs).toFloat(),
+                        peakMs = 280f,
+                    )
+                    offsetY = -elevAmount * rise * releaseFactor
                 }
 
                 val topLeft = Offset(c.baseX + layoutShiftX, c.baseY + extraPadPx + offsetY)
