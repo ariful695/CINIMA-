@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.350",
-  "latestVersionCode": 350,
+  "latestVersion": "1.2.352",
+  "latestVersionCode": 352,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.350-350/AVOPLAY.apk",
-  "sha256": "3020b301a81a9c7a00536ac012834d9045711827be6e9736e81ff9286e4834b4",
-  "fileSizeBytes": 21266431,
-  "releaseNotes": "• feat: pass genre metadata to player and add DesiFlix addon\n• feat: add DesiFlix and Einthusan providers and optimize stream playback latency\n• fix(android): prevent lyrics row overlap",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.352-352/AVOPLAY.apk",
+  "sha256": "4a468052a8b279db9323c8a9f729cd251909f0483330246b23dc19b558493a82",
+  "fileSizeBytes": 21282815,
+  "releaseNotes": "• feat(providers): add new streaming addons and enhance scraper indexing\n• feat(providers): add YouTube Cinema & Anime provider and refine streaming extractors\n• feat: pass genre metadata to player and add DesiFlix addon",
   "forceUpdate": false,
-  "updatedAt": "2026-12-20T12:56:18.255Z"
+  "updatedAt": "2026-12-20T14:07:27.308Z"
 }
