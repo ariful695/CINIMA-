@@ -1418,13 +1418,13 @@ class AvoRepository(private val prefs: AppPreferences) {
             else -> 8_500L
         }
 
-        suspend fun trySingleSegment(seg: String): String? {
-            if (!attemptedSegs.add(seg)) return null
+        suspend fun trySingleSegment(seg: String): String? = coroutineScope {
+            if (!attemptedSegs.add(seg)) return@coroutineScope null
             val now = System.currentTimeMillis()
             val endpointUrl = "$cleanBase/stream/$stremioType/$seg.json$querySuffix"
             val cached = sharedStremioBodyCache[endpointUrl]
             if (cached != null && now - cached.first < cacheTtlMs) {
-                return if (hasValidStreams(cached.second)) cached.second else null
+                return@coroutineScope if (hasValidStreams(cached.second)) cached.second else null
             }
             val candidateBody = if (isFastPriorityDirect) {
                     val proxyEndpoint = "${baseUrl()}/api/proxy?url=${encode(endpointUrl)}"
@@ -1554,7 +1554,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                     fetched
                 }
-            return if (hasValidStreams(candidateBody)) candidateBody else null
+            if (hasValidStreams(candidateBody)) candidateBody else null
         }
 
         suspend fun trySegments(segs: List<String>): String? = coroutineScope {
@@ -2042,6 +2042,80 @@ class AvoRepository(private val prefs: AppPreferences) {
         return finalPlugins
     }
 
+    private val nuvioPluginDisplayCache = ConcurrentHashMap<String, Pair<Long, List<RepoPluginDisplayItem>>>()
+
+    suspend fun fetchRepoPluginsForDisplay(provider: ProviderConfig): List<RepoPluginDisplayItem> = withContext(Dispatchers.IO) {
+        when (provider.kind) {
+            ProviderKind.CLOUDSTREAM -> {
+                fetchCloudStreamPluginsForRepo(provider).mapIndexed { idx, p ->
+                    RepoPluginDisplayItem(
+                        id = "${provider.id}-cs-$idx",
+                        name = p.name,
+                        description = if (p.tvTypes.isNotEmpty()) p.tvTypes.joinToString(" · ") else "CloudStream Plugin",
+                        languages = listOfNotNull(p.language.takeIf { it.isNotBlank() }),
+                        types = p.tvTypes,
+                        enabled = true
+                    )
+                }
+            }
+            ProviderKind.NUVIO -> {
+                val now = System.currentTimeMillis()
+                nuvioPluginDisplayCache[provider.manifestUrl]?.let { (fetchedAt, cached) ->
+                    if (now - fetchedAt < 15 * 60 * 1000L && cached.isNotEmpty()) return@withContext cached
+                }
+                val body = getText("${baseUrl()}/api/nuvio/manifest?url=${encode(provider.manifestUrl)}", 8)
+                    ?: getText(provider.manifestUrl, 6)
+                val parsed = if (!body.isNullOrBlank()) {
+                    try {
+                        val arr = JSONObject(body).optJSONArray("scrapers")
+                        buildList {
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val s = arr.optJSONObject(i) ?: continue
+                                    val langsArr = s.optJSONArray("contentLanguage")
+                                    val langs = buildList {
+                                        if (langsArr != null) {
+                                            for (j in 0 until langsArr.length()) {
+                                                val l = langsArr.optString(j).trim()
+                                                if (l.isNotBlank()) add(l)
+                                            }
+                                        }
+                                    }
+                                    val typesArr = s.optJSONArray("supportedTypes")
+                                    val types = buildList {
+                                        if (typesArr != null) {
+                                            for (j in 0 until typesArr.length()) {
+                                                val t = typesArr.optString(j).trim()
+                                                if (t.isNotBlank()) add(t)
+                                            }
+                                        }
+                                    }
+                                    add(
+                                        RepoPluginDisplayItem(
+                                            id = s.optString("id").ifBlank { "${provider.id}-$i" },
+                                            name = s.optString("name").ifBlank { s.optString("id") },
+                                            description = s.optString("description"),
+                                            languages = langs,
+                                            types = types,
+                                            enabled = s.optBoolean("enabled", true)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                } else emptyList()
+                if (parsed.isNotEmpty()) {
+                    nuvioPluginDisplayCache[provider.manifestUrl] = now to parsed
+                }
+                parsed
+            }
+            else -> emptyList()
+        }
+    }
+
     private fun mapCloudStreamReposToCandidates(
         reposWithPlugins: List<Pair<ProviderConfig, List<CloudStreamPluginMeta>>>,
         candidates: List<StreamSource>,
@@ -2159,15 +2233,19 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val priorityAddonOrder = listOf(
             "stremio-plaviohd", "stremio-desiflix-v2", "stremio-desiflix", "stremio-hdhub",
-            "stremio-cncverse", "stremio-raghav-sources", "stremio-torrentio", "stremio-torrentclaw",
-            "stremio-torrentsdb", "stremio-kodi-nyaa", "stremio-syncler-knaben",
-            "stremio-weyd-solidtorrents", "stremio-kodi-bitsearch"
+            "stremio-cncverse", "stremio-stravo", "stremio-hyper", "stremio-raghav-sources",
+            "stremio-torrentio", "stremio-meteor", "stremio-stremthru-torz", "stremio-filtorrent",
+            "stremio-pipe", "stremio-ytztvio", "stremio-peerflix", "stremio-torrentclaw",
+            "stremio-aniscraper", "stremio-torrentsdb", "stremio-kodi-nyaa",
+            "stremio-syncler-knaben", "stremio-weyd-solidtorrents", "stremio-kodi-bitsearch",
+            "stremio-kodi-eztv"
         )
         val synclerWeydKodiIds = setOf(
             "stremio-syncler-knaben",
             "stremio-weyd-solidtorrents",
             "stremio-kodi-bitsearch",
-            "stremio-kodi-nyaa"
+            "stremio-kodi-nyaa",
+            "stremio-kodi-eztv"
         )
         val deprecatedAddonHosts = setOf(
             "nuviostreams.hayd.uk", "webstreamr.hayd.uk", "webstreamrmbg",
@@ -2187,14 +2265,15 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         val directStremioIds = setOf(
             "stremio-plaviohd", "stremio-cncverse", "stremio-desiflix-v2", "stremio-desiflix",
-            "stremio-hdhub", "stremio-raghav-sources"
+            "stremio-hdhub", "stremio-raghav-sources", "stremio-stravo", "stremio-hyper"
         )
         val directStremioAddons = enabledStremio.filter { addon ->
             (addon.id !in synclerWeydKodiIds) &&
                 !addon.id.equals("stremio-youtube-cinema", true) && (
                 addon.id in directStremioIds ||
                     addon.manifestUrl.contains("plavio", true) ||
-                    addon.manifestUrl.contains("cncverse", true)
+                    addon.manifestUrl.contains("cncverse", true) ||
+                    addon.manifestUrl.contains("stravo.site", true)
                 )
         }
         val enabledCustomScrapers = enabledStremio.filter { it.id in synclerWeydKodiIds }
@@ -2463,19 +2542,21 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 3B: Syncler / Weyd / Kodi OpenScrapers JSON & RSS APIs (Knaben, SolidTorrents, BitSearch, Nyaa.si)
+            // Wave 3B: Syncler / Weyd / Kodi OpenScrapers JSON & RSS APIs (Knaben, SolidTorrents, BitSearch, Nyaa.si, EZTV)
             if (allowTorrentSources && enabledCustomScrapers.isNotEmpty()) {
                 launch {
+                    val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: withTimeoutOrNull(1_500L) { imdbJob.await() }
                     val initialEpMap = if (epMappingJob != null) {
-                        withTimeoutOrNull(1_500L) { epMappingJob.await() } ?: EpisodeMappingInfo()
+                        withTimeoutOrNull(1_500L) { epMappingJob.await() } ?: EpisodeMappingInfo(imdbId = resolvedImdb)
                     } else {
-                        EpisodeMappingInfo()
+                        EpisodeMappingInfo(imdbId = resolvedImdb)
                     }
                     val scraperSources = querySynclerWeydKodiScrapers(
                         item = item,
                         season = season,
                         episode = episode,
-                        mapping = initialEpMap,
+                        mapping = initialEpMap.copy(imdbId = initialEpMap.imdbId ?: resolvedImdb),
                         enabledIds = enabledCustomScrapers.map { it.id }.toSet(),
                         isAnimeMedia = isAnimeMedia
                     )
@@ -2801,6 +2882,44 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
                 out.sortedByDescending { it.seeders ?: 0 }.take(10)
             })
+        }
+
+        if ("stremio-kodi-eztv" in enabledIds && item.mediaType == MediaType.TV) {
+            val imdbDigits = mapping.imdbId?.replace(Regex("[^0-9]"), "")?.takeIf { it.isNotBlank() }
+            if (imdbDigits != null) {
+                jobs.add(async {
+                    val out = mutableListOf<StreamSource>()
+                    val url = "https://eztvx.to/api/get-torrents?imdb_id=$imdbDigits&limit=50"
+                    val body = getText(url, 7) ?: getText("${baseUrl()}/api/proxy?url=${encode(url)}", 8)
+                    if (!body.isNullOrBlank()) {
+                        try {
+                            val arr = JSONObject(body).optJSONArray("torrents")
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val t = arr.optJSONObject(i) ?: continue
+                                    val tSeason = t.optString("season").toIntOrNull()
+                                    val tEp = t.optString("episode").toIntOrNull()
+                                    val epMatch = (tSeason == season && tEp == episode) ||
+                                        (mapping.altSeason != null && mapping.altEpisode != null && tSeason == mapping.altSeason && tEp == mapping.altEpisode)
+                                    if (!epMatch) continue
+                                    buildTorrentStreamSource(
+                                        idx = i,
+                                        scraperId = "eztv",
+                                        providerLabel = "EZTV Series (Kodi/Syncler)",
+                                        torrentTitle = t.optString("title").ifBlank { t.optString("filename") },
+                                        rawHash = t.optString("hash"),
+                                        magnetUri = t.optString("magnet_url"),
+                                        bytes = t.optLong("size_bytes", 0L),
+                                        seeders = t.optInt("seeds", 0)
+                                    )?.let { out.add(it) }
+                                }
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                    out.sortedByDescending { it.seeders ?: 0 }.take(10)
+                })
+            }
         }
 
         jobs.awaitAll().flatten().distinctBy { it.url }

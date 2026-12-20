@@ -87,6 +87,8 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
@@ -158,6 +160,7 @@ import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ProviderConfig
 import com.ariful.euthopiar.data.ProviderHealthEntry
 import com.ariful.euthopiar.data.ProviderKind
+import com.ariful.euthopiar.data.RepoPluginDisplayItem
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.EuthopiarMotionTokens
@@ -488,8 +491,29 @@ fun SettingsScreen(
     val allProviders = remember(customProviders) {
         DefaultProviders.NUVIO_REPOS + DefaultProviders.CLOUDSTREAM_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders
     }
+    val totalScrapersCount = remember(allProviders) {
+        allProviders.sumOf { maxOf(1, it.pluginCount) }
+    }
+    val activeScrapersCount = remember(allProviders, disabledProviderIds) {
+        allProviders.filterNot { disabledProviderIds.contains(it.id) }.sumOf { maxOf(1, it.pluginCount) }
+    }
     val providerHealth = remember { mutableStateMapOf<String, ProviderHealthEntry>() }
     var isCheckingProviders by remember { mutableStateOf(false) }
+    val expandedRepoIds = remember { mutableStateMapOf<String, Boolean>() }
+    val loadingRepoIds = remember { mutableStateMapOf<String, Boolean>() }
+    val repoPluginsMap = remember { mutableStateMapOf<String, List<RepoPluginDisplayItem>>() }
+    val toggleExpandRepo: (ProviderConfig) -> Unit = { provider ->
+        val next = !(expandedRepoIds[provider.id] ?: false)
+        expandedRepoIds[provider.id] = next
+        if (next && repoPluginsMap[provider.id].isNullOrEmpty() && loadingRepoIds[provider.id] != true) {
+            loadingRepoIds[provider.id] = true
+            scope.launch {
+                val items = runCatching { repository.fetchRepoPluginsForDisplay(provider) }.getOrDefault(emptyList())
+                repoPluginsMap[provider.id] = items
+                loadingRepoIds[provider.id] = false
+            }
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -854,7 +878,7 @@ fun SettingsScreen(
                                 EuthopiarHairline(hairlineColor)
                                 EuthopiarSettingsRow(
                                     title = "Plugins & Scrapers",
-                                    subtitle = "${allProviders.size - disabledProviderIds.size} of ${allProviders.size} active repositories & addons",
+                                    subtitle = "${allProviders.size - disabledProviderIds.size}/${allProviders.size} addons · $activeScrapersCount/$totalScrapersCount scrapers active",
                                     icon = Icons.Outlined.Extension,
                                     accent = accent,
                                     tileBg = controlBgColor,
@@ -2149,7 +2173,11 @@ fun SettingsScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Stream Providers & Health", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
-                                            Text("${allProviders.size - disabledProviderIds.size} of ${allProviders.size} active", color = Color.White.copy(alpha = 0.56f), fontSize = 12.sp)
+                                            Text(
+                                                "${allProviders.size - disabledProviderIds.size} of ${allProviders.size} addons · $activeScrapersCount of $totalScrapersCount scrapers",
+                                                color = Color.White.copy(alpha = 0.56f),
+                                                fontSize = 12.sp
+                                            )
                                         }
                                         Row(
                                             modifier = Modifier
@@ -2278,7 +2306,7 @@ fun SettingsScreen(
                                             textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
                                             modifier = Modifier.weight(1f),
                                             decorationBox = { inner ->
-                                                if (providerSearch.isEmpty()) Text("Filter ${allProviders.size} repos & addons...", color = Color.White.copy(alpha = 0.38f), fontSize = 12.5.sp)
+                                                if (providerSearch.isEmpty()) Text("Filter ${allProviders.size} addons ($totalScrapersCount scrapers)...", color = Color.White.copy(alpha = 0.38f), fontSize = 12.5.sp)
                                                 inner()
                                             }
                                         )
@@ -2304,8 +2332,18 @@ fun SettingsScreen(
                                     Text("Custom Installed Providers (${filteredCustom.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
                                 items(filteredCustom, key = { it.id }) { p ->
+                                    val expandable = p.kind == ProviderKind.NUVIO || p.kind == ProviderKind.CLOUDSTREAM
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        ProviderCard(p, !disabledProviderIds.contains(p.id), providerHealth[p.id]) { enabled -> onToggleProvider(p.id, enabled) }
+                                        ProviderCard(
+                                            provider = p,
+                                            enabled = !disabledProviderIds.contains(p.id),
+                                            health = providerHealth[p.id],
+                                            isExpanded = expandedRepoIds[p.id] == true,
+                                            isLoadingPlugins = loadingRepoIds[p.id] == true,
+                                            plugins = repoPluginsMap[p.id].orEmpty(),
+                                            onToggleExpand = if (expandable) ({ toggleExpandRepo(p) }) else null,
+                                            onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                                        )
                                         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.End) {
                                             Row(
                                                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x26EF4444)).clickable { onRemoveCustomProvider(p.id) }.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -2320,26 +2358,51 @@ fun SettingsScreen(
                             }
                             if (filteredNuvio.isNotEmpty()) {
                                 item(key = "nuvioGroupLabel") {
-                                    Text("Nuvio Scraper Repositories (${filteredNuvio.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
+                                    val nuvioScrapersTotal = filteredNuvio.sumOf { maxOf(1, it.pluginCount) }
+                                    Text("Nuvio Scraper Repositories (${filteredNuvio.size} repos · $nuvioScrapersTotal scrapers)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
                                 items(filteredNuvio, key = { it.id }) { p ->
-                                    ProviderCard(p, !disabledProviderIds.contains(p.id), providerHealth[p.id]) { enabled -> onToggleProvider(p.id, enabled) }
+                                    ProviderCard(
+                                        provider = p,
+                                        enabled = !disabledProviderIds.contains(p.id),
+                                        health = providerHealth[p.id],
+                                        isExpanded = expandedRepoIds[p.id] == true,
+                                        isLoadingPlugins = loadingRepoIds[p.id] == true,
+                                        plugins = repoPluginsMap[p.id].orEmpty(),
+                                        onToggleExpand = { toggleExpandRepo(p) },
+                                        onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                                    )
                                 }
                             }
                             if (filteredCloudStream.isNotEmpty()) {
                                 item(key = "csGroupLabel") {
-                                    Text("CloudStream Hindi, Bengali & Anime Repos (${filteredCloudStream.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
+                                    val csPluginsTotal = filteredCloudStream.sumOf { maxOf(1, it.pluginCount) }
+                                    Text("CloudStream Hindi, Bengali & Anime Repos (${filteredCloudStream.size} repos · $csPluginsTotal plugins)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
                                 items(filteredCloudStream, key = { it.id }) { p ->
-                                    ProviderCard(p, !disabledProviderIds.contains(p.id), providerHealth[p.id]) { enabled -> onToggleProvider(p.id, enabled) }
+                                    ProviderCard(
+                                        provider = p,
+                                        enabled = !disabledProviderIds.contains(p.id),
+                                        health = providerHealth[p.id],
+                                        isExpanded = expandedRepoIds[p.id] == true,
+                                        isLoadingPlugins = loadingRepoIds[p.id] == true,
+                                        plugins = repoPluginsMap[p.id].orEmpty(),
+                                        onToggleExpand = { toggleExpandRepo(p) },
+                                        onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                                    )
                                 }
                             }
                             if (filteredStremio.isNotEmpty()) {
                                 item(key = "stGroupLabel") {
-                                    Text("Stremio, Anime & Live Addons (${filteredStremio.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
+                                    Text("Stremio, Direct, Anime & Live Addons (${filteredStremio.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
                                 items(filteredStremio, key = { it.id }) { p ->
-                                    ProviderCard(p, !disabledProviderIds.contains(p.id), providerHealth[p.id]) { enabled -> onToggleProvider(p.id, enabled) }
+                                    ProviderCard(
+                                        provider = p,
+                                        enabled = !disabledProviderIds.contains(p.id),
+                                        health = providerHealth[p.id],
+                                        onToggle = { enabled -> onToggleProvider(p.id, enabled) }
+                                    )
                                 }
                             }
                             if (filteredCustom.isEmpty() && filteredNuvio.isEmpty() && filteredCloudStream.isEmpty() && filteredStremio.isEmpty()) {
@@ -3450,9 +3513,12 @@ private fun ProviderCard(
     provider: ProviderConfig,
     enabled: Boolean,
     health: ProviderHealthEntry?,
+    isExpanded: Boolean = false,
+    isLoadingPlugins: Boolean = false,
+    plugins: List<RepoPluginDisplayItem> = emptyList(),
+    onToggleExpand: (() -> Unit)? = null,
     onToggle: (Boolean) -> Unit
 ) {
-    val accent = LocalAccentColor.current
     val kindColor = when (provider.kind) {
         ProviderKind.NUVIO -> Color(0xFF818CF8)
         ProviderKind.STREMIO -> Color(0xFF34D399)
@@ -3477,6 +3543,8 @@ private fun ProviderCard(
         "offline" -> if (health.detail.isNotBlank()) "Offline · ${health.detail}" else "Offline"
         else -> "Ready"
     }
+    val noun = if (provider.kind == ProviderKind.NUVIO) "scrapers" else "plugins"
+    val displayCount = if (plugins.isNotEmpty()) plugins.size else provider.pluginCount
 
     Column(
         modifier = Modifier
@@ -3485,6 +3553,7 @@ private fun ProviderCard(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF0A0A0D))
             .border(1.dp, if (enabled) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .animateContentSize(animationSpec = tween(220))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -3518,8 +3587,102 @@ private fun ProviderCard(
                 Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(statusColor))
                 Text(statusText, color = statusColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (provider.pluginCount > 1) {
-                Text("${provider.pluginCount} plugins", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
+            if (onToggleExpand != null && displayCount > 1) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                        .clickable { onToggleExpand() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("$displayCount $noun", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = if (isExpanded) "Hide $noun" else "View $noun",
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else if (provider.pluginCount > 1) {
+                Text("${provider.pluginCount} $noun", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
+            }
+        }
+        if (isExpanded && onToggleExpand != null) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.09f), thickness = 1.dp)
+            when {
+                isLoadingPlugins && plugins.isEmpty() -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Material3ExpressiveLoader(size = 14.dp, color = kindColor)
+                        Text("Loading ${provider.kind.label} $noun...", color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
+                    }
+                }
+                plugins.isEmpty() -> {
+                    Text(
+                        "Unable to fetch individual $noun list from this repository right now.",
+                        color = Color.White.copy(alpha = 0.5f),
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+                else -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        plugins.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.04f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = item.name,
+                                        color = Color.White.copy(alpha = if (item.enabled) 0.92f else 0.45f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val metaParts = (item.languages + item.types).distinct().take(4)
+                                    if (metaParts.isNotEmpty()) {
+                                        Text(
+                                            text = metaParts.joinToString(" · "),
+                                            color = kindColor.copy(alpha = 0.85f),
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else if (item.description.isNotBlank()) {
+                                        Text(
+                                            text = item.description,
+                                            color = Color.White.copy(alpha = 0.48f),
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (item.enabled) AvoColors.Emerald else Color(0xFFF87171))
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

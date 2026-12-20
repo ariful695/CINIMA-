@@ -8367,6 +8367,8 @@ async function startServer() {
                 detailHint = `${parsed.scrapers.length} scrapers`;
               } else if (Array.isArray(parsed.hits)) {
                 detailHint = `Syncler/Kodi Index (${parsed.hits.length} hits)`;
+              } else if (Array.isArray(parsed.torrents)) {
+                detailHint = `EZTV Kodi Index (${parsed.torrents.length} torrents)`;
               } else if (Array.isArray(parsed.results)) {
                 detailHint = `Scraper API (${parsed.results.length} results)`;
               } else if (Array.isArray(parsed.matches)) {

@@ -192,6 +192,33 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     description: 'Fast English & multi-language P2P community streams for movies & series',
     version: '1.0.0',
   },
+  {
+    id: 'stremio-stravo',
+    name: 'Stravo Direct (Hindi · VegaMovies / MovieBox MP4)',
+    manifestUrl: 'https://stravo.site/local/manifest.json',
+    baseUrl: 'https://stravo.site/local',
+    enabled: true,
+    description: 'Direct HTTPS CDN MP4 streams for Hindi, Dual-Audio & English movies & series',
+    version: '2.3.17',
+  },
+  {
+    id: 'stremio-hyper',
+    name: 'Hyper Direct (DASH HD · Movies & Series)',
+    manifestUrl: 'https://hyper.stravo.site/local/manifest.json',
+    baseUrl: 'https://hyper.stravo.site/local',
+    enabled: true,
+    description: 'Direct multi-resolution DASH streams for Hindi, Bollywood & global movies and series',
+    version: '1.4.0',
+  },
+  {
+    id: 'stremio-aniscraper',
+    name: 'AniScraper (Nyaa & AnimeTosho Anime)',
+    manifestUrl: 'https://c5541ffce7d3-aniscraper.baby-beamup.club/manifest.json',
+    baseUrl: 'https://c5541ffce7d3-aniscraper.baby-beamup.club',
+    enabled: true,
+    description: 'Dedicated Anime torrent index across Nyaa, AnimeTosho & AniRena via Kitsu',
+    version: '2.6.7',
+  },
 ];
 
 export const DEFAULT_VERIFIED_LIVE_ADDONS: StremioAddonConfig[] = [
@@ -431,7 +458,7 @@ export const storageService = {
     const hindiPackFlagKey = 'kinostream_stremio_hindi_pack_v1';
     const hindiPackFlagKeyV2 = 'kinostream_stremio_hindi_pack_v2';
     const hindiPackFlagKeyV3 = 'kinostream_stremio_hindi_pack_v3';
-    const p2pFixedPackKeyV5 = 'kinostream_p2p_fixed_pack_v5';
+    const p2pFixedPackKeyV5 = 'kinostream_p2p_fixed_pack_v6';
     const liveTvPackMigrationKeyV3 = 'kinostream_live_tv_pack_v3';
     const liveTvPlayfyMigrationKey = 'kinostream_live_tv_pack_playfy_v1';
     const normUrl = (u: string) =>

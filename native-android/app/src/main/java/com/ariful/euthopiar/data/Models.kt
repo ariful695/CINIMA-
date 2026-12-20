@@ -380,6 +380,15 @@ data class ProviderHealthEntry(
     val detail: String = ""
 )
 
+data class RepoPluginDisplayItem(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val languages: List<String> = emptyList(),
+    val types: List<String> = emptyList(),
+    val enabled: Boolean = true
+)
+
 object DefaultProviders {
     val NUVIO_REPOS = listOf(
         ProviderConfig(
@@ -390,7 +399,7 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "Dual Audio", "English"),
-            pluginCount = 28,
+            pluginCount = 29,
             category = "Nuvio"
         ),
         ProviderConfig(
@@ -423,7 +432,7 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "English"),
-            pluginCount = 8,
+            pluginCount = 25,
             category = "Nuvio"
         ),
         ProviderConfig(
@@ -434,7 +443,7 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "English", "Dual Audio"),
-            pluginCount = 45,
+            pluginCount = 66,
             category = "Nuvio"
         ),
         ProviderConfig(
@@ -445,7 +454,7 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "English", "Anime"),
-            pluginCount = 26,
+            pluginCount = 29,
             category = "Nuvio"
         )
     )
@@ -587,6 +596,28 @@ object DefaultProviders {
             category = "Anime"
         ),
         ProviderConfig(
+            id = "stremio-stravo",
+            name = "Stravo Direct (Hindi · VegaMovies · MovieBox MP4)",
+            author = "Stravo",
+            description = "Direct HTTPS CDN MP4 streams (VegaMovies/MovieBox mirrors) for Bollywood, Hindi dubbed & English titles.",
+            manifestUrl = "https://stravo.site/local/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Direct MP4", "Dual Audio"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
+            id = "stremio-hyper",
+            name = "Hyper Direct (DASH HD · Movies & Series)",
+            author = "Stravo",
+            description = "Direct multi-resolution DASH streams for Hindi, Bollywood & global movies and series.",
+            manifestUrl = "https://hyper.stravo.site/local/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Direct HD", "English"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
             id = "stremio-youtube-cinema",
             name = "YouTube Cinema & Anime (Goldmines · Muse Asia · Sony Aath)",
             author = "Official YouTube",
@@ -605,6 +636,72 @@ object DefaultProviders {
             manifestUrl = "https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl,nyaasi,tokyotosho,anidex|sort=seeders/manifest.json",
             kind = ProviderKind.STREMIO,
             tags = listOf("Hindi", "Anime", "English", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-meteor",
+            name = "Meteor P2P (Movies, Series & Anime)",
+            author = "MidnightIgnite",
+            description = "High-availability franchise-aware P2P streams for movies, series & anime.",
+            manifestUrl = "https://meteorfortheweebs.midnightignite.me/stremio/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Movies", "Series", "Anime", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-stremthru-torz",
+            name = "StremThru Torz (P2P Swarm Index)",
+            author = "MunifTanjim",
+            description = "Fast crowdsourced Torz P2P swarm index for movies, series & anime.",
+            manifestUrl = "https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Anime", "English", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-filtorrent",
+            name = "Filtorrent P2P (Multi-Indexer & Anime)",
+            author = "Filtorrent",
+            description = "High-volume multi-indexer P2P torrent streams for movies, series and anime.",
+            manifestUrl = "https://ce8c71dcef3b-filtorrent.baby-beamup.club/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Movies", "Anime", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-pipe",
+            name = "Pipe Streams (Fast Workers P2P)",
+            author = "BoringWays",
+            description = "Ultra-fast Cloudflare Workers torrent stream index for series & movies.",
+            manifestUrl = "https://pipe.boringways.workers.dev/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Movies", "Series", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-ytztvio",
+            name = "Ytztvio (Fast YTS & EZTV P2P)",
+            author = "GalacticCapsule",
+            description = "Lightweight high-seeder YTS & EZTV P2P MP4/MKV movie and series streams.",
+            manifestUrl = "https://ytztvio.galacticcapsule.workers.dev/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Movies", "Series", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-peerflix",
+            name = "Peerflix (English & Dual-Audio P2P)",
+            author = "Peerflix",
+            description = "Fast English & multi-language P2P community streams for movies & series.",
+            manifestUrl = "https://peerflix.mov/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("English", "Dual Audio", "P2P"),
             pluginCount = 1,
             category = "Streams"
         ),
@@ -629,6 +726,17 @@ object DefaultProviders {
             tags = listOf("Anime", "English", "Dual Audio"),
             pluginCount = 1,
             category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-aniscraper",
+            name = "AniScraper (Nyaa & AnimeTosho Anime)",
+            author = "VanoMarb",
+            description = "Dedicated Anime torrent index across Nyaa, AnimeTosho & AniRena via Kitsu.",
+            manifestUrl = "https://c5541ffce7d3-aniscraper.baby-beamup.club/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Anime", "Sub", "Dub", "P2P"),
+            pluginCount = 1,
+            category = "Anime"
         ),
         ProviderConfig(
             id = "stremio-syncler-knaben",
@@ -673,6 +781,17 @@ object DefaultProviders {
             tags = listOf("Anime", "Dual Audio", "Kodi", "P2P"),
             pluginCount = 1,
             category = "Anime"
+        ),
+        ProviderConfig(
+            id = "stremio-kodi-eztv",
+            name = "EZTV Series Index (Kodi / Syncler P2P)",
+            author = "EZTV / Kodi",
+            description = "Direct IMDb episode torrent index for English & Dual-Audio TV series.",
+            manifestUrl = "https://eztvx.to/api/get-torrents?imdb_id=0903747&limit=5",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Series", "Kodi", "Syncler", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
         ),
         ProviderConfig(
             id = "stremio-playfy",
