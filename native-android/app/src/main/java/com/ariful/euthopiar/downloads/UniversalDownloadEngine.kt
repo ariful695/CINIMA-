@@ -1,0 +1,2074 @@
+package com.ariful.euthopiar.downloads
+
+import android.content.Context
+import android.content.Intent
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.os.StatFs
+import com.ariful.euthopiar.NativePlayerActivity
+import com.ariful.euthopiar.data.MediaType
+import com.ariful.euthopiar.player.PlayerPlaybackNetworking
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+/**
+ * Universal High-Speed App-Vault Download Engine.
+ *
+ * - Stores ALL temp chunks and completed files strictly inside app-private storage (`filesDir/downloads/<jobId>/`).
+ * - Never writes to public phone storage (`Movies/`, `Downloads/`, or external MediaStore).
+ * - Implements HTTP/2 pooled OkHttp client, 5-step detection, adaptive parallelism, work-stealing chunk splitting,
+ *   If-Range resume safety, HLS AES-128 parallel segments + live recording, DASH parallel tracks + MediaMuxer muxing,
+ *   and ICY/SHOUTcast audio recording.
+ */
+class UniversalDownloadEngine private constructor(private val appContext: Context) {
+
+    companion object {
+        @Volatile
+        private var INSTANCE: UniversalDownloadEngine? = null
+
+        fun getInstance(context: Context): UniversalDownloadEngine {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: UniversalDownloadEngine(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+
+        private const val IO_BUFFER_BYTES = 256 * 1024 // 256 KB buffer for peak disk/network throughput
+        private const val MIN_CHUNK_SIZE = 1024L * 1024L // 1 MB
+        private const val MAX_CHUNK_SIZE_NORMAL = 4L * 1024L * 1024L // 4 MB
+        private const val MAX_CHUNK_SIZE_TURBO = 8L * 1024L * 1024L // 8 MB
+        private const val MAX_SPLIT_THRESHOLD = 512L * 1024L // Split unfinished range if > 512 KB left
+        private const val MIN_MULTI_CONN_SIZE = 4L * 1024L * 1024L // Use multi-connection for >= 4 MB
+        private const val MAX_RETRIES_PER_PIECE = 5
+        private const val UI_EMIT_INTERVAL_MS = 250L // Max 4 updates/sec
+        private const val PERSIST_INTERVAL_MS = 1200L
+        private const val SPEED_HISTORY_POINTS = 32
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Root strictly inside app-private internal filesDir (NOT public phone storage!)
+    val vaultRootDir: File = File(appContext.filesDir, "downloads").apply { mkdirs() }
+    private val stateFile = File(vaultRootDir, "_jobs_state.json")
+    private val settingsFile = File(vaultRootDir, "_settings.json")
+
+    // Single shared high-throughput OkHttp client (HTTP/2 + large connection pool + DoH DNS)
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(64, 5, TimeUnit.MINUTES))
+        .dns(PlayerPlaybackNetworking.playbackDns)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private val jobsLock = Mutex()
+    private val activeRunners = ConcurrentHashMap<String, Job>()
+    private val liveStopFlags = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>()
+    private val bestConnectionsPerHost = ConcurrentHashMap<String, Int>()
+    private val hlsKeyCache = ConcurrentHashMap<String, ByteArray>()
+    private val jobsById = linkedMapOf<String, DownloadJob>()
+
+    // Global token-bucket rate limiter state
+    private val tokenLock = Any()
+    private var tokenAvailableBytes = 0.0
+    private var tokenLastRefillNs = System.nanoTime()
+
+    private val _jobs = MutableStateFlow<List<DownloadJob>>(emptyList())
+    val jobs: StateFlow<List<DownloadJob>> = _jobs.asStateFlow()
+
+    private val _settings = MutableStateFlow(DownloadEngineSettings())
+    val settings: StateFlow<DownloadEngineSettings> = _settings.asStateFlow()
+
+    private val _storageStats = MutableStateFlow(VaultStorageStats())
+    val storageStats: StateFlow<VaultStorageStats> = _storageStats.asStateFlow()
+
+    private val _aggregateSpeedHistory = MutableStateFlow<List<Long>>(List(SPEED_HISTORY_POINTS) { 0L })
+    val aggregateSpeedHistory: StateFlow<List<Long>> = _aggregateSpeedHistory.asStateFlow()
+
+    private val _pendingSharedUrl = MutableStateFlow<String?>(null)
+    val pendingSharedUrl: StateFlow<String?> = _pendingSharedUrl.asStateFlow()
+
+    @Volatile
+    private var thermalLevel = 0 // 0=normal, 1=moderate, 2=severe
+
+    @Volatile
+    private var lastUiEmitMs = 0L
+
+    @Volatile
+    private var lastPersistMs = 0L
+
+    init {
+        loadSettings()
+        loadJobsAndRecover()
+        registerThermalWatcher()
+        startTelemetryLoop()
+        scheduleQueue()
+    }
+
+    fun consumePendingSharedUrl(): String? {
+        val current = _pendingSharedUrl.value
+        _pendingSharedUrl.value = null
+        return current
+    }
+
+    fun submitSharedUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isNotBlank()) _pendingSharedUrl.value = clean
+    }
+
+    private fun registerThermalWatcher() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+                thermalLevel = mapThermal(pm.currentThermalStatus)
+                pm.addThermalStatusListener(appContext.mainExecutor) { status ->
+                    thermalLevel = mapThermal(status)
+                }
+            }
+        }
+    }
+
+    private fun mapThermal(status: Int): Int = when {
+        status >= PowerManager.THERMAL_STATUS_SEVERE -> 2
+        status >= PowerManager.THERMAL_STATUS_MODERATE -> 1
+        else -> 0
+    }
+
+    private fun startTelemetryLoop() {
+        scope.launch {
+            while (isActive) {
+                delay(1000L)
+                val snapshot = synchronized(jobsById) { jobsById.values.toList() }
+                val totalSpeed = snapshot.filter { it.state.isRunning }.sumOf { it.speedBps }
+                val hist = _aggregateSpeedHistory.value.toMutableList()
+                hist.add(totalSpeed)
+                while (hist.size > SPEED_HISTORY_POINTS) hist.removeAt(0)
+                _aggregateSpeedHistory.value = hist
+                refreshStorageStats(snapshot)
+            }
+        }
+    }
+
+    fun refreshStorageStats(snapshot: List<DownloadJob> = _jobs.value) {
+        runCatching {
+            val used = computeDirectorySize(vaultRootDir)
+            val stat = StatFs(appContext.filesDir.absolutePath)
+            val free = stat.availableBytes
+            val total = stat.totalBytes
+            _storageStats.value = VaultStorageStats(
+                vaultUsedBytes = used,
+                appFreeBytes = free,
+                appTotalBytes = total,
+                completedCount = snapshot.count { it.state == DownloadState.COMPLETED },
+                activeCount = snapshot.count { it.state.isActive }
+            )
+        }
+    }
+
+    private fun computeDirectorySize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeFirst()
+            if (cur.isFile) {
+                if (cur.name != "_jobs_state.json" && cur.name != "_settings.json") {
+                    total += cur.length()
+                }
+            } else {
+                cur.listFiles()?.forEach { stack.add(it) }
+            }
+        }
+        return total
+    }
+
+    fun updateSettings(transform: (DownloadEngineSettings) -> DownloadEngineSettings) {
+        val next = transform(_settings.value)
+        _settings.value = next.copy(maxConcurrentJobs = next.maxConcurrentJobs.coerceIn(1, 4))
+        persistSettings()
+        scheduleQueue()
+    }
+
+    fun enqueueUrl(
+        url: String,
+        title: String = "",
+        headers: Map<String, String> = emptyMap(),
+        audioOnly: Boolean = false,
+        turboMode: Boolean = _settings.value.turboMode,
+        meta: DownloadMediaMeta = DownloadMediaMeta(),
+        autoPickBestQuality: Boolean = false
+    ): String {
+        val cleanUrl = url.trim()
+        val id = "dl_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val jobDir = File(vaultRootDir, id).apply { mkdirs() }
+        val guessedType = DownloadDetector.quickDetectHint(cleanUrl)
+        val cleanTitle = title.trim().ifBlank {
+            Uri.parse(cleanUrl).lastPathSegment?.substringBefore('?')?.substringBeforeLast('.')
+                ?.replace(Regex("[_\\-.]+"), " ")
+                ?.trim()
+                ?.take(72)
+                .orEmpty()
+                .ifBlank { "Media Download" }
+        }
+        val cleanHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers)
+        val job = DownloadJob(
+            id = id,
+            sourceUrl = cleanUrl,
+            resolvedUrl = cleanUrl,
+            headers = cleanHeaders,
+            type = guessedType,
+            title = cleanTitle,
+            state = DownloadState.QUEUED,
+            tempDir = jobDir.absolutePath,
+            maxConnections = if (turboMode) 16 else 8,
+            turboMode = turboMode,
+            isAudioOnly = audioOnly,
+            selectedVariantId = if (autoPickBestQuality) "__auto_best__" else null,
+            meta = meta
+        )
+        putJob(job, forcePersist = true, forceEmit = true)
+        scheduleQueue()
+        return id
+    }
+
+    fun selectVariant(jobId: String, variantId: String) {
+        val current = synchronized(jobsById) { jobsById[jobId] } ?: return
+        val chosen = current.variants.firstOrNull { it.id == variantId } ?: return
+        putJob(
+            current.copy(
+                selectedVariantId = chosen.id,
+                selectedVariantLabel = chosen.label,
+                state = DownloadState.QUEUED,
+                errorCode = null,
+                errorMessage = "",
+                updatedAt = System.currentTimeMillis()
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+        scheduleQueue()
+    }
+
+    fun toggleTurboForJob(jobId: String) {
+        val current = synchronized(jobsById) { jobsById[jobId] } ?: return
+        val nextTurbo = !current.turboMode
+        putJob(
+            current.copy(
+                turboMode = nextTurbo,
+                maxConnections = if (nextTurbo) 32 else 16,
+                activeLimitReason = if (nextTurbo) "Turbo mode enabled" else "Adaptive mode",
+                updatedAt = System.currentTimeMillis()
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+    }
+
+    fun pauseJob(jobId: String) {
+        val runner = activeRunners.remove(jobId)
+        runner?.cancel()
+        val current = synchronized(jobsById) { jobsById[jobId] } ?: return
+        if (current.state.isTerminal) return
+        putJob(
+            current.copy(
+                state = DownloadState.PAUSED,
+                speedBps = 0L,
+                etaSec = -1L,
+                activeConnections = 0,
+                activeLimitReason = "Paused",
+                updatedAt = System.currentTimeMillis()
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+        scheduleQueue()
+    }
+
+    fun stopAndSaveLiveRecording(jobId: String) {
+        liveStopFlags[jobId]?.set(true)
+    }
+
+    fun pauseAllActive() {
+        val ids = synchronized(jobsById) { jobsById.values.filter { it.state.isActive }.map { it.id } }
+        ids.forEach { pauseJob(it) }
+    }
+
+    fun resumeAllPaused() {
+        val ids = synchronized(jobsById) { jobsById.values.filter { it.state == DownloadState.PAUSED }.map { it.id } }
+        ids.forEach { resumeJob(it) }
+    }
+
+    fun resumeJob(jobId: String) {
+        val current = synchronized(jobsById) { jobsById[jobId] } ?: return
+        if (current.state == DownloadState.COMPLETED) return
+        putJob(
+            current.copy(
+                state = DownloadState.QUEUED,
+                errorCode = null,
+                errorMessage = "",
+                speedBps = 0L,
+                activeLimitReason = "Queued to resume",
+                updatedAt = System.currentTimeMillis()
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+        scheduleQueue()
+    }
+
+    fun retryJob(jobId: String) {
+        val current = synchronized(jobsById) { jobsById[jobId] } ?: return
+        putJob(
+            current.copy(
+                state = DownloadState.QUEUED,
+                errorCode = null,
+                errorMessage = "",
+                speedBps = 0L,
+                etaSec = -1L,
+                activeConnections = 0,
+                updatedAt = System.currentTimeMillis()
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+        scheduleQueue()
+    }
+
+    fun deleteJob(jobId: String) {
+        activeRunners.remove(jobId)?.cancel()
+        liveStopFlags.remove(jobId)
+        val removed = synchronized(jobsById) { jobsById.remove(jobId) }
+        if (removed != null) {
+            scope.launch {
+                val dir = if (removed.tempDir.isNotBlank()) File(removed.tempDir) else File(vaultRootDir, jobId)
+                runCatching { dir.deleteRecursively() }
+                if (removed.outputPath.isNotBlank()) {
+                    runCatching { File(removed.outputPath).delete() }
+                }
+                refreshStorageStats()
+            }
+            emitJobs(force = true)
+            persistJobs(force = true)
+        }
+        scheduleQueue()
+    }
+
+    fun clearFailedAndTemp() {
+        val failedIds = synchronized(jobsById) {
+            jobsById.values.filter { it.state == DownloadState.FAILED || it.state == DownloadState.CANCELED }.map { it.id }
+        }
+        failedIds.forEach { deleteJob(it) }
+        scope.launch {
+            val activeIds = synchronized(jobsById) { jobsById.keys.toSet() }
+            vaultRootDir.listFiles()?.forEach { child ->
+                if (child.isDirectory && child.name !in activeIds) {
+                    runCatching { child.deleteRecursively() }
+                }
+            }
+            refreshStorageStats()
+        }
+    }
+
+    fun playCompletedJob(context: Context, job: DownloadJob): Boolean {
+        val file = File(job.outputPath)
+        if (!file.exists() || file.length() <= 0L) return false
+        val format = when (job.containerExt.lowercase(Locale.US)) {
+            "m3u8" -> "hls"
+            "mp3", "aac", "m4a", "flac", "ogg", "opus" -> "progressive"
+            else -> "progressive"
+        }
+        val title = if (job.meta.mediaType == MediaType.TV &&
+            job.meta.seasonNumber != null &&
+            job.meta.episodeNumber != null
+        ) {
+            "${job.title} · S${job.meta.seasonNumber} E${job.meta.episodeNumber}"
+        } else {
+            job.title
+        }
+        val intent = Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra("EXTRA_URL", Uri.fromFile(file).toString())
+            putExtra("EXTRA_FORMAT", format)
+            putExtra("EXTRA_TITLE", title)
+            putExtra("EXTRA_IS_LIVE", false)
+            putExtra("EXTRA_MEDIA_ID", job.meta.mediaId)
+            putExtra("EXTRA_MEDIA_TYPE", job.meta.mediaType.value)
+            putExtra("EXTRA_MEDIA_TITLE", job.title)
+            putExtra("EXTRA_POSTER_PATH", job.meta.posterPath)
+            putExtra("EXTRA_BACKDROP_PATH", job.meta.backdropPath)
+            putExtra("EXTRA_SEASON_NUM", job.meta.seasonNumber ?: 0)
+            putExtra("EXTRA_EPISODE_NUM", job.meta.episodeNumber ?: 0)
+            putExtra("EXTRA_EPISODE_TITLE", job.meta.episodeTitle)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        return true
+    }
+
+    private fun checkNetworkAllowed(): Pair<Boolean, String> {
+        val cfg = _settings.value
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true to ""
+        val active = cm.activeNetwork ?: return false to "Waiting for internet connection"
+        val caps = cm.getNetworkCapabilities(active) ?: return false to "Waiting for internet connection"
+        val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (cfg.wifiOnly && !isWifi) {
+            return false to "Paused — Wi-Fi only mode enabled"
+        }
+        if (!cfg.allowMetered && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+            return false to "Paused — metered network blocked"
+        }
+        if (!cfg.allowRoaming && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)) {
+            return false to "Paused — roaming disabled"
+        }
+        return true to ""
+    }
+
+    private fun scheduleQueue() {
+        scope.launch {
+            jobsLock.withLock {
+                val maxConcurrent = _settings.value.maxConcurrentJobs.coerceIn(1, 4)
+                val runningCount = activeRunners.size
+                if (runningCount >= maxConcurrent) return@withLock
+                val queued = synchronized(jobsById) {
+                    jobsById.values.filter { it.state == DownloadState.QUEUED }.sortedBy { it.createdAt }
+                }
+                var slots = maxConcurrent - runningCount
+                for (job in queued) {
+                    if (slots <= 0) break
+                    if (activeRunners.containsKey(job.id)) continue
+                    val (allowed, reason) = checkNetworkAllowed()
+                    if (!allowed) {
+                        putJob(
+                            job.copy(
+                                state = DownloadState.PAUSED,
+                                activeLimitReason = reason,
+                                updatedAt = System.currentTimeMillis()
+                            ),
+                            forcePersist = true,
+                            forceEmit = true
+                        )
+                        continue
+                    }
+                    val runner = scope.launch {
+                        runJob(job.id)
+                    }
+                    activeRunners[job.id] = runner
+                    slots--
+                }
+                if (activeRunners.isNotEmpty()) {
+                    DownloadForegroundService.ensureRunning(appContext)
+                }
+            }
+        }
+    }
+
+    private suspend fun runJob(jobId: String) {
+        try {
+            var job = synchronized(jobsById) { jobsById[jobId] } ?: return
+            val jobDir = File(job.tempDir.ifBlank { File(vaultRootDir, job.id).absolutePath }).apply { mkdirs() }
+            job = job.copy(tempDir = jobDir.absolutePath, errorCode = null, errorMessage = "")
+
+            // Step 1: DETECT
+            if (job.type == DownloadSourceType.UNKNOWN || job.bytesTotal <= 0L || job.resolvedUrl.isBlank() || job.state == DownloadState.QUEUED) {
+                if (job.selectedVariantId == null || job.selectedVariantId == "__auto_best__" || job.type == DownloadSourceType.UNKNOWN) {
+                    putJob(job.copy(state = DownloadState.DETECTING, activeLimitReason = "Detecting protocol..."), forceEmit = true)
+                    val detection = DownloadDetector.detect(httpClient, job.sourceUrl, job.headers)
+                    if (detection.errorCode != null) {
+                        failJob(job.id, detection.errorCode, detection.errorMessage)
+                        return
+                    }
+                    val finalTitle = if (job.title == "Media Download" && detection.suggestedFileName.isNotBlank()) {
+                        detection.suggestedFileName.substringBeforeLast('.')
+                    } else job.title
+                    val safeName = sanitizeDownloadFileName(
+                        if (finalTitle.isNotBlank()) finalTitle else detection.suggestedFileName,
+                        detection.containerExt
+                    )
+                    job = job.copy(
+                        type = detection.type,
+                        resolvedUrl = detection.finalUrl,
+                        mimeType = detection.mimeType,
+                        containerExt = detection.containerExt,
+                        fileName = safeName,
+                        title = finalTitle,
+                        bytesTotal = if (detection.contentLength > 0L) detection.contentLength else job.bytesTotal,
+                        supportsRanges = detection.supportsRanges,
+                        etag = detection.etag.ifBlank { job.etag },
+                        lastModified = detection.lastModified.ifBlank { job.lastModified }
+                    )
+                    putJob(job, forcePersist = true, forceEmit = true)
+                }
+            }
+
+            // Free space check strictly on app-private internal storage
+            val freeBytes = runCatching { StatFs(appContext.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+            if (job.bytesTotal > 0L) {
+                val multiplier = if (job.type == DownloadSourceType.HLS || job.type == DownloadSourceType.DASH) 2.5 else 1.2
+                val required = (job.bytesTotal * multiplier).toLong()
+                if (freeBytes < required) {
+                    failJob(
+                        job.id,
+                        DownloadErrorCode.NO_SPACE,
+                        "Needs ${formatByteSize(required)} free in app storage (${formatByteSize(freeBytes)} available)."
+                    )
+                    return
+                }
+            } else if (freeBytes < 48L * 1024L * 1024L) {
+                failJob(job.id, DownloadErrorCode.NO_SPACE, "Less than 48 MB free in app storage.")
+                return
+            }
+
+            // Step 2 & 3: RESOLVE & DOWNLOAD by protocol
+            when (job.type) {
+                DownloadSourceType.DIRECT -> runDirectDownload(job, jobDir)
+                DownloadSourceType.HLS -> runHlsDownload(job, jobDir)
+                DownloadSourceType.DASH -> runDashDownload(job, jobDir)
+                DownloadSourceType.ICY -> runIcyRecording(job, jobDir)
+                else -> failJob(
+                    job.id,
+                    DownloadErrorCode.UNSUPPORTED_SOURCE,
+                    "Unsupported source type: ${job.type.label}."
+                )
+            }
+        } catch (_: CancellationException) {
+            // Pause/cancel handled by caller
+        } catch (e: Exception) {
+            failJob(jobId, DownloadErrorCode.UNKNOWN, e.localizedMessage ?: "Unexpected download error.")
+        } finally {
+            activeRunners.remove(jobId)
+            liveStopFlags.remove(jobId)
+            scheduleQueue()
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // DIRECT PROGRESSIVE ENGINE (Work-stealing adaptive chunking + If-Range)
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private suspend fun runDirectDownload(initialJob: DownloadJob, jobDir: File) = coroutineScope {
+        var job = initialJob
+        val targetExt = if (job.isAudioOnly) "m4a" else job.containerExt.ifBlank { "mp4" }
+        val fileName = sanitizeDownloadFileName(job.title, targetExt)
+        val finalFile = File(jobDir, fileName)
+        val partFile = File(jobDir, "$fileName.part")
+        val host = runCatching { Uri.parse(job.resolvedUrl).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+
+        if (!job.supportsRanges || job.bytesTotal < MIN_MULTI_CONN_SIZE) {
+            runDirectSingleStream(job, partFile, finalFile)
+            return@coroutineScope
+        }
+
+        // Preallocate .part file for fast sequential/random FileChannel writes
+        val totalBytes = job.bytesTotal
+        val hasValidPart = partFile.exists() && partFile.length() == totalBytes && job.chunks.isNotEmpty()
+        val chunks = CopyOnWriteArrayList<DownloadChunk>()
+
+        if (hasValidPart) {
+            // Verify ETag / Last-Modified resume safety via If-Range
+            val rangeCheckOk = verifyIfRangeMatches(job)
+            if (rangeCheckOk) {
+                chunks.addAll(job.chunks)
+            } else {
+                partFile.delete()
+            }
+        }
+
+        if (chunks.isEmpty()) {
+            partFile.parentFile?.mkdirs()
+            RandomAccessFile(partFile, "rw").use { raf -> raf.setLength(totalBytes) }
+            val chunkSize = chooseChunkSize(totalBytes, job.turboMode)
+            var start = 0L
+            var idx = 0
+            while (start < totalBytes) {
+                val end = min(totalBytes - 1L, start + chunkSize - 1L)
+                chunks.add(DownloadChunk(index = idx++, startByte = start, endByte = end, bytesDone = 0L))
+                start = end + 1L
+            }
+        }
+
+        val totalDone = AtomicLong(chunks.sumOf { it.bytesDone })
+        val chunkDoneMap = ConcurrentHashMap<Int, AtomicLong>().apply {
+            chunks.forEach { put(it.index, AtomicLong(it.bytesDone)) }
+        }
+        val chunkEndMap = ConcurrentHashMap<Int, AtomicLong>().apply {
+            chunks.forEach { put(it.index, AtomicLong(it.endByte)) }
+        }
+        val chunkStartMap = ConcurrentHashMap<Int, Long>().apply {
+            chunks.forEach { put(it.index, it.startByte) }
+        }
+        val nextChunkIdx = AtomicInteger(chunks.maxOfOrNull { it.index + 1 } ?: 0)
+        val pendingQueue = java.util.concurrent.ConcurrentLinkedDeque<Int>().apply {
+            chunks.filter { !it.isComplete }.forEach { addLast(it.index) }
+        }
+        val inFlight = ConcurrentHashMap.newKeySet<Int>()
+        val workerSpeeds = ConcurrentHashMap<Int, AtomicLong>()
+        val activeWorkers = AtomicInteger(0)
+        val errorCounter = AtomicInteger(0)
+        val fatalError = java.util.concurrent.atomic.AtomicReference<Pair<DownloadErrorCode, String>?>(null)
+
+        val maxLimit = computeMaxConnections(job.turboMode)
+        val startConns = (bestConnectionsPerHost[host] ?: if (job.turboMode) 8 else 4).coerceIn(2, maxLimit)
+        val targetConns = AtomicInteger(startConns)
+
+        val raf = RandomAccessFile(partFile, "rw")
+        val channel: FileChannel = raf.channel
+
+        job = job.copy(
+            state = DownloadState.DOWNLOADING,
+            fileName = fileName,
+            chunks = chunks.toList(),
+            activeConnections = startConns,
+            maxConnections = maxLimit,
+            activeLimitReason = if (job.turboMode) "Turbo adaptive (${startConns}x)" else "Adaptive (${startConns}x)"
+        )
+        putJob(job, forcePersist = true, forceEmit = true)
+
+        fun snapshotChunks(): List<DownloadChunk> {
+            return chunkStartMap.keys.sorted().map { id ->
+                val s = chunkStartMap[id] ?: 0L
+                val e = chunkEndMap[id]?.get() ?: s
+                val d = chunkDoneMap[id]?.get() ?: 0L
+                DownloadChunk(index = id, startByte = s, endByte = e, bytesDone = d)
+            }
+        }
+
+        fun claimNextOrSteal(): Int? {
+            pendingQueue.pollFirst()?.let { return it }
+            // Work-stealing: split largest unfinished in-flight range in half to eliminate tail slowdown!
+            var bestId = -1
+            var bestRemaining = 0L
+            for (id in inFlight) {
+                val s = chunkStartMap[id] ?: continue
+                val e = chunkEndMap[id]?.get() ?: continue
+                val d = chunkDoneMap[id]?.get() ?: 0L
+                val rem = (e - (s + d) + 1L)
+                if (rem > bestRemaining) {
+                    bestRemaining = rem
+                    bestId = id
+                }
+            }
+            if (bestId != -1 && bestRemaining >= MAX_SPLIT_THRESHOLD * 2L) {
+                val s = chunkStartMap[bestId] ?: return null
+                val done = chunkDoneMap[bestId]?.get() ?: 0L
+                val oldEnd = chunkEndMap[bestId]?.get() ?: return null
+                val midpoint = s + done + (oldEnd - (s + done)) / 2L
+                if (midpoint >= s + done && midpoint < oldEnd) {
+                    val splitUpdated = chunkEndMap[bestId]?.compareAndSet(oldEnd, midpoint) == true
+                    if (splitUpdated) {
+                        val newId = nextChunkIdx.getAndIncrement()
+                        chunkStartMap[newId] = midpoint + 1L
+                        chunkEndMap[newId] = AtomicLong(oldEnd)
+                        chunkDoneMap[newId] = AtomicLong(0L)
+                        return newId
+                    }
+                }
+            }
+            return null
+        }
+
+        // Telemetry + adaptive parallelism controller (runs every 2s)
+        var prevBytes = totalDone.get()
+        var prevTimeNs = System.nanoTime()
+        var lastSpeedBps = 0L
+        var bestSpeedAtPrevConns = 0L
+        var lastAdjustAtMs = System.currentTimeMillis()
+        val speedWindow = ArrayDeque<Long>()
+
+        val monitorJob = launch {
+            while (isActive && fatalError.get() == null) {
+                delay(250L)
+                val nowMs = System.currentTimeMillis()
+                val nowNs = System.nanoTime()
+                val curDone = totalDone.get()
+                val dtSec = ((nowNs - prevTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+                val instBps = ((curDone - prevBytes) / dtSec).toLong().coerceAtLeast(0L)
+                prevBytes = curDone
+                prevTimeNs = nowNs
+
+                speedWindow.addLast(instBps)
+                while (speedWindow.size > 12) speedWindow.removeFirst() // ~3s moving average
+                val avgBps = if (speedWindow.isNotEmpty()) speedWindow.average().toLong() else 0L
+                lastSpeedBps = avgBps
+                val remaining = (totalBytes - curDone).coerceAtLeast(0L)
+                val eta = if (avgBps > 0L) remaining / avgBps else -1L
+
+                // Adaptive parallelism tuning every 2s
+                var reason = if (job.turboMode) "Turbo · filling link" else "Optimal"
+                if (nowMs - lastAdjustAtMs >= 2000L) {
+                    lastAdjustAtMs = nowMs
+                    val errs = errorCounter.getAndSet(0)
+                    val curTarget = targetConns.get()
+                    val thermalCap = when (thermalLevel) {
+                        2 -> max(2, maxLimit / 2)
+                        1 -> max(2, (maxLimit * 3) / 4)
+                        else -> maxLimit
+                    }
+                    when {
+                        thermalLevel >= 2 -> {
+                            targetConns.set(min(curTarget, thermalCap))
+                            reason = "Thermal back-off (${targetConns.get()}x)"
+                        }
+                        errs >= 2 -> {
+                            val reduced = max(2, (curTarget * 3) / 4)
+                            targetConns.set(reduced)
+                            reason = "Server cap / throttle (${reduced}x)"
+                        }
+                        avgBps > bestSpeedAtPrevConns * 1.10 && curTarget < thermalCap -> {
+                            bestSpeedAtPrevConns = avgBps
+                            val next = min(thermalCap, curTarget + if (job.turboMode) 2 else 1)
+                            targetConns.set(next)
+                            if (host.isNotBlank()) bestConnectionsPerHost[host] = next
+                            reason = "Scaling speed (${next}x)"
+                        }
+                        curTarget > 4 && bestSpeedAtPrevConns > 0 && avgBps < bestSpeedAtPrevConns * 0.85 -> {
+                            val reduced = max(4, (curTarget * 3) / 4)
+                            targetConns.set(reduced)
+                            reason = "Peak reached (${reduced}x)"
+                        }
+                        else -> {
+                            reason = if (avgBps > 15_000_000L) "Line speed saturated" else "Optimal (${curTarget}x)"
+                        }
+                    }
+                }
+
+                val curJob = synchronized(jobsById) { jobsById[job.id] } ?: break
+                val hist = curJob.speedHistory.toMutableList()
+                if (nowMs - curJob.updatedAt >= 900L) {
+                    hist.add(avgBps)
+                    while (hist.size > 24) hist.removeAt(0)
+                }
+                putJob(
+                    curJob.copy(
+                        bytesDone = curDone,
+                        bytesTotal = totalBytes,
+                        speedBps = avgBps,
+                        etaSec = eta,
+                        activeConnections = activeWorkers.get(),
+                        maxConnections = targetConns.get(),
+                        activeLimitReason = reason,
+                        chunks = snapshotChunks(),
+                        speedHistory = hist,
+                        updatedAt = nowMs
+                    )
+                )
+            }
+        }
+
+        // Launch worker pool scaled up to maxLimit; extra workers sleep when > targetConns
+        val workers = (0 until maxLimit).map { workerId ->
+            launch(Dispatchers.IO) {
+                val buf = ByteArray(IO_BUFFER_BYTES)
+                val byteBuf = ByteBuffer.wrap(buf)
+                while (isActive && fatalError.get() == null) {
+                    if (workerId >= targetConns.get()) {
+                        delay(200L)
+                        continue
+                    }
+                    val chunkId = claimNextOrSteal() ?: break
+                    inFlight.add(chunkId)
+                    activeWorkers.incrementAndGet()
+                    try {
+                        val cStart = chunkStartMap[chunkId] ?: continue
+                        val cDoneAtom = chunkDoneMap[chunkId] ?: continue
+                        val cEndAtom = chunkEndMap[chunkId] ?: continue
+                        var attempts = 0
+                        var finished = false
+                        var slowSinceMs = 0L
+
+                        while (!finished && isActive && fatalError.get() == null) {
+                            val currentOffset = cStart + cDoneAtom.get()
+                            val currentEnd = cEndAtom.get()
+                            if (currentOffset > currentEnd) {
+                                finished = true
+                                break
+                            }
+                            try {
+                                val reqBuilder = Request.Builder()
+                                    .url(job.resolvedUrl)
+                                    .header("Accept-Encoding", "identity")
+                                    .header("Range", "bytes=$currentOffset-$currentEnd")
+                                applyHeaders(reqBuilder, job.headers)
+                                if (job.etag.isNotBlank()) reqBuilder.header("If-Range", job.etag)
+                                else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
+
+                                httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                                    if (res.code == 401 || res.code == 403 || res.code == 404) {
+                                        fatalError.compareAndSet(
+                                            null,
+                                            DownloadErrorCode.HTTP_4XX to "Server returned HTTP ${res.code}."
+                                        )
+                                        return@use
+                                    }
+                                    if (res.code == 408 || res.code == 429 || res.code >= 500) {
+                                        errorCounter.incrementAndGet()
+                                        val waitMs = parseRetryAfterMs(res.header("Retry-After"), attempts)
+                                        attempts++
+                                        if (attempts > MAX_RETRIES_PER_PIECE) {
+                                            fatalError.compareAndSet(
+                                                null,
+                                                (if (res.code >= 500) DownloadErrorCode.HTTP_5XX else DownloadErrorCode.HTTP_4XX) to
+                                                    "Chunk failed after $MAX_RETRIES_PER_PIECE attempts (HTTP ${res.code})."
+                                            )
+                                            return@use
+                                        }
+                                        delay(waitMs)
+                                        return@use
+                                    }
+                                    if (res.code != 206 && !(res.code == 200 && currentOffset == 0L)) {
+                                        fatalError.compareAndSet(
+                                            null,
+                                            DownloadErrorCode.NETWORK to "Server did not honor byte range (HTTP ${res.code})."
+                                        )
+                                        return@use
+                                    }
+                                    val stream = res.body?.byteStream() ?: throw IOException("Empty response stream")
+                                    var writePos = currentOffset
+                                    var wBytes = 0L
+                                    var wStartNs = System.nanoTime()
+
+                                    while (isActive && fatalError.get() == null) {
+                                        val maxToRead = (cEndAtom.get() - writePos + 1L)
+                                        if (maxToRead <= 0L) {
+                                            finished = true
+                                            break
+                                        }
+                                        val readLen = stream.read(buf, 0, min(buf.size.toLong(), maxToRead).toInt())
+                                        if (readLen <= 0) {
+                                            if (writePos > cEndAtom.get()) finished = true
+                                            break
+                                        }
+                                        applySpeedLimit(readLen)
+                                        byteBuf.position(0)
+                                        byteBuf.limit(readLen)
+                                        while (byteBuf.hasRemaining()) {
+                                            writePos += channel.write(byteBuf, writePos)
+                                        }
+                                        cDoneAtom.addAndGet(readLen.toLong())
+                                        totalDone.addAndGet(readLen.toLong())
+                                        wBytes += readLen
+                                        attempts = 0
+
+                                        // Per-worker speed tracking & slow-connection killer
+                                        val nowNs = System.nanoTime()
+                                        if (nowNs - wStartNs >= 1_000_000_000L) {
+                                            val mySpeed = (wBytes * 1_000_000_000L) / (nowNs - wStartNs).coerceAtLeast(1L)
+                                            workerSpeeds.getOrPut(workerId) { AtomicLong(0L) }.set(mySpeed)
+                                            wBytes = 0L
+                                            wStartNs = nowNs
+                                            val median = computeMedianWorkerSpeed(workerSpeeds.values.map { it.get() })
+                                            if (median > 250_000L && mySpeed < median * 0.30) {
+                                                if (slowSinceMs == 0L) slowSinceMs = System.currentTimeMillis()
+                                                else if (System.currentTimeMillis() - slowSinceMs > 5000L) {
+                                                    // Reconnect on a potentially faster route!
+                                                    break
+                                                }
+                                            } else {
+                                                slowSinceMs = 0L
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: IOException) {
+                                errorCounter.incrementAndGet()
+                                attempts++
+                                if (attempts > MAX_RETRIES_PER_PIECE) {
+                                    fatalError.compareAndSet(
+                                        null,
+                                        DownloadErrorCode.NETWORK to (e.localizedMessage ?: "Connection dropped repeatedly.")
+                                    )
+                                } else {
+                                    delay(backoffDelayMs(attempts))
+                                }
+                            }
+                        }
+                    } finally {
+                        inFlight.remove(chunkId)
+                        workerSpeeds.remove(workerId)
+                        activeWorkers.decrementAndGet()
+                    }
+                }
+            }
+        }
+
+        try {
+            workers.forEach { it.join() }
+        } finally {
+            monitorJob.cancel()
+            runCatching { channel.force(true) }
+            runCatching { channel.close() }
+            runCatching { raf.close() }
+        }
+
+        val err = fatalError.get()
+        if (err != null) {
+            failJob(job.id, err.first, err.second)
+            return@coroutineScope
+        }
+        val finalDone = totalDone.get()
+        if (finalDone < totalBytes) {
+            failJob(job.id, DownloadErrorCode.VERIFY_FAILED, "Incomplete download (${formatByteSize(finalDone)} / ${formatByteSize(totalBytes)}).")
+            return@coroutineScope
+        }
+
+        // POSTPROCESSING: Rename .part to final app-private vault file
+        putJob(
+            (synchronized(jobsById) { jobsById[job.id] } ?: job).copy(
+                state = DownloadState.POSTPROCESSING,
+                activeLimitReason = "Verifying & saving in app vault..."
+            ),
+            forceEmit = true
+        )
+        if (finalFile.exists()) finalFile.delete()
+        val moved = partFile.renameTo(finalFile) || runCatching {
+            partFile.copyTo(finalFile, overwrite = true)
+            partFile.delete()
+            true
+        }.getOrDefault(false)
+        if (!moved || !finalFile.exists() || finalFile.length() != totalBytes) {
+            failJob(job.id, DownloadErrorCode.VERIFY_FAILED, "Unable to finalize file inside app storage.")
+            return@coroutineScope
+        }
+
+        completeJob(job.id, finalFile, totalBytes, lastSpeedBps)
+    }
+
+    private suspend fun runDirectSingleStream(
+        job: DownloadJob,
+        partFile: File,
+        finalFile: File
+    ) {
+        putJob(
+            job.copy(
+                state = DownloadState.DOWNLOADING,
+                activeConnections = 1,
+                maxConnections = 1,
+                activeLimitReason = "Single stream (server does not support ranges)"
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+        val reqBuilder = Request.Builder()
+            .url(job.resolvedUrl)
+            .header("Accept-Encoding", "identity")
+        applyHeaders(reqBuilder, job.headers)
+
+        var attempts = 0
+        while (attempts <= MAX_RETRIES_PER_PIECE) {
+            try {
+                httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                    if (res.code == 401 || res.code == 403 || res.code == 404) {
+                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.")
+                        return
+                    }
+                    if (res.code == 408 || res.code == 429 || res.code >= 500) {
+                        val waitMs = parseRetryAfterMs(res.header("Retry-After"), attempts)
+                        attempts++
+                        if (attempts > MAX_RETRIES_PER_PIECE) {
+                            failJob(job.id, DownloadErrorCode.HTTP_5XX, "Server error HTTP ${res.code}.")
+                            return
+                        }
+                        delay(waitMs)
+                        return@use
+                    }
+                    if (!res.isSuccessful) {
+                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "HTTP ${res.code}")
+                        return
+                    }
+                    val total = res.header("Content-Length")?.toLongOrNull() ?: job.bytesTotal
+                    val stream = res.body?.byteStream() ?: throw IOException("Empty body")
+                    var done = 0L
+                    var lastEmit = 0L
+                    var lastBytes = 0L
+                    var lastNs = System.nanoTime()
+                    val buf = ByteArray(IO_BUFFER_BYTES)
+
+                    BufferedOutputStream(FileOutputStream(partFile), IO_BUFFER_BYTES).use { out ->
+                        while (true) {
+                            val r = stream.read(buf)
+                            if (r <= 0) break
+                            applySpeedLimit(r)
+                            out.write(buf, 0, r)
+                            done += r
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= UI_EMIT_INTERVAL_MS) {
+                                val ns = System.nanoTime()
+                                val dt = ((ns - lastNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+                                val bps = ((done - lastBytes) / dt).toLong().coerceAtLeast(0L)
+                                lastBytes = done
+                                lastNs = ns
+                                lastEmit = now
+                                val cur = synchronized(jobsById) { jobsById[job.id] } ?: job
+                                putJob(
+                                    cur.copy(
+                                        bytesDone = done,
+                                        bytesTotal = total,
+                                        speedBps = bps,
+                                        etaSec = if (total > 0L && bps > 0L) (total - done).coerceAtLeast(0L) / bps else -1L,
+                                        activeConnections = 1
+                                    )
+                                )
+                            }
+                        }
+                        out.flush()
+                    }
+                    if (finalFile.exists()) finalFile.delete()
+                    partFile.renameTo(finalFile)
+                    completeJob(job.id, finalFile, finalFile.length(), 0L)
+                    return
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                attempts++
+                if (attempts > MAX_RETRIES_PER_PIECE) {
+                    failJob(job.id, DownloadErrorCode.NETWORK, e.localizedMessage ?: "Single-stream failed.")
+                    return
+                }
+                delay(backoffDelayMs(attempts))
+            }
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // HLS (.m3u8) ENGINE (Parallel segments + AES-128 + Live recording)
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private suspend fun runHlsDownload(initialJob: DownloadJob, jobDir: File) = coroutineScope {
+        var job = initialJob
+        putJob(job.copy(state = DownloadState.RESOLVING, activeLimitReason = "Parsing HLS playlist..."), forceEmit = true)
+        val playlistText = fetchText(job.resolvedUrl, job.headers)
+            ?: run {
+                failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "Unable to fetch HLS playlist.")
+                return@coroutineScope
+            }
+
+        var mediaUrl = job.resolvedUrl
+        var mediaBody = playlistText
+        val parsed = DownloadParsers.parseHlsPlaylist(playlistText, job.resolvedUrl)
+        if (parsed is HlsPlaylistResult.Master) {
+            if (parsed.variants.isEmpty()) {
+                failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "No playable streams found in HLS master playlist.")
+                return@coroutineScope
+            }
+            val selected = when {
+                job.selectedVariantId == "__auto_best__" -> parsed.variants.first()
+                !job.selectedVariantId.isNullOrBlank() -> parsed.variants.firstOrNull { it.id == job.selectedVariantId }
+                else -> null
+            }
+            if (selected == null) {
+                putJob(
+                    job.copy(
+                        state = DownloadState.AWAITING_CHOICE,
+                        variants = parsed.variants,
+                        activeLimitReason = "Choose stream quality to start"
+                    ),
+                    forcePersist = true,
+                    forceEmit = true
+                )
+                return@coroutineScope
+            }
+            mediaUrl = selected.url
+            job = job.copy(selectedVariantId = selected.id, selectedVariantLabel = selected.label)
+            mediaBody = fetchText(mediaUrl, job.headers)
+                ?: run {
+                    failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "Unable to fetch selected HLS variant.")
+                    return@coroutineScope
+                }
+        }
+
+        val mediaParsed = DownloadParsers.parseHlsPlaylist(mediaBody, mediaUrl)
+        if (mediaParsed !is HlsPlaylistResult.Media || mediaParsed.segments.isEmpty()) {
+            failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "No segments found in HLS playlist.")
+            return@coroutineScope
+        }
+        if (mediaParsed.hasDrm) {
+            failJob(job.id, DownloadErrorCode.DRM_PROTECTED, mediaParsed.drmMessage)
+            return@coroutineScope
+        }
+
+        val ext = if (mediaParsed.isFmp4) "mp4" else "ts"
+        val outFile = File(jobDir, sanitizeDownloadFileName(job.title, ext))
+        val segDir = File(jobDir, "segs").apply { mkdirs() }
+        val isLive = mediaParsed.isLive
+        val stopFlag = liveStopFlags.getOrPut(job.id) { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+        if (isLive) {
+            putJob(
+                job.copy(
+                    state = DownloadState.DOWNLOADING,
+                    isLiveRecording = true,
+                    containerExt = ext,
+                    activeLimitReason = "Recording live HLS — tap Stop & Save anytime"
+                ),
+                forcePersist = true,
+                forceEmit = true
+            )
+            var bytesWritten = 0L
+            var segCount = 0
+            val seenSeq = hashSetOf<Long>()
+            BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_BYTES).use { out ->
+                while (isActive && !stopFlag.get()) {
+                    val freshText = fetchText(mediaUrl, job.headers)
+                    val fresh = freshText?.let { DownloadParsers.parseHlsPlaylist(it, mediaUrl) } as? HlsPlaylistResult.Media
+                    val segs = fresh?.segments.orEmpty()
+                    for (seg in segs) {
+                        if (stopFlag.get() || !isActive) break
+                        if (seg.isInit && seenSeq.contains(-1L)) continue
+                        if (!seg.isInit && !seenSeq.add(seg.mediaSequence)) continue
+                        if (seg.isInit) seenSeq.add(-1L)
+                        val bytes = downloadAndDecryptSegment(seg, job.headers) ?: continue
+                        out.write(bytes)
+                        bytesWritten += bytes.size
+                        segCount++
+                        putJob(
+                            (synchronized(jobsById) { jobsById[job.id] } ?: job).copy(
+                                bytesDone = bytesWritten,
+                                segmentsDoneCount = segCount,
+                                activeConnections = 1,
+                                isLiveRecording = true
+                            )
+                        )
+                    }
+                    if (fresh != null && !fresh.isLive) break
+                    val pollMs = ((fresh?.targetDurationSec ?: 4.0) * 500.0).toLong().coerceIn(1500L, 6000L)
+                    delay(pollMs)
+                }
+                out.flush()
+            }
+            if (outFile.exists() && outFile.length() > 0L) {
+                completeJob(job.id, outFile, outFile.length(), 0L)
+            } else {
+                failJob(job.id, DownloadErrorCode.SEGMENT_FAILED, "Live recording saved 0 bytes.")
+            }
+            return@coroutineScope
+        }
+
+        // VOD Parallel Segment Download
+        val segments = mediaParsed.segments
+        val concurrency = computeSegmentConcurrency(job.turboMode)
+        val totalSegs = segments.size
+        val doneSegs = AtomicInteger(0)
+        val failedSegs = AtomicInteger(0)
+        val totalBytesDone = AtomicLong(0L)
+        val startNs = System.nanoTime()
+
+        putJob(
+            job.copy(
+                state = DownloadState.DOWNLOADING,
+                containerExt = ext,
+                segmentsTotalCount = totalSegs,
+                segmentsDoneCount = 0,
+                activeConnections = concurrency,
+                maxConnections = concurrency,
+                activeLimitReason = "Parallel HLS (${concurrency}x segments)"
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+
+        val queue = java.util.concurrent.ConcurrentLinkedDeque(segments)
+        val workers = (0 until concurrency).map {
+            async(Dispatchers.IO) {
+                while (isActive) {
+                    val seg = queue.pollFirst() ?: break
+                    val targetName = if (seg.isInit) "init.seg" else String.format(Locale.US, "seg_%05d.seg", seg.index)
+                    val segFile = File(segDir, targetName)
+                    if (segFile.exists() && segFile.length() > 0L) {
+                        doneSegs.incrementAndGet()
+                        totalBytesDone.addAndGet(segFile.length())
+                        continue
+                    }
+                    val bytes = downloadAndDecryptSegment(seg, job.headers)
+                    if (bytes == null) {
+                        failedSegs.incrementAndGet()
+                    } else {
+                        segFile.writeBytes(bytes)
+                        val dCount = doneSegs.incrementAndGet()
+                        val bTotal = totalBytesDone.addAndGet(bytes.size.toLong())
+                        val dt = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.2)
+                        val bps = (bTotal / dt).toLong()
+                        val estTotal = if (dCount > 0) (bTotal * totalSegs) / dCount else -1L
+                        val eta = if (bps > 0L && estTotal > bTotal) (estTotal - bTotal) / bps else -1L
+                        putJob(
+                            (synchronized(jobsById) { jobsById[job.id] } ?: job).copy(
+                                bytesDone = bTotal,
+                                bytesTotal = estTotal,
+                                segmentsDoneCount = dCount,
+                                segmentsTotalCount = totalSegs,
+                                speedBps = bps,
+                                etaSec = eta,
+                                activeConnections = concurrency
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        workers.awaitAll()
+
+        if (failedSegs.get() > max(1, (totalSegs * 0.05).toInt())) {
+            failJob(job.id, DownloadErrorCode.SEGMENT_FAILED, "${failedSegs.get()} of $totalSegs segments failed.")
+            return@coroutineScope
+        }
+
+        // Assemble sequentially into final app-private file
+        putJob(
+            (synchronized(jobsById) { jobsById[job.id] } ?: job).copy(
+                state = DownloadState.POSTPROCESSING,
+                activeLimitReason = "Assembling segments inside app vault..."
+            ),
+            forceEmit = true
+        )
+        BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_BYTES).use { out ->
+            val initFile = File(segDir, "init.seg")
+            if (initFile.exists()) {
+                FileInputStream(initFile).use { it.copyTo(out, IO_BUFFER_BYTES) }
+            }
+            segments.filter { !it.isInit }.sortedBy { it.index }.forEach { seg ->
+                val f = File(segDir, String.format(Locale.US, "seg_%05d.seg", seg.index))
+                if (f.exists()) FileInputStream(f).use { it.copyTo(out, IO_BUFFER_BYTES) }
+            }
+            out.flush()
+        }
+        runCatching { segDir.deleteRecursively() }
+        if (!outFile.exists() || outFile.length() <= 0L) {
+            failJob(job.id, DownloadErrorCode.VERIFY_FAILED, "Assembled HLS file is empty.")
+            return@coroutineScope
+        }
+        completeJob(job.id, outFile, outFile.length(), 0L)
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // DASH (.mpd) ENGINE (Parallel video+audio + Android MediaMuxer)
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private suspend fun runDashDownload(initialJob: DownloadJob, jobDir: File) = coroutineScope {
+        var job = initialJob
+        putJob(job.copy(state = DownloadState.RESOLVING, activeLimitReason = "Parsing DASH manifest..."), forceEmit = true)
+        val xml = fetchText(job.resolvedUrl, job.headers)
+            ?: run {
+                failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "Unable to fetch DASH manifest.")
+                return@coroutineScope
+            }
+        val manifest = DownloadParsers.parseDashManifest(xml, job.resolvedUrl)
+        if (manifest.hasDrm) {
+            failJob(job.id, DownloadErrorCode.DRM_PROTECTED, manifest.drmMessage)
+            return@coroutineScope
+        }
+        if (manifest.variants.isEmpty()) {
+            failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "No playable representations found in MPD.")
+            return@coroutineScope
+        }
+        val chosen = when {
+            job.selectedVariantId == "__auto_best__" -> manifest.variants.first()
+            !job.selectedVariantId.isNullOrBlank() -> manifest.variants.firstOrNull { it.id == job.selectedVariantId }
+            else -> null
+        }
+        if (chosen == null) {
+            putJob(
+                job.copy(
+                    state = DownloadState.AWAITING_CHOICE,
+                    variants = manifest.variants,
+                    activeLimitReason = "Choose DASH quality to start"
+                ),
+                forcePersist = true,
+                forceEmit = true
+            )
+            return@coroutineScope
+        }
+
+        val videoRepId = chosen.url.substringAfter("#rep=", "")
+        val audioRepId = chosen.audioUrl?.substringAfter("#rep=", "").orEmpty()
+        val videoTrack = DownloadParsers.resolveDashTrackSegments(xml, job.resolvedUrl, videoRepId, TrackType.VIDEO)
+        val audioTrack = if (audioRepId.isNotBlank()) {
+            DownloadParsers.resolveDashTrackSegments(xml, job.resolvedUrl, audioRepId, TrackType.AUDIO)
+        } else null
+
+        if (videoTrack.segments.isEmpty()) {
+            failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "DASH representation has no downloadable segments.")
+            return@coroutineScope
+        }
+
+        val totalSegCount = videoTrack.segments.size + (audioTrack?.segments?.size ?: 0)
+        val concurrency = computeSegmentConcurrency(job.turboMode)
+        val doneSegs = AtomicInteger(0)
+        val bytesDone = AtomicLong(0L)
+        val startNs = System.nanoTime()
+
+        putJob(
+            job.copy(
+                state = DownloadState.DOWNLOADING,
+                selectedVariantId = chosen.id,
+                selectedVariantLabel = chosen.label,
+                segmentsTotalCount = totalSegCount,
+                activeConnections = concurrency,
+                maxConnections = concurrency,
+                activeLimitReason = "Parallel DASH (${concurrency}x segments)"
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+
+        val videoFile = File(jobDir, "dash_video.${videoTrack.containerExt}")
+        val audioFile = if (audioTrack != null && audioTrack.segments.isNotEmpty()) {
+            File(jobDir, "dash_audio.${audioTrack.containerExt}")
+        } else null
+
+        val vDir = File(jobDir, "dash_v").apply { mkdirs() }
+        val aDir = File(jobDir, "dash_a").apply { if (audioFile != null) mkdirs() }
+
+        val videoOk = downloadDashTrack(videoTrack, vDir, videoFile, job.headers, concurrency, job.id, totalSegCount, doneSegs, bytesDone, startNs)
+        val audioOk = if (audioTrack != null && audioFile != null) {
+            downloadDashTrack(audioTrack, aDir, audioFile, job.headers, concurrency, job.id, totalSegCount, doneSegs, bytesDone, startNs)
+        } else true
+
+        if (!videoOk) {
+            failJob(job.id, DownloadErrorCode.SEGMENT_FAILED, "Failed to download DASH video track.")
+            return@coroutineScope
+        }
+
+        val finalExt = if (videoTrack.containerExt == "webm") "webm" else "mp4"
+        val finalFile = File(jobDir, sanitizeDownloadFileName(job.title, finalExt))
+
+        putJob(
+            (synchronized(jobsById) { jobsById[job.id] } ?: job).copy(
+                state = DownloadState.POSTPROCESSING,
+                activeLimitReason = "Muxing video & audio inside app vault..."
+            ),
+            forceEmit = true
+        )
+
+        if (audioOk && audioFile != null && audioFile.exists() && audioFile.length() > 0L && finalExt == "mp4") {
+            val muxed = muxMp4Tracks(videoFile, audioFile, finalFile)
+            if (!muxed) {
+                if (finalFile.exists()) finalFile.delete()
+                videoFile.copyTo(finalFile, overwrite = true)
+            }
+        } else {
+            if (finalFile.exists()) finalFile.delete()
+            videoFile.copyTo(finalFile, overwrite = true)
+        }
+
+        runCatching { videoFile.delete(); audioFile?.delete(); vDir.deleteRecursively(); aDir.deleteRecursively() }
+        if (!finalFile.exists() || finalFile.length() <= 0L) {
+            failJob(job.id, DownloadErrorCode.VERIFY_FAILED, "DASH output file is empty.")
+            return@coroutineScope
+        }
+        completeJob(job.id, finalFile, finalFile.length(), 0L)
+    }
+
+    private suspend fun downloadDashTrack(
+        track: DashTrackSegments,
+        segDir: File,
+        outFile: File,
+        headers: Map<String, String>,
+        concurrency: Int,
+        jobId: String,
+        totalSegCount: Int,
+        doneSegs: AtomicInteger,
+        bytesDone: AtomicLong,
+        startNs: Long
+    ): Boolean = coroutineScope {
+        val initFile = File(segDir, "init.seg")
+        if (!track.initUrl.isNullOrBlank()) {
+            val initBytes = downloadBytesWithRetry(track.initUrl, headers, -1L, -1L) ?: return@coroutineScope false
+            initFile.writeBytes(initBytes)
+            bytesDone.addAndGet(initBytes.size.toLong())
+        }
+        val queue = java.util.concurrent.ConcurrentLinkedDeque(track.segments)
+        val failed = AtomicInteger(0)
+        val workers = (0 until concurrency).map {
+            async(Dispatchers.IO) {
+                while (isActive) {
+                    val seg = queue.pollFirst() ?: break
+                    val f = File(segDir, String.format(Locale.US, "s_%05d.seg", seg.index))
+                    if (f.exists() && f.length() > 0L) {
+                        doneSegs.incrementAndGet()
+                        bytesDone.addAndGet(f.length())
+                        continue
+                    }
+                    val data = downloadBytesWithRetry(seg.url, headers, seg.byteRangeStart, seg.byteRangeEnd)
+                    if (data == null) {
+                        failed.incrementAndGet()
+                    } else {
+                        f.writeBytes(data)
+                        val d = doneSegs.incrementAndGet()
+                        val b = bytesDone.addAndGet(data.size.toLong())
+                        val dt = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.2)
+                        val bps = (b / dt).toLong()
+                        val cur = synchronized(jobsById) { jobsById[jobId] }
+                        if (cur != null) {
+                            val est = if (d > 0) (b * totalSegCount) / d else -1L
+                            putJob(
+                                cur.copy(
+                                    bytesDone = b,
+                                    bytesTotal = est,
+                                    segmentsDoneCount = d,
+                                    segmentsTotalCount = totalSegCount,
+                                    speedBps = bps,
+                                    etaSec = if (bps > 0L && est > b) (est - b) / bps else -1L
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        workers.awaitAll()
+        if (failed.get() > max(1, (track.segments.size * 0.05).toInt())) return@coroutineScope false
+        BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_BYTES).use { out ->
+            if (initFile.exists()) FileInputStream(initFile).use { it.copyTo(out, IO_BUFFER_BYTES) }
+            track.segments.sortedBy { it.index }.forEach { s ->
+                val f = File(segDir, String.format(Locale.US, "s_%05d.seg", s.index))
+                if (f.exists()) FileInputStream(f).use { it.copyTo(out, IO_BUFFER_BYTES) }
+            }
+            out.flush()
+        }
+        outFile.exists() && outFile.length() > 0L
+    }
+
+    private fun muxMp4Tracks(videoFile: File, audioFile: File, outputFile: File): Boolean {
+        var muxer: MediaMuxer? = null
+        val vExt = MediaExtractor()
+        val aExt = MediaExtractor()
+        return try {
+            vExt.setDataSource(videoFile.absolutePath)
+            aExt.setDataSource(audioFile.absolutePath)
+            var vTrackIdx = -1
+            var vFormat: MediaFormat? = null
+            for (i in 0 until vExt.trackCount) {
+                val f = vExt.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                    vTrackIdx = i; vFormat = f; break
+                }
+            }
+            var aTrackIdx = -1
+            var aFormat: MediaFormat? = null
+            for (i in 0 until aExt.trackCount) {
+                val f = aExt.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    aTrackIdx = i; aFormat = f; break
+                }
+            }
+            if (vTrackIdx < 0 || vFormat == null) return false
+
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outV = muxer.addTrack(vFormat)
+            val outA = if (aTrackIdx >= 0 && aFormat != null) muxer.addTrack(aFormat) else -1
+            muxer.start()
+
+            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+
+            vExt.selectTrack(vTrackIdx)
+            while (true) {
+                val sz = vExt.readSampleData(buffer, 0)
+                if (sz < 0) break
+                info.offset = 0
+                info.size = sz
+                info.presentationTimeUs = vExt.sampleTime
+                info.flags = if ((vExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else 0
+                muxer.writeSampleData(outV, buffer, info)
+                vExt.advance()
+            }
+
+            if (outA >= 0) {
+                aExt.selectTrack(aTrackIdx)
+                while (true) {
+                    val sz = aExt.readSampleData(buffer, 0)
+                    if (sz < 0) break
+                    info.offset = 0
+                    info.size = sz
+                    info.presentationTimeUs = aExt.sampleTime
+                    info.flags = 0
+                    muxer.writeSampleData(outA, buffer, info)
+                    aExt.advance()
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { vExt.release() }
+            runCatching { aExt.release() }
+            runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // ICY / SHOUTCAST AUDIO RECORDER
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private suspend fun runIcyRecording(job: DownloadJob, jobDir: File) {
+        val ext = if (job.containerExt == "aac") "aac" else "mp3"
+        val outFile = File(jobDir, sanitizeDownloadFileName(job.title, ext))
+        val stopFlag = liveStopFlags.getOrPut(job.id) { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+        putJob(
+            job.copy(
+                state = DownloadState.DOWNLOADING,
+                isLiveRecording = true,
+                containerExt = ext,
+                activeConnections = 1,
+                activeLimitReason = "Recording ICY audio — tap Stop & Save anytime"
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+
+        val reqBuilder = Request.Builder()
+            .url(job.resolvedUrl)
+            .header("Icy-MetaData", "1")
+            .header("Accept-Encoding", "identity")
+        applyHeaders(reqBuilder, job.headers)
+
+        var totalBytes = 0L
+        var lastEmit = 0L
+        var lastBytes = 0L
+        var lastNs = System.nanoTime()
+        var currentTrack = ""
+
+        httpClient.newCall(reqBuilder.build()).execute().use { res ->
+            if (!res.isSuccessful) {
+                failJob(job.id, DownloadErrorCode.HTTP_4XX, "ICY stream returned HTTP ${res.code}.")
+                return
+            }
+            val metaInt = res.header("icy-metaint")?.toIntOrNull() ?: 0
+            val raw = BufferedInputStream(res.body?.byteStream() ?: throw IOException("Empty ICY stream"))
+            BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_BYTES).use { out ->
+                val buf = ByteArray(16 * 1024)
+                var untilMeta = metaInt
+                while (!stopFlag.get()) {
+                    val toRead = if (metaInt > 0) min(buf.size, untilMeta) else buf.size
+                    val r = raw.read(buf, 0, toRead)
+                    if (r <= 0) break
+                    out.write(buf, 0, r)
+                    totalBytes += r
+                    if (metaInt > 0) {
+                        untilMeta -= r
+                        if (untilMeta == 0) {
+                            val lenByte = raw.read()
+                            if (lenByte < 0) break
+                            val metaLen = lenByte * 16
+                            if (metaLen > 0) {
+                                val metaBuf = ByteArray(metaLen)
+                                var mRead = 0
+                                while (mRead < metaLen) {
+                                    val mr = raw.read(metaBuf, mRead, metaLen - mRead)
+                                    if (mr <= 0) break
+                                    mRead += mr
+                                }
+                                val metaStr = String(metaBuf, 0, mRead, Charsets.UTF_8)
+                                val m = Regex("""StreamTitle='([^']*)'""").find(metaStr)
+                                if (m != null && m.groupValues[1].isNotBlank()) {
+                                    currentTrack = m.groupValues[1].trim()
+                                }
+                            }
+                            untilMeta = metaInt
+                        }
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit >= UI_EMIT_INTERVAL_MS) {
+                        val ns = System.nanoTime()
+                        val dt = ((ns - lastNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+                        val bps = ((totalBytes - lastBytes) / dt).toLong().coerceAtLeast(0L)
+                        lastBytes = totalBytes
+                        lastNs = ns
+                        lastEmit = now
+                        val cur = synchronized(jobsById) { jobsById[job.id] } ?: job
+                        putJob(
+                            cur.copy(
+                                bytesDone = totalBytes,
+                                speedBps = bps,
+                                liveTrackTitle = currentTrack,
+                                isLiveRecording = true
+                            )
+                        )
+                    }
+                }
+                out.flush()
+            }
+        }
+        if (outFile.exists() && outFile.length() > 0L) {
+            completeJob(job.id, outFile, outFile.length(), 0L)
+        } else {
+            failJob(job.id, DownloadErrorCode.NETWORK, "ICY recording ended with 0 bytes.")
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // SEGMENT & NETWORK HELPERS
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private suspend fun downloadAndDecryptSegment(seg: DownloadSegment, headers: Map<String, String>): ByteArray? {
+        val raw = downloadBytesWithRetry(seg.url, headers, seg.byteRangeStart, seg.byteRangeEnd) ?: return null
+        val keyUrl = seg.keyUrl ?: return raw
+        val key = hlsKeyCache[keyUrl] ?: downloadBytesWithRetry(keyUrl, headers, -1L, -1L)?.also {
+            if (it.size == 16) hlsKeyCache[keyUrl] = it
+        } ?: return null
+        if (key.size != 16) return null
+        val iv = if (!seg.ivHex.isNullOrBlank()) {
+            hexToBytes(seg.ivHex.padStart(32, '0').takeLast(32))
+        } else {
+            val out = ByteArray(16)
+            var seq = seg.mediaSequence
+            for (i in 15 downTo 8) {
+                out[i] = (seq and 0xFFL).toByte()
+                seq = seq ushr 8
+            }
+            out
+        }
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+            cipher.doFinal(raw)
+        }.getOrNull()
+    }
+
+    private suspend fun downloadBytesWithRetry(
+        url: String,
+        headers: Map<String, String>,
+        rangeStart: Long,
+        rangeEnd: Long
+    ): ByteArray? {
+        var attempt = 0
+        while (attempt <= MAX_RETRIES_PER_PIECE) {
+            try {
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header("Accept-Encoding", "identity")
+                applyHeaders(reqBuilder, headers)
+                if (rangeStart >= 0L && rangeEnd >= rangeStart) {
+                    reqBuilder.header("Range", "bytes=$rangeStart-$rangeEnd")
+                }
+                httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                    if (res.code == 401 || res.code == 403 || res.code == 404) return null
+                    if (res.code == 408 || res.code == 429 || res.code >= 500) {
+                        delay(parseRetryAfterMs(res.header("Retry-After"), attempt))
+                        attempt++
+                        return@use
+                    }
+                    if (!res.isSuccessful && res.code != 206) return null
+                    val bytes = res.body?.bytes() ?: return null
+                    applySpeedLimit(bytes.size)
+                    return bytes
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                attempt++
+                if (attempt > MAX_RETRIES_PER_PIECE) return null
+                delay(backoffDelayMs(attempt))
+            }
+        }
+        return null
+    }
+
+    private fun fetchText(url: String, headers: Map<String, String>): String? {
+        return runCatching {
+            val reqBuilder = Request.Builder().url(url).header("Accept-Encoding", "identity")
+            applyHeaders(reqBuilder, headers)
+            httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                if (!res.isSuccessful) null else res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    private fun verifyIfRangeMatches(job: DownloadJob): Boolean {
+        return runCatching {
+            val reqBuilder = Request.Builder().url(job.resolvedUrl).header("Range", "bytes=0-0")
+            applyHeaders(reqBuilder, job.headers)
+            if (job.etag.isNotBlank()) reqBuilder.header("If-Range", job.etag)
+            else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
+            httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                res.code == 206
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun applyHeaders(builder: Request.Builder, headers: Map<String, String>) {
+        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            builder.header("User-Agent", PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+        }
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) builder.header(k, v)
+        }
+    }
+
+    private suspend fun applySpeedLimit(bytesRead: Int) {
+        val limit = _settings.value.speedLimitBytesPerSec
+        if (limit <= 0L || bytesRead <= 0) return
+        var waitMs = 0L
+        synchronized(tokenLock) {
+            val now = System.nanoTime()
+            val elapsedSec = ((now - tokenLastRefillNs) / 1_000_000_000.0).coerceAtLeast(0.0)
+            tokenLastRefillNs = now
+            tokenAvailableBytes = min(limit.toDouble(), tokenAvailableBytes + elapsedSec * limit.toDouble())
+            if (tokenAvailableBytes >= bytesRead) {
+                tokenAvailableBytes -= bytesRead
+            } else {
+                val deficit = bytesRead - tokenAvailableBytes
+                tokenAvailableBytes = 0.0
+                waitMs = ((deficit / limit.toDouble()) * 1000.0).toLong().coerceAtMost(500L)
+            }
+        }
+        if (waitMs > 0L) delay(waitMs)
+    }
+
+    private fun chooseChunkSize(totalBytes: Long, turbo: Boolean): Long {
+        val maxChunk = if (turbo) MAX_CHUNK_SIZE_TURBO else MAX_CHUNK_SIZE_NORMAL
+        val desired = totalBytes / if (turbo) 24L else 12L
+        return desired.coerceIn(MIN_CHUNK_SIZE, maxChunk)
+    }
+
+    private fun computeMaxConnections(turbo: Boolean): Int {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val isWifi = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            ?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) }
+            ?: true
+        return when {
+            turbo && isWifi -> 24
+            turbo -> 16
+            isWifi -> 12
+            else -> 6
+        }
+    }
+
+    private fun computeSegmentConcurrency(turbo: Boolean): Int {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val isWifi = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            ?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) }
+            ?: true
+        return when {
+            turbo && isWifi -> 16
+            turbo -> 10
+            isWifi -> 8
+            else -> 4
+        }
+    }
+
+    private fun computeMedianWorkerSpeed(values: List<Long>): Long {
+        if (values.size < 2) return 0L
+        val sorted = values.sorted()
+        return sorted[sorted.size / 2]
+    }
+
+    private fun parseRetryAfterMs(header: String?, attempt: Int): Long {
+        val sec = header?.trim()?.toLongOrNull()
+        if (sec != null && sec > 0L) return (sec * 1000L).coerceAtMost(30_000L)
+        return backoffDelayMs(attempt + 1)
+    }
+
+    private fun backoffDelayMs(attempt: Int): Long {
+        val exp = (1000L shl min(attempt, 5)).coerceAtMost(30_000L)
+        return exp + Random.nextLong(100L, 650L)
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            val hi = hex[i * 2].digitToInt(16)
+            val lo = hex[i * 2 + 1].digitToInt(16)
+            out[i] = ((hi shl 4) + lo).toByte()
+        }
+        return out
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // STATE TRANSITIONS & PERSISTENCE
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private fun completeJob(jobId: String, file: File, finalSize: Long, finalSpeed: Long) {
+        val cur = synchronized(jobsById) { jobsById[jobId] } ?: return
+        putJob(
+            cur.copy(
+                state = DownloadState.COMPLETED,
+                outputPath = file.absolutePath,
+                fileName = file.name,
+                bytesDone = finalSize,
+                bytesTotal = finalSize,
+                speedBps = 0L,
+                etaSec = 0L,
+                activeConnections = 0,
+                activeLimitReason = "Saved in app vault",
+                chunks = emptyList(),
+                isLiveRecording = false,
+                updatedAt = System.currentTimeMillis()
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+        refreshStorageStats()
+    }
+
+    private fun failJob(jobId: String, code: DownloadErrorCode, message: String) {
+        val cur = synchronized(jobsById) { jobsById[jobId] } ?: return
+        putJob(
+            cur.copy(
+                state = DownloadState.FAILED,
+                errorCode = code,
+                errorMessage = message,
+                speedBps = 0L,
+                etaSec = -1L,
+                activeConnections = 0,
+                isLiveRecording = false,
+                activeLimitReason = code.title,
+                updatedAt = System.currentTimeMillis()
+            ),
+            forcePersist = true,
+            forceEmit = true
+        )
+    }
+
+    private fun putJob(job: DownloadJob, forcePersist: Boolean = false, forceEmit: Boolean = false) {
+        synchronized(jobsById) {
+            jobsById[job.id] = job
+        }
+        emitJobs(force = forceEmit)
+        persistJobs(force = forcePersist)
+    }
+
+    private fun emitJobs(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastUiEmitMs < UI_EMIT_INTERVAL_MS) return
+        lastUiEmitMs = now
+        val list = synchronized(jobsById) {
+            jobsById.values.sortedByDescending { it.createdAt }
+        }
+        _jobs.value = list
+    }
+
+    private fun persistJobs(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPersistMs < PERSIST_INTERVAL_MS) return
+        lastPersistMs = now
+        val snapshot = synchronized(jobsById) { jobsById.values.toList() }
+        scope.launch {
+            runCatching {
+                val arr = JSONArray()
+                snapshot.forEach { j ->
+                    arr.put(JSONObject().apply {
+                        put("id", j.id)
+                        put("sourceUrl", j.sourceUrl)
+                        put("resolvedUrl", j.resolvedUrl)
+                        put("headers", JSONObject(j.headers))
+                        put("type", j.type.name)
+                        put("title", j.title)
+                        put("state", j.state.name)
+                        put("bytesDone", j.bytesDone)
+                        put("bytesTotal", j.bytesTotal)
+                        put("tempDir", j.tempDir)
+                        put("outputPath", j.outputPath)
+                        put("fileName", j.fileName)
+                        put("mimeType", j.mimeType)
+                        put("containerExt", j.containerExt)
+                        put("etag", j.etag)
+                        put("lastModified", j.lastModified)
+                        put("supportsRanges", j.supportsRanges)
+                        put("errorCode", j.errorCode?.name ?: "")
+                        put("errorMessage", j.errorMessage)
+                        put("createdAt", j.createdAt)
+                        put("updatedAt", j.updatedAt)
+                        put("turboMode", j.turboMode)
+                        put("isAudioOnly", j.isAudioOnly)
+                        put("selectedVariantId", j.selectedVariantId ?: "")
+                        put("selectedVariantLabel", j.selectedVariantLabel)
+                        put("meta", JSONObject().apply {
+                            put("mediaId", j.meta.mediaId)
+                            put("mediaType", j.meta.mediaType.value)
+                            put("posterPath", j.meta.posterPath ?: "")
+                            put("backdropPath", j.meta.backdropPath ?: "")
+                            put("seasonNumber", j.meta.seasonNumber ?: 0)
+                            put("episodeNumber", j.meta.episodeNumber ?: 0)
+                            put("episodeTitle", j.meta.episodeTitle ?: "")
+                            put("quality", j.meta.quality)
+                        })
+                        val cArr = JSONArray()
+                        j.chunks.forEach { c ->
+                            cArr.put(JSONObject().apply {
+                                put("i", c.index)
+                                put("s", c.startByte)
+                                put("e", c.endByte)
+                                put("d", c.bytesDone)
+                            })
+                        }
+                        put("chunks", cArr)
+                    })
+                }
+                val tmp = File(vaultRootDir, "_jobs_state.json.tmp")
+                tmp.writeText(arr.toString())
+                tmp.renameTo(stateFile)
+            }
+        }
+    }
+
+    private fun loadJobsAndRecover() {
+        runCatching {
+            if (!stateFile.exists()) return
+            val arr = JSONArray(stateFile.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val headersObj = o.optJSONObject("headers")
+                val headers = linkedMapOf<String, String>()
+                headersObj?.keys()?.forEach { k -> headers[k] = headersObj.optString(k) }
+                val metaObj = o.optJSONObject("meta")
+                val meta = DownloadMediaMeta(
+                    mediaId = metaObj?.optInt("mediaId") ?: 0,
+                    mediaType = MediaType.from(metaObj?.optString("mediaType")),
+                    posterPath = metaObj?.optString("posterPath")?.ifBlank { null },
+                    backdropPath = metaObj?.optString("backdropPath")?.ifBlank { null },
+                    seasonNumber = metaObj?.optInt("seasonNumber")?.takeIf { it > 0 },
+                    episodeNumber = metaObj?.optInt("episodeNumber")?.takeIf { it > 0 },
+                    episodeTitle = metaObj?.optString("episodeTitle")?.ifBlank { null },
+                    quality = metaObj?.optString("quality").orEmpty()
+                )
+                val cArr = o.optJSONArray("chunks")
+                val chunks = buildList {
+                    if (cArr != null) {
+                        for (ci in 0 until cArr.length()) {
+                            val co = cArr.optJSONObject(ci) ?: continue
+                            add(DownloadChunk(co.optInt("i"), co.optLong("s"), co.optLong("e"), co.optLong("d")))
+                        }
+                    }
+                }
+                val rawState = runCatching { DownloadState.valueOf(o.optString("state")) }.getOrDefault(DownloadState.PAUSED)
+                // Crash/reboot recovery: interrupted active downloads move to PAUSED ready for byte-exact resume
+                val recoveredState = when (rawState) {
+                    DownloadState.DOWNLOADING, DownloadState.DETECTING, DownloadState.RESOLVING, DownloadState.POSTPROCESSING -> DownloadState.PAUSED
+                    else -> rawState
+                }
+                val outputPath = o.optString("outputPath")
+                if (recoveredState == DownloadState.COMPLETED && (outputPath.isBlank() || !File(outputPath).exists())) {
+                    continue
+                }
+                val job = DownloadJob(
+                    id = o.optString("id"),
+                    sourceUrl = o.optString("sourceUrl"),
+                    resolvedUrl = o.optString("resolvedUrl", o.optString("sourceUrl")),
+                    headers = headers,
+                    type = runCatching { DownloadSourceType.valueOf(o.optString("type")) }.getOrDefault(DownloadSourceType.UNKNOWN),
+                    title = o.optString("title", "Media Download"),
+                    state = recoveredState,
+                    bytesDone = o.optLong("bytesDone"),
+                    bytesTotal = o.optLong("bytesTotal", -1L),
+                    tempDir = o.optString("tempDir"),
+                    outputPath = outputPath,
+                    fileName = o.optString("fileName"),
+                    mimeType = o.optString("mimeType", "video/mp4"),
+                    containerExt = o.optString("containerExt", "mp4"),
+                    etag = o.optString("etag"),
+                    lastModified = o.optString("lastModified"),
+                    supportsRanges = o.optBoolean("supportsRanges"),
+                    errorCode = o.optString("errorCode").takeIf { it.isNotBlank() }?.let { runCatching { DownloadErrorCode.valueOf(it) }.getOrNull() },
+                    errorMessage = o.optString("errorMessage"),
+                    createdAt = o.optLong("createdAt"),
+                    updatedAt = o.optLong("updatedAt"),
+                    turboMode = o.optBoolean("turboMode"),
+                    isAudioOnly = o.optBoolean("isAudioOnly"),
+                    selectedVariantId = o.optString("selectedVariantId").ifBlank { null },
+                    selectedVariantLabel = o.optString("selectedVariantLabel"),
+                    chunks = chunks,
+                    meta = meta,
+                    activeLimitReason = if (recoveredState == DownloadState.PAUSED && rawState.isRunning) "Interrupted · tap Resume" else ""
+                )
+                if (job.id.isNotBlank()) jobsById[job.id] = job
+            }
+            emitJobs(force = true)
+            refreshStorageStats()
+        }
+    }
+
+    private fun loadSettings() {
+        runCatching {
+            if (!settingsFile.exists()) return
+            val o = JSONObject(settingsFile.readText())
+            _settings.value = DownloadEngineSettings(
+                wifiOnly = o.optBoolean("wifiOnly", false),
+                allowMetered = o.optBoolean("allowMetered", true),
+                allowRoaming = o.optBoolean("allowRoaming", false),
+                maxConcurrentJobs = o.optInt("maxConcurrentJobs", 2).coerceIn(1, 4),
+                turboMode = o.optBoolean("turboMode", false),
+                speedLimitBytesPerSec = o.optLong("speedLimitBytesPerSec", 0L),
+                defaultContainer = o.optString("defaultContainer", "MP4")
+            )
+        }
+    }
+
+    private fun persistSettings() {
+        val s = _settings.value
+        scope.launch {
+            runCatching {
+                val o = JSONObject().apply {
+                    put("wifiOnly", s.wifiOnly)
+                    put("allowMetered", s.allowMetered)
+                    put("allowRoaming", s.allowRoaming)
+                    put("maxConcurrentJobs", s.maxConcurrentJobs)
+                    put("turboMode", s.turboMode)
+                    put("speedLimitBytesPerSec", s.speedLimitBytesPerSec)
+                    put("defaultContainer", s.defaultContainer)
+                }
+                settingsFile.writeText(o.toString())
+            }
+        }
+    }
+}

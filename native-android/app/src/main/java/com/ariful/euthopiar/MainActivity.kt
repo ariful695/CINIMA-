@@ -90,7 +90,11 @@ import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.FloatingBottomDock
 import com.ariful.euthopiar.ui.components.FloatingMobileTopBar
+import com.ariful.euthopiar.downloads.DownloadForegroundService
+import com.ariful.euthopiar.downloads.DownloadMediaMeta
+import com.ariful.euthopiar.downloads.UniversalDownloadEngine
 import com.ariful.euthopiar.ui.screens.AnimeScreen
+import com.ariful.euthopiar.ui.screens.DownloadsScreen
 import com.ariful.euthopiar.ui.screens.HomeScreen
 import com.ariful.euthopiar.ui.screens.LiveTvScreen
 import com.ariful.euthopiar.ui.screens.MediaDetailsScreen
@@ -164,8 +168,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: AvoRepository
     private lateinit var musicController: MusicPlayerController
     private lateinit var updateManager: UpdateManager
+    private lateinit var downloadEngine: UniversalDownloadEngine
 
     private var resumeTick by mutableIntStateOf(0)
+    private var openDownloadsSignal by mutableIntStateOf(0)
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -234,6 +240,8 @@ class MainActivity : ComponentActivity() {
         repository = AvoRepository(prefs)
         musicController = MusicPlayerController(this, repository, prefs)
         updateManager = UpdateManager(this)
+        downloadEngine = UniversalDownloadEngine.getInstance(applicationContext)
+        handleIncomingIntent(intent)
 
         setContent {
             var currentThemeStyle by remember { mutableStateOf(prefs.getThemeStyle()) }
@@ -244,6 +252,8 @@ class MainActivity : ComponentActivity() {
                     repository = repository,
                     musicController = musicController,
                     updateManager = updateManager,
+                    downloadEngine = downloadEngine,
+                    openDownloadsSignal = openDownloadsSignal,
                     resumeTick = resumeTick,
                     currentThemeStyle = currentThemeStyle,
                     onThemeStyleChange = { next ->
@@ -255,6 +265,30 @@ class MainActivity : ComponentActivity() {
                         finish()
                     }
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            DownloadForegroundService.ACTION_OPEN_DOWNLOADS -> {
+                openDownloadsSignal++
+            }
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                val extractedUrl = Regex("""https?://\S+|magnet:\?\S+""", RegexOption.IGNORE_CASE)
+                    .find(sharedText)?.value?.trim().orEmpty()
+                if (extractedUrl.isNotBlank()) {
+                    downloadEngine.submitSharedUrl(extractedUrl)
+                    openDownloadsSignal++
+                }
             }
         }
     }
@@ -285,6 +319,8 @@ private fun AvoPlayNativeApp(
     repository: AvoRepository,
     musicController: MusicPlayerController,
     updateManager: UpdateManager,
+    downloadEngine: UniversalDownloadEngine,
+    openDownloadsSignal: Int,
     resumeTick: Int,
     currentThemeStyle: ThemeStyle,
     onThemeStyleChange: (ThemeStyle) -> Unit,
@@ -292,8 +328,17 @@ private fun AvoPlayNativeApp(
 ) {
     val context = LocalContext.current
     val updateState by updateManager.uiState.collectAsState()
+    val downloadJobs by downloadEngine.jobs.collectAsState()
+    val activeDownloadsCount = remember(downloadJobs) {
+        downloadJobs.count { it.state.isActive }
+    }
 
     var activeTab by remember { mutableStateOf(NavTab.HOME) }
+    LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0) {
+            activeTab = NavTab.DOWNLOADS
+        }
+    }
     var showLaunchSplash by remember { mutableStateOf(true) }
     var serverUrl by remember { mutableStateOf(prefs.getServerBaseUrl()) }
     var preferredQuality by remember { mutableStateOf(prefs.getPreferredQuality()) }
@@ -360,6 +405,7 @@ private fun AvoPlayNativeApp(
     val animeListState = rememberLazyListState()
     val musicListState = rememberLazyListState()
     val liveListState = rememberLazyListState()
+    val downloadsListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
 
     val currentListState: LazyListState? = when (activeTab) {
@@ -367,6 +413,7 @@ private fun AvoPlayNativeApp(
         NavTab.ANIME -> animeListState
         NavTab.MUSIC -> musicListState
         NavTab.LIVE -> liveListState
+        NavTab.DOWNLOADS -> downloadsListState
         NavTab.SETTINGS -> settingsListState
         NavTab.SEARCH -> null
     }
@@ -559,64 +606,34 @@ private fun AvoPlayNativeApp(
         val isUnsupported = url.isBlank() ||
             !url.startsWith("http", ignoreCase = true) ||
             selectedSource.isP2P ||
-            selectedSource.format.equals("hls", ignoreCase = true) ||
-            url.contains(".m3u8", ignoreCase = true) ||
             url.contains("/embed", ignoreCase = true) ||
             url.contains("youtube.com", ignoreCase = true)
         if (isUnsupported) {
             Toast.makeText(context, "This source cannot be downloaded for offline viewing.", Toast.LENGTH_LONG).show()
             return
         }
-
-        val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager
-        val seasonLabel = if (target.item.mediaType == MediaType.TV) {
-            "_S${target.seasonNumber ?: 1}E${target.episodeNumber ?: 1}"
-        } else ""
-        val safeName = (target.item.title + seasonLabel)
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .take(70)
-            .ifBlank { "AVOPLAY_Video" }
-        val extension = when {
-            url.contains(".mp4", ignoreCase = true) -> "mp4"
-            url.contains(".mkv", ignoreCase = true) -> "mkv"
-            else -> "mp4"
+        val title = if (target.item.mediaType == MediaType.TV && target.seasonNumber != null && target.episodeNumber != null) {
+            "${target.item.title} S${target.seasonNumber}E${target.episodeNumber}"
+        } else {
+            target.item.title
         }
-        val wifiOnly = prefs.getSettingBoolean("wifi_only_downloads", true)
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle(target.item.title + seasonLabel.replace("_", " "))
-            .setDescription("Offline viewing · AVOPLAY")
-            .setMimeType("video/$extension")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setAllowedOverMetered(!wifiOnly)
-            .setAllowedOverRoaming(false)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "AVOPLAY_$safeName.$extension")
-        selectedSource.headers.forEach { (key, value) ->
-            if (key.isNotBlank() && value.isNotBlank()) request.addRequestHeader(key, value)
-        }
-        val downloadId = runCatching { manager.enqueue(request) }.getOrElse {
-            Toast.makeText(context, "Unable to start this download.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val key = if (target.item.mediaType == MediaType.TV) {
-            "tv:${target.item.id}:s${target.seasonNumber ?: 1}e${target.episodeNumber ?: 1}"
-        } else "movie:${target.item.id}"
-        val item = DownloadedVideo(
-            id = key,
-            downloadId = downloadId,
-            title = target.item.title,
-            mediaId = target.item.id,
-            mediaType = target.item.mediaType,
-            posterPath = target.item.posterPath,
-            backdropPath = target.item.backdropPath,
-            seasonNumber = target.seasonNumber,
-            episodeNumber = target.episodeNumber,
-            episodeTitle = target.episodeTitle,
-            quality = selectedSource.quality,
-            createdAt = System.currentTimeMillis()
+        downloadEngine.enqueueUrl(
+            url = url,
+            title = title,
+            headers = selectedSource.headers,
+            autoPickBestQuality = true,
+            meta = DownloadMediaMeta(
+                mediaId = target.item.id,
+                mediaType = target.item.mediaType,
+                posterPath = target.item.posterPath,
+                backdropPath = target.item.backdropPath,
+                seasonNumber = target.seasonNumber,
+                episodeNumber = target.episodeNumber,
+                episodeTitle = target.episodeTitle,
+                quality = selectedSource.quality.ifBlank { preferredQuality }
+            )
         )
-        prefs.upsertDownloadedVideo(item)
-        downloadedVideos = prefs.getDownloadedVideos()
-        Toast.makeText(context, "Download started in ${selectedSource.quality.ifBlank { preferredQuality }}. You can watch it offline from Settings → Storage.", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Downloading to App Vault (private storage) in ${selectedSource.quality.ifBlank { preferredQuality }}.", Toast.LENGTH_LONG).show()
     }
 
     fun playDownloadedVideo(item: DownloadedVideo) {
@@ -1119,6 +1136,11 @@ private fun AvoPlayNativeApp(
                     onPlayLiveChannel = ::launchLivePlayer
                 )
 
+                NavTab.DOWNLOADS -> DownloadsScreen(
+                    engine = downloadEngine,
+                    listState = downloadsListState
+                )
+
                 NavTab.SEARCH -> SearchScreen(
                     repository = repository,
                     recentSearches = recentSearches,
@@ -1276,7 +1298,8 @@ private fun AvoPlayNativeApp(
                     onSelectTab = { activeTab = it },
                     navbarStyle = liveNavbarStyle,
                     glassStyle = liveGlassStyle,
-                    uiBlurEnabled = liveUiBlur
+                    uiBlurEnabled = liveUiBlur,
+                    activeDownloadsCount = activeDownloadsCount
                 )
             }
         }

@@ -7,6 +7,7 @@ enum class NavTab(val label: String) {
     ANIME("Anime"),
     MUSIC("Music"),
     LIVE("Live TV"),
+    DOWNLOADS("Downloads"),
     SEARCH("Search"),
     SETTINGS("Settings")
 }

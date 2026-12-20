@@ -3343,32 +3343,32 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun enqueueCurrentDownload() {
-        if (isLive) {
-            Toast.makeText(this, "Live streams cannot be saved as a file.", Toast.LENGTH_SHORT).show()
-            return
-        }
         val (url, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(currentActiveUrl(), customHeaders)
-        val uri = Uri.parse(url)
-        val path = uri.path.orEmpty().lowercase()
-        val extension = listOf(".mp4", ".mkv", ".webm", ".mp3", ".m4a").firstOrNull { path.endsWith(it) }
-        if (extension == null || url.contains(".m3u8", true) || url.contains(".mpd", true) || url.contains("/api/torrent/stream", true)) {
-            Toast.makeText(this, "Offline download is available for direct media files only.", Toast.LENGTH_LONG).show()
+        if (url.isBlank() || !url.startsWith("http", ignoreCase = true) || url.contains("/api/torrent/stream", true)) {
+            Toast.makeText(this, "This source cannot be downloaded inside the app vault.", Toast.LENGTH_LONG).show()
             return
         }
         try {
-            val safeName = streamTitle.replace(Regex("[^A-Za-z0-9._ -]"), "").trim()
-                .replace(Regex("\\s+"), "_").take(70).ifBlank { "AVOPLAY_Download" } + extension
-            val request = DownloadManager.Request(uri)
-                .setTitle(streamTitle)
-                .setDescription("AVOPLAY download")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, safeName)
-            PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders).forEach { (key, value) ->
-                request.addRequestHeader(key, value)
-            }
-            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            manager.enqueue(request)
-            Toast.makeText(this, "Download added to Android Download Manager.", Toast.LENGTH_SHORT).show()
+            val engine = com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(applicationContext)
+            val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+            engine.enqueueUrl(
+                url = url,
+                title = streamTitle.ifBlank { "AVOPLAY Media" },
+                headers = safeHeaders,
+                autoPickBestQuality = true,
+                meta = com.ariful.euthopiar.downloads.DownloadMediaMeta(
+                    mediaId = mediaId,
+                    mediaType = com.ariful.euthopiar.data.MediaType.from(mediaTypeRaw),
+                    posterPath = posterPath?.ifBlank { null },
+                    backdropPath = backdropPath?.ifBlank { null },
+                    seasonNumber = seasonNumber.takeIf { it > 0 },
+                    episodeNumber = episodeNumber.takeIf { it > 0 },
+                    episodeTitle = episodeTitle?.ifBlank { null }
+                )
+            )
+            val msg = if (isLive) "Recording live stream into App Vault..."
+            else "High-speed download started inside App Vault."
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             Toast.makeText(this, "Unable to start this download.", Toast.LENGTH_SHORT).show()
         }

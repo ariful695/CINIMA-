@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -1339,6 +1340,7 @@ private val DOCK_ENTRIES = listOf(
     DockEntry(NavTab.ANIME, "Anime", Icons.Rounded.LocalFireDepartment),
     DockEntry(NavTab.MUSIC, "Music", Icons.Rounded.MusicNote),
     DockEntry(NavTab.LIVE, "Live TV", Icons.Rounded.LiveTv),
+    DockEntry(NavTab.DOWNLOADS, "Vault", Icons.Rounded.Download),
     DockEntry(NavTab.SETTINGS, "Settings", Icons.Rounded.Settings)
 )
 
@@ -1350,7 +1352,8 @@ fun FloatingBottomDock(
     modifier: Modifier = Modifier,
     navbarStyle: String = "floating",
     glassStyle: String = "liquid",
-    uiBlurEnabled: Boolean = true
+    uiBlurEnabled: Boolean = true,
+    activeDownloadsCount: Int = 0
 ) {
     val accent = LocalAccentColor.current
     val isDocked = navbarStyle.equals("docked", ignoreCase = true)
@@ -1382,13 +1385,13 @@ fun FloatingBottomDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = if (isDocked) 0.dp else 14.dp, vertical = if (isDocked) 0.dp else 10.dp)
+                .padding(horizontal = if (isDocked) 0.dp else 10.dp, vertical = if (isDocked) 0.dp else 10.dp)
                 .height(64.dp)
                 .shadow(if (isDocked) 10.dp else 22.dp, dockShape, spotColor = Color.Black)
                 .clip(dockShape)
                 .background(dockBg)
                 .border(1.dp, borderBrush, dockShape)
-                .padding(horizontal = if (isDocked) 14.dp else 10.dp),
+                .padding(horizontal = if (isDocked) 10.dp else 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1409,9 +1412,9 @@ fun FloatingBottomDock(
 
                 Row(
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(42.dp)
                         .then(tapMod)
-                        .clip(RoundedCornerShape(15.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(pillBg)
                         .then(
                             if (isSelected) {
@@ -1420,25 +1423,38 @@ fun FloatingBottomDock(
                                     Brush.verticalGradient(
                                         listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.22f))
                                     ),
-                                    RoundedCornerShape(15.dp)
+                                    RoundedCornerShape(14.dp)
                                 )
                             } else Modifier
                         )
-                        .padding(horizontal = if (isSelected) 13.dp else 10.dp),
+                        .padding(horizontal = if (isSelected) 11.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = entry.icon,
-                        contentDescription = entry.label,
-                        tint = if (isSelected) Color.White else fgColor,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box {
+                        Icon(
+                            imageVector = entry.icon,
+                            contentDescription = entry.label,
+                            tint = if (isSelected) Color.White else fgColor,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        if (entry.tab == NavTab.DOWNLOADS && activeDownloadsCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 3.dp, y = (-2).dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF38BDF8))
+                                    .border(1.dp, Color(0xFF0A0B10), CircleShape)
+                            )
+                        }
+                    }
                     AnimatedVisibility(visible = isSelected) {
                         Text(
                             text = entry.label,
                             color = Color.White,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
