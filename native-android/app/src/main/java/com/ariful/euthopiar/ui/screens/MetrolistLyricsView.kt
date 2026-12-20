@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -777,16 +776,6 @@ private fun MetrolistLyricRow(
         }
     }
 
-    val lineScale by animateFloatAsState(
-        targetValue = when {
-            isActive -> 1.02f
-            distanceFromActive <= 1 -> 0.96f
-            distanceFromActive == 2 -> 0.90f
-            else -> 0.86f
-        },
-        animationSpec = tween(durationMillis = 360, easing = MetrolistScrollEasing),
-        label = "mlLineScale"
-    )
     val lineAlpha by animateFloatAsState(
         targetValue = when {
             isActive -> 1.0f
@@ -812,12 +801,6 @@ private fun MetrolistLyricRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                transformOrigin = TransformOrigin(0.5f, 0.5f)
-                scaleX = lineScale
-                scaleY = lineScale
-            }
-            .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
