@@ -24,8 +24,26 @@ data class MusicPlaybackSnapshot(
 )
 
 class AppPreferences(context: Context) {
+    val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("avoplay_native_prefs", Context.MODE_PRIVATE)
+
+    fun writeCacheFile(fileName: String, content: String) {
+        try {
+            val file = java.io.File(appContext.cacheDir, fileName)
+            file.writeText(content)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun readCacheFile(fileName: String): String? {
+        return try {
+            val file = java.io.File(appContext.cacheDir, fileName)
+            if (file.exists() && file.length() > 0) file.readText() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private val profileDataKeys = listOf(
         "watchlist_json",

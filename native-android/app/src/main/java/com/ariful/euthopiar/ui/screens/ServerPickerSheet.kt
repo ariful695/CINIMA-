@@ -370,10 +370,9 @@ private fun autoplayTier(source: StreamSource): Int {
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
-        directMp4 -> 0 // Any fastest direct MP4 (Plavio, CNCVerse, DesiFlix, HdHub, Showbox, etc.)
-        isFastDirect && !isRemux -> 1 // Fast direct HLS/stream
-        source.isDirectPlayable && !isRemux -> 2 // Other direct HTTP playable stream
-        !isRemux -> 3
+        (directMp4 || isFastDirect) && !isRemux -> 0 // Any fastest direct MP4 or HLS CDN (Plavio, CNCVerse, DesiFlix, HdHub, Showbox, etc.)
+        source.isDirectPlayable && !isRemux -> 1 // Other direct HTTP playable stream
+        !isRemux -> 2
         else -> 4 // Proxy remux fallback
     }
 }
@@ -461,8 +460,7 @@ private fun rankAutoplaySources(
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
     sources.sortedWith(
-        compareBy<StreamSource> { autoplayTier(it) } // Tier 0-4 are direct, Tier 5 is P2P!
-            .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
+        compareBy<StreamSource> { autoplayTier(it) } // Tier 0-2 are direct, Tier 5 is P2P!
             .thenBy {
                 when (it.isReachable) {
                     true -> 0
@@ -470,13 +468,14 @@ private fun rankAutoplaySources(
                     false -> 2
                 }
             }
-            .thenBy { autoplayFormatPriority(it) } // Direct MP4 first!
-            .thenBy { sizeStartupPenalty(it, preferredQuality) }
+            .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
+            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 80L } // Actual measured fastest server wins!
             .thenBy { qualityPreferenceMatch(it, preferredQuality) }
+            .thenBy { sizeStartupPenalty(it, preferredQuality) }
+            .thenBy { autoplayFormatPriority(it) }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
-            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
             .thenByDescending { websiteQualityRank(it.quality) }
             .thenByDescending { it.seeders ?: 0 }
     )
@@ -771,9 +770,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
 
     val hasHindi = available.any(::hasHindiAudio)
     val initialOrdered = rankAutoplaySources(available, preferHindi = hasHindi, preferredQuality = preferredQuality)
-    val probedList = withTimeoutOrNull(750L) {
-        probeTopAutoplayCandidates(initialOrdered)
-    } ?: initialOrdered
+    val probedList = probeTopAutoplayCandidates(initialOrdered)
     val ordered = rankAutoplaySources(probedList, preferHindi = hasHindi, preferredQuality = preferredQuality)
     val selected = ordered.firstOrNull { it.isReachable == true }
         ?: ordered.firstOrNull { it.isReachable != false }

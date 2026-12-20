@@ -58,10 +58,34 @@ class AvoRepository(private val prefs: AppPreferences) {
     fun getPlayFyCategoriesOrdered(): List<PlayFyCategoryMeta> = synchronized(sharedPlayFyCategoriesOrdered) {
         sharedPlayFyCategoriesOrdered.toList()
     }
-    fun getCachedLiveChannelsSnapshot(): List<LiveChannel>? =
-        sharedLiveChannelsCache?.takeIf { System.currentTimeMillis() - it.first < LIVE_CHANNELS_CACHE_TTL_MS }?.second
-    fun getCachedLiveEventsSnapshot(): List<LiveEventItem>? =
-        sharedPlayFyEventsCache?.takeIf { System.currentTimeMillis() - it.first < LIVE_EVENTS_CACHE_TTL_MS }?.second
+    fun getCachedLiveChannelsSnapshot(): List<LiveChannel>? {
+        sharedLiveChannelsCache?.second?.takeIf { it.isNotEmpty() }?.let { return it }
+        val diskRaw = prefs.readCacheFile("playfy_channels_raw.json") ?: return null
+        return try {
+            val metas = JSONObject(diskRaw).optJSONArray("metas")
+            val parsed = parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
+            if (parsed.isNotEmpty()) {
+                sharedLiveChannelsCache = System.currentTimeMillis() to parsed
+                parsed
+            } else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getCachedLiveEventsSnapshot(): List<LiveEventItem>? {
+        sharedPlayFyEventsCache?.second?.takeIf { it.isNotEmpty() }?.let { return it }
+        val diskRaw = prefs.readCacheFile("playfy_events_raw.json") ?: return null
+        return try {
+            val parsed = parsePlayFyEventsJson(diskRaw, System.currentTimeMillis())
+            if (parsed.isNotEmpty()) {
+                sharedPlayFyEventsCache = System.currentTimeMillis() to parsed
+                parsed
+            } else null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun baseUrl(): String = prefs.getServerBaseUrl()
 
@@ -376,16 +400,21 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (k.isNotBlank() && v.isNotBlank()) builder.header(k, v)
             }
             val req = builder.build()
-            val customClient = when (timeoutReadSec) {
-                22L -> client
-                3L -> clientTimeout3s
-                4L, 5L -> clientTimeout5s
-                6L, 7L -> clientTimeout7s
-                8L, 9L, 10L -> clientTimeout10s
-                11L, 12L -> clientTimeout12s
-                13L, 14L, 15L -> clientTimeout15s
+            val isBackend = url.startsWith(baseUrl(), true)
+            val customClient = when {
+                isBackend -> client.newBuilder()
+                    .connectTimeout(22L, TimeUnit.SECONDS)
+                    .readTimeout(maxOf(timeoutReadSec, 28L), TimeUnit.SECONDS)
+                    .build()
+                timeoutReadSec == 22L -> client
+                timeoutReadSec <= 3L -> clientTimeout3s
+                timeoutReadSec <= 5L -> clientTimeout5s
+                timeoutReadSec <= 7L -> clientTimeout7s
+                timeoutReadSec <= 10L -> clientTimeout10s
+                timeoutReadSec <= 12L -> clientTimeout12s
+                timeoutReadSec <= 15L -> clientTimeout15s
                 else -> client.newBuilder()
-                    .connectTimeout(minOf(timeoutReadSec, 6L), TimeUnit.SECONDS)
+                    .connectTimeout(minOf(timeoutReadSec, 8L), TimeUnit.SECONDS)
                     .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
                     .build()
             }
@@ -2530,16 +2559,14 @@ class AvoRepository(private val prefs: AppPreferences) {
         val proxyRemux = if (!hasDrm) buildLiveProxyUrl(resolved, headers, forceRemux = true, hasClearKey = false) else ""
 
         if (notWebReady && !hasDrm) {
-            // Try native direct playback first on ExoPlayer (TsExtractor handles raw TS too), then proxy remux & proxy direct
+            // Try native direct playback first on ExoPlayer (TsExtractor handles raw TS too), then proxy remux
             addVariant(resolved, headers, formatHint, null)
             if (proxyRemux.isNotBlank()) addVariant(proxyRemux, emptyMap(), "mp4", null)
-            if (proxyDirect.isNotBlank()) addVariant(proxyDirect, emptyMap(), formatHint, null)
         } else {
             // Direct first on Android (native OkHttp sends custom Referer/UA/Cookie/Origin without Render datacenter blocks)
             addVariant(resolved, headers, formatHint, drm)
-            // Proxy fallback (with &ck=1 for ClearKey DASH rewriting) if CDN needs relay
+            // Single proxy fallback (with &ck=1 for ClearKey DASH rewriting) if CDN needs relay
             if (proxyDirect.isNotBlank()) addVariant(proxyDirect, emptyMap(), formatHint, drm)
-            if (!hasDrm && proxyRemux.isNotBlank()) addVariant(proxyRemux, emptyMap(), "mp4", null)
         }
         return out
     }
@@ -2734,7 +2761,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         // 1. Fetch ALL PlayFy categories + exact PlayFy logos concurrently (bounded Semaphore avoids 8-category truncation)
         val playfyJob = async {
-            val catsBody = getText("${baseUrl()}/api/playfy/categories", 10)
+            val catsBody = getText("${baseUrl()}/api/playfy/categories", 24)
             val catTitles = mutableListOf<String>()
             val parsedMetas = mutableListOf<PlayFyCategoryMeta>()
             if (!catsBody.isNullOrBlank()) {
@@ -2775,14 +2802,27 @@ class AvoRepository(private val prefs: AppPreferences) {
             // several genre endpoints (News, SONYLIV, SONY (IND), VZY, Spain) return {"metas":[]},
             // while playfy_channels.json returns 787 real live channels (Sports, News, Movies, Kids, Music, etc.).
             val fullCatalogJob = async {
-                val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 14)
-                    ?: return@async emptyList<LiveChannel>()
-                try {
-                    val metas = JSONObject(body).optJSONArray("metas")
-                    parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
-                } catch (_: Exception) {
-                    emptyList()
+                val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 28)
+                if (!body.isNullOrBlank()) {
+                    try {
+                        val metas = JSONObject(body).optJSONArray("metas")
+                        val list = parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
+                        if (list.isNotEmpty()) {
+                            prefs.writeCacheFile("playfy_channels_raw.json", body)
+                            return@async list
+                        }
+                    } catch (_: Exception) {
+                    }
                 }
+                val diskRaw = prefs.readCacheFile("playfy_channels_raw.json")
+                if (!diskRaw.isNullOrBlank()) {
+                    try {
+                        val metas = JSONObject(diskRaw).optJSONArray("metas")
+                        return@async parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", "PlayFy Live")
+                    } catch (_: Exception) {
+                    }
+                }
+                emptyList<LiveChannel>()
             }
 
             if (catTitles.isEmpty()) {
@@ -3175,7 +3215,27 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     private suspend fun fetchPlayFyBaseEvents(nowMs: Long): List<LiveEventItem> {
-        val body = getText("${baseUrl()}/api/playfy/events", 12) ?: return emptyList()
+        val body = getText("${baseUrl()}/api/playfy/events", 28)
+        if (!body.isNullOrBlank()) {
+            val parsed = parsePlayFyEventsJson(body, nowMs)
+            if (parsed.isNotEmpty()) {
+                prefs.writeCacheFile("playfy_events_raw.json", body)
+                sharedPlayFyEventsCache = System.currentTimeMillis() to parsed
+                return parsed
+            }
+        }
+        val cachedDisk = prefs.readCacheFile("playfy_events_raw.json")
+        if (!cachedDisk.isNullOrBlank()) {
+            val diskParsed = parsePlayFyEventsJson(cachedDisk, nowMs)
+            if (diskParsed.isNotEmpty()) {
+                sharedPlayFyEventsCache = System.currentTimeMillis() to diskParsed
+                return diskParsed
+            }
+        }
+        return emptyList()
+    }
+
+    private fun parsePlayFyEventsJson(body: String, nowMs: Long): List<LiveEventItem> {
         val parsed = try {
             val json = JSONObject(body)
             val arr = json.optJSONArray("events") ?: return emptyList()
@@ -3312,9 +3372,6 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         } catch (_: Exception) {
             emptyList()
-        }
-        if (parsed.isNotEmpty()) {
-            sharedPlayFyEventsCache = System.currentTimeMillis() to parsed
         }
         return parsed
     }
@@ -3576,7 +3633,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
             val encodedEventId = encode(normalizedPlayFyId).replace("+", "%20")
             val rawStreamsUrl = "${baseUrl()}/api/playfy/stream/tv/$encodedEventId.json"
-            val body = getText(rawStreamsUrl, 12) ?: return emptyList()
+            val body = getText(rawStreamsUrl, 26) ?: return emptyList()
             return try {
                 val json = JSONObject(body)
                 if (json.optBoolean("isPlaceholderOnly", false)) return emptyList()

@@ -634,28 +634,24 @@ fun LiveTvScreen(
                 val eventsDeferred = async { repository.getLiveEvents(emptyList(), forceRefresh = isManualRefresh) }
 
                 val baseEvents = eventsDeferred.await()
+                val chList = channelsDeferred.await()
+
+                if (chList.isNotEmpty()) {
+                    channels = chList
+                }
+                val currentChannels = if (chList.isNotEmpty()) chList else channels
+                val merged = withContext(Dispatchers.Default) {
+                    repository.mergeLiveEventsWithChannels(baseEvents, currentChannels)
+                }
+                if (merged.isNotEmpty()) {
+                    events = merged
+                } else if (baseEvents.isNotEmpty()) {
+                    events = baseEvents
+                }
                 val logosNow = repository.getPlayFyCategoryLogos()
                 if (logosNow.isNotEmpty()) categoryLogos = logosNow
                 val orderedNow = repository.getPlayFyCategoriesOrdered()
                 if (orderedNow.isNotEmpty()) playfyCategoriesOrdered = orderedNow
-
-                val currentChannels = channels
-                events = if (currentChannels.isNotEmpty()) {
-                    withContext(Dispatchers.Default) {
-                        repository.mergeLiveEventsWithChannels(baseEvents, currentChannels)
-                    }
-                } else {
-                    baseEvents
-                }
-                loading = false
-
-                val chList = channelsDeferred.await()
-                channels = chList
-                categoryLogos = repository.getPlayFyCategoryLogos()
-                playfyCategoriesOrdered = repository.getPlayFyCategoriesOrdered()
-                events = withContext(Dispatchers.Default) {
-                    repository.mergeLiveEventsWithChannels(baseEvents, chList)
-                }
             } catch (_: Exception) {
                 if (events.isEmpty() && channels.isEmpty()) {
                     Toast.makeText(context, "Unable to reach Live TV server. Tap Retry.", Toast.LENGTH_SHORT).show()
@@ -1384,15 +1380,14 @@ fun LiveTvScreen(
             .fillMaxSize()
             .background(Color(0xFF05070E))
     ) {
-        // Lightweight static frosted radial ambient backdrop (zero per-frame recomposition/redraw)
+        // Lightweight static frosted ambient backdrop (zero per-frame recomposition/redraw, bounds-safe)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(270.dp)
                 .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f), Color.Transparent),
-                        radius = 780f
+                    Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.02f), Color.Transparent)
                     )
                 )
         )
@@ -3376,20 +3371,20 @@ private fun RefreshOrbIcon(refreshing: Boolean) {
 
 @Composable
 private fun PulsingLiveDot(color: Color, sizeDp: Int = 8) {
-    val transition = rememberInfiniteTransition(label = "liveDot")
-    val alpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "liveDotAlpha"
-    )
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
-            .graphicsLayer { this.alpha = alpha }
             .clip(CircleShape)
-            .background(color)
-    )
+            .background(color),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size((sizeDp * 0.45f).coerceAtLeast(2.5f).dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.85f))
+        )
+    }
 }
 
 @Composable

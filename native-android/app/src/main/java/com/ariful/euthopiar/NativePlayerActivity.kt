@@ -295,6 +295,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var textTrackDisabled: Boolean = false
     private var forcedMimeOverride: String? = null
     private var activePlaybackUrlOverride: String? = null
+    private val triedUrls: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private val streamHealthPrefs by lazy { getSharedPreferences("avoplay_stream_health", MODE_PRIVATE) }
 
@@ -743,7 +744,9 @@ class NativePlayerActivity : AppCompatActivity() {
             fallbackHeaderBundles = ArrayList(alternatives.map { source ->
                 Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
             })
-            respectUserSelection = selected.isReachable == true
+            // resolveBestAutoplayStream already selected and probed the fastest direct provider;
+            // start playback immediately instead of blocking behind another multi-server probe pass.
+            respectUserSelection = true
             uiProviderDiscovery = false
             refreshUiMirrorInfo()
             initPlayer()
@@ -3409,6 +3412,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         refreshUiMirrorInfo()
         val targetUrl = if (currentFallbackIdx >= 0) fallbackUrls[currentFallbackIdx] else streamUrl
+        triedUrls.remove(targetUrl)
         uiErrorMsg = null
         uiIsBuffering = true
         showFailoverPill("Switching to ${currentActiveProviderLabel().ifBlank { "Server ${currentFallbackIdx + 2}" }}")
@@ -3460,7 +3464,6 @@ class NativePlayerActivity : AppCompatActivity() {
             format in listOf("mkv", "matroska", "video/x-matroska") || cleanPath.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
             format in listOf("webm", "video/webm") || cleanPath.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
             !isDisguisedTextOrAsset && (cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4v") || format in listOf("mp4", "video/mp4", "direct mp4")) -> MimeTypes.VIDEO_MP4
-            isLive && drm == null -> MimeTypes.APPLICATION_M3U8
             else -> null
         }
         if (effectiveMime != null) {
@@ -3567,10 +3570,13 @@ class NativePlayerActivity : AppCompatActivity() {
                         uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
                         val hasBackup = !proxyRelayAttempted || currentFallbackIdx + 1 < fallbackUrls.size
+                        val activeNow = currentActiveUrl()
+                        val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true)
                         val stallTimeoutMs = when {
-                            isLive -> 9_000L
-                            hasBackup -> 10_500L
-                            else -> 15_000L
+                            isLive && isProxyOrRemux -> 22_000L
+                            isLive -> 14_000L
+                            hasBackup -> 12_000L
+                            else -> 18_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
@@ -3876,7 +3882,14 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        if (!mimeSniffRetried && (cause is UnrecognizedInputFormatException || causeSummary.contains("None of the available extractors", true))) {
+        if (!mimeSniffRetried && (
+                cause is UnrecognizedInputFormatException ||
+                    causeSummary.contains("None of the available extractors", true) ||
+                    causeSummary.contains("ParserException", true) ||
+                    causeSummary.contains("EXTM3U", true) ||
+                    causeSummary.contains("does not start with", true)
+                )
+        ) {
             mimeSniffRetried = true
             sniffMimeAndRetryCurrentServer(error)
             return
@@ -3926,14 +3939,17 @@ class NativePlayerActivity : AppCompatActivity() {
                     return ct to buf.copyOf(total)
                 }
 
-                val rangeReq = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-2047").apply {
+                val firstReq = Request.Builder().url(cleanUrl).get().apply {
+                    if (!isLive && !cleanUrl.contains(".m3u8", true)) {
+                        header("Range", "bytes=0-2047")
+                    }
                     safeHeaders.forEach { (k, v) -> header(k, v) }
                 }.build()
                 var probeOutcome: Pair<String, ByteArray>? = null
-                PlayerPlaybackNetworking.probeHttpClient.newCall(rangeReq).execute().use { res ->
+                PlayerPlaybackNetworking.probeHttpClient.newCall(firstReq).execute().use { res ->
                     if (res.isSuccessful || res.code == 206) {
                         probeOutcome = readSample(res)
-                    } else if (res.code in listOf(401, 403, 405, 416, 501)) {
+                    } else if (!isLive && res.code in listOf(400, 401, 403, 405, 416, 500, 501)) {
                         val plainReq = Request.Builder().url(cleanUrl).get().apply {
                             safeHeaders.forEach { (k, v) -> header(k, v) }
                         }.build()
@@ -4007,13 +4023,16 @@ class NativePlayerActivity : AppCompatActivity() {
         val serverBase = prefs.getServerBaseUrl().trimEnd('/')
         if (!cleanUrl.startsWith("http", true)) return false
 
-        // Bidirectional fallback: if already proxied via /api/stream-proxy, unwrap to direct URL + decoded headers
+        // Bidirectional fallback: if already proxied via /api/stream-proxy, unwrap ONLY if direct URL wasn't already tried
         if (cleanUrl.contains("/api/stream-proxy", true)) {
             val uri = runCatching { Uri.parse(cleanUrl) }.getOrNull()
             val innerUrl = if (uri != null && uri.isHierarchical) {
                 runCatching { uri.getQueryParameter("url")?.trim().orEmpty() }.getOrDefault("")
             } else ""
-            if (innerUrl.startsWith("http", true) && !innerUrl.contains("/api/stream-proxy", true)) {
+            if (innerUrl.startsWith("http", true) &&
+                !innerUrl.contains("/api/stream-proxy", true) &&
+                !triedUrls.contains(innerUrl)
+            ) {
                 proxyRelayAttempted = true
                 if (uri != null && uri.isHierarchical) {
                     uri.getQueryParameter("h")?.let { b64 ->
@@ -4080,6 +4099,7 @@ class NativePlayerActivity : AppCompatActivity() {
             forcedMimeOverride = MimeTypes.VIDEO_MP4
         }
         val proxiedUrl = proxyBuilder.build().toString()
+        if (triedUrls.contains(proxiedUrl)) return false
         activePlaybackUrlOverride = proxiedUrl
         showFailoverPill("Retrying via Stream Relay ($reason)...")
         startPlaybackUrl(proxiedUrl)
@@ -4128,133 +4148,96 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
         uiIsBuffering = true
+        val probeTargets = candidates.take(6)
+        val probeTail = candidates.drop(6)
+        val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
+            .connectTimeout(1_100, TimeUnit.MILLISECONDS)
+            .readTimeout(1_100, TimeUnit.MILLISECONDS)
+            .callTimeout(1_400, TimeUnit.MILLISECONDS)
+            .build()
         streamProbeExecutor.execute {
-            val ranked = candidates.mapIndexed { originalIndex, candidate ->
-                val (rawCandidateUrl, bundleHeaders) = candidate
-                val headerMap = mutableMapOf<String, String>()
-                bundleHeaders.keySet().forEach { key -> bundleHeaders.getString(key)?.let { headerMap[key] = it } }
-                val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawCandidateUrl, headerMap)
-                val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
-                val isP2P = cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("infoHash=", true)
-
-                val started = System.nanoTime()
-                var reachable = isP2P
-                var latencyMs = if (isP2P) 1_200L else 9_999L
-                if (!isP2P && (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://"))) {
+            val results = java.util.concurrent.ConcurrentHashMap<Int, Triple<Pair<String, Bundle>, Long, Boolean>>()
+            val latch = java.util.concurrent.CountDownLatch(probeTargets.size)
+            probeTargets.forEachIndexed { originalIndex, candidate ->
+                streamProbeExecutor.execute {
                     try {
-                        val requestBuilder = Request.Builder().url(cleanUrl).get().header("Range", "bytes=0-4095")
-                        safeHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
-                        PlayerPlaybackNetworking.probeHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                            if (response.isSuccessful || response.code == 206) {
-                                val ct = response.header("Content-Type").orEmpty().lowercase()
-                                val peekStr = try {
-                                    val stream = response.body?.byteStream()
-                                    val buf = ByteArray(4096)
-                                    val read = stream?.read(buf) ?: 0
-                                    if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
-                                } catch (_: Exception) {
-                                    ""
-                                }
-                                if (peekStr.startsWith("#EXTM3U", true)) {
-                                    synchronized(formatsByUrl) { formatsByUrl[rawCandidateUrl] = "hls" }
-                                } else if (peekStr.contains("<MPD", true)) {
-                                    synchronized(formatsByUrl) { formatsByUrl[rawCandidateUrl] = "dash" }
-                                }
-                                val isPlaylistOrMpd = peekStr.startsWith("#EXTM3U", true) || peekStr.contains("<MPD", true)
-                                val isBadBody = !isPlaylistOrMpd && (
-                                    ct.contains("text/html") ||
-                                        ct.contains("application/json") ||
-                                        peekStr.startsWith("<!doctype", true) ||
-                                        peekStr.startsWith("<html", true) ||
-                                        peekStr.startsWith("{\"error\"", true)
-                                    ) || (peekStr.contains("/test/segment_", true) && peekStr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
+                        val (rawCandidateUrl, bundleHeaders) = candidate
+                        val headerMap = mutableMapOf<String, String>()
+                        bundleHeaders.keySet().forEach { key -> bundleHeaders.getString(key)?.let { headerMap[key] = it } }
+                        val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawCandidateUrl, headerMap)
+                        val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+                        val isP2P = cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("infoHash=", true)
 
-                                if (!isBadBody && peekStr.contains("#EXTM3U") && peekStr.contains("#EXT-X-STREAM-INF", true)) {
-                                    val firstVariant = peekStr.lines()
-                                        .map { it.trim() }
-                                        .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
-                                    if (!firstVariant.isNullOrBlank() && !firstVariant.startsWith("data:", true)) {
-                                        reachable = try {
-                                            val resolvedChild = java.net.URL(java.net.URL(cleanUrl), firstVariant).toString()
-                                            val childReq = Request.Builder().url(resolvedChild).get().header("Range", "bytes=0-2047")
-                                            safeHeaders.forEach { (k, v) -> childReq.header(k, v) }
-                                            PlayerPlaybackNetworking.probeHttpClient.newCall(childReq.build()).execute().use { cres ->
-                                                if (cres.isSuccessful || cres.code == 206) {
-                                                    val cct = cres.header("Content-Type").orEmpty().lowercase()
-                                                    val cbuf = ByteArray(1024)
-                                                    val cread = cres.body?.byteStream()?.read(cbuf) ?: 0
-                                                    val cstr = if (cread > 0) String(cbuf, 0, cread, Charsets.UTF_8).trimStart() else ""
-                                                    !cct.contains("text/html") &&
-                                                        !cct.contains("application/json") &&
-                                                        !cstr.startsWith("<!doctype", true) &&
-                                                        !cstr.startsWith("<html", true) &&
-                                                        !(cstr.contains("/test/segment_", true) && cstr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
-                                                } else {
-                                                    false
-                                                }
-                                            }
+                        val started = System.nanoTime()
+                        var reachable = isP2P
+                        var latencyMs = if (isP2P) 1_200L else 9_999L
+                        if (!isP2P && (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://"))) {
+                            try {
+                                val requestBuilder = Request.Builder().url(cleanUrl).get()
+                                if (!cleanUrl.contains(".m3u8", true)) {
+                                    requestBuilder.header("Range", "bytes=0-4095")
+                                }
+                                safeHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
+                                fastProbeClient.newCall(requestBuilder.build()).execute().use { response ->
+                                    if (response.isSuccessful || response.code == 206) {
+                                        val ct = response.header("Content-Type").orEmpty().lowercase()
+                                        val peekStr = try {
+                                            val stream = response.body?.byteStream()
+                                            val buf = ByteArray(4096)
+                                            val read = stream?.read(buf) ?: 0
+                                            if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
                                         } catch (_: Exception) {
-                                            true
+                                            ""
                                         }
-                                    } else {
-                                        reachable = true
-                                    }
-                                } else {
-                                    reachable = !isBadBody
-                                }
-                            } else if (response.code in listOf(401, 403, 405, 416, 501)) {
-                                val errCt = response.header("Content-Type").orEmpty().lowercase()
-                                val errHead = if (response.code == 401 || response.code == 403) {
-                                    try {
-                                        val buf = ByteArray(1024)
-                                        val n = response.body?.byteStream()?.read(buf) ?: 0
-                                        if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
-                                    } catch (_: Exception) {
-                                        ""
-                                    }
-                                } else {
-                                    ""
-                                }
-                                val isBlockedHtml = errCt.contains("text/html") ||
-                                    errHead.startsWith("<!doctype", true) ||
-                                    errHead.startsWith("<html", true)
-                                if (isBlockedHtml) {
-                                    reachable = false
-                                } else {
-                                    // Range-blocked or header-sensitive direct streams shouldn't be ranked behind P2P
-                                    val headReq = Request.Builder().url(cleanUrl).head()
-                                    safeHeaders.forEach { (k, v) -> headReq.header(k, v) }
-                                    reachable = try {
-                                        PlayerPlaybackNetworking.probeHttpClient.newCall(headReq.build()).execute().use { headRes ->
-                                            val headCt = headRes.header("Content-Type").orEmpty().lowercase()
-                                            !headCt.contains("text/html") &&
-                                                (headRes.isSuccessful || headRes.code in listOf(401, 403, 405, 416))
+                                        if (peekStr.startsWith("#EXTM3U", true)) {
+                                            synchronized(formatsByUrl) { formatsByUrl[rawCandidateUrl] = "hls" }
+                                        } else if (peekStr.contains("<MPD", true)) {
+                                            synchronized(formatsByUrl) { formatsByUrl[rawCandidateUrl] = "dash" }
                                         }
-                                    } catch (_: Exception) {
-                                        response.code in listOf(405, 416, 501)
+                                        val isPlaylistOrMpd = peekStr.startsWith("#EXTM3U", true) || peekStr.contains("<MPD", true)
+                                        val isBadBody = !isPlaylistOrMpd && (
+                                            ct.contains("text/html") ||
+                                                ct.contains("application/json") ||
+                                                peekStr.startsWith("<!doctype", true) ||
+                                                peekStr.startsWith("<html", true) ||
+                                                peekStr.startsWith("{\"error\"", true)
+                                            ) || (peekStr.contains("/test/segment_", true) && peekStr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
+                                        reachable = !isBadBody
+                                    } else if (response.code in listOf(401, 403, 405, 416, 501)) {
+                                        val errCt = response.header("Content-Type").orEmpty().lowercase()
+                                        reachable = !errCt.contains("text/html") && response.code in listOf(405, 416, 501)
                                     }
                                 }
+                                latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                            } catch (_: Exception) {
+                                latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtMost(9_999L)
                             }
                         }
-                        latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                    } catch (_: Exception) {
-                        latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtMost(9_999L)
+                        val key = "server_" + rawCandidateUrl.hashCode()
+                        val successes = streamHealthPrefs.getInt(key + "_ok", 0)
+                        val failures = streamHealthPrefs.getInt(key + "_fail", 0)
+                        val historyPenalty = if (successes + failures == 0) 0L else failures * 1_500L / (successes + failures)
+                        val p2pPenalty = if (isP2P) 100_000L else 0L
+                        val score = if (reachable) latencyMs + p2pPenalty + historyPenalty + originalIndex * 5L else 30_000L + p2pPenalty + historyPenalty + originalIndex * 5L
+                        results[originalIndex] = Triple(candidate, score, reachable)
+                    } finally {
+                        latch.countDown()
                     }
                 }
-                val key = "server_" + rawCandidateUrl.hashCode()
-                val successes = streamHealthPrefs.getInt(key + "_ok", 0)
-                val failures = streamHealthPrefs.getInt(key + "_fail", 0)
-                val historyPenalty = if (successes + failures == 0) 0L else failures * 1_500L / (successes + failures)
-                // Strictly keep ALL direct streams ahead of P2P torrents (unprobed P2P previously scored 1200ms and beat direct!)
-                val p2pPenalty = if (isP2P) 100_000L else 0L
-                val score = if (reachable) latencyMs + p2pPenalty + historyPenalty + originalIndex * 5L else 30_000L + p2pPenalty + historyPenalty + originalIndex * 5L
-                Triple(candidate, score, reachable)
-            }.sortedBy { it.second }
+            }
+            try {
+                latch.await(1_450, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+            }
+
+            val rankedHead = probeTargets.indices.map { idx ->
+                results[idx] ?: Triple(probeTargets[idx], 20_000L + idx * 5L, false)
+            }.sortedBy { it.second }.map { it.first }
+            val ordered = rankedHead + probeTail
 
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (ranked.isNotEmpty()) {
-                    val ordered = ranked.map { it.first }
+                if (ordered.isNotEmpty()) {
                     streamUrl = ordered.first().first
                     streamFormatHint = formatsByUrl[streamUrl].orEmpty()
                     primaryFormatHint = streamFormatHint
@@ -4310,9 +4293,11 @@ class NativePlayerActivity : AppCompatActivity() {
         val exo = player ?: return
         uiIsBuffering = true
         uiErrorMsg = null
+        triedUrls.add(rawUrl)
         refreshUiMirrorInfo()
 
         val (parsedCleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
+        triedUrls.add(parsedCleanUrl)
         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
         val preservedPos = capturePreservedPositionMs()
 
@@ -4596,7 +4581,10 @@ class NativePlayerActivity : AppCompatActivity() {
         if (!isLive && preserved > 0L) {
             startPosMs = preserved
         }
-        val nextIdx = currentFallbackIdx + 1
+        var nextIdx = currentFallbackIdx + 1
+        while (nextIdx < fallbackUrls.size && triedUrls.contains(fallbackUrls[nextIdx])) {
+            nextIdx++
+        }
         if (nextIdx < fallbackUrls.size) {
             currentFallbackIdx = nextIdx
             resetPerServerRecoveryFlags()

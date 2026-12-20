@@ -310,8 +310,8 @@ object PlayerPlaybackNetworking {
                     isLoopback -> chain.withConnectTimeout(65, TimeUnit.SECONDS)
                         .withReadTimeout(65, TimeUnit.SECONDS)
                         .withWriteTimeout(65, TimeUnit.SECONDS)
-                    isStreamProxy -> chain.withConnectTimeout(14, TimeUnit.SECONDS)
-                        .withReadTimeout(32, TimeUnit.SECONDS)
+                    isStreamProxy -> chain.withConnectTimeout(22, TimeUnit.SECONDS)
+                        .withReadTimeout(38, TimeUnit.SECONDS)
                         .withWriteTimeout(20, TimeUnit.SECONDS)
                     else -> chain
                 }
