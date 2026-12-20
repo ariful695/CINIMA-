@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.352",
-  "latestVersionCode": 352,
+  "latestVersion": "1.2.354",
+  "latestVersionCode": 354,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.352-352/AVOPLAY.apk",
-  "sha256": "4a468052a8b279db9323c8a9f729cd251909f0483330246b23dc19b558493a82",
-  "fileSizeBytes": 21282815,
-  "releaseNotes": "• feat(providers): add new streaming addons and enhance scraper indexing\n• feat(providers): add YouTube Cinema & Anime provider and refine streaming extractors\n• feat: pass genre metadata to player and add DesiFlix addon",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.354-354/AVOPLAY.apk",
+  "sha256": "30c3ae95c3449f761a4149e47ee2843615497fd7ee09c9ef807a318b6e3540d6",
+  "fileSizeBytes": 21430451,
+  "releaseNotes": "• fix(player): optimize stream timeouts and failover logic\n• feat(downloads): add offline download engine and foreground service\n• feat(providers): add new streaming addons and enhance scraper indexing\n• feat(providers): add YouTube Cinema & Anime provider and refine streaming extractors",
   "forceUpdate": false,
-  "updatedAt": "2026-12-20T14:07:27.308Z"
+  "updatedAt": "2026-12-20T14:40:21.080Z"
 }
