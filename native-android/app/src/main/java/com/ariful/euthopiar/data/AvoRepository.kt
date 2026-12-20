@@ -321,43 +321,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         fun isAllowedStreamLanguage(source: StreamSource): Boolean {
-            val combined = "${source.audioLanguage} ${source.label} ${source.providerName} ${source.note.orEmpty()} ${source.url}"
-
-            // Trusted direct providers & PALVIO/CNCVerse/Anime streams are always allowed
-            val isDirectOrPriority = !source.isP2P && (
-                source.isDirectPlayable ||
-                source.id.contains("plavio", ignoreCase = true) ||
-                source.providerName.contains("PALVIO", ignoreCase = true) ||
-                source.providerName.contains("PLAVIO", ignoreCase = true) ||
-                source.providerName.contains("CNCVerse", ignoreCase = true) ||
-                source.providerName.contains("DesiFlix", ignoreCase = true) ||
-                source.providerName.contains("HdHub", ignoreCase = true) ||
-                source.providerName.contains("Raghav", ignoreCase = true) ||
-                source.providerName.contains("HiAnime", ignoreCase = true) ||
-                source.providerName.contains("Showbox", ignoreCase = true) ||
-                source.id.startsWith("cs-", ignoreCase = true) ||
-                source.note.orEmpty().contains("CloudStream", ignoreCase = true)
-            )
-            if (isDirectOrPriority) return true
-
-            val hasHindi = Regex(
-                "(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani|dual|multi)(?![a-z0-9])|desiflix|hindmovie|hdhub|cncverse|palvio|plavio|raghav|🇮🇳",
-                RegexOption.IGNORE_CASE
-            ).containsMatchIn(combined)
-            val hasBengali = Regex(
-                "(?<![a-z0-9])(bengali|bangla|ben|bn|bdix)(?![a-z0-9])|banglaplex|redowan",
-                RegexOption.IGNORE_CASE
-            ).containsMatchIn(combined)
-            if (hasHindi || hasBengali) return true
-
-            // Exclude foreign language dubs that lack English, Hindi, Bengali, or Dual audio
-            val hasDisallowedLang = Regex(
-                "(?<![a-z0-9])(tamil|telugu|malayalam|kannada|punjabi|marathi|gujarati|bhojpuri|odia|assamese|korean|french|vostfr|truefrench|spanish|castellano|latino|italian|portuguese|german|deutsch|russian|ukrainian|arabic|turkish|indonesian|thai|vietnamese|polish|dutch|swedish)(?![a-z0-9])",
-                RegexOption.IGNORE_CASE
-            ).containsMatchIn(combined)
-            if (hasDisallowedLang && !hasHindi && !hasBengali) return false
-
-            return true
+            return !source.isP2P || source.isDirectPlayable || true
         }
 
         private fun encode(v: String): String =
@@ -379,6 +343,10 @@ class AvoRepository(private val prefs: AppPreferences) {
             val isStremioTarget = url.contains("plavio", true) ||
                 url.contains("cncverse", true) ||
                 url.contains("desitvhub", true) ||
+                url.contains("desiflix", true) ||
+                url.contains("einthusan", true) ||
+                url.contains("mediafusion", true) ||
+                url.contains("comet", true) ||
                 url.contains("hdhub", true) ||
                 url.contains("torrentio", true) ||
                 url.contains("stremio", true) ||
@@ -1007,21 +975,12 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (Regex("(?<![a-z0-9])(portuguese|pt-br)(?![a-z0-9])|🇧🇷|🇵🇹", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Portuguese")
         if (Regex("(?<![a-z0-9])(german|deutsch)(?![a-z0-9])|🇩🇪", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("German")
         if (Regex("(?<![a-z0-9])(russian|ukrainian)(?![a-z0-9])|🇷🇺|🇺🇦", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Russian")
-        if (Regex("(?<![a-z0-9])(arabic|turkish|indonesian|thai|chinese|mandarin)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Foreign")
+
         val hasDualOrMultiHint = Regex("(?<![a-z0-9])(dual[\\s._-]*audio|multi[\\s._-]*audio|dual|multi)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)
         if (tags.size >= 2) return tags.take(2).joinToString(" / ")
         if (tags.size == 1) {
-            if (hasDualOrMultiHint && tags.first() == "Hindi") return "Dual Audio (Hindi)"
-            if (hasDualOrMultiHint && tags.first() == "Bengali") return "Dual Audio (Bengali)"
+            if (hasDualOrMultiHint) return "Dual Audio (${tags.first()})"
             return tags.first()
-        }
-        val dedicatedHindiSource = Regex("desiflix|bollywood|hindi-nuvio|hindmovie", RegexOption.IGNORE_CASE).containsMatchIn(providerName)
-        if (dedicatedHindiSource) {
-            return if (hasDualOrMultiHint) "Dual Audio (Hindi)" else "Hindi"
-        }
-        val dedicatedBengaliSource = Regex("banglaplex|redowan|bdix", RegexOption.IGNORE_CASE).containsMatchIn(providerName)
-        if (dedicatedBengaliSource) {
-            return if (hasDualOrMultiHint) "Dual Audio (Bengali)" else "Bengali"
         }
         if (hasDualOrMultiHint) {
             return "Dual Audio"
@@ -1299,8 +1258,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
-            "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
-            "stremio-showbox", "stremio-raghav-sources", "stremio-hianime"
+            "stremio-desiflix-v2", "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
+            "stremio-einthusan", "stremio-showbox", "stremio-raghav-sources", "stremio-hianime"
         )
         var activeMapping = initialMapping
         val attemptedSegs = HashSet<String>()
@@ -1890,9 +1849,16 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val priorityAddonOrder = listOf(
-            "stremio-desiflix", "stremio-hdhub", "stremio-cncverse", "stremio-plaviohd",
-            "stremio-raghav-sources", "stremio-showbox", "stremio-hianime", "stremio-torrentio",
-            "stremio-torrentsdb", "stremio-torrentclaw", "stremio-ytztvio", "stremio-peerflix"
+            "stremio-desiflix-v2", "stremio-desiflix", "stremio-hdhub", "stremio-cncverse",
+            "stremio-plaviohd", "stremio-einthusan", "stremio-raghav-sources", "stremio-showbox",
+            "stremio-hianime", "stremio-mediafusion", "stremio-torrentio", "stremio-comet",
+            "stremio-torrentsdb", "stremio-syncler-knaben", "stremio-weyd-solidtorrents",
+            "stremio-kodi-bitsearch", "stremio-torrentclaw", "stremio-ytztvio", "stremio-peerflix"
+        )
+        val synclerWeydKodiIds = setOf(
+            "stremio-syncler-knaben",
+            "stremio-weyd-solidtorrents",
+            "stremio-kodi-bitsearch"
         )
         val deprecatedAddonHosts = setOf("nuviostreams.hayd.uk", "webstreamr.hayd.uk", "webstreamrmbg")
         val enabledStremio = (DefaultProviders.STREMIO_ADDONS + customProviders)
@@ -1907,14 +1873,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (idx >= 0) idx else priorityAddonOrder.size
             }
         val directStremioIds = setOf(
-            "stremio-plaviohd", "stremio-cncverse", "stremio-desiflix", "stremio-hdhub",
-            "stremio-raghav-sources", "stremio-showbox", "stremio-hianime"
+            "stremio-plaviohd", "stremio-cncverse", "stremio-desiflix-v2", "stremio-desiflix",
+            "stremio-hdhub", "stremio-einthusan", "stremio-raghav-sources", "stremio-showbox",
+            "stremio-hianime"
         )
         val directStremioAddons = enabledStremio.filter { addon ->
-            addon.id in directStremioIds ||
-                addon.manifestUrl.contains("plavio", true) ||
-                addon.manifestUrl.contains("cncverse", true)
+            (addon.id !in synclerWeydKodiIds) && (
+                addon.id in directStremioIds ||
+                    addon.manifestUrl.contains("plavio", true) ||
+                    addon.manifestUrl.contains("cncverse", true)
+                )
         }
+        val enabledCustomScrapers = enabledStremio.filter { it.id in synclerWeydKodiIds }
         val allowP2p = prefs.isAllowP2pEnabled()
         val hasActiveDebrid = prefs.getSettingBoolean("debrid_enabled", false) && (
             prefs.getSettingString("debrid_rd_key", "").isNotBlank() ||
@@ -1923,7 +1893,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         val allowTorrentSources = allowP2p || hasActiveDebrid
         val torrentStremioAddons = if (allowTorrentSources) {
-            enabledStremio.filterNot { it in directStremioAddons }
+            enabledStremio.filter { it !in directStremioAddons && it.id !in synclerWeydKodiIds }
         } else {
             emptyList()
         }
@@ -2097,7 +2067,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 3: P2P Torrent Addons (Torrentio, TorrentsDB, TorrentClaw, etc.)
+            // Wave 3: P2P Torrent Addons (MediaFusion, Torrentio, Comet, TorrentsDB, Peerflix, etc.)
             if (torrentStremioAddons.isNotEmpty()) {
                 launch {
                     val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
@@ -2119,6 +2089,27 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
+            // Wave 3B: Syncler / Weyd / Kodi OpenScrapers JSON APIs (Knaben, SolidTorrents, BitSearch)
+            if (allowTorrentSources && enabledCustomScrapers.isNotEmpty()) {
+                launch {
+                    val initialEpMap = if (epMappingJob != null) {
+                        withTimeoutOrNull(1_500L) { epMappingJob.await() } ?: EpisodeMappingInfo()
+                    } else {
+                        EpisodeMappingInfo()
+                    }
+                    val scraperSources = querySynclerWeydKodiScrapers(
+                        item = item,
+                        season = season,
+                        episode = episode,
+                        mapping = initialEpMap,
+                        enabledIds = enabledCustomScrapers.map { it.id }.toSet()
+                    )
+                    if (scraperSources.isNotEmpty()) {
+                        emitBatch(scraperSources, emptyList())
+                    }
+                }
+            }
+
             // Archive.org direct MP4s when available
             if (!item.archiveIdentifier.isNullOrBlank()) {
                 launch {
@@ -2127,6 +2118,266 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
         }
+    }
+
+    private fun formatScraperBytesLabel(bytes: Long): String? {
+        if (bytes <= 0L) return null
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) {
+            String.format(Locale.US, "%.2f GB", gb)
+        } else {
+            val mb = bytes / (1024.0 * 1024.0)
+            String.format(Locale.US, "%.0f MB", mb)
+        }
+    }
+
+    private suspend fun querySynclerWeydKodiScrapers(
+        item: MediaItem,
+        season: Int,
+        episode: Int,
+        mapping: EpisodeMappingInfo,
+        enabledIds: Set<String>
+    ): List<StreamSource> = coroutineScope {
+        if (!prefs.isAllowP2pEnabled()) return@coroutineScope emptyList()
+        val rawTitle = item.title
+            .replace(Regex("[:\\-–—/]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (rawTitle.isBlank()) return@coroutineScope emptyList()
+
+        val year = item.releaseDate.take(4).takeIf { it.length == 4 }.orEmpty()
+        val sPad = season.toString().padStart(2, '0')
+        val ePad = episode.toString().padStart(2, '0')
+        val primaryQuery = if (item.mediaType == MediaType.TV) {
+            "$rawTitle S${sPad}E${ePad} Hindi"
+        } else {
+            listOf(rawTitle, year, "Hindi").filter { it.isNotBlank() }.joinToString(" ")
+        }
+        val broadQuery = "$rawTitle Hindi"
+
+        val titleTokens = rawTitle.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 3 && it !in setOf("the", "and", "for", "with", "part") }
+        val minBytes = if (item.mediaType == MediaType.TV) 25_000_000L else 80_000_000L
+        val nonVideoRegex = Regex("\\b(soundtrack|ost|mp3|flac|discography|ebook|pdf|epub|apk|trailer|sample)\\b", RegexOption.IGNORE_CASE)
+        val epTagRegex = Regex("\\bS0*(\\d{1,2})\\s*E0*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
+        val seasonOnlyRegex = Regex("\\b(?:S0*(\\d{1,2})|Season\\s*(\\d{1,2}))\\b", RegexOption.IGNORE_CASE)
+
+        fun matchesMediaResult(tTitle: String, bytes: Long): Boolean {
+            if (tTitle.isBlank()) return false
+            if (nonVideoRegex.containsMatchIn(tTitle)) return false
+            if (bytes in 1L until minBytes) return false
+            val normTitle = tTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ")
+            if (titleTokens.isNotEmpty()) {
+                val matchedCount = titleTokens.count { normTitle.contains(it) }
+                val required = if (titleTokens.size == 1) 1 else maxOf(1, (titleTokens.size * 2) / 3)
+                if (matchedCount < required) return false
+            }
+            if (item.mediaType == MediaType.TV) {
+                val epTags = epTagRegex.findAll(tTitle).toList()
+                if (epTags.isNotEmpty()) {
+                    val ok = epTags.any { m ->
+                        val ts = m.groupValues[1].toIntOrNull()
+                        val te = m.groupValues[2].toIntOrNull()
+                        (ts == season && te == episode) ||
+                            (mapping.altSeason != null && mapping.altEpisode != null && ts == mapping.altSeason && te == mapping.altEpisode) ||
+                            (mapping.absoluteEpisode != null && te == mapping.absoluteEpisode)
+                    }
+                    if (!ok) return false
+                } else {
+                    val sTags = seasonOnlyRegex.findAll(tTitle).toList()
+                    if (sTags.isNotEmpty()) {
+                        val sMatch = sTags.any { m ->
+                            val sNum = m.groupValues[1].ifBlank { m.groupValues[2] }.toIntOrNull()
+                            sNum == season || (mapping.altSeason != null && sNum == mapping.altSeason)
+                        }
+                        if (!sMatch) return false
+                    }
+                }
+            }
+            return true
+        }
+
+        fun buildTorrentStreamSource(
+            idx: Int,
+            scraperId: String,
+            providerLabel: String,
+            torrentTitle: String,
+            rawHash: String,
+            magnetUri: String,
+            bytes: Long,
+            seeders: Int
+        ): StreamSource? {
+            val hexHash = normalizeInfoHashToHex(
+                rawHash.ifBlank {
+                    Regex("btih:([a-zA-Z0-9]{32,40})", RegexOption.IGNORE_CASE)
+                        .find(magnetUri)?.groupValues?.getOrNull(1).orEmpty()
+                }
+            )
+            if (hexHash.isBlank()) return null
+            if (!matchesMediaResult(torrentTitle, bytes)) return null
+
+            val quality = when {
+                Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(torrentTitle) -> "4K"
+                Regex("1080p|fhd", RegexOption.IGNORE_CASE).containsMatchIn(torrentTitle) -> "1080p"
+                Regex("720p|hd", RegexOption.IGNORE_CASE).containsMatchIn(torrentTitle) -> "720p"
+                Regex("480p|sd", RegexOption.IGNORE_CASE).containsMatchIn(torrentTitle) -> "480p"
+                else -> "HD"
+            }
+            val lang = detectAudioLanguageLabel(torrentTitle, providerLabel)
+            val isHevc = Regex("h\\.?265|hevc|x265|10\\s*-?bit", RegexOption.IGNORE_CASE).containsMatchIn(torrentTitle)
+            val isMkv = torrentTitle.endsWith(".mkv", true) || Regex("\\bmkv\\b", RegexOption.IGNORE_CASE).containsMatchIn(torrentTitle)
+            val trackers = buildList {
+                Regex("[?&]tr=([^&]+)").findAll(magnetUri).forEach { m ->
+                    runCatching { java.net.URLDecoder.decode(m.groupValues[1], "UTF-8").trim() }
+                        .getOrNull()?.takeIf { it.startsWith("udp://", true) || it.startsWith("http", true) }
+                        ?.let { add(it) }
+                }
+            }.distinct().take(6)
+
+            val p2pUrl = buildString {
+                append("${baseUrl()}/api/torrent/stream?infoHash=$hexHash&p2p=1&prebufferMb=4")
+                if (item.mediaType == MediaType.TV) {
+                    append("&season=$season&episode=$episode")
+                    mapping.absoluteEpisode?.let { append("&absEp=$it") }
+                    if (mapping.altSeason != null && mapping.altEpisode != null) {
+                        append("&altSeason=${mapping.altSeason}&altEp=${mapping.altEpisode}")
+                    }
+                }
+                if (trackers.isNotEmpty()) append("&tr=${encode(trackers.joinToString(","))}")
+                if (isMkv) append("&remux=1")
+                if (isHevc) append("&hevc=1")
+                val firstLang = lang.split("/").firstOrNull()?.trim()
+                if (!firstLang.isNullOrBlank() && !firstLang.equals("Original", true)) {
+                    append("&lang=${encode(firstLang)}")
+                }
+            }
+            val sizeStr = formatScraperBytesLabel(bytes)
+            val seedTag = if (seeders > 0) " · 👤 $seeders" else ""
+            val cleanDisplay = torrentTitle.replace("\n", " ").take(96)
+            return StreamSource(
+                id = "p2p-$scraperId-$hexHash-$idx",
+                providerName = providerLabel,
+                label = "$cleanDisplay$seedTag",
+                quality = quality,
+                url = p2pUrl,
+                format = "mp4",
+                audioLanguage = lang,
+                sizeLabel = sizeStr,
+                isDirectPlayable = false,
+                isVerified = seeders >= 5,
+                note = "P2P · $providerLabel",
+                seeders = seeders.takeIf { it > 0 },
+                isP2P = true
+            )
+        }
+
+        val jobs = mutableListOf<kotlinx.coroutines.Deferred<List<StreamSource>>>()
+
+        if ("stremio-syncler-knaben" in enabledIds) {
+            jobs.add(async {
+                val queries = listOf(primaryQuery, broadQuery).distinct()
+                val out = mutableListOf<StreamSource>()
+                for (q in queries) {
+                    val payload = JSONObject().apply {
+                        put("search_field", "title")
+                        put("search_type", "100%")
+                        put("query", q)
+                        put("order_by", "seeders")
+                        put("order_direction", "desc")
+                        put("from", 0)
+                        put("size", 14)
+                        put("hide_unsafe", true)
+                        put("hide_xxx", true)
+                    }.toString()
+                    val body = postJson("https://api.knaben.org/v1", payload, 7) ?: continue
+                    try {
+                        val hits = JSONObject(body).optJSONArray("hits") ?: continue
+                        for (i in 0 until hits.length()) {
+                            val h = hits.optJSONObject(i) ?: continue
+                            val origin = h.optString("cachedOrigin").trim().takeIf { it.isNotBlank() }
+                            val provName = if (origin != null) "Knaben · $origin" else "Knaben (Syncler/Kodi)"
+                            buildTorrentStreamSource(
+                                idx = i,
+                                scraperId = "knaben",
+                                providerLabel = provName,
+                                torrentTitle = h.optString("title"),
+                                rawHash = h.optString("hash"),
+                                magnetUri = h.optString("magnetUrl"),
+                                bytes = h.optLong("bytes", 0L),
+                                seeders = h.optInt("liveSeeders", h.optInt("seeders", 0))
+                            )?.let { out.add(it) }
+                        }
+                        if (out.isNotEmpty()) break
+                    } catch (_: Exception) {
+                    }
+                }
+                out.take(10)
+            })
+        }
+
+        if ("stremio-weyd-solidtorrents" in enabledIds) {
+            jobs.add(async {
+                val queries = listOf(primaryQuery, broadQuery).distinct()
+                val out = mutableListOf<StreamSource>()
+                for (q in queries) {
+                    val url = "https://solidtorrents.to/api/v1/search?q=${encode(q)}&sort=seeders"
+                    val body = getText(url, 7) ?: continue
+                    try {
+                        val arr = JSONObject(body).optJSONArray("results") ?: continue
+                        for (i in 0 until arr.length()) {
+                            val r = arr.optJSONObject(i) ?: continue
+                            buildTorrentStreamSource(
+                                idx = i,
+                                scraperId = "solidtorrents",
+                                providerLabel = "SolidTorrents (Weyd/Syncler)",
+                                torrentTitle = r.optString("title"),
+                                rawHash = r.optString("infohash"),
+                                magnetUri = r.optString("magnet"),
+                                bytes = r.optLong("size", 0L),
+                                seeders = r.optInt("seeders", 0)
+                            )?.let { out.add(it) }
+                        }
+                        if (out.isNotEmpty()) break
+                    } catch (_: Exception) {
+                    }
+                }
+                out.take(10)
+            })
+        }
+
+        if ("stremio-kodi-bitsearch" in enabledIds) {
+            jobs.add(async {
+                val queries = listOf(primaryQuery, broadQuery).distinct()
+                val out = mutableListOf<StreamSource>()
+                for (q in queries) {
+                    val url = "https://bitsearch.to/api/v1/search?q=${encode(q)}"
+                    val body = getText(url, 7) ?: continue
+                    try {
+                        val arr = JSONObject(body).optJSONArray("results") ?: continue
+                        for (i in 0 until arr.length()) {
+                            val r = arr.optJSONObject(i) ?: continue
+                            buildTorrentStreamSource(
+                                idx = i,
+                                scraperId = "bitsearch",
+                                providerLabel = "BitSearch (Kodi CocoScrapers)",
+                                torrentTitle = r.optString("title"),
+                                rawHash = r.optString("infohash"),
+                                magnetUri = r.optString("magnet"),
+                                bytes = r.optLong("size", 0L),
+                                seeders = r.optInt("seeders", 0)
+                            )?.let { out.add(it) }
+                        }
+                        if (out.isNotEmpty()) break
+                    } catch (_: Exception) {
+                    }
+                }
+                out.take(10)
+            })
+        }
+
+        jobs.awaitAll().flatten().distinctBy { it.url }
     }
 
     private suspend fun resolveArchiveStreams(identifier: String): List<StreamSource> {
@@ -2406,6 +2657,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (u.startsWith("stremio-lazy://", ignoreCase = true)) return false
         val low = u.lowercase()
         if (!low.startsWith("http://") && !low.startsWith("https://")) return true
+        if (low.contains("youtube.com/") || low.contains("youtu.be/")) return true
         if (low.contains("video.twimg.com/amplify_video/2068980653379764224")) return true
         if (low.contains("tiger-hub.vercel.app")) return true
         if (low.endsWith("/no-link") || low.contains("no-link.m3u8")) return true
@@ -2748,6 +3000,295 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    private fun extractM3uAttr(extInfLine: String, attr: String): String {
+        val m = Regex("""$attr\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE).find(extInfLine)
+        return m?.groupValues?.getOrNull(1)?.trim().orEmpty()
+    }
+
+    private fun parseM3uIptvPlaylist(
+        body: String,
+        sourceSlug: String,
+        playlistName: String,
+        filterRegex: Regex? = null,
+        maxChannels: Int = 160,
+        fallbackLangHint: String = "Hindi / English"
+    ): List<LiveChannel> {
+        if (body.isBlank() || !body.contains("#EXTINF", ignoreCase = true)) return emptyList()
+        val lines = body.lineSequence().iterator()
+        val out = mutableListOf<LiveChannel>()
+        val seenNames = hashSetOf<String>()
+        var pendingExtInf: String? = null
+        val pendingHeaders = linkedMapOf<String, String>()
+
+        while (lines.hasNext() && out.size < maxChannels) {
+            val rawLine = lines.next().trim()
+            if (rawLine.isEmpty()) continue
+            if (rawLine.startsWith("#EXTM3U", ignoreCase = true)) continue
+            if (rawLine.startsWith("#EXTINF", ignoreCase = true)) {
+                pendingExtInf = rawLine
+                pendingHeaders.clear()
+                extractM3uAttr(rawLine, "http-user-agent").takeIf { it.isNotBlank() }?.let { pendingHeaders["User-Agent"] = it }
+                extractM3uAttr(rawLine, "http-referrer").takeIf { it.isNotBlank() }?.let { pendingHeaders["Referer"] = it }
+                continue
+            }
+            if (rawLine.startsWith("#EXTVLCOPT:", ignoreCase = true)) {
+                val opt = rawLine.substringAfter(":").trim()
+                when {
+                    opt.startsWith("http-user-agent=", ignoreCase = true) ->
+                        opt.substringAfter("=").trim().takeIf { it.isNotBlank() }?.let { pendingHeaders["User-Agent"] = it }
+                    opt.startsWith("http-referrer=", ignoreCase = true) ->
+                        opt.substringAfter("=").trim().takeIf { it.isNotBlank() }?.let { pendingHeaders["Referer"] = it }
+                    opt.startsWith("http-origin=", ignoreCase = true) ->
+                        opt.substringAfter("=").trim().takeIf { it.isNotBlank() }?.let { pendingHeaders["Origin"] = it }
+                }
+                continue
+            }
+            if (rawLine.startsWith("#")) continue
+
+            val extInf = pendingExtInf
+            pendingExtInf = null
+            if (extInf == null) continue
+
+            // Extract channel title after last comma outside quotes
+            var inQuotes = false
+            var commaIdx = -1
+            for (ci in extInf.indices) {
+                when (extInf[ci]) {
+                    '"' -> inQuotes = !inQuotes
+                    ',' -> if (!inQuotes) commaIdx = ci
+                }
+            }
+            val rawName = if (commaIdx >= 0 && commaIdx + 1 < extInf.length) {
+                extInf.substring(commaIdx + 1).trim()
+            } else {
+                extractM3uAttr(extInf, "tvg-name").ifBlank { "Live Channel" }
+            }
+            val cleanedTitle = cleanStremioLiveTitle(
+                rawName.replace(Regex("\\s*[ⓎⒼ]+\\s*$"), "").trim()
+            )
+            if (filterRegex != null && !filterRegex.containsMatchIn("$cleanedTitle $extInf")) {
+                pendingHeaders.clear()
+                continue
+            }
+
+            val groupAttr = extractM3uAttr(extInf, "group-title")
+                .split(';')
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                .orEmpty()
+                .ifBlank { playlistName }
+            val logoUrl = cleanLiveLogoUrl(extractM3uAttr(extInf, "tvg-logo"))
+            val tvgLang = extractM3uAttr(extInf, "tvg-language")
+            val pipeHdrs = parseBehaviorHeaders(null, rawLine)
+            val combinedHdrs = linkedMapOf<String, String>().apply {
+                putAll(pendingHeaders)
+                putAll(pipeHdrs)
+            }
+            pendingHeaders.clear()
+
+            if (isUnplayableLiveUrl(rawLine, cleanedTitle, groupAttr, null, null)) continue
+            val variants = buildLiveFeedVariants(
+                rawUrl = rawLine,
+                headers = combinedHdrs,
+                notWebReady = isRemuxNeededForLive(rawLine, null, null),
+                drm = null
+            )
+            if (variants.isEmpty()) continue
+            val dedupKey = "${cleanLiveChannelMirrorKey(cleanedTitle)}|${groupAttr.lowercase()}"
+            if (filterRegex != null && !seenNames.add(cleanLiveChannelMirrorKey(cleanedTitle))) {
+                continue
+            } else if (!seenNames.add(dedupKey)) {
+                continue
+            }
+
+            val detectedLang = detectLiveFeedLanguage(tvgLang, cleanedTitle, groupAttr, playlistName)
+                .ifBlank { fallbackLangHint }
+            val primary = variants.first()
+            val rest = variants.drop(1).take(6)
+            out.add(
+                LiveChannel(
+                    id = "$sourceSlug-${out.size}",
+                    name = cleanedTitle,
+                    group = groupAttr,
+                    logo = logoUrl,
+                    streamUrl = primary.url,
+                    headers = primary.headers,
+                    playlistName = playlistName,
+                    fallbackUrls = rest.map { it.url },
+                    format = primary.format,
+                    drm = null,
+                    fallbackHeaders = rest.map { it.headers },
+                    fallbackFormats = rest.map { it.format },
+                    fallbackDrms = rest.map { it.drm },
+                    language = detectedLang
+                )
+            )
+        }
+        return out
+    }
+
+    private suspend fun fetchAndParseM3uPlaylist(
+        providerId: String,
+        url: String,
+        cacheFile: String,
+        playlistName: String,
+        filterRegex: Regex? = null,
+        maxChannels: Int = 160,
+        fallbackLangHint: String = "Hindi / English"
+    ): List<LiveChannel> {
+        if (prefs.getDisabledProviderIds().contains(providerId)) return emptyList()
+        val fetched = getText(url, 6)?.takeIf { it.contains("#EXTINF", ignoreCase = true) }
+            ?: getText("${baseUrl()}/api/proxy?url=${encode(url)}", 8)?.takeIf { it.contains("#EXTINF", ignoreCase = true) }
+        if (!fetched.isNullOrBlank()) {
+            val parsed = parseM3uIptvPlaylist(fetched, providerId, playlistName, filterRegex, maxChannels, fallbackLangHint)
+            if (parsed.isNotEmpty()) {
+                prefs.writeCacheFile(cacheFile, fetched)
+                return parsed
+            }
+        }
+        val cached = prefs.readCacheFile(cacheFile)
+        if (!cached.isNullOrBlank()) {
+            return parseM3uIptvPlaylist(cached, providerId, playlistName, filterRegex, maxChannels, fallbackLangHint)
+        }
+        return emptyList()
+    }
+
+    private suspend fun fetchFanCodeBundle(nowMs: Long): Pair<List<LiveChannel>, List<LiveEventItem>> = coroutineScope {
+        if (prefs.getDisabledProviderIds().contains("live-fancode-events")) {
+            return@coroutineScope emptyList<LiveChannel>() to emptyList()
+        }
+        val primaryUrl = "https://raw.githubusercontent.com/drmlive/fancode-live-events/main/fancode.json"
+        val backupUrl = "https://raw.githubusercontent.com/byte-capsule/FanCode-Hls-Fetcher/main/Fancode_hls_m3u8.Json"
+
+        val primaryJob = async {
+            getText(primaryUrl, 6)?.takeIf { it.contains("\"matches\"", true) }
+                ?: getText("${baseUrl()}/api/proxy?url=${encode(primaryUrl)}", 8)?.takeIf { it.contains("\"matches\"", true) }
+        }
+        val backupJob = async {
+            getText(backupUrl, 6)?.takeIf { it.contains("\"matches\"", true) }
+                ?: getText("${baseUrl()}/api/proxy?url=${encode(backupUrl)}", 8)?.takeIf { it.contains("\"matches\"", true) }
+        }
+
+        val rawPrimary = primaryJob.await().also {
+            if (!it.isNullOrBlank()) prefs.writeCacheFile("fancode_primary.json", it)
+        } ?: prefs.readCacheFile("fancode_primary.json")
+        val rawBackup = backupJob.await().also {
+            if (!it.isNullOrBlank()) prefs.writeCacheFile("fancode_backup.json", it)
+        } ?: prefs.readCacheFile("fancode_backup.json")
+
+        val channelsOut = mutableListOf<LiveChannel>()
+        val eventsOut = mutableListOf<LiveEventItem>()
+        val seenEventKeys = hashSetOf<String>()
+
+        fun parseFanCodeFeedBody(body: String?, sourceTag: String) {
+            if (body.isNullOrBlank()) return
+            try {
+                val arr = JSONObject(body).optJSONArray("matches") ?: return
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val matchId = m.optString("match_id").ifBlank { "$sourceTag-$i" }
+                    val matchName = m.optString("match_name").ifBlank { m.optString("title") }.trim()
+                    val eventName = m.optString("event_name").trim()
+                    val cat = m.optString("event_category").ifBlank { m.optString("event_catagory") }.trim()
+                        .ifBlank { detectSportCategory("$matchName $eventName") }
+                    if (matchName.isBlank()) continue
+                    if (isHighlightOrPromo("$matchName $eventName $cat")) continue
+
+                    val statusRaw = m.optString("status").trim().uppercase()
+                    val team1 = m.optString("team_1").trim()
+                    val team2 = m.optString("team_2").trim()
+                    val flag1 = cleanLiveLogoUrl(m.optString("team_1_flag")) ?: resolveCountryFlagUrl(team1)
+                    val flag2 = cleanLiveLogoUrl(m.optString("team_2_flag")) ?: resolveCountryFlagUrl(team2)
+                    val banner = cleanLiveLogoUrl(m.optString("src").ifBlank { m.optString("banner") })
+
+                    val candidateStreamUrls = linkedMapOf<String, String>()
+                    fun addStreamUrl(label: String, raw: String?) {
+                        val u = raw?.trim().orEmpty()
+                        if (u.startsWith("http", true) && !isUnplayableLiveUrl(u, matchName, cat, null, null)) {
+                            candidateStreamUrls.putIfAbsent(u, label)
+                        }
+                    }
+                    addStreamUrl("AdFree HLS", m.optString("adfree_url"))
+                    addStreamUrl("FanCode DAI", m.optString("dai_url"))
+                    addStreamUrl("FanCode HLS", m.optString("stream_link"))
+                    m.optJSONObject("STREAMING_CDN")?.let { cdn ->
+                        val keys = cdn.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = cdn.optString(k)
+                            if (v.startsWith("http", true)) {
+                                addStreamUrl(k.replace("_", " "), v)
+                            }
+                        }
+                    }
+
+                    val matchChannels = mutableListOf<LiveChannel>()
+                    candidateStreamUrls.entries.forEachIndexed { idx, (rawUrl, cdnLabel) ->
+                        val variants = buildLiveFeedVariants(rawUrl, emptyMap(), false, null)
+                        if (variants.isNotEmpty()) {
+                            val first = variants.first()
+                            val rest = variants.drop(1)
+                            val ch = LiveChannel(
+                                id = "fancode-$sourceTag-$matchId-$idx",
+                                name = "$matchName ($cdnLabel)",
+                                group = "FanCode · $cat",
+                                logo = banner ?: flag1,
+                                streamUrl = first.url,
+                                headers = first.headers,
+                                playlistName = "FanCode Sports",
+                                fallbackUrls = rest.map { it.url },
+                                format = first.format,
+                                drm = null,
+                                fallbackHeaders = rest.map { it.headers },
+                                fallbackFormats = rest.map { it.format },
+                                fallbackDrms = rest.map { it.drm },
+                                language = detectLiveFeedLanguage(m.optString("language"), matchName, eventName, "Hindi / English")
+                            )
+                            matchChannels.add(ch)
+                            channelsOut.add(ch)
+                        }
+                    }
+
+                    val derivedStatus = when {
+                        matchChannels.isNotEmpty() || statusRaw == "LIVE" -> "live"
+                        statusRaw in setOf("COMPLETED", "ENDED", "RESULT") -> "recent"
+                        else -> "upcoming"
+                    }
+                    val dedupKey = matchName.lowercase().replace(Regex("\\s+"), " ")
+                    if (seenEventKeys.add(dedupKey) && (matchChannels.isNotEmpty() || derivedStatus == "upcoming")) {
+                        eventsOut.add(
+                            LiveEventItem(
+                                id = "fancode-$matchId",
+                                title = if (eventName.isNotBlank() && !matchName.contains(eventName, true)) "$matchName ($eventName)" else matchName,
+                                category = detectSportCategory("$matchName $cat"),
+                                imageUrl = banner,
+                                teamA = team1,
+                                teamB = team2,
+                                teamAFlag = flag1,
+                                teamBFlag = flag2,
+                                statusText = if (derivedStatus == "live") "LIVE" else "UPCOMING",
+                                status = derivedStatus,
+                                matchType = cat.uppercase().takeIf { it.length <= 16 } ?: "CRICKET",
+                                startTimeMs = if (derivedStatus == "live") nowMs - 30 * 60_000L else nowMs + 60 * 60_000L,
+                                channelId = matchChannels.firstOrNull()?.id,
+                                streamUrl = matchChannels.firstOrNull()?.streamUrl,
+                                league = eventName.ifBlank { "FanCode" },
+                                isLive = derivedStatus == "live",
+                                channels = matchChannels,
+                                hasDedicatedStream = matchChannels.isNotEmpty()
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        parseFanCodeFeedBody(rawPrimary, "drmlive")
+        parseFanCodeFeedBody(rawBackup, "bytecap")
+        channelsOut to eventsOut
+    }
+
     suspend fun getLiveChannels(forceRefresh: Boolean = false): List<LiveChannel> = coroutineScope {
         if (!forceRefresh) {
             sharedLiveChannelsCache?.let { (ts, cached) ->
@@ -2968,8 +3509,69 @@ class AvoRepository(private val prefs: AppPreferences) {
             probeResults + restResults
         }
 
+        val iptvHindiJob = async {
+            fetchAndParseM3uPlaylist(
+                providerId = "live-iptv-hindi",
+                url = "https://iptv-org.github.io/iptv/languages/hin.m3u",
+                cacheFile = "iptv_org_hindi.m3u",
+                playlistName = "IPTV-Org Hindi",
+                maxChannels = 160,
+                fallbackLangHint = "Hindi"
+            )
+        }
+        val iptvIndiaJob = async {
+            fetchAndParseM3uPlaylist(
+                providerId = "live-iptv-india",
+                url = "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/in.m3u",
+                cacheFile = "iptv_org_india.m3u",
+                playlistName = "IPTV-Org India",
+                maxChannels = 160,
+                fallbackLangHint = "Hindi / English"
+            )
+        }
+        val freeTvIndiaJob = async {
+            fetchAndParseM3uPlaylist(
+                providerId = "live-freetv-india",
+                url = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_india.m3u8",
+                cacheFile = "freetv_india.m3u8",
+                playlistName = "Free-TV India",
+                maxChannels = 120,
+                fallbackLangHint = "Hindi / English"
+            )
+        }
+        val samsungInJob = async {
+            fetchAndParseM3uPlaylist(
+                providerId = "live-samsung-in",
+                url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_in.m3u",
+                cacheFile = "samsungtvplus_in.m3u",
+                playlistName = "Samsung TV Plus IN",
+                maxChannels = 120,
+                fallbackLangHint = "Hindi / English"
+            )
+        }
+        val plexInJob = async {
+            fetchAndParseM3uPlaylist(
+                providerId = "live-plex-in",
+                url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plex_all.m3u",
+                cacheFile = "plex_hindi_in.m3u",
+                playlistName = "Plex Live TV India",
+                filterRegex = Regex("shemaroo|bollywood|hindi|india|desi|cricket|sony\\s*one|b4u|colors|zee", RegexOption.IGNORE_CASE),
+                maxChannels = 80,
+                fallbackLangHint = "Hindi / English"
+            )
+        }
+        val fancodeChannelsJob = async {
+            fetchFanCodeBundle(System.currentTimeMillis()).first
+        }
+
         allChannels.addAll(cricfyJob.await())
         allChannels.addAll(playfyJob.await())
+        allChannels.addAll(fancodeChannelsJob.await())
+        allChannels.addAll(samsungInJob.await())
+        allChannels.addAll(plexInJob.await())
+        allChannels.addAll(freeTvIndiaJob.await())
+        allChannels.addAll(iptvHindiJob.await())
+        allChannels.addAll(iptvIndiaJob.await())
 
         // Group same-name + same-group mirrors so backup stream feeds preserve their own headers, format, ClearKey DRM, and lazy fallbacks
         val grouped = allChannels
@@ -3204,14 +3806,16 @@ class AvoRepository(private val prefs: AppPreferences) {
     suspend fun getLiveEvents(
         channels: List<LiveChannel> = emptyList(),
         forceRefresh: Boolean = false
-    ): List<LiveEventItem> {
+    ): List<LiveEventItem> = coroutineScope {
         val nowMs = System.currentTimeMillis()
         val cachedBase = if (!forceRefresh) {
             sharedPlayFyEventsCache?.takeIf { nowMs - it.first < LIVE_EVENTS_CACHE_TTL_MS }?.second
         } else null
 
-        val playfyEvents = cachedBase ?: fetchPlayFyBaseEvents(nowMs)
-        return mergeLiveEventsWithChannels(playfyEvents, channels, nowMs)
+        val playfyDeferred = async { cachedBase ?: fetchPlayFyBaseEvents(nowMs) }
+        val fancodeDeferred = async { fetchFanCodeBundle(nowMs).second }
+        val playfyEvents = playfyDeferred.await() + fancodeDeferred.await()
+        mergeLiveEventsWithChannels(playfyEvents, channels, nowMs)
     }
 
     private suspend fun fetchPlayFyBaseEvents(nowMs: Long): List<LiveEventItem> {

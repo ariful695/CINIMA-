@@ -4968,7 +4968,7 @@ async function startServer() {
       return res.status(400).json({ error: 'Invalid or disallowed target url parameter' });
     }
     const isStremioAddonTarget =
-      /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|ytztvio|bollywood|cncverse|hdhub|plavio|desitvhub|codiv|hianime|raghav-sources/i.test(
+      /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|ytztvio|bollywood|cncverse|hdhub|plavio|desitvhub|desiflix|einthusan|comet|knaben|solidtorrents|bitsearch|fancode|iptv-org|codiv|hianime|raghav-sources/i.test(
         targetUrl
       );
     const isCncVerseTarget = /cncverse/i.test(targetUrl);
@@ -8259,11 +8259,20 @@ async function startServer() {
             }
 
             let detailHint = 'Online';
-            if (Array.isArray(parsed)) {
+            if (/^\s*#EXTM3U/i.test(trimmed) || trimmed.includes('#EXTINF')) {
+              const chCount = (trimmed.match(/#EXTINF/gi) || []).length;
+              detailHint = chCount > 0 ? `M3U Playlist (${chCount}+ ch)` : 'M3U Playlist OK';
+            } else if (Array.isArray(parsed)) {
               detailHint = `${parsed.length} plugins`;
             } else if (parsed) {
               if (Array.isArray(parsed.scrapers)) {
                 detailHint = `${parsed.scrapers.length} scrapers`;
+              } else if (Array.isArray(parsed.hits)) {
+                detailHint = `Syncler/Kodi Index (${parsed.hits.length} hits)`;
+              } else if (Array.isArray(parsed.results)) {
+                detailHint = `Scraper API (${parsed.results.length} results)`;
+              } else if (Array.isArray(parsed.matches)) {
+                detailHint = `FanCode Feed (${parsed.matches.length} matches)`;
               } else if (typeof parsed.version === 'string') {
                 detailHint = `v${parsed.version}`;
               } else if (typeof parsed.name === 'string') {
@@ -8275,6 +8284,10 @@ async function startServer() {
               } else {
                 detailHint = 'Manifest OK';
               }
+            } else if (/^\{[\s\S]*"(?:hits|results)"\s*:\s*\[/i.test(trimmed)) {
+              detailHint = 'Scraper Index OK';
+            } else if (/^\{[\s\S]*"matches"\s*:\s*\[/i.test(trimmed)) {
+              detailHint = 'FanCode Feed OK';
             }
 
             if (latency >= 2500) {

@@ -653,6 +653,83 @@ object DefaultProviders {
             category = "Streams"
         ),
         ProviderConfig(
+            id = "stremio-desiflix-v2",
+            name = "DesiFlix Worker (Hindi Movies, Web Series & Soaps)",
+            author = "DesiFlix",
+            description = "High-speed Hindi movies, OTT web series & daily soaps up to 1080p direct HTTP.",
+            manifestUrl = "https://desiflix.stremioaddon.workers.dev/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Direct HD", "Series"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
+            id = "stremio-einthusan",
+            name = "EinthusanTV (Hindi Cinema & Classics)",
+            author = "Einthusan",
+            description = "Classic & modern Hindi Bollywood cinema streams (Stremio / Kodi).",
+            manifestUrl = "https://einthusan.asaddon.com/lang=hindi/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Bollywood", "Direct HD"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
+            id = "stremio-mediafusion",
+            name = "MediaFusion (Hindi, Indian Regional & Sports P2P)",
+            author = "ElfHosted",
+            description = "Universal Indian/Hindi movies, series, sports & regional P2P index.",
+            manifestUrl = "https://mediafusion.elfhosted.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Regional", "P2P"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
+            id = "stremio-comet",
+            name = "Comet (Fast Torrent & Multi-Language Search)",
+            author = "ElfHosted",
+            description = "Fast multi-indexer Stremio/Kodi torrent search engine.",
+            manifestUrl = "https://comet.elfhosted.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "English", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-syncler-knaben",
+            name = "Knaben Multi-Index (Syncler / Kodi OpenScrapers)",
+            author = "Syncler / Kodi",
+            description = "OpenScrapers JSON API aggregating TPB, 1337x, TorrentGalaxy & LimeTorrents Hindi P2P.",
+            manifestUrl = "https://api.knaben.org/v1",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Syncler", "Kodi", "Hindi", "P2P"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
+            id = "stremio-weyd-solidtorrents",
+            name = "SolidTorrents Scraper (Weyd / Syncler Hindi P2P)",
+            author = "Weyd / Syncler",
+            description = "Direct JSON torrent scraper for Hindi, Dual-Audio & Bollywood releases.",
+            manifestUrl = "https://solidtorrents.to/api/v1/search?q=hindi",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Weyd", "Syncler", "Hindi", "P2P"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
+            id = "stremio-kodi-bitsearch",
+            name = "BitSearch Index (Kodi CocoScrapers Hindi P2P)",
+            author = "Kodi CocoScrapers",
+            description = "DHT & tracker torrent search for Hindi dubbed movies & web series.",
+            manifestUrl = "https://bitsearch.to/api/v1/search?q=hindi",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Kodi", "Hindi", "P2P"),
+            pluginCount = 1,
+            category = "Hindi & Regional"
+        ),
+        ProviderConfig(
             id = "stremio-peerflix",
             name = "Peerflix (Hindi & English P2P)",
             author = "Peerflix",
@@ -682,6 +759,72 @@ object DefaultProviders {
             manifestUrl = "https://cricfy-stremio-addon.vercel.app/manifest.json",
             kind = ProviderKind.LIVE,
             tags = listOf("Cricket", "Football"),
+            pluginCount = 1,
+            category = "Live TV & Sports"
+        ),
+        ProviderConfig(
+            id = "live-iptv-hindi",
+            name = "IPTV-Org Hindi (Plex / Jellyfin / Kodi)",
+            author = "IPTV-Org",
+            description = "Verified public Hindi news, movies, music & entertainment HLS channels.",
+            manifestUrl = "https://iptv-org.github.io/iptv/languages/hin.m3u",
+            kind = ProviderKind.LIVE,
+            tags = listOf("Hindi", "Jellyfin", "Kodi", "Plex"),
+            pluginCount = 1,
+            category = "Live TV & Sports"
+        ),
+        ProviderConfig(
+            id = "live-iptv-india",
+            name = "IPTV-Org India (Regional & Live TV M3U)",
+            author = "IPTV-Org",
+            description = "Indian national & regional live IPTV streams for Kodi/Jellyfin.",
+            manifestUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/in.m3u",
+            kind = ProviderKind.LIVE,
+            tags = listOf("India", "Hindi", "Kodi"),
+            pluginCount = 1,
+            category = "Live TV & Sports"
+        ),
+        ProviderConfig(
+            id = "live-freetv-india",
+            name = "Free-TV India (Curated Kodi/Plex M3U8)",
+            author = "Free-TV",
+            description = "Curated high-uptime Indian HD news & entertainment HLS channels.",
+            manifestUrl = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_india.m3u8",
+            kind = ProviderKind.LIVE,
+            tags = listOf("India", "Hindi", "HD"),
+            pluginCount = 1,
+            category = "Live TV & Sports"
+        ),
+        ProviderConfig(
+            id = "live-samsung-in",
+            name = "Samsung TV Plus India (FAST Hindi & Sports)",
+            author = "Samsung TV Plus",
+            description = "Official free ad-supported Indian movies, music, news & sports streams.",
+            manifestUrl = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_in.m3u",
+            kind = ProviderKind.LIVE,
+            tags = listOf("Hindi", "FAST", "India"),
+            pluginCount = 1,
+            category = "Live TV & Sports"
+        ),
+        ProviderConfig(
+            id = "live-plex-in",
+            name = "Plex Live TV (Hindi, Bollywood & Cricket FAST)",
+            author = "Plex",
+            description = "Plex FAST Bollywood, Shemaroo, Sony One & Cricket Gold live channels.",
+            manifestUrl = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plex_all.m3u",
+            kind = ProviderKind.LIVE,
+            tags = listOf("Plex", "Hindi", "Cricket"),
+            pluginCount = 1,
+            category = "Live TV & Sports"
+        ),
+        ProviderConfig(
+            id = "live-fancode-events",
+            name = "FanCode Live Events (Kodi / OTT Sports HLS)",
+            author = "FanCode Feeds",
+            description = "Live cricket & football matches with direct HLS & multi-CDN fallback.",
+            manifestUrl = "https://raw.githubusercontent.com/drmlive/fancode-live-events/main/fancode.json",
+            kind = ProviderKind.LIVE,
+            tags = listOf("FanCode", "Cricket", "Live Sports"),
             pluginCount = 1,
             category = "Live TV & Sports"
         )

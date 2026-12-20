@@ -715,33 +715,16 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val directAllowedNow = latest.sources.filter {
                 AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable
             }
-            val hasHindiDirect = directAllowedNow.any(::hasHindiAudio)
             val hasAnyDirect = directAllowedNow.isNotEmpty()
-            val hasDirectMp4 = directAllowedNow.any(::isDirectMp4Source)
-            val hasMatchedQuality = preferredQuality.equals("Auto", true) ||
-                directAllowedNow.any { qualityPreferenceMatch(it, preferredQuality) == 0 }
-
             val now = System.currentTimeMillis()
-            // Start playback on ANY fastest verified direct provider without blocking for slower providers (like PALVIO HD).
-            // Only coalesce ~160ms-320ms max after the very first direct stream so simultaneous wave responses merge cleanly.
-            if (hasHindiDirect && hasDirectMp4 && hasMatchedQuality && firstSourceAt != null && now - firstSourceAt >= 90L) {
+            // Instantly play on the first available fast direct stream (any language) with minimal coalesce window
+            if (hasAnyDirect && firstSourceAt != null && now - firstSourceAt >= 35L) {
                 break
             }
-            if (hasHindiDirect && firstHindiDirectAt != null && now - firstHindiDirectAt >= settlePreferredMs) {
+            if (hasAnyDirect && latest.plavioCompleted) {
                 break
             }
-            if (hasAnyDirect && firstSourceAt != null && now - firstSourceAt >= maxFastSiblingWaitMs) {
-                break
-            }
-            if (hasAnyDirect && latest.plavioCompleted && firstSourceAt != null && now - firstSourceAt >= settlePreferredMs) {
-                break
-            }
-
-            val deadline = when {
-                directAllowedNow.isEmpty() -> startedAt + initialSourceTimeoutMs
-                hasHindiDirect -> (firstHindiDirectAt ?: now) + settlePreferredMs
-                else -> (firstSourceAt ?: now) + maxFastSiblingWaitMs
-            }
+            val deadline = if (directAllowedNow.isEmpty()) startedAt + initialSourceTimeoutMs else (firstSourceAt ?: now) + 100L
             val remaining = deadline - now
             if (remaining <= 0L) break
             val next = withTimeoutOrNull(remaining) {
@@ -753,9 +736,6 @@ private suspend fun resolveBestAutoplayStreamUncached(
             }
             if (firstSourceAt == null && nextDirect.isNotEmpty()) {
                 firstSourceAt = System.currentTimeMillis()
-            }
-            if (firstHindiDirectAt == null && nextDirect.any(::hasHindiAudio)) {
-                firstHindiDirectAt = System.currentTimeMillis()
             }
         }
     } finally {
@@ -1156,8 +1136,8 @@ fun ServerPickerSheet(
                         ServerSourceCard(
                             source = src,
                             index = idx,
-                            onClick = { onSelectStream(src, filteredSources.ifEmpty { sources }, subtitles) },
-                            onDownload = { onDownloadStream(src, filteredSources.ifEmpty { sources }) }
+                            onClick = { onSelectStream(src, sources, subtitles) },
+                            onDownload = { onDownloadStream(src, sources) }
                         )
                     }
                 }
