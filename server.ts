@@ -8704,7 +8704,7 @@ async function startServer() {
       return res.json({ found: false, sources: [] });
     }
 
-    const cacheKey = `ytcat:v1:${mediaType}:${rawTitle.toLowerCase()}:s${season}:e${episode}:${year}:${langParam}:${isAnime ? 1 : 0}`;
+    const cacheKey = `ytcat:v2:${mediaType}:${rawTitle.toLowerCase()}:s${season}:e${episode}:${year}:${langParam}:${isAnime ? 1 : 0}`;
     const cached = ytCatalogStreamsCache.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAt < 45 * 60 * 1000) {
       return res.json(cached.data);
@@ -8716,15 +8716,19 @@ async function startServer() {
         langParam.includes('bn') ||
         langParam.includes('bengali') ||
         /\b(gopal\s*bhar|batul|feluda|byomkesh|bengali|bangla)\b/i.test(cleanTitle);
+      const isIndianHint =
+        isBengaliHint ||
+        ['hi', 'ta', 'te', 'ml', 'kn', 'mr', 'pa'].some((code) => langParam.includes(code)) ||
+        /\b(hindi|bollywood|south|goldmines|shemaroo|cid|c\.i\.d|taarak)\b/i.test(cleanTitle);
 
       const queries: string[] =
         mediaType === 'movie'
           ? Array.from(
               new Set(
                 [
-                  `${cleanTitle} ${year} full movie hindi`.trim(),
-                  `${cleanTitle} goldmines full movie`,
-                  isBengaliHint ? `${cleanTitle} bengali full movie` : `${cleanTitle} full movie`,
+                  isIndianHint ? `${cleanTitle} ${year} full movie hindi`.trim() : `${cleanTitle} ${year} full movie`.trim(),
+                  isIndianHint ? `${cleanTitle} goldmines full movie` : '',
+                  isBengaliHint ? `${cleanTitle} bengali full movie` : isIndianHint ? `${cleanTitle} full movie` : `${cleanTitle} ${year} full movie english`.trim(),
                   isAnime ? `${cleanTitle} full anime movie` : '',
                 ].filter(Boolean)
               )
@@ -8744,8 +8748,8 @@ async function startServer() {
           : [
               `${cleanTitle} episode ${episode} full episode`,
               `${cleanTitle} season ${season} episode ${episode} full episode`,
-              `${cleanTitle} episode ${episode} hindi`,
-            ];
+              isIndianHint ? `${cleanTitle} episode ${episode} hindi` : '',
+            ].filter(Boolean);
 
       const batches = await Promise.allSettled(queries.map((q) => searchYouTubeCatalogQuery(q)));
       const merged: YtParsedCandidate[] = [];
@@ -8768,19 +8772,30 @@ async function startServer() {
         .split(/\s+/)
         .filter((w) => w.length >= 2 && !titleStopWords.has(w));
       const allowNoiseQuery = YT_REJECT_NOISE_REGEX.test(cleanTitle);
+      const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const reqYearNum = /^\d{4}$/.test(year) ? Number(year) : null;
 
       const minSec =
         mediaType === 'movie'
           ? expectedRuntimeMin > 0 && expectedRuntimeMin < 50
             ? 900
-            : 2100 // >= 35 min for full movies
+            : 2700 // >= 45 min for full movies (blocks clips/summaries/extended trailers)
           : isAnime
           ? 780 // >= 13 min for anime episodes (blocks 8m chopped clips)
           : 360; // >= 6 min for cartoon/TV series episodes (Gopal Bhar 10-20m)
       const maxSec = mediaType === 'tv' ? 10800 : 18000;
 
-      const requestedNumMatch = cleanTitle.match(/\b(?:chapter|part|vol|episode)\s*(\d+)\b|\b([2-9])\s*$/i);
-      const requestedSequelNum = requestedNumMatch ? Number(requestedNumMatch[1] || requestedNumMatch[2]) : null;
+      const romanMap: Record<string, number> = { ii: 2, iii: 3, iv: 4, v: 5 };
+      const extractSequelNum = (text: string): number | null => {
+        const m1 = text.match(/\b(?:chapter|part|vol|volume)\s*(\d+)\b/i);
+        if (m1) return Number(m1[1]);
+        const m2 = text.match(/\b([2-9])\s*(?:full\s*movie|hindi|english|bengali|\||\(|-|$)/i);
+        if (m2) return Number(m2[1]);
+        const m3 = text.match(/\b(ii|iii|iv|v)\b/i);
+        if (m3) return romanMap[m3[1].toLowerCase()] || null;
+        return null;
+      };
+      const requestedSequelNum = extractSequelNum(cleanTitle);
 
       const toBengaliDigits = (num: number): string =>
         String(num).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)] || d);
@@ -8800,17 +8815,24 @@ async function startServer() {
 
           const norm = cand.title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
           if (titleTokens.length > 0) {
-            const matches = titleTokens.filter((tok) => norm.includes(tok)).length;
-            const minRequired = titleTokens.length <= 2 ? titleTokens.length : Math.ceil(titleTokens.length * 0.6);
+            const matches = titleTokens.filter((tok) => new RegExp(`\\b${escapeRe(tok)}\\b`).test(norm)).length;
+            const minRequired = titleTokens.length <= 3 ? titleTokens.length : Math.ceil(titleTokens.length * 0.8);
             if (matches < minRequired) return false;
           }
 
-          const candSeqMatch = cand.title.match(/\b(?:chapter|part)\s*(\d+)\b/i);
-          if (requestedSequelNum !== null && candSeqMatch && Number(candSeqMatch[1]) !== requestedSequelNum) {
+          if (mediaType === 'movie' && reqYearNum !== null) {
+            const candYears = Array.from(cand.title.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) => Number(m[1]));
+            if (candYears.length > 0 && !candYears.some((y) => Math.abs(y - reqYearNum) <= 1)) {
+              return false;
+            }
+          }
+
+          const candSeqNum = extractSequelNum(cand.title);
+          if (requestedSequelNum !== null && candSeqNum !== null && candSeqNum !== requestedSequelNum) {
             return false;
           }
-          if (mediaType === 'movie' && requestedSequelNum === null) {
-            if (candSeqMatch && Number(candSeqMatch[1]) > 1) return false;
+          if (mediaType === 'movie' && requestedSequelNum === null && candSeqNum !== null && candSeqNum > 1) {
+            return false;
           }
 
           if (mediaType === 'tv') {

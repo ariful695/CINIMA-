@@ -3575,10 +3575,11 @@ class NativePlayerActivity : AppCompatActivity() {
                         val activeNow = currentActiveUrl()
                         val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true)
                         val stallTimeoutMs = when {
-                            isLive && isProxyOrRemux -> 22_000L
-                            isLive -> 14_000L
-                            hasBackup -> 12_000L
-                            else -> 18_000L
+                            isLive && isProxyOrRemux -> 14_000L
+                            isLive -> 8_000L
+                            hasBackup && isProxyOrRemux -> 7_500L
+                            hasBackup -> 5_000L
+                            else -> 10_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
@@ -3884,7 +3885,10 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        if (!mimeSniffRetried && (
+        val isHardDeadHttp = Regex("\\b(?:404|410|451)\\b").containsMatchIn(causeSummary)
+        val hasBackupMirror = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+
+        if (!isHardDeadHttp && !mimeSniffRetried && (
                 cause is UnrecognizedInputFormatException ||
                     causeSummary.contains("None of the available extractors", true) ||
                     causeSummary.contains("ParserException", true) ||
@@ -3897,13 +3901,13 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        if (!proxyRelayAttempted && tryProxyRelayForCurrentServer(error.errorCodeName)) {
+        if (!isHardDeadHttp && !proxyRelayAttempted && tryProxyRelayForCurrentServer(error.errorCodeName)) {
             return
         }
 
         recordServerResult(currentActiveUrl(), false)
         val msg = error.message ?: "Unable to stream source (${error.errorCodeName})"
-        if (prefs.getSettingBoolean("smart_failover", true)) {
+        if (hasBackupMirror || prefs.getSettingBoolean("smart_failover", true)) {
             advanceToNextFallbackOrError(msg)
         } else {
             showPlaybackError(msg)
@@ -3951,16 +3955,18 @@ class NativePlayerActivity : AppCompatActivity() {
                 PlayerPlaybackNetworking.probeHttpClient.newCall(firstReq).execute().use { res ->
                     if (res.isSuccessful || res.code == 206) {
                         probeOutcome = readSample(res)
-                    } else if (!isLive && res.code in listOf(400, 401, 403, 405, 416, 500, 501)) {
+                    } else if (!isLive && res.code in listOf(405, 416, 501)) {
                         val plainReq = Request.Builder().url(cleanUrl).get().apply {
                             safeHeaders.forEach { (k, v) -> header(k, v) }
                         }.build()
                         PlayerPlaybackNetworking.probeHttpClient.newCall(plainReq).execute().use { res2 ->
                             if (res2.isSuccessful || res2.code == 206) {
                                 probeOutcome = readSample(res2)
+                            } else {
+                                isDeadHtmlOrJson = true
                             }
                         }
-                    } else if (res.code in listOf(404, 410, 451)) {
+                    } else if (res.code in listOf(403, 404, 410, 429, 451, 500, 502, 503)) {
                         isDeadHtmlOrJson = true
                     }
                 }
@@ -4005,8 +4011,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (detectedMime != null) {
                     forcedMimeOverride = detectedMime
                     startPlaybackUrl(rawUrl)
-                } else if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format", forceRemux = forceRemuxNeeded)) {
-                    // Proxy relay or live remux relay triggered
+                } else if (!isDeadHtmlOrJson && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format", forceRemux = forceRemuxNeeded)) {
+                    // Proxy relay or live remux relay triggered only when origin wasn't confirmed dead/HTML/404/403
                 } else {
                     recordServerResult(rawUrl, false)
                     if (prefs.getSettingBoolean("smart_failover", true)) {
@@ -4583,9 +4589,16 @@ class NativePlayerActivity : AppCompatActivity() {
         if (!isLive && preserved > 0L) {
             startPosMs = preserved
         }
+        val triedNormalized = triedUrls.mapTo(HashSet()) { it.trim().substringBefore("#").lowercase() }
         var nextIdx = currentFallbackIdx + 1
-        while (nextIdx < fallbackUrls.size && triedUrls.contains(fallbackUrls[nextIdx])) {
-            nextIdx++
+        while (nextIdx < fallbackUrls.size) {
+            val candUrl = fallbackUrls[nextIdx]
+            val candNorm = candUrl.trim().substringBefore("#").lowercase()
+            if (triedUrls.contains(candUrl) || triedNormalized.contains(candNorm)) {
+                nextIdx++
+            } else {
+                break
+            }
         }
         if (nextIdx < fallbackUrls.size) {
             currentFallbackIdx = nextIdx

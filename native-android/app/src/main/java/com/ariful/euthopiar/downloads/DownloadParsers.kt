@@ -523,7 +523,7 @@ object DownloadParsers {
                     .replace("\$RepresentationID\$", repId)
                     .replace("\$Bandwidth\$", repBandwidth.toString())
                     .replace("\$Time\$", time.toString())
-                val numFmt = Regex("""\$Number(%0(\d+)d)?\$""")
+                val numFmt = Regex("\\\$Number(%0(\\d+)d)?\\\$")
                 s = numFmt.replace(s) { m ->
                     val width = m.groupValues[2].toIntOrNull()
                     if (width != null && width > 0) String.format(Locale.US, "%0${width}d", number)

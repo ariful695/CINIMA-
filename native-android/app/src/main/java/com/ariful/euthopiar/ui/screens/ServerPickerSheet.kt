@@ -613,14 +613,16 @@ suspend fun resolveBestAutoplayStream(
 
 private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(420, TimeUnit.MILLISECONDS)
-        .readTimeout(420, TimeUnit.MILLISECONDS)
+        .connectTimeout(700, TimeUnit.MILLISECONDS)
+        .readTimeout(750, TimeUnit.MILLISECONDS)
+        .callTimeout(900, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
             !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
-            src.url.startsWith("http", ignoreCase = true)
-    }.take(3)
+            src.url.startsWith("http", ignoreCase = true) &&
+            src.isReachable == null
+    }.take(5)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -693,7 +695,7 @@ private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): 
         }
     }
 
-    withTimeoutOrNull(460L) {
+    withTimeoutOrNull(950L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -707,7 +709,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 280L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 8_500L
+    initialSourceTimeoutMs: Long = 6_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -725,47 +727,47 @@ private suspend fun resolveBestAutoplayStreamUncached(
 
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val startedAt = System.currentTimeMillis()
-    var firstSourceAt: Long? = null
-    var prewarmedUrl: String? = null
+    val probeCache = ConcurrentHashMap<String, StreamSource>()
+    var verifiedWinner: StreamSource? = null
+
+    fun isRealDirectHttp(src: StreamSource): Boolean =
+        AvoRepository.isAllowedStreamLanguage(src) &&
+            !isP2pSource(src) &&
+            src.isDirectPlayable &&
+            src.url.startsWith("http", ignoreCase = true) &&
+            !src.url.startsWith("stremio-lazy://", ignoreCase = true)
+
     try {
         while (true) {
-            val directAllowedNow = latest.sources.filter {
-                AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable
-            }
-            val hasAnyDirect = directAllowedNow.isNotEmpty()
             val now = System.currentTimeMillis()
-            // Start immediately with minimal coalesce window once first fast direct stream arrives
-            if (hasAnyDirect && firstSourceAt != null && now - firstSourceAt >= 20L) {
-                break
-            }
-            if (hasAnyDirect && latest.plavioCompleted) {
-                break
-            }
-            val deadline = if (directAllowedNow.isEmpty()) startedAt + initialSourceTimeoutMs else (firstSourceAt ?: now) + 70L
+            val deadline = startedAt + initialSourceTimeoutMs
             val remaining = deadline - now
             if (remaining <= 0L) break
+
             val next = withTimeoutOrNull(remaining) {
                 updates.receiveCatching().getOrNull()
             } ?: break
             latest = next
-            val nextDirect = next.sources.filter {
-                AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable
-            }
-            if (nextDirect.isNotEmpty()) {
-                if (firstSourceAt == null) {
-                    firstSourceAt = System.currentTimeMillis()
-                }
-                // Warm up TCP/TLS + HLS manifest/first segment in parallel right on first emission
-                if (prewarmedUrl == null) {
-                    val topDirect = rankAutoplaySources(
-                        nextDirect,
-                        preferHindi = nextDirect.any(::hasHindiAudio),
-                        preferredQuality = preferredQuality
-                    ).firstOrNull()
-                    if (topDirect != null && topDirect.url.startsWith("http", true)) {
-                        prewarmedUrl = topDirect.url
-                        StreamingPlaybackCacheManager.prebufferHeadAsync(topDirect.url, topDirect.headers)
+
+            // Probe ONLY real direct HTTP candidates (never lazy YouTube search results!)
+            val unprobedDirect = next.sources
+                .filter(::isRealDirectHttp)
+                .distinctBy { it.url.trim().lowercase() }
+                .filterNot { probeCache.containsKey(it.url.trim()) }
+            if (unprobedDirect.isNotEmpty()) {
+                val hasHindi = next.sources.any(::hasHindiAudio)
+                val toProbe = rankAutoplaySources(unprobedDirect, preferHindi = hasHindi, preferredQuality = preferredQuality).take(5)
+                val probedBatch = probeTopAutoplayCandidates(toProbe)
+                probedBatch.forEach { p ->
+                    if (p.isReachable != null) {
+                        probeCache[p.url.trim()] = p
                     }
+                }
+                val liveNow = probedBatch.filter { it.isReachable == true }
+                if (liveNow.isNotEmpty()) {
+                    verifiedWinner = rankAutoplaySources(liveNow, preferHindi = hasHindi, preferredQuality = preferredQuality).first()
+                    StreamingPlaybackCacheManager.prebufferHeadAsync(verifiedWinner.url, verifiedWinner.headers)
+                    break
                 }
             }
         }
@@ -773,17 +775,28 @@ private suspend fun resolveBestAutoplayStreamUncached(
         resolverJob.cancelAndJoin()
     }
 
-    // Strictly exclude P2P/torrent links from fast direct autoplay!
-    val available = latest.sources
-        .filter { AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable }
-        .distinctBy { "${it.id}::${it.url}::${it.audioLanguage}" }
-    if (available.isEmpty()) return@coroutineScope null
+    val realDirectAll = latest.sources
+        .filter(::isRealDirectHttp)
+        .distinctBy { it.url.trim().lowercase() }
+        .map { probeCache[it.url.trim()] ?: it }
 
-    val hasHindi = available.any(::hasHindiAudio)
-    val initialOrdered = rankAutoplaySources(available, preferHindi = hasHindi, preferredQuality = preferredQuality)
-    val probedList = probeTopAutoplayCandidates(initialOrdered)
-    val ordered = rankAutoplaySources(probedList, preferHindi = hasHindi, preferredQuality = preferredQuality)
-    val selected = ordered.firstOrNull { it.isReachable == true }
+    // Only fall back to lazy YouTube streams if NO real direct HTTP stream was found at all
+    val candidatePool = if (realDirectAll.isNotEmpty()) {
+        realDirectAll
+    } else {
+        latest.sources
+            .filter { AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable }
+            .distinctBy { it.url.trim().lowercase() }
+    }
+    if (candidatePool.isEmpty()) return@coroutineScope null
+
+    val hasHindi = candidatePool.any(::hasHindiAudio)
+    val ordered = rankAutoplaySources(candidatePool, preferHindi = hasHindi, preferredQuality = preferredQuality)
+        .filter { it.isReachable != false }
+        .ifEmpty { rankAutoplaySources(candidatePool, preferHindi = hasHindi, preferredQuality = preferredQuality) }
+
+    val selected = verifiedWinner
+        ?: ordered.firstOrNull { it.isReachable == true }
         ?: ordered.firstOrNull { it.isReachable != false }
         ?: ordered.firstOrNull()
         ?: return@coroutineScope null
