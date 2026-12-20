@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.346",
-  "latestVersionCode": 346,
+  "latestVersion": "1.2.347",
+  "latestVersionCode": 347,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.346-346/AVOPLAY.apk",
-  "sha256": "f76a2151089f62173be2d8e455627574cb61363f59cd49abce5ea97bfb625890",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.347-347/AVOPLAY.apk",
+  "sha256": "e9b204a934045f5163136e913d581ffd8f506e98017d09cd82c784f54e95d90c",
   "fileSizeBytes": 21233663,
-  "releaseNotes": "• feat(player,repo): optimize player startup, caching, and stream stability\n• fix(android): align lyrics animation with Metrolist\n• refactor(livetv): extract RefreshOrbIcon and remove unused animation",
+  "releaseNotes": "• fix(android): refine Metrolist lyrics motion\n• feat(player,repo): optimize player startup, caching, and stream stability\n• fix(android): align lyrics animation with Metrolist",
   "forceUpdate": false,
-  "updatedAt": "2026-12-20T04:06:22.237Z"
+  "updatedAt": "2026-12-20T04:24:44.296Z"
 }
