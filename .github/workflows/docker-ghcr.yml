@@ -36,10 +36,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Compute lowercase image name
+      - name: Compute valid lowercase image name
         id: meta
         run: |
-          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
+          OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]' | sed 's/^[._-]*//; s/[._-]*$//')"
+          REPO="$(echo "${GITHUB_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g; s/^[._-]*//; s/[._-]*$//')"
+          IMAGE_NAME="ghcr.io/${OWNER}/${REPO}"
+          echo "Using image: ${IMAGE_NAME}"
           echo "image=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag_sha=${IMAGE_NAME}:${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
