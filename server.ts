@@ -9028,11 +9028,34 @@ async function startServer() {
         })
       );
 
+      const wantsShort = /\b(short|trailer|teaser|clip|promo)\b/i.test(query);
+      const queryTokens = query
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !['the', 'and', 'for', 'with', 'from'].includes(t));
+
+      type PeerTubeItem = {
+        title: string;
+        host: string;
+        duration: number;
+        language: string;
+        quality: string;
+        format: string;
+        url: string;
+      };
       const items = resolved
-        .filter((r): r is PromiseFulfilledResult<NonNullable<typeof r extends PromiseFulfilledResult<infer U> ? U : never>> =>
-          r.status === 'fulfilled' && Boolean(r.value)
-        )
-        .map((r) => r.value);
+        .map((r) => (r.status === 'fulfilled' ? (r.value as PeerTubeItem | null) : null))
+        .filter((item): item is PeerTubeItem => Boolean(item))
+        .filter((item) => {
+          if (!wantsShort && item.duration > 0 && item.duration < 600) return false;
+          if (queryTokens.length > 0) {
+            const titleLow = item.title.toLowerCase();
+            const hitsCount = queryTokens.filter((t) => titleLow.includes(t)).length;
+            if (hitsCount < Math.min(2, queryTokens.length)) return false;
+          }
+          return true;
+        });
 
       peerTubeApiCache.set(cacheKey, { items, expiresAt: Date.now() + 5 * 60 * 1000 });
       res.json({ ok: true, items });

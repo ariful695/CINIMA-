@@ -214,24 +214,8 @@ object PlayerPlaybackNetworking {
         }
     }
 
-    private fun isLiveOrHeaderSensitiveRequest(request: Request): Boolean {
-        val urlStr = request.url.toString().lowercase()
-        val host = request.url.host.lowercase()
-        val hasExplicitRefOrOrigin =
-            !request.header("Referer").isNullOrBlank() ||
-                !request.header("Origin").isNullOrBlank() ||
-                !request.header("Cookie").isNullOrBlank()
-        if (hasExplicitRefOrOrigin) return true
-        return urlStr.contains(".m3u8") ||
-            urlStr.contains(".mpd") ||
-            urlStr.contains(".m4s") ||
-            urlStr.contains(".ts") ||
-            urlStr.contains(".php") ||
-            urlStr.contains("playlist") ||
-            urlStr.contains("chunklist") ||
-            urlStr.contains("edge-cache-token") ||
-            urlStr.contains("/api/stream-proxy") ||
-            host.contains("aiv-cdn.net") ||
+    private fun isStrictHeaderCdnHost(host: String): Boolean {
+        return host.contains("aiv-cdn.net") ||
             host.contains("pv-cdn.net") ||
             host.contains("fancode") ||
             host.contains("sonyliv") ||
@@ -251,6 +235,19 @@ object PlayerPlaybackNetworking {
             host.contains("spidy.online") ||
             host.contains("opplex") ||
             host.contains("windows-devs")
+    }
+
+    private fun isLiveOrHeaderSensitiveRequest(request: Request): Boolean {
+        val urlStr = request.url.toString().lowercase()
+        val host = request.url.host.lowercase()
+        val hasExplicitRefOrOrigin =
+            !request.header("Referer").isNullOrBlank() ||
+                !request.header("Origin").isNullOrBlank() ||
+                !request.header("Cookie").isNullOrBlank()
+        if (hasExplicitRefOrOrigin) return true
+        return urlStr.contains("/api/stream-proxy") ||
+            urlStr.contains("edge-cache-token") ||
+            isStrictHeaderCdnHost(host)
     }
 
     private fun requiresNativePlayerUserAgent(host: String): Boolean {

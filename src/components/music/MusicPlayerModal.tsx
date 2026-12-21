@@ -632,7 +632,7 @@ export const MusicPlayerModal: React.FC = () => {
                         onClick={() =>
                           playTrack(track, undefined, {
                             type: 'radio',
-                            label: detectedGenre || 'Metrolist Automix',
+                            label: detectedGenre || 'Automix',
                           })
                         }
                         className="w-full p-2.5 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] flex items-center justify-between gap-3 text-left transition-colors outline-none"
@@ -1291,7 +1291,7 @@ export const MusicPlayerModal: React.FC = () => {
                   >
                     <span className="flex items-center gap-3">
                       <Radio className="h-4.5 w-4.5" style={{ color: palette.accentContainer }} />
-                      <span>Metrolist Automix Autoplay</span>
+                      <span>Automix Autoplay</span>
                     </span>
                     <span className="text-xs font-semibold text-white/70">
                       {autoplayEnabled ? 'On' : 'Off'}

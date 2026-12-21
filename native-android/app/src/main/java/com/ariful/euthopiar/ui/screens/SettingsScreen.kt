@@ -265,7 +265,7 @@ private data class CaptionPresetItem(
 private val EUTHOPIAR_CAPTION_PRESETS = listOf(
     CaptionPresetItem("default", "Cinema", 18, "WHITE", "SANS", true, "DROP_SHADOW", "NONE", 60, "FADE"),
     CaptionPresetItem("netflix", "Netflix", 20, "YELLOW", "CONDENSED", true, "CRISP_OUTLINE", "NONE", 60, "FADE"),
-    CaptionPresetItem("apple_glass", "Apple Glass", 18, "WHITE", "SANS", false, "DROP_SHADOW", "GLASS_PILL", 58, "SLIDE_UP"),
+    CaptionPresetItem("apple_glass", "Frosted Glass", 18, "WHITE", "SANS", false, "DROP_SHADOW", "GLASS_PILL", 58, "SLIDE_UP"),
     CaptionPresetItem("anime_crisp", "Anime Crisp", 20, "WHITE", "SANS", true, "CRISP_OUTLINE", "NONE", 60, "FADE"),
     CaptionPresetItem("high_contrast", "High Contrast", 22, "YELLOW", "SANS", true, "CRISP_OUTLINE", "SOLID_BOX", 88, "NONE")
 )
@@ -3049,7 +3049,7 @@ fun SettingsScreen(
                     Text("• Full Caption Studio with live preview & player wiring", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Catalog regions, App Language picker & Live Appearance preview", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Cache breakdown, P2P cleanup & JSON configuration backup/restore", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
-                    Text("• Animated Metrolist Music Search & word-synced lyrics", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
+                    Text("• Smooth Music Search & word-synced lyrics", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                 }
             },
             confirmButton = { TextButton(onClick = { showChangelogDialog = false }) { Text("Close", color = accent, fontWeight = FontWeight.Bold) } }

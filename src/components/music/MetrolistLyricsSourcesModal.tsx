@@ -14,44 +14,44 @@ export interface LyricsProviderInfo {
 export const METROLIST_LYRICS_SOURCES: LyricsProviderInfo[] = [
   {
     id: 'Paxsenix',
-    title: 'Paxsenix',
-    description: 'Apple Music syllable-level sync with background vocals & singer roles',
+    title: 'Primary Syllable',
+    description: 'Precision syllable-by-syllable timing with backing vocals',
     hasWordSync: true,
   },
   {
     id: 'BetterLyrics',
-    title: 'BetterLyrics',
-    description: 'Word-synced TTML with singer roles, background vocals & syllable timing',
+    title: 'Studio Word Sync',
+    description: 'Word-synced timing with smooth highlights & background cues',
     hasWordSync: true,
   },
   {
     id: 'Unison',
-    title: 'Unison',
-    description: 'Word-synced TTML mirror',
+    title: 'Alternate Word Sync',
+    description: 'Backup word-level synchronized lyrics mirror',
     hasWordSync: true,
   },
   {
     id: 'LyricsPlus',
-    title: 'LyricsPlus',
-    description: 'Apple Music, Musixmatch & Spotify JSON across rotating mirrors',
+    title: 'Multi-Mirror Sync',
+    description: 'Balanced word and line sync across rotating mirrors',
     hasWordSync: true,
   },
   {
     id: 'LrcLib',
-    title: 'LrcLib',
-    description: 'Duration-matched community line-synced & plain lyrics',
+    title: 'Community Line Sync',
+    description: 'Duration-matched line-synced and plain lyrics',
     hasWordSync: false,
   },
   {
     id: 'KuGou',
-    title: 'KuGou',
-    description: 'Base64-decoded line-synced LRC database',
+    title: 'Global LRC',
+    description: 'Wide-catalog line-synced lyrics backup',
     hasWordSync: false,
   },
   {
     id: 'YouTube Music',
-    title: 'YouTube Music',
-    description: 'Native captions fallback',
+    title: 'Audio Captions',
+    description: 'Track captions fallback when synced lyrics are unavailable',
     hasWordSync: false,
   },
 ];
@@ -95,10 +95,10 @@ export const MetrolistLyricsSourcesModal: React.FC<MetrolistLyricsSourcesModalPr
             </button>
             <div className="flex-1 min-w-0">
               <h1 className="font-metrolist-serif text-lg font-bold text-white tracking-tight">
-                Manual lyrics sources
+                Lyrics sources
               </h1>
               <p className="text-xs text-white/50 truncate">
-                Select provider waterfall or force specific source
+                Choose automatic quality order or select a source
               </p>
             </div>
           </header>
@@ -182,7 +182,7 @@ export const MetrolistLyricsSourcesModal: React.FC<MetrolistLyricsSourcesModalPr
 
           {/* Footer Info */}
           <footer className="px-6 py-4 border-t border-white/8 text-center text-xs text-white/45 max-w-xl w-full mx-auto">
-            Priority ranks Syllable &gt; Word &gt; Line &gt; Plain automatically across Paxsenix, BetterLyrics, Unison, LyricsPlus, LrcLib, and KuGou.
+            Automatically picks the highest-precision match: Syllable &gt; Word &gt; Line &gt; Plain.
           </footer>
         </motion.div>
       )}

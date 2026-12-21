@@ -1664,7 +1664,7 @@ fun MusicScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "Metrolist Automix & personal rotation",
+                                                text = "Automix & personal rotation",
                                                 color = MetrolistSubText,
                                                 fontSize = 12.sp
                                             )
@@ -2061,7 +2061,7 @@ fun MusicScreen(
                     Column {
                         Text("Up Next (${controller.queue.size})", color = Color.White, fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                         Text(
-                            text = if (controller.autoplayEnabled) "Metrolist Automix active" else "Autoplay off",
+                            text = if (controller.autoplayEnabled) "Automix active" else "Autoplay off",
                             color = MetrolistSubText,
                             fontSize = 12.sp
                         )
@@ -3024,7 +3024,7 @@ fun MusicNowPlayingSheet(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = if (controller.autoplayEnabled) "Metrolist Autoplay On" else "Autoplay Off",
+                                                text = if (controller.autoplayEnabled) "Autoplay On" else "Autoplay Off",
                                                 color = palette.miniPlayerSubText,
                                                 fontSize = 11.5.sp
                                             )
@@ -3210,7 +3210,7 @@ fun MusicNowPlayingSheet(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column {
-                                                Text("Metrolist Automix", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                                Text("Automix", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                                 Text("Seamless endless queue after current list", color = palette.miniPlayerSubText, fontSize = 11.5.sp)
                                             }
                                             Switch(

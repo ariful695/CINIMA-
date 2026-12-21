@@ -2997,12 +2997,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     val o = arr.optJSONObject(i) ?: continue
                                     val playUrl = o.optString("url").trim()
                                     if (!playUrl.startsWith("http")) continue
+                                    val hitTitle = o.optString("title", item.title)
+                                    val durationSec = o.optInt("duration", 0)
+                                    val minDur = if (item.mediaType == MediaType.MOVIE) 600 else 180
+                                    if (durationSec in 1 until minDur) continue
+                                    if (!isStreamMetadataMatchingTarget(target, filename = "", title = hitTitle, name = "PeerTube", rawUrl = playUrl)) {
+                                        continue
+                                    }
                                     val format = o.optString("format", if (playUrl.contains(".m3u8", true)) "hls" else "mp4")
                                     add(
                                         StreamSource(
                                             id = "peertube-$i-${playUrl.hashCode()}",
                                             providerName = "PeerTube",
-                                            label = o.optString("title", item.title),
+                                            label = hitTitle,
                                             quality = o.optString("quality", "HD"),
                                             url = playUrl,
                                             format = format,
@@ -4684,7 +4691,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 }
                                 fbUrls.add(fUrl)
                                 fbHeaders.add(fHdrMap)
-                                fbFormats.add(if (fUrl.contains(".m3u8", true)) "hls" else "")
+                                fbFormats.add(
+                                    if (Regex("\\.m3u8|player=m3u8|format=m3u8|playlist\\.m3u|\\.smil", RegexOption.IGNORE_CASE).containsMatchIn(fUrl)) "hls" else ""
+                                )
                                 fbDrms.add(null)
                             }
                         }
@@ -4698,7 +4707,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 headers = headersMap,
                                 playlistName = o.optString("playlistName", "Live TV"),
                                 fallbackUrls = fbUrls,
-                                format = if (streamUrl.contains(".m3u8", true)) "hls" else "",
+                                format = if (Regex("\\.m3u8|player=m3u8|format=m3u8|playlist\\.m3u|\\.smil", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl)) "hls" else "",
                                 fallbackHeaders = fbHeaders,
                                 fallbackFormats = fbFormats,
                                 fallbackDrms = fbDrms,

@@ -772,8 +772,10 @@ private suspend fun resolveBestAutoplayStreamUncached(
             latest = next
 
             // Probe ONLY real direct HTTP candidates (never lazy YouTube search results!)
+            // Defer PeerTube until fallback so short/community uploads don't abort real provider discovery early.
             val unprobedDirect = next.sources
                 .filter(::isRealDirectHttp)
+                .filterNot { it.providerName.equals("PeerTube", ignoreCase = true) }
                 .distinctBy { it.url.trim().lowercase() }
                 .filterNot { probeCache.containsKey(it.url.trim()) }
             if (unprobedDirect.isNotEmpty()) {
@@ -799,8 +801,15 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 }
                 val liveNow = probedBatch.filter { it.isReachable == true }
                 if (liveNow.isNotEmpty()) {
-                    verifiedWinner = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
-                    break
+                    val bestNow = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
+                    val directCount = next.sources.count { isRealDirectHttp(it) && !it.providerName.equals("PeerTube", ignoreCase = true) }
+                    val elapsedMs = System.currentTimeMillis() - startedAt
+                    if (directCount >= 3 || elapsedMs >= 1_800L) {
+                        verifiedWinner = bestNow
+                        break
+                    } else {
+                        verifiedWinner = bestNow
+                    }
                 }
             }
         }

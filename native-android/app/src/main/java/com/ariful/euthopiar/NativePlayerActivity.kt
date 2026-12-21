@@ -152,6 +152,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
@@ -162,6 +163,9 @@ import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.extractor.DefaultExtractorsFactory
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -297,6 +301,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var textTrackDisabled: Boolean = false
     private var forcedMimeOverride: String? = null
     private var activePlaybackUrlOverride: String? = null
+    private var waitingForDiscoveryFallback: Boolean = false
     private val triedUrls: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private val streamHealthPrefs by lazy { getSharedPreferences("avoplay_stream_health", MODE_PRIVATE) }
@@ -2143,6 +2148,11 @@ class NativePlayerActivity : AppCompatActivity() {
                                     onClick = {
                                         uiErrorMsg = null
                                         uiIsBuffering = true
+                                        triedUrls.clear()
+                                        waitingForDiscoveryFallback = false
+                                        if (!isLive && mediaId > 0 && fallbackUrls.size <= 2 && liveMirrorDiscoveryJob?.isActive != true) {
+                                            startBackgroundMirrorDiscovery()
+                                        }
                                         switchToMirror(-1)
                                     }
                                 )
@@ -4223,32 +4233,70 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        val isHardDeadHttp = Regex("\\b(?:404|410|451)\\b").containsMatchIn(causeSummary)
+        val httpError = cause as? HttpDataSource.InvalidResponseCodeException
+        val httpCode = httpError?.responseCode
+        val isHardDeadHttp = httpCode in listOf(404, 410, 451) ||
+            Regex("(?:response\\s*code|http)\\s*:?\\s*(?:404|410|451)\\b", RegexOption.IGNORE_CASE).containsMatchIn(causeSummary)
         val hasBackupMirror = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+        val isFormatError = cause is UnrecognizedInputFormatException ||
+            causeSummary.contains("None of the available extractors", true) ||
+            causeSummary.contains("ParserException", true) ||
+            causeSummary.contains("EXTM3U", true) ||
+            causeSummary.contains("does not start with", true)
 
-        if (!isHardDeadHttp && !mimeSniffRetried && (
-                cause is UnrecognizedInputFormatException ||
-                    causeSummary.contains("None of the available extractors", true) ||
-                    causeSummary.contains("ParserException", true) ||
-                    causeSummary.contains("EXTM3U", true) ||
-                    causeSummary.contains("does not start with", true)
-                )
-        ) {
+        if (!isHardDeadHttp && !mimeSniffRetried && isFormatError) {
             mimeSniffRetried = true
             sniffMimeAndRetryCurrentServer(error)
             return
         }
 
-        if (!isHardDeadHttp && !proxyRelayAttempted && tryProxyRelayForCurrentServer(error.errorCodeName)) {
+        val shouldRemuxViaRelay = isFormatError && mimeSniffRetried && activeDrmConfig() == null && !isLive
+        if (!isHardDeadHttp && !proxyRelayAttempted && tryProxyRelayForCurrentServer(
+                reason = httpCode?.let { "HTTP $it" } ?: error.errorCodeName,
+                forceRemux = shouldRemuxViaRelay
+            )
+        ) {
             return
         }
 
         recordServerResult(currentActiveUrl(), false)
-        val msg = error.message ?: "Unable to stream source (${error.errorCodeName})"
+        val msg = formatPlaybackErrorDetail(error)
         if (hasBackupMirror || prefs.getSettingBoolean("smart_failover", true)) {
             advanceToNextFallbackOrError(msg)
         } else {
             showPlaybackError(msg)
+        }
+    }
+
+    private fun formatPlaybackErrorDetail(error: PlaybackException): String {
+        val cause = error.cause
+        val httpErr = cause as? HttpDataSource.InvalidResponseCodeException
+        if (httpErr != null) {
+            val code = httpErr.responseCode
+            val reason = when (code) {
+                401 -> "Unauthorized (token expired)"
+                403 -> "Forbidden (blocked by server)"
+                404 -> "Stream not found"
+                410 -> "Stream expired / removed"
+                429 -> "Rate limited"
+                451 -> "Geo-blocked / unavailable"
+                in 500..599 -> "Server temporarily unavailable"
+                else -> "Request rejected"
+            }
+            return "HTTP $code: $reason"
+        }
+        return when {
+            cause is SSLException || cause?.cause is SSLException ->
+                "SSL/TLS certificate error on this server"
+            cause is UnknownHostException || cause?.cause is UnknownHostException ->
+                "Server domain unreachable (DNS error)"
+            cause is SocketTimeoutException || cause?.cause is SocketTimeoutException ->
+                "Server connection timed out"
+            cause is UnrecognizedInputFormatException ->
+                "Unsupported or invalid stream format"
+            error.message.isNullOrBlank() || error.message.equals("Source error", ignoreCase = true) ->
+                "Stream failed (${error.errorCodeName.removePrefix("ERROR_CODE_").replace('_', ' ').lowercase(Locale.US)})"
+            else -> error.message ?: "Unable to stream source (${error.errorCodeName})"
         }
     }
 
@@ -4346,17 +4394,18 @@ class NativePlayerActivity : AppCompatActivity() {
 
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (detectedMime != null) {
+                if (detectedMime != null && detectedMime != forcedMimeOverride) {
                     forcedMimeOverride = detectedMime
                     startPlaybackUrl(rawUrl)
-                } else if (!isDeadHtmlOrJson && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format", forceRemux = forceRemuxNeeded)) {
+                } else if (!isDeadHtmlOrJson && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Unrecognized format", forceRemux = forceRemuxNeeded || (!isLive && activeDrmConfig() == null))) {
                     // Proxy relay or live remux relay triggered only when origin wasn't confirmed dead/HTML/404/403
                 } else {
                     recordServerResult(rawUrl, false)
+                    val detailMsg = formatPlaybackErrorDetail(originalError)
                     if (prefs.getSettingBoolean("smart_failover", true)) {
-                        advanceToNextFallbackOrError(originalError.message ?: "Unrecognized stream format")
+                        advanceToNextFallbackOrError(detailMsg)
                     } else {
-                        showPlaybackError(originalError.message ?: "Unrecognized stream format")
+                        showPlaybackError(detailMsg)
                     }
                 }
             }
@@ -4683,7 +4732,11 @@ class NativePlayerActivity : AppCompatActivity() {
         try {
             val drm = activeDrmConfig()
             val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
-            okHttpSourceFactory?.setDefaultRequestProperties(safeHeaders)
+            val defaultSafeHeaders = buildMap<String, String> {
+                safeHeaders["User-Agent"]?.let { put("User-Agent", it) }
+                safeHeaders["Accept"]?.let { put("Accept", it) }
+            }
+            okHttpSourceFactory?.setDefaultRequestProperties(defaultSafeHeaders)
             disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids)
             activeServerStartedAt = System.currentTimeMillis()
 
@@ -4966,6 +5019,37 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
             beginLoadUrl(nextUrl)
+            return
+        }
+        val activeDiscovery = liveMirrorDiscoveryJob
+        if (!isLive && activeDiscovery?.isActive == true && !waitingForDiscoveryFallback) {
+            waitingForDiscoveryFallback = true
+            uiErrorMsg = null
+            uiIsBuffering = true
+            showFailoverPill("Searching backup servers...")
+            lifecycleScope.launch {
+                val foundFresh = withTimeoutOrNull(4_500L) {
+                    while (activeDiscovery.isActive) {
+                        val hasUntried = fallbackUrls.any { cand ->
+                            val norm = cand.trim().substringBefore("#").lowercase()
+                            !triedUrls.contains(cand) && triedUrls.none { it.trim().substringBefore("#").lowercase() == norm }
+                        }
+                        if (hasUntried) return@withTimeoutOrNull true
+                        delay(200L)
+                    }
+                    fallbackUrls.any { cand ->
+                        val norm = cand.trim().substringBefore("#").lowercase()
+                        !triedUrls.contains(cand) && triedUrls.none { it.trim().substringBefore("#").lowercase() == norm }
+                    }
+                } ?: false
+                waitingForDiscoveryFallback = false
+                if (isFinishing || isDestroyed) return@launch
+                if (foundFresh) {
+                    advanceToNextFallbackOrError(errorMsg)
+                } else {
+                    showPlaybackError("$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried.")
+                }
+            }
             return
         }
         showPlaybackError("$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried.")

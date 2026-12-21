@@ -214,12 +214,12 @@ data class LiveEventItem(
 )
 
 enum class LyricsAnimationMode(val label: String) {
-    APPLE("APPLE"),
-    KARAOKE("KARAOKE"),
-    GLOW("GLOW"),
-    SLIDE("SLIDE"),
-    FADE("FADE"),
-    NONE("NONE")
+    APPLE("Float"),
+    KARAOKE("Karaoke"),
+    GLOW("Glow"),
+    SLIDE("Slide"),
+    FADE("Fade"),
+    NONE("Classic")
 }
 
 data class LyricWord(
@@ -333,7 +333,7 @@ data class MusicArtistDetails(
 data class MusicPlaylist(
     val id: String,
     val title: String,
-    val creator: String = "Metrolist",
+    val creator: String = "Library",
     val coverUrl: String = "",
     val trackCount: Int = 0,
     val tracks: List<MusicTrack> = emptyList()
