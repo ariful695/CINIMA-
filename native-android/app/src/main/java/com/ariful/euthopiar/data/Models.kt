@@ -532,7 +532,7 @@ object DefaultProviders {
     val STREMIO_ADDONS = listOf(
         ProviderConfig(
             id = "stremio-plaviohd",
-            name = "PALVIO HD (Plavio · Hindi, Dual & English)",
+            name = "PLAVIO HD (Hindi, Dual & English)",
             author = "Plavio",
             description = "Direct HTTPS HD Hindi, Dual-Audio Hindi+ & English movies & series.",
             manifestUrl = "https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json",
@@ -659,6 +659,28 @@ object DefaultProviders {
             manifestUrl = "https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/manifest.json",
             kind = ProviderKind.STREMIO,
             tags = listOf("Hindi", "Anime", "English", "P2P"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-jackettio",
+            name = "Jackettio (Jackett & Indexer Aggregator)",
+            author = "ElfHosted",
+            description = "Aggregated movie, series & anime streams via Jackett indexer backend.",
+            manifestUrl = "https://jackettio.elfhosted.com/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Movies", "Series", "Anime"),
+            pluginCount = 1,
+            category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-orion",
+            name = "Orion (Orionoid Stream Index)",
+            author = "Orionoid",
+            description = "Fast cached & P2P stream indexer for movies and TV episodes.",
+            manifestUrl = "https://5a0d1888fa64-orion.baby-beamup.club/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Movies", "Series", "HD"),
             pluginCount = 1,
             category = "Streams"
         ),

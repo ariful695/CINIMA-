@@ -139,6 +139,17 @@ const AppShell: React.FC = () => {
     closeQualityModal,
   } = useMusic();
 
+  const [visitedTabs, setVisitedTabs] = React.useState<Set<string>>(() => new Set(['home']));
+  React.useEffect(() => {
+    const viewKey = activeTab === 'library' ? `library:${librarySubTab}` : activeTab;
+    setVisitedTabs((prev) => {
+      if (prev.has(viewKey)) return prev;
+      const next = new Set(prev);
+      next.add(viewKey);
+      return next;
+    });
+  }, [activeTab, librarySubTab]);
+
   const isMusicModalOpen = isPlayerOpen || isLyricsOpen || isQueueOpen || isQualityModalOpen;
 
   const accent = THEME_ACCENTS[themeColor || 'red'];
@@ -674,27 +685,71 @@ const AppShell: React.FC = () => {
         </header>
       )}
 
-      {/* Main Content Area — fast GPU-only screen switch */}
+      {/* Main Content Area — cached visited tabs with zero-lag GPU switch */}
       <main className="relative z-10 flex-1 min-w-0 pb-24 lg:pb-6">
         <React.Suspense fallback={<div className="min-h-[60vh] bg-[#07090E]" />}>
-          <motion.div
-            key={activeTab + (activeTab === 'library' ? librarySubTab : '')}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          >
-            {activeTab === 'home' && <HomeScreen />}
-            {activeTab === 'movies' && <CatalogGridScreen mediaType="movie" />}
-            {activeTab === 'anime' && <AnimeCatalogScreen />}
-            {activeTab === 'music' && <MusicScreen />}
-            {activeTab === 'live' && <LiveTvScreen />}
-            {activeTab === 'search' && <SearchScreen />}
-            {activeTab === 'library' &&
-              (librarySubTab === 'settings' ||
-                librarySubTab === 'mylist' ||
-                librarySubTab === 'downloads') && <SettingsScreen />}
-            {activeTab === 'library' && librarySubTab === 'extensions' && <ExtensionsScreen />}
-          </motion.div>
+          {visitedTabs.has('home') && (
+            <div className={activeTab === 'home' ? 'ui-enter' : 'hidden'} aria-hidden={activeTab !== 'home'}>
+              <HomeScreen />
+            </div>
+          )}
+          {visitedTabs.has('movies') && (
+            <div className={activeTab === 'movies' ? 'ui-enter' : 'hidden'} aria-hidden={activeTab !== 'movies'}>
+              <CatalogGridScreen mediaType="movie" />
+            </div>
+          )}
+          {visitedTabs.has('anime') && (
+            <div className={activeTab === 'anime' ? 'ui-enter' : 'hidden'} aria-hidden={activeTab !== 'anime'}>
+              <AnimeCatalogScreen />
+            </div>
+          )}
+          {visitedTabs.has('music') && (
+            <div className={activeTab === 'music' ? 'ui-enter' : 'hidden'} aria-hidden={activeTab !== 'music'}>
+              <MusicScreen />
+            </div>
+          )}
+          {visitedTabs.has('live') && (
+            <div className={activeTab === 'live' ? 'ui-enter' : 'hidden'} aria-hidden={activeTab !== 'live'}>
+              <LiveTvScreen />
+            </div>
+          )}
+          {visitedTabs.has('search') && (
+            <div className={activeTab === 'search' ? 'ui-enter' : 'hidden'} aria-hidden={activeTab !== 'search'}>
+              <SearchScreen />
+            </div>
+          )}
+          {(visitedTabs.has('library:settings') ||
+            visitedTabs.has('library:mylist') ||
+            visitedTabs.has('library:downloads')) && (
+            <div
+              className={
+                activeTab === 'library' &&
+                (librarySubTab === 'settings' ||
+                  librarySubTab === 'mylist' ||
+                  librarySubTab === 'downloads')
+                  ? 'ui-enter'
+                  : 'hidden'
+              }
+              aria-hidden={
+                !(
+                  activeTab === 'library' &&
+                  (librarySubTab === 'settings' ||
+                    librarySubTab === 'mylist' ||
+                    librarySubTab === 'downloads')
+                )
+              }
+            >
+              <SettingsScreen />
+            </div>
+          )}
+          {visitedTabs.has('library:extensions') && (
+            <div
+              className={activeTab === 'library' && librarySubTab === 'extensions' ? 'ui-enter' : 'hidden'}
+              aria-hidden={!(activeTab === 'library' && librarySubTab === 'extensions')}
+            >
+              <ExtensionsScreen />
+            </div>
+          )}
         </React.Suspense>
       </main>
 

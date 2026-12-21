@@ -28,6 +28,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -137,8 +138,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -150,6 +153,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.LocaleListCompat
 import com.ariful.euthopiar.BuildConfig
+import com.ariful.euthopiar.R
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.AvoUserProfile
@@ -176,16 +180,13 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DecimalFormat
 
-private const val EUTHOPIAR_GITHUB_URL = "https://github.com/TheARCreactorGUY/Euthopiar"
-private const val EUTHOPIAR_RELEASES_URL = "https://github.com/TheARCreactorGUY/Euthopiar/releases"
-
 private enum class EuthopiarSettingsRoute(val title: String) {
     HOME("Settings"),
     PLAYBACK("Playback"),
     APPEARANCE("Appearance"),
     CATALOG_REGIONS("Catalog regions"),
     INTEGRATIONS("Integrations"),
-    TV_COMPANION("Euthopiar TV"),
+    TV_COMPANION("AVOPLAY TV"),
     PLUGINS("Plugins & Scrapers"),
     MY_LIST("My List"),
     HISTORY("Watch History"),
@@ -319,7 +320,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("cloudsync", "Cloud & Backup Sync Scopes", "Choose settings, watchlist, playback, playlists & addons", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.CloudSync, "supabase sync backup"),
     SettingsIndexItem("simkl", "Simkl Watchlist & History", "Live scrobbling & Plan to Watch sync", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Cable, "anime sync"),
     SettingsIndexItem("trakt", "Trakt.tv Tracking", "Scrobbling, watchlist, resume & lists sync", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Cable, "history sync"),
-    SettingsIndexItem("tvcompanion", "Euthopiar TV Companion", "Pair & control playback on Android TV", EuthopiarSettingsRoute.TV_COMPANION, Icons.Outlined.Tv, "remote cast tv"),
+    SettingsIndexItem("tvcompanion", "AVOPLAY TV Companion", "Pair & control playback on Android TV", EuthopiarSettingsRoute.TV_COMPANION, Icons.Outlined.Tv, "remote cast tv"),
     SettingsIndexItem("plugins", "Plugins & Scrapers", "Repositories, Stremio/Nuvio/CloudStream & health", EuthopiarSettingsRoute.PLUGINS, Icons.Outlined.Extension, "addons sources"),
     SettingsIndexItem("cache", "Clear Cache & Breakdown", "Artwork, player, HTTP & P2P temp files", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.CleaningServices, "storage space free"),
     SettingsIndexItem("maxcache", "Maximum Cache Limit", "Cap automatic disk cache between 250 MB and 2 GB", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Storage, "quota limit size"),
@@ -327,10 +328,9 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("downloads", "Downloads & Wi-Fi Only", "Download quality, folder & offline video list", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Download, "offline save"),
     SettingsIndexItem("downloaddir", "Download Directory", "Choose custom folder for offline video downloads", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.FolderOpen, "path sdcard location"),
     SettingsIndexItem("backup", "Export & Import Configuration", "Backup settings, profiles & providers to JSON", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.SettingsBackupRestore, "restore json"),
-    SettingsIndexItem("updates", "Application Updates", "Check releases, auto-check & pre-release channel", EuthopiarSettingsRoute.UPDATES, Icons.Outlined.SystemUpdateAlt, "version apk github"),
+    SettingsIndexItem("updates", "Application Updates", "Check releases, auto-check & pre-release channel", EuthopiarSettingsRoute.UPDATES, Icons.Outlined.SystemUpdateAlt, "version apk updates"),
     SettingsIndexItem("walkthrough", "Replay Setup Walkthrough", "Reset the interactive onboarding walkthrough", EuthopiarSettingsRoute.UPDATES, Icons.Outlined.Replay, "onboarding guide tutorial"),
-    SettingsIndexItem("support", "Support Euthopiar & Supporters", "Project support links & community supporters wall", EuthopiarSettingsRoute.ABOUT, Icons.Outlined.Groups, "donate sponsor gift"),
-    SettingsIndexItem("about", "About Euthopiar", "Build info, licenses, privacy & GitHub repo", EuthopiarSettingsRoute.ABOUT, Icons.Outlined.Info, "stack open source")
+    SettingsIndexItem("about", "About AVOPLAY", "Build info, licenses & privacy architecture", EuthopiarSettingsRoute.ABOUT, Icons.Outlined.Info, "stack open source")
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -479,8 +479,6 @@ fun SettingsScreen(
     var showLicensesDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showChangelogDialog by remember { mutableStateOf(false) }
-    var showSupportDialog by remember { mutableStateOf(false) }
-    var showSupportersDialog by remember { mutableStateOf(false) }
 
     // Providers state
     var customNameInput by remember { mutableStateOf("") }
@@ -684,7 +682,7 @@ fun SettingsScreen(
                     )
                     .using(SizeTransform(clip = false))
             },
-            label = "euthopiarSettingsRoute"
+            label = "avoSettingsRoute"
         ) { currentRoute ->
             when (currentRoute) {
                 EuthopiarSettingsRoute.HOME -> {
@@ -897,7 +895,7 @@ fun SettingsScreen(
                                 )
                                 EuthopiarHairline(hairlineColor)
                                 EuthopiarSettingsRow(
-                                    title = "Euthopiar TV",
+                                    title = "AVOPLAY TV",
                                     subtitle = "TV companion & remote pairing",
                                     icon = Icons.Outlined.Tv,
                                     accent = accent,
@@ -943,8 +941,8 @@ fun SettingsScreen(
                                 )
                                 EuthopiarHairline(hairlineColor)
                                 EuthopiarSettingsRow(
-                                    title = "About Euthopiar",
-                                    subtitle = "Build stack, licenses, privacy & GitHub",
+                                    title = "About AVOPLAY",
+                                    subtitle = "Build stack, licenses & privacy",
                                     icon = Icons.Outlined.Info,
                                     accent = accent,
                                     tileBg = controlBgColor,
@@ -959,7 +957,7 @@ fun SettingsScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "Euthopiar v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                        text = "AVOPLAY v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                         color = Color.White.copy(alpha = 0.42f),
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium
@@ -1071,7 +1069,7 @@ fun SettingsScreen(
                                 startupPrebufferSeconds = it; prefs.setStartupPrebufferSeconds(it)
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            EuthopiarSwitchRow("Animated loading overlay", "Pulsing Euthopiar loading indicator while buffering", playerLoadingAnimation, accent) {
+                            EuthopiarSwitchRow("Animated loading overlay", "Pulsing loading indicator while buffering", playerLoadingAnimation, accent) {
                                 playerLoadingAnimation = it; prefs.setPlayerLoadingAnimationEnabled(it)
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
@@ -1943,7 +1941,7 @@ fun SettingsScreen(
                                                                 runCatching {
                                                                     val req = when (debridProvider) {
                                                                         "AllDebrid" -> okhttp3.Request.Builder()
-                                                                            .url("https://api.alldebrid.com/v4/user?agent=Euthopiar&apikey=${Uri.encode(key)}")
+                                                                            .url("https://api.alldebrid.com/v4/user?agent=AVOPLAY&apikey=${Uri.encode(key)}")
                                                                             .get().build()
                                                                         "TorBox" -> okhttp3.Request.Builder()
                                                                             .url("https://api.torbox.app/v1/api/user/me")
@@ -2095,7 +2093,7 @@ fun SettingsScreen(
 
                 EuthopiarSettingsRoute.TV_COMPANION -> {
                     EuthopiarSubPageScaffold(
-                        title = "Euthopiar TV",
+                        title = "AVOPLAY TV",
                         onBack = { route = EuthopiarSettingsRoute.HOME },
                         tileBg = controlBgColor,
                         hairline = hairlineColor
@@ -2123,7 +2121,7 @@ fun SettingsScreen(
                                 subtitle = "Looks for companion receivers on local Wi-Fi",
                                 icon = Icons.Outlined.Refresh,
                                 tileBg = controlBgColor,
-                                onClick = { Toast.makeText(context, "No paired Euthopiar TV companion found on this network", Toast.LENGTH_SHORT).show() }
+                                onClick = { Toast.makeText(context, "No paired TV companion found on this network", Toast.LENGTH_SHORT).show() }
                             )
                         }
                     }
@@ -2642,7 +2640,7 @@ fun SettingsScreen(
                                 subtitle = "Save preferences, profiles, providers & playlists to JSON",
                                 icon = Icons.Outlined.FileUpload,
                                 tileBg = controlBgColor,
-                                onClick = { exportLauncher.launch("euthopiar-backup.json") }
+                                onClick = { exportLauncher.launch("avoplay-backup.json") }
                             )
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarActionRow(
@@ -2696,7 +2694,7 @@ fun SettingsScreen(
                                     contentAlignment = Alignment.Center
                                 ) { Icon(Icons.Outlined.SystemUpdateAlt, null, tint = accent, modifier = Modifier.size(24.dp)) }
                                 Column {
-                                    Text("Euthopiar v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text("AVOPLAY v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                                     Text("Build ${BuildConfig.VERSION_CODE} · ${if (preReleaseUpdates) "Pre-release channel" else "Stable channel"}", color = Color.White.copy(alpha = 0.56f), fontSize = 12.sp)
                                 }
                             }
@@ -2736,10 +2734,6 @@ fun SettingsScreen(
                             EuthopiarActionRow("Release Notes & Changelog", "View what changed in this build", Icons.Outlined.Description, controlBgColor) {
                                 showChangelogDialog = true
                             }
-                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            EuthopiarActionRow("GitHub Releases Page", "Browse historical versions and APKs", Icons.Outlined.Code, controlBgColor) {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EUTHOPIAR_RELEASES_URL))) }
-                            }
                         }
 
                         EuthopiarSectionLabel("SETUP & ONBOARDING", horizontalPadding = 2.dp)
@@ -2754,7 +2748,7 @@ fun SettingsScreen(
 
                 EuthopiarSettingsRoute.ABOUT -> {
                     EuthopiarSubPageScaffold(
-                        title = "About Euthopiar",
+                        title = "About AVOPLAY",
                         onBack = { route = EuthopiarSettingsRoute.HOME },
                         tileBg = controlBgColor,
                         hairline = hairlineColor
@@ -2765,32 +2759,25 @@ fun SettingsScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier.size(60.dp).clip(RoundedCornerShape(18.dp)).background(accent.copy(alpha = 0.2f)).border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Outlined.FavoriteBorder, null, tint = accent, modifier = Modifier.size(28.dp)) }
-                                Text("EUTHOPIAR", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
+                                Image(
+                                    painter = painterResource(id = R.drawable.avoplay_logo),
+                                    contentDescription = "AVOPLAY",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                                )
+                                Text("AVOPLAY", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
                                 Text("Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color.White.copy(alpha = 0.56f), fontSize = 12.5.sp)
-                                Text("Native Android movies, series, anime, live TV & word-synced music experience.", color = Color.White.copy(alpha = 0.68f), fontSize = 12.5.sp, textAlign = TextAlign.Center)
+                                Text("Movies, series, anime, live TV & music.", color = Color.White.copy(alpha = 0.68f), fontSize = 12.5.sp, textAlign = TextAlign.Center)
                             }
                         }
 
-                        EuthopiarSectionLabel("COMMUNITY & SOURCE", horizontalPadding = 2.dp)
+                        EuthopiarSectionLabel("APPLICATION", horizontalPadding = 2.dp)
                         EuthopiarGlassCard(surfaceCardColor, hairlineColor, Modifier.gpuStaggeredEntrance(1)) {
-                            EuthopiarActionRow("Support Euthopiar", "View official ways to support the open-source project", Icons.Outlined.FavoriteBorder, controlBgColor) {
-                                showSupportDialog = true
-                            }
-                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            EuthopiarActionRow("Supporters Wall", "Community contributors & open-source sponsors", Icons.Outlined.Groups, controlBgColor) {
-                                showSupportersDialog = true
-                            }
-                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarActionRow("Application Updates", "Check for newer releases & changelog", Icons.Outlined.SystemUpdateAlt, controlBgColor) {
                                 route = EuthopiarSettingsRoute.UPDATES
-                            }
-                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            EuthopiarActionRow("GitHub Repository", "TheARCreactorGUY/Euthopiar reference", Icons.Outlined.Code, controlBgColor) {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EUTHOPIAR_GITHUB_URL))) }
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarActionRow("Open-Source Licenses", "ExoPlayer, Jetpack Compose, Material 3, Coil, OkHttp", Icons.Outlined.Description, controlBgColor) {
@@ -2958,7 +2945,7 @@ fun SettingsScreen(
             onDismissRequest = { showResetPlaybackDialog = false },
             containerColor = Color(0xFF121217),
             title = { Text("Reset playback defaults?", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = { Text("Restores stream quality, buffer, decoder mode, aspect ratio, P2P profile, seek interval, automation toggles, and Caption Studio styling to Euthopiar defaults.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) },
+            text = { Text("Restores stream quality, buffer, decoder mode, aspect ratio, P2P profile, seek interval, automation toggles, and Caption Studio styling to defaults.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) },
             confirmButton = {
                 TextButton(onClick = {
                     prefs.resetPlaybackDefaults()
@@ -3058,7 +3045,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("• Euthopiar-style Settings hub with live search & animated transitions", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
+                    Text("• Redesigned Settings hub with live search & animated transitions", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Full Caption Studio with live preview & player wiring", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Catalog regions, App Language picker & Live Appearance preview", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Cache breakdown, P2P cleanup & JSON configuration backup/restore", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
@@ -3066,46 +3053,6 @@ fun SettingsScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showChangelogDialog = false }) { Text("Close", color = accent, fontWeight = FontWeight.Bold) } }
-        )
-    }
-
-    if (showSupportDialog) {
-        AlertDialog(
-            onDismissRequest = { showSupportDialog = false },
-            containerColor = Color(0xFF121217),
-            title = { Text("Support Euthopiar", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Euthopiar is an open-source reference project. Star the repository, submit bug reports, or contribute improvements on GitHub.",
-                    color = Color.White.copy(alpha = 0.76f),
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showSupportDialog = false
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EUTHOPIAR_GITHUB_URL))) }
-                }) { Text("Open GitHub", color = accent, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton(onClick = { showSupportDialog = false }) { Text("Close", color = Color.White.copy(alpha = 0.7f)) } }
-        )
-    }
-
-    if (showSupportersDialog) {
-        AlertDialog(
-            onDismissRequest = { showSupportersDialog = false },
-            containerColor = Color(0xFF121217),
-            title = { Text("Supporters Wall", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Thank you to everyone testing builds, submitting issues, translating languages, and contributing to open-source media streaming.",
-                    color = Color.White.copy(alpha = 0.76f),
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-            },
-            confirmButton = { TextButton(onClick = { showSupportersDialog = false }) { Text("Close", color = accent, fontWeight = FontWeight.Bold) } }
         )
     }
 }

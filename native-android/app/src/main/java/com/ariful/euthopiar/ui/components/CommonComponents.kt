@@ -330,7 +330,7 @@ fun rememberSpringTapModifier(onClick: () -> Unit, scaleDown: Float = 0.94f): Mo
 }
 
 /**
- * Euthopiar Motion Specification tokens — GPU-composited quintic deceleration curves & springs.
+ * GPU-composited quintic deceleration curves & springs.
  */
 object EuthopiarMotionTokens {
     val EaseOutQuint = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
@@ -348,19 +348,16 @@ fun Modifier.gpuStaggeredEntrance(index: Int, maxStagger: Int = 8): Modifier {
     }
     if (reduceMotion) return this
     val progress = remember { Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(index) {
-        kotlinx.coroutines.delay((index.coerceAtMost(maxStagger) * 28L))
+    androidx.compose.runtime.LaunchedEffect(Unit) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 320, easing = EuthopiarMotionTokens.EaseOutQuint)
+            animationSpec = tween(durationMillis = 190, easing = EuthopiarMotionTokens.EaseOutQuint)
         )
     }
     return this.graphicsLayer {
         val p = progress.value
         alpha = p
-        translationY = (1f - p) * 20f
-        scaleX = 0.97f + 0.03f * p
-        scaleY = 0.97f + 0.03f * p
+        translationY = (1f - p) * 10f
     }
 }
 

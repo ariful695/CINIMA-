@@ -3738,7 +3738,30 @@ const playFyUrlReachabilityCache = new Map<
   string,
   { status: 'ok' | 'dead' | 'timeout'; expiresAt: number }
 >();
+const playFyHostHealthCache = new Map<string, { ok: boolean; expiresAt: number }>();
 const playFyInlineChannelLookup = new Map<string, PlayFyParsedStream>();
+
+let curatedLiveTvCache: { channels: CuratedLiveChannelPayload[]; expiresAt: number } | null = null;
+let curatedLiveTvInflight: Promise<CuratedLiveChannelPayload[]> | null = null;
+const zileanApiCache = new Map<string, { items: unknown[]; expiresAt: number }>();
+const popcornApiCache = new Map<string, { items: unknown[]; expiresAt: number }>();
+const peerTubeApiCache = new Map<string, { items: unknown[]; expiresAt: number }>();
+
+interface CuratedLiveChannelPayload {
+  id: string;
+  name: string;
+  group: string;
+  logo?: string;
+  thumbnail?: string;
+  streamUrl: string;
+  playlistId: string;
+  playlistName: string;
+  country?: string;
+  language?: string;
+  headers?: Record<string, string>;
+  needsRemux?: boolean;
+  fallbackFeeds?: Array<{ url: string; label?: string; headers?: Record<string, string> }>;
+}
 
 function fnv1a32PlayFy(input: string, seed: number): number {
   let h = seed >>> 0;
@@ -4390,7 +4413,78 @@ async function getPlayFyCategoryChannels(category: PlayFyCategoryEntry): Promise
     const rawText = await res.text();
     const decrypted = decryptPlayFyM3uContent(rawText);
     const parsed = decrypted ? parsePlayFyM3uPlaylist(decrypted, category.title.trim(), slug) : [];
-    const capped = parsed.length > 500 ? parsed.slice(0, 500) : parsed;
+
+    // Strip expired token URLs so clients do not load stale dead links
+    const nowSec = Math.floor(Date.now() / 1000);
+    const nonExpired = parsed.filter((ch) => {
+      const m = ch.url.match(/[?&](?:e|exp|expires)=(\d{9,11})(?:&|~|$)/i);
+      if (!m) return true;
+      const exp = Number(m[1]);
+      return !(Number.isFinite(exp) && exp > 1_000_000_000 && exp < nowSec - 60);
+    });
+
+    // Probe one sample URL per unique hostname (cached 6 min) so dead 403/404/502 CDN hosts drop out
+    const hostSamples = new Map<string, PlayFyParsedStream>();
+    for (const ch of nonExpired) {
+      try {
+        const host = new URL(ch.url).hostname.toLowerCase();
+        if (host && !hostSamples.has(host)) {
+          hostSamples.set(host, ch);
+        }
+      } catch {}
+    }
+
+    const hostsToProbe: Array<[string, PlayFyParsedStream]> = [];
+    for (const [host, sample] of hostSamples.entries()) {
+      const hc = playFyHostHealthCache.get(host);
+      if (!hc || Date.now() >= hc.expiresAt) {
+        hostsToProbe.push([host, sample]);
+      }
+    }
+
+    if (hostsToProbe.length > 0) {
+      const probeWork = (async () => {
+        const subset = hostsToProbe.slice(0, 36);
+        const MAX_CONCURRENT_PROBES = 18;
+        for (let i = 0; i < subset.length; i += MAX_CONCURRENT_PROBES) {
+          const batch = subset.slice(i, i + MAX_CONCURRENT_PROBES);
+          await Promise.allSettled(
+            batch.map(async ([host, sample]) => {
+              try {
+                const status = await probePlayFyUrlReachable(
+                  sample.url,
+                  sample.headers,
+                  Boolean(sample.drm)
+                );
+                playFyHostHealthCache.set(host, {
+                  ok: status !== 'dead',
+                  expiresAt: Date.now() + (status !== 'dead' ? 6 * 60 * 1000 : 8 * 60 * 1000),
+                });
+              } catch {
+                playFyHostHealthCache.set(host, { ok: true, expiresAt: Date.now() + 90 * 1000 });
+              }
+            })
+          );
+        }
+      })();
+      await Promise.race([
+        probeWork,
+        new Promise<void>((resolve) => setTimeout(resolve, 2800)),
+      ]);
+      void probeWork.catch(() => {});
+    }
+
+    const healthy = nonExpired.filter((ch) => {
+      try {
+        const host = new URL(ch.url).hostname.toLowerCase();
+        const hc = playFyHostHealthCache.get(host);
+        return !hc || hc.ok;
+      } catch {
+        return true;
+      }
+    });
+
+    const capped = healthy.length > 500 ? healthy.slice(0, 500) : healthy;
     if (capped.length === 0 && cached && cached.items.length > 0) {
       return cached.items;
     }
@@ -4500,7 +4594,7 @@ async function probePlayFyUrlReachable(
   let status: 'ok' | 'dead' | 'timeout' = 'timeout';
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2400);
+    const timer = setTimeout(() => controller.abort(), 1600);
     let response: globalThis.Response;
     try {
       const resObj = await fetchWithSafeRedirects(targetUrl, {
@@ -4526,6 +4620,7 @@ async function probePlayFyUrlReachable(
         const fallbackRes = await fetchWithSafeRedirects(targetUrl, {
           method: 'GET',
           headers: noRangeHeaders,
+          signal: AbortSignal.timeout(1600),
         });
         if (!fallbackRes.blockedBySsrf) {
           response = fallbackRes.response;
@@ -8501,6 +8596,591 @@ async function startServer() {
     }
   });
 
+  // Verified Live TV curated M3U aggregator (Free-TV, IPTV-Org, DistroTV, Xumo, LG, FireTV) with multi-mirror fallbackFeeds
+  const loadCuratedLiveChannels = async (forceRefresh = false): Promise<CuratedLiveChannelPayload[]> => {
+    if (!forceRefresh && curatedLiveTvCache && Date.now() < curatedLiveTvCache.expiresAt) {
+      return curatedLiveTvCache.channels;
+    }
+    if (!forceRefresh && curatedLiveTvInflight) {
+      return curatedLiveTvInflight;
+    }
+
+    const work = (async (): Promise<CuratedLiveChannelPayload[]> => {
+      const SOURCES: Array<{
+        id: string;
+        name: string;
+        url: string;
+        defaultGroup: string;
+        country?: string;
+        language?: string;
+        limit: number;
+      }> = [
+        { id: 'freetv', name: 'Free-TV Global', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8', defaultGroup: 'Entertainment', limit: 180 },
+        { id: 'iptv-in', name: 'IPTV-Org India', url: 'https://iptv-org.github.io/iptv/countries/in.m3u', defaultGroup: 'India', country: 'IN', limit: 160 },
+        { id: 'iptv-bd', name: 'IPTV-Org Bangladesh', url: 'https://iptv-org.github.io/iptv/countries/bd.m3u', defaultGroup: 'Bangla', country: 'BD', language: 'bn', limit: 80 },
+        { id: 'iptv-hin', name: 'IPTV-Org Hindi', url: 'https://iptv-org.github.io/iptv/languages/hin.m3u', defaultGroup: 'Hindi', language: 'hi', limit: 140 },
+        { id: 'iptv-ben', name: 'IPTV-Org Bengali', url: 'https://iptv-org.github.io/iptv/languages/ben.m3u', defaultGroup: 'Bangla', language: 'bn', limit: 80 },
+        { id: 'iptv-sports', name: 'IPTV-Org Sports', url: 'https://iptv-org.github.io/iptv/categories/sports.m3u', defaultGroup: 'Sports', limit: 130 },
+        { id: 'iptv-news', name: 'IPTV-Org News', url: 'https://iptv-org.github.io/iptv/categories/news.m3u', defaultGroup: 'News', limit: 120 },
+        { id: 'iptv-movies', name: 'IPTV-Org Movies', url: 'https://iptv-org.github.io/iptv/categories/movies.m3u', defaultGroup: 'Movies', limit: 120 },
+        { id: 'iptv-kids', name: 'IPTV-Org Kids', url: 'https://iptv-org.github.io/iptv/categories/kids.m3u', defaultGroup: 'Kids', limit: 70 },
+        { id: 'iptv-music', name: 'IPTV-Org Music', url: 'https://iptv-org.github.io/iptv/categories/music.m3u', defaultGroup: 'Music', limit: 70 },
+        { id: 'iptv-eng', name: 'IPTV-Org English', url: 'https://iptv-org.github.io/iptv/languages/eng.m3u', defaultGroup: 'English', language: 'en', limit: 120 },
+        { id: 'distro', name: 'DistroTV', url: 'https://www.apsattv.com/distro.m3u', defaultGroup: 'Entertainment', limit: 110 },
+        { id: 'xumo', name: 'Xumo TV', url: 'https://www.apsattv.com/xumo.m3u', defaultGroup: 'Entertainment', limit: 100 },
+        { id: 'lg', name: 'LG Channels', url: 'https://www.apsattv.com/lg.m3u', defaultGroup: 'Entertainment', limit: 100 },
+        { id: 'firetv', name: 'FireTV Channels', url: 'https://www.apsattv.com/firetv.m3u', defaultGroup: 'Entertainment', limit: 80 },
+      ];
+
+      const fetchedLists = await Promise.allSettled(
+        SOURCES.map(async (src) => {
+          const res = await fetch(src.url, {
+            headers: { 'User-Agent': DEFAULT_UA, Accept: '*/*' },
+            signal: AbortSignal.timeout(6500),
+          });
+          if (!res.ok) {
+            void res.body?.cancel().catch(() => {});
+            return [] as PlayFyParsedStream[];
+          }
+          const text = await res.text();
+          if (!text.includes('#EXTINF')) return [] as PlayFyParsedStream[];
+          const parsed = parsePlayFyM3uPlaylist(text, src.defaultGroup, src.id);
+          return parsed.slice(0, src.limit).map((p) => ({
+            ...p,
+            group: src.defaultGroup === 'Sports' || src.defaultGroup === 'News' || src.defaultGroup === 'Movies' || src.defaultGroup === 'Kids' || src.defaultGroup === 'Music'
+              ? src.defaultGroup
+              : p.group || src.defaultGroup,
+            language: p.language || src.language,
+            country: src.country,
+            sourceName: src.name,
+            sourceId: src.id,
+          }));
+        })
+      );
+
+      type AnnotatedStream = PlayFyParsedStream & {
+        country?: string;
+        sourceName: string;
+        sourceId: string;
+      };
+      const allRaw: AnnotatedStream[] = [];
+      for (const r of fetchedLists) {
+        if (r.status === 'fulfilled') {
+          allRaw.push(...(r.value as AnnotatedStream[]));
+        }
+      }
+
+      // Probe unique hosts quickly so dead CDNs never ship to Live TV
+      const hostSampleMap = new Map<string, AnnotatedStream>();
+      for (const ch of allRaw) {
+        try {
+          const host = new URL(ch.url).hostname.toLowerCase();
+          if (host && !hostSampleMap.has(host)) {
+            hostSampleMap.set(host, ch);
+          }
+        } catch {}
+      }
+
+      const toProbe: Array<[string, AnnotatedStream]> = [];
+      for (const [host, sample] of hostSampleMap.entries()) {
+        const cached = playFyHostHealthCache.get(host);
+        if (!cached || Date.now() >= cached.expiresAt) {
+          toProbe.push([host, sample]);
+        }
+      }
+
+      const curatedProbeWork = (async () => {
+        const subset = toProbe.slice(0, 60);
+        const BATCH = 20;
+        for (let i = 0; i < subset.length; i += BATCH) {
+          const slice = subset.slice(i, i + BATCH);
+          await Promise.allSettled(
+            slice.map(async ([host, sample]) => {
+              try {
+                const status = await probePlayFyUrlReachable(
+                  sample.url,
+                  sample.headers,
+                  Boolean(sample.drm)
+                );
+                playFyHostHealthCache.set(host, {
+                  ok: status !== 'dead',
+                  expiresAt: Date.now() + (status !== 'dead' ? 6 * 60 * 1000 : 8 * 60 * 1000),
+                });
+              } catch {
+                playFyHostHealthCache.set(host, { ok: true, expiresAt: Date.now() + 90 * 1000 });
+              }
+            })
+          );
+        }
+      })();
+      await Promise.race([
+        curatedProbeWork,
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+      void curatedProbeWork.catch(() => {});
+
+      // Deduplicate by normalized channel name and aggregate multi-mirror fallbackFeeds
+      const byChannelKey = new Map<string, CuratedLiveChannelPayload>();
+      for (const item of allRaw) {
+        if (item.drm) continue;
+        let host = '';
+        try {
+          host = new URL(item.url).hostname.toLowerCase();
+        } catch {
+          continue;
+        }
+        const hostCache = playFyHostHealthCache.get(host);
+        if (hostCache && !hostCache.ok) continue;
+
+        const cleanTitle = item.name.replace(/\s*\((?:\d+p|hd|fhd|sd|4k)\)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+        if (!cleanTitle || cleanTitle.length < 2) continue;
+        const normKey = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (!normKey) continue;
+
+        const existing = byChannelKey.get(normKey);
+        if (!existing) {
+          byChannelKey.set(normKey, {
+            id: `curated-${item.sourceId}-${normKey.slice(0, 32)}-${byChannelKey.size}`,
+            name: cleanTitle,
+            group: item.group || 'Live TV',
+            logo: item.logo,
+            thumbnail: item.logo,
+            streamUrl: item.url,
+            playlistId: `curated-${item.sourceId}`,
+            playlistName: item.sourceName,
+            country: item.country,
+            language: item.language,
+            headers: item.headers,
+            needsRemux: item.needsRemux,
+            fallbackFeeds: [],
+          });
+        } else {
+          if (!existing.logo && item.logo) {
+            existing.logo = item.logo;
+            existing.thumbnail = item.logo;
+          }
+          const alreadyHasUrl =
+            existing.streamUrl === item.url ||
+            existing.fallbackFeeds?.some((f) => f.url === item.url);
+          if (!alreadyHasUrl && (existing.fallbackFeeds?.length || 0) < 4) {
+            existing.fallbackFeeds = existing.fallbackFeeds || [];
+            existing.fallbackFeeds.push({
+              url: item.url,
+              label: item.sourceName,
+              headers: item.headers,
+            });
+          }
+        }
+      }
+
+      const finalChannels = Array.from(byChannelKey.values()).slice(0, 750);
+      curatedLiveTvCache = {
+        channels: finalChannels,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      };
+      return finalChannels;
+    })();
+
+    curatedLiveTvInflight = work;
+    try {
+      return await work;
+    } finally {
+      curatedLiveTvInflight = null;
+    }
+  };
+
+  app.get('/api/live-tv/curated', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const force = req.query.refresh === '1';
+      const channels = await loadCuratedLiveChannels(force);
+      res.json({ ok: true, count: channels.length, channels });
+    } catch (err) {
+      res.status(200).json({
+        ok: false,
+        count: 0,
+        channels: curatedLiveTvCache?.channels || [],
+        error: err instanceof Error ? err.message : 'Failed to load curated Live TV feeds',
+      });
+    }
+  });
+
+  // PDF Provider #14 (Zilean) + #17 (Debrid Media Manager) cached torrent hash index
+  app.get('/api/providers/zilean', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const imdbId = String(req.query.imdbId || '').trim();
+    if (!/^tt\d{5,}$/i.test(imdbId)) {
+      return res.json({ ok: false, items: [] });
+    }
+    const season = req.query.season ? Number(req.query.season) : undefined;
+    const episode = req.query.episode ? Number(req.query.episode) : undefined;
+    const cacheKey = `${imdbId}:${season ?? ''}:${episode ?? ''}`;
+    const cached = zileanApiCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return res.json({ ok: true, items: cached.items });
+    }
+
+    try {
+      const params = new URLSearchParams({ imdbId });
+      if (Number.isFinite(season) && (season as number) > 0) params.set('season', String(season));
+      if (Number.isFinite(episode) && (episode as number) > 0) params.set('episode', String(episode));
+      const url = `https://zileanfortheweebs.midnightignite.me/dmm/filtered?${params.toString()}`;
+      const response = await fetch(url, {
+        headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!response.ok) {
+        return res.json({ ok: false, items: [] });
+      }
+      const rawList = (await response.json()) as Array<{
+        raw_title?: string;
+        parsed_title?: string;
+        resolution?: string;
+        size?: string | number;
+        seasons?: number[];
+        episodes?: number[];
+        languages?: string[];
+        info_hash?: string;
+        imdb_id?: string;
+      }>;
+      const items = (Array.isArray(rawList) ? rawList : [])
+        .filter((x) => Boolean(x?.info_hash && /^[a-f0-9]{40}$/i.test(x.info_hash)))
+        .slice(0, 40)
+        .map((x) => ({
+          rawTitle: x.raw_title || x.parsed_title || 'Release',
+          parsedTitle: x.parsed_title || x.raw_title || '',
+          resolution: x.resolution || '',
+          sizeBytes: Number(x.size) || 0,
+          seasons: Array.isArray(x.seasons) ? x.seasons : [],
+          episodes: Array.isArray(x.episodes) ? x.episodes : [],
+          languages: Array.isArray(x.languages) ? x.languages : [],
+          infoHash: String(x.info_hash).toLowerCase(),
+          imdbId: x.imdb_id || imdbId,
+        }));
+      zileanApiCache.set(cacheKey, { items, expiresAt: Date.now() + 5 * 60 * 1000 });
+      res.json({ ok: true, items });
+    } catch {
+      res.json({ ok: false, items: [] });
+    }
+  });
+
+  // PDF Provider #20 (Popcorn Time / fusme.link metadata & torrent API)
+  app.get('/api/providers/popcorntime', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const imdbId = String(req.query.imdbId || '').trim();
+    const mediaType = req.query.mediaType === 'tv' ? 'show' : 'movie';
+    const season = req.query.season ? Number(req.query.season) : undefined;
+    const episode = req.query.episode ? Number(req.query.episode) : undefined;
+    if (!/^tt\d{5,}$/i.test(imdbId)) {
+      return res.json({ ok: false, items: [] });
+    }
+    const cacheKey = `${mediaType}:${imdbId}:${season ?? ''}:${episode ?? ''}`;
+    const cached = popcornApiCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return res.json({ ok: true, items: cached.items });
+    }
+
+    try {
+      const url = `https://fusme.link/${mediaType}/${encodeURIComponent(imdbId)}`;
+      const response = await fetch(url, {
+        headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!response.ok) {
+        return res.json({ ok: false, items: [] });
+      }
+      const data = (await response.json()) as {
+        title?: string;
+        torrents?: Record<
+          string,
+          Record<string, { url?: string; seed?: number; peer?: number; filesize?: string; size?: number }>
+        >;
+        episodes?: Array<{
+          season?: number;
+          episode?: number;
+          title?: string;
+          torrents?: Record<string, { url?: string; seeds?: number; peers?: number; filesize?: string; provider?: string }>;
+        }>;
+      };
+
+      const items: Array<{
+        title: string;
+        quality: string;
+        language: string;
+        magnetUrl: string;
+        seeds: number;
+        filesize?: string;
+      }> = [];
+
+      if (mediaType === 'movie' && data?.torrents && typeof data.torrents === 'object') {
+        for (const [langCode, qualities] of Object.entries(data.torrents)) {
+          if (!qualities || typeof qualities !== 'object') continue;
+          for (const [qualityKey, tObj] of Object.entries(qualities)) {
+            if (!tObj?.url || !tObj.url.startsWith('magnet:')) continue;
+            items.push({
+              title: `${data.title || imdbId} (${qualityKey})`,
+              quality: qualityKey,
+              language: langCode,
+              magnetUrl: tObj.url,
+              seeds: Number(tObj.seed) || 0,
+              filesize: tObj.filesize,
+            });
+          }
+        }
+      } else if (mediaType === 'show' && Array.isArray(data?.episodes)) {
+        const matchedEps = data.episodes.filter(
+          (ep) =>
+            (!season || Number(ep.season) === season) &&
+            (!episode || Number(ep.episode) === episode)
+        );
+        for (const ep of matchedEps) {
+          if (!ep.torrents) continue;
+          for (const [qualityKey, tObj] of Object.entries(ep.torrents)) {
+            if (!tObj?.url || !tObj.url.startsWith('magnet:')) continue;
+            items.push({
+              title: `${data.title || imdbId} S${String(ep.season || 1).padStart(2, '0')}E${String(ep.episode || 1).padStart(2, '0')} (${qualityKey})`,
+              quality: qualityKey,
+              language: 'en',
+              magnetUrl: tObj.url,
+              seeds: Number(tObj.seeds) || 0,
+              filesize: tObj.filesize || tObj.provider,
+            });
+          }
+        }
+      }
+
+      items.sort((a, b) => b.seeds - a.seeds);
+      popcornApiCache.set(cacheKey, { items, expiresAt: Date.now() + 5 * 60 * 1000 });
+      res.json({ ok: true, items });
+    } catch {
+      res.json({ ok: false, items: [] });
+    }
+  });
+
+  // PDF Provider #38 (PeerTube decentralized SepiaSearch + direct MP4 file resolution)
+  app.get('/api/providers/peertube', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const query = String(req.query.query || '').trim();
+    if (query.length < 2) {
+      return res.json({ ok: false, items: [] });
+    }
+    const cacheKey = query.toLowerCase();
+    const cached = peerTubeApiCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return res.json({ ok: true, items: cached.items });
+    }
+
+    try {
+      const searchUrl = `https://search.joinpeertube.org/api/v1/search/videos?search=${encodeURIComponent(query)}&count=8&nsfw=false`;
+      const response = await fetch(searchUrl, {
+        headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) {
+        return res.json({ ok: false, items: [] });
+      }
+      const searchData = (await response.json()) as {
+        data?: Array<{
+          uuid?: string;
+          name?: string;
+          duration?: number;
+          language?: { id?: string; label?: string };
+          account?: { host?: string };
+          url?: string;
+        }>;
+      };
+      const hits = (searchData?.data || []).slice(0, 5);
+      const resolved = await Promise.allSettled(
+        hits.map(async (hit) => {
+          const host = hit.account?.host || (hit.url ? new URL(hit.url).hostname : '');
+          if (!host || !hit.uuid) return null;
+          const detailUrl = `https://${host}/api/v1/videos/${encodeURIComponent(hit.uuid)}`;
+          if (!(await assertPublicHostnameResolvesSafely(detailUrl))) return null;
+          const dRes = await fetch(detailUrl, {
+            headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
+            signal: AbortSignal.timeout(4000),
+          });
+          if (!dRes.ok) return null;
+          const detail = (await dRes.json()) as {
+            files?: Array<{
+              fileUrl?: string;
+              resolution?: { id?: number; label?: string };
+              size?: number;
+            }>;
+            streamingPlaylists?: Array<{ playlistUrl?: string }>;
+          };
+          const hlsUrl = detail.streamingPlaylists?.[0]?.playlistUrl;
+          const files = (detail.files || [])
+            .filter((f) => Boolean(f.fileUrl && /^https?:\/\//i.test(f.fileUrl)))
+            .sort((a, b) => (b.resolution?.id || 0) - (a.resolution?.id || 0));
+          const bestFile = files[0];
+          const playUrl = hlsUrl || bestFile?.fileUrl;
+          if (!playUrl) return null;
+          return {
+            title: hit.name || query,
+            host,
+            duration: hit.duration || 0,
+            language: hit.language?.label || 'English',
+            quality: bestFile?.resolution?.label || (hlsUrl ? 'Auto HLS' : 'HD'),
+            format: hlsUrl ? 'hls' : 'mp4',
+            url: playUrl,
+          };
+        })
+      );
+
+      const items = resolved
+        .filter((r): r is PromiseFulfilledResult<NonNullable<typeof r extends PromiseFulfilledResult<infer U> ? U : never>> =>
+          r.status === 'fulfilled' && Boolean(r.value)
+        )
+        .map((r) => r.value);
+
+      peerTubeApiCache.set(cacheKey, { items, expiresAt: Date.now() + 5 * 60 * 1000 });
+      res.json({ ok: true, items });
+    } catch {
+      res.json({ ok: false, items: [] });
+    }
+  });
+
+  // Self-hosted / user-configured real HTTP bridges from PDF directory: Prowlarr (#12), Jackett (#13), Jellyfin (#26), Plex (#27), Emby (#28), Orion (#31/#46), Xtream / TiviMate (#43) / IPTV Smarters (#44)
+  app.post('/api/providers/custom-bridge', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const body = (req.body || {}) as {
+        type?: 'prowlarr' | 'jackett' | 'jellyfin' | 'plex' | 'emby' | 'orion' | 'xtream';
+        baseUrl?: string;
+        apiKey?: string;
+        username?: string;
+        password?: string;
+        query?: string;
+        imdbId?: string;
+        action?: 'test' | 'search' | 'live';
+      };
+
+      const rawBase = String(body.baseUrl || '').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(rawBase) || !(await assertPublicHostnameResolvesSafely(rawBase))) {
+        return res.status(400).json({ ok: false, error: 'Valid public HTTP(S) server URL required' });
+      }
+
+      const apiKey = String(body.apiKey || '').trim();
+      const query = String(body.query || body.imdbId || '').trim();
+      const bridgeType = body.type;
+
+      if (bridgeType === 'prowlarr') {
+        const endpoint =
+          body.action === 'search' && query
+            ? `${rawBase}/api/v1/search?query=${encodeURIComponent(query)}&type=search`
+            : `${rawBase}/api/v1/system/status`;
+        const r = await fetch(endpoint, {
+          headers: { 'X-Api-Key': apiKey, 'User-Agent': DEFAULT_UA },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!r.ok) return res.json({ ok: false, error: `HTTP ${r.status}` });
+        const json = await r.json();
+        return res.json({ ok: true, items: Array.isArray(json) ? json.slice(0, 30) : [], info: json });
+      }
+
+      if (bridgeType === 'jackett') {
+        const endpoint =
+          body.action === 'search' && query
+            ? `${rawBase}/api/v2.0/indexers/all/results?apikey=${encodeURIComponent(apiKey)}&Query=${encodeURIComponent(query)}`
+            : `${rawBase}/api/v2.0/indexers/all/results?apikey=${encodeURIComponent(apiKey)}&Query=matrix`;
+        const r = await fetch(endpoint, {
+          headers: { 'User-Agent': DEFAULT_UA },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!r.ok) return res.json({ ok: false, error: `HTTP ${r.status}` });
+        const json = (await r.json()) as { Results?: unknown[] };
+        return res.json({ ok: true, items: (json.Results || []).slice(0, 30) });
+      }
+
+      if (bridgeType === 'jellyfin' || bridgeType === 'emby') {
+        const endpoint =
+          body.action === 'search' && query
+            ? `${rawBase}/Items?SearchTerm=${encodeURIComponent(query)}&Recursive=true&IncludeItemTypes=Movie,Episode&Fields=Path,MediaSources`
+            : `${rawBase}/System/Info/Public`;
+        const r = await fetch(endpoint, {
+          headers: { 'X-Emby-Token': apiKey, 'User-Agent': DEFAULT_UA },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!r.ok) return res.json({ ok: false, error: `HTTP ${r.status}` });
+        const json = (await r.json()) as { Items?: Array<{ Id?: string; Name?: string; Type?: string }> };
+        const items = (json.Items || []).slice(0, 20).map((it) => ({
+          id: it.Id,
+          title: it.Name,
+          type: it.Type,
+          streamUrl: it.Id ? `${rawBase}/Videos/${encodeURIComponent(it.Id)}/stream?static=true&api_key=${encodeURIComponent(apiKey)}` : '',
+        }));
+        return res.json({ ok: true, items, info: json });
+      }
+
+      if (bridgeType === 'plex') {
+        const endpoint =
+          body.action === 'search' && query
+            ? `${rawBase}/search?query=${encodeURIComponent(query)}`
+            : `${rawBase}/identity`;
+        const r = await fetch(endpoint, {
+          headers: {
+            'X-Plex-Token': apiKey,
+            Accept: 'application/json',
+            'User-Agent': DEFAULT_UA,
+          },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!r.ok) return res.json({ ok: false, error: `HTTP ${r.status}` });
+        const json = await r.json();
+        return res.json({ ok: true, info: json, items: [] });
+      }
+
+      if (bridgeType === 'orion') {
+        const qs = new URLSearchParams({
+          keyapp: apiKey,
+          mode: 'stream',
+          action: 'retrieve',
+          type: 'movie',
+          idimdb: query.replace(/^tt/i, ''),
+          streamtype: 'torrent,usenet,hoster',
+          limitcount: '15',
+        });
+        const endpoint = `https://api.orionoid.com/?${qs.toString()}`;
+        const r = await fetch(endpoint, { signal: AbortSignal.timeout(6000) });
+        if (!r.ok) return res.json({ ok: false, error: `HTTP ${r.status}` });
+        const json = (await r.json()) as { data?: { streams?: unknown[] }; result?: { status?: string } };
+        return res.json({ ok: json?.result?.status === 'success', items: json?.data?.streams || [] });
+      }
+
+      if (bridgeType === 'xtream') {
+        const user = encodeURIComponent(String(body.username || '').trim());
+        const pass = encodeURIComponent(String(body.password || '').trim());
+        const endpoint =
+          body.action === 'live'
+            ? `${rawBase}/player_api.php?username=${user}&password=${pass}&action=get_live_streams`
+            : `${rawBase}/player_api.php?username=${user}&password=${pass}`;
+        const r = await fetch(endpoint, {
+          headers: { 'User-Agent': DEFAULT_UA },
+          signal: AbortSignal.timeout(6500),
+        });
+        if (!r.ok) return res.json({ ok: false, error: `HTTP ${r.status}` });
+        const json = await r.json();
+        const rawStreams = Array.isArray(json) ? json.slice(0, 250) : [];
+        const channels = rawStreams.map((ch: { stream_id?: number; name?: string; stream_icon?: string; category_id?: string }) => ({
+          id: `xtream-${ch.stream_id}`,
+          name: ch.name || `Channel ${ch.stream_id}`,
+          logo: ch.stream_icon || undefined,
+          group: 'Xtream Live',
+          streamUrl: `${rawBase}/live/${user}/${pass}/${ch.stream_id}.m3u8`,
+        }));
+        return res.json({ ok: true, channels, info: Array.isArray(json) ? undefined : json });
+      }
+
+      return res.status(400).json({ ok: false, error: 'Unsupported bridge type' });
+    } catch (err) {
+      return res.json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Bridge request failed',
+      });
+    }
+  });
+
   // Unified fast concurrent service-level provider monitor across Stremio, Nuvio, CloudStream, and core endpoints
   app.post('/api/providers/health', async (req, res) => {
     interface ProviderCheckTarget {
@@ -8743,7 +9423,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/gzip');
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="euthopiar-android-studio-project.tar.gz"'
+      'attachment; filename="avoplay-android-studio-project.tar.gz"'
     );
 
     const targets = ['android'];

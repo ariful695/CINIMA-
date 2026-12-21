@@ -278,6 +278,168 @@ async function resolveFromCustomEndpoints(
   return { sources, subtitles };
 }
 
+async function resolvePdfDirectoryProviders(
+  params: StreamQueryParams,
+  effectiveType: MediaType
+): Promise<StreamSource[]> {
+  const results: StreamSource[] = [];
+  const p2pEnabled = storageService.getP2PTorrentEnabled();
+  const bridges = storageService.getCustomBridgeServers().filter((b) => b.enabled && b.type !== 'xtream');
+
+  const tasks: Promise<void>[] = [];
+
+  // PDF #38: PeerTube decentralized direct MP4/HLS streams
+  if (params.title && params.title.trim().length >= 2) {
+    const q =
+      effectiveType === 'tv' && params.seasonNumber && params.episodeNumber
+        ? `${params.title} S${String(params.seasonNumber).padStart(2, '0')}E${String(params.episodeNumber).padStart(2, '0')}`
+        : params.title;
+    tasks.push(
+      fetch(`/api/providers/peertube?query=${encodeURIComponent(q)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { ok?: boolean; items?: Array<{ title: string; quality: string; language: string; format: 'hls' | 'mp4'; url: string }> } | null) => {
+          if (!data?.ok || !Array.isArray(data.items)) return;
+          data.items.forEach((it, idx) => {
+            if (!it.url) return;
+            results.push({
+              id: `peertube-${params.tmdbId}-${idx}`,
+              providerName: 'PeerTube',
+              label: `${it.title.slice(0, 56)} · ${it.quality}`,
+              quality: it.quality || 'HD',
+              url: it.url,
+              format: it.format === 'hls' ? 'hls' : 'mp4',
+              audioLanguage: it.language || 'English',
+              isDirectPlayable: true,
+            });
+          });
+        })
+        .catch(() => {})
+    );
+  }
+
+  // PDF #14 (Zilean) + #17 (Debrid Media Manager) & PDF #20 (Popcorn Time) when P2P is active
+  if (p2pEnabled && params.imdbId && /^tt\d{5,}$/i.test(params.imdbId)) {
+    const zParams = new URLSearchParams({ imdbId: params.imdbId });
+    if (effectiveType === 'tv' && params.seasonNumber && params.episodeNumber) {
+      zParams.set('season', String(params.seasonNumber));
+      zParams.set('episode', String(params.episodeNumber));
+    }
+    tasks.push(
+      fetch(`/api/providers/zilean?${zParams.toString()}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { ok?: boolean; items?: Array<{ rawTitle: string; resolution: string; sizeBytes: number; languages: string[]; infoHash: string }> } | null) => {
+          if (!data?.ok || !Array.isArray(data.items)) return;
+          data.items.slice(0, 12).forEach((it, idx) => {
+            const sizeGb = it.sizeBytes > 0 ? `${(it.sizeBytes / (1024 * 1024 * 1024)).toFixed(2)} GB` : undefined;
+            const streamUrl = `/api/torrent/stream?infoHash=${encodeURIComponent(it.infoHash)}&title=${encodeURIComponent(it.rawTitle)}`;
+            results.push({
+              id: `zilean-dmm-${params.tmdbId}-${idx}`,
+              providerName: 'Zilean · DMM',
+              label: it.rawTitle.slice(0, 62),
+              quality: it.resolution || '1080p',
+              url: streamUrl,
+              format: 'mp4',
+              audioLanguage: it.languages?.[0] || 'English',
+              sizeLabel: sizeGb,
+              isDirectPlayable: false,
+            });
+          });
+        })
+        .catch(() => {})
+    );
+
+    const pParams = new URLSearchParams({
+      imdbId: params.imdbId,
+      mediaType: effectiveType,
+      ...(effectiveType === 'tv' && params.seasonNumber && params.episodeNumber
+        ? { season: String(params.seasonNumber), episode: String(params.episodeNumber) }
+        : {}),
+    });
+    tasks.push(
+      fetch(`/api/providers/popcorntime?${pParams.toString()}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { ok?: boolean; items?: Array<{ title: string; quality: string; language: string; magnetUrl: string; seeds: number; filesize?: string }> } | null) => {
+          if (!data?.ok || !Array.isArray(data.items)) return;
+          data.items.slice(0, 8).forEach((it, idx) => {
+            const hashMatch = it.magnetUrl.match(/btih:([a-fA-F0-9]{40}|[A-Za-z2-7]{32})/i);
+            const infoHash = hashMatch?.[1] || '';
+            if (!infoHash) return;
+            const streamUrl = `/api/torrent/stream?infoHash=${encodeURIComponent(infoHash)}&magnet=${encodeURIComponent(it.magnetUrl)}&title=${encodeURIComponent(it.title)}`;
+            results.push({
+              id: `popcorntime-${params.tmdbId}-${idx}`,
+              providerName: 'Popcorn Time',
+              label: it.title.slice(0, 62),
+              quality: it.quality || '1080p',
+              url: streamUrl,
+              format: 'mp4',
+              audioLanguage: ISO_TO_LANG_NAME[it.language] || it.language || 'English',
+              seeders: it.seeds,
+              sizeLabel: it.filesize,
+              isDirectPlayable: false,
+            });
+          });
+        })
+        .catch(() => {})
+    );
+  }
+
+  // Self-hosted bridges: Jellyfin (#26), Emby (#28), Prowlarr (#12), Jackett (#13), Orion (#31/#46)
+  for (const bridge of bridges) {
+    tasks.push(
+      fetch('/api/providers/custom-bridge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: bridge.type,
+          baseUrl: bridge.baseUrl,
+          apiKey: bridge.apiKey,
+          action: 'search',
+          query: params.title,
+          imdbId: params.imdbId,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { ok?: boolean; items?: Array<{ title?: string; Title?: string; streamUrl?: string; MagnetUri?: string; magnetUrl?: string; InfoHash?: string; Link?: string; Seeders?: number }> } | null) => {
+          if (!data?.ok || !Array.isArray(data.items)) return;
+          data.items.slice(0, 6).forEach((it, idx) => {
+            if (it.streamUrl) {
+              results.push({
+                id: `bridge-${bridge.id}-${idx}`,
+                providerName: bridge.name,
+                label: (it.title || params.title).slice(0, 60),
+                quality: '1080p',
+                url: it.streamUrl,
+                format: 'mp4',
+                audioLanguage: getDefaultAudioLanguage(params.originalLanguage),
+                isDirectPlayable: true,
+              });
+            } else if (p2pEnabled && (it.MagnetUri || it.magnetUrl || it.InfoHash)) {
+              const mag = it.MagnetUri || it.magnetUrl || '';
+              const hashMatch = mag.match(/btih:([a-fA-F0-9]{40})/i);
+              const ih = it.InfoHash || hashMatch?.[1] || '';
+              if (!ih) return;
+              results.push({
+                id: `bridge-${bridge.id}-${idx}`,
+                providerName: bridge.name,
+                label: (it.Title || it.title || params.title).slice(0, 60),
+                quality: '1080p',
+                url: `/api/torrent/stream?infoHash=${encodeURIComponent(ih)}${mag ? `&magnet=${encodeURIComponent(mag)}` : ''}`,
+                format: 'mp4',
+                audioLanguage: 'English',
+                seeders: it.Seeders,
+                isDirectPlayable: false,
+              });
+            }
+          });
+        })
+        .catch(() => {})
+    );
+  }
+
+  await Promise.allSettled(tasks);
+  return results;
+}
+
 async function resolveArchiveStreams(params: StreamQueryParams): Promise<StreamSource[]> {
   if (!params.archiveIdentifier) {
     return [];
@@ -401,7 +563,7 @@ function rankSource(
   }
 
   const isStrictHindi =
-    /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|palvio|cncverse|playimdb|animesalt|toonstream|puretoons|animelok|animedekho/i.test(meta);
+    /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|cncverse|playimdb|animesalt|toonstream|puretoons|animelok|animedekho/i.test(meta);
   if (isStrictHindi) {
     score -= isP2P ? 6.0 : 15.0;
   } else if (preferredRegex && preferredRegex.test(meta)) {
@@ -545,6 +707,7 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
     let dejavuRes: StreamResolutionResult = { sources: [], subtitles: [] };
     let bengaliSources: StreamSource[] = [];
     let officialEpisodeSources: StreamSource[] = [];
+    let pdfDirectorySources: StreamSource[] = [];
     let settled = false;
 
     let episodeMapping: EpisodeMappingResult | null = null;
@@ -569,6 +732,7 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
           stripDisallowed(bengaliSources),
           stripDisallowed(nuvioSources),
           stripDisallowed(stremioSources),
+          stripDisallowed(pdfDirectorySources),
           stripDisallowed(officialEpisodeSources),
           stripDisallowed(dejavuRes.sources),
           stripDisallowed(customRes.sources),
@@ -724,6 +888,17 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
               })
               .catch(() => {});
           })()
+        : Promise.resolve(),
+
+      !isCustomBengaliOnly
+        ? resolvePdfDirectoryProviders(params, effectiveType)
+            .then((res) => {
+              if (res.length > 0) {
+                pdfDirectorySources = res;
+                emitProgress();
+              }
+            })
+            .catch(() => {})
         : Promise.resolve(),
     ]);
 

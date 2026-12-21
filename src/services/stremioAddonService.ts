@@ -778,7 +778,7 @@ export const stremioAddonService = {
         }
       };
 
-      const isDirectCorsFriendly = /cncverse|plavio|palvio|desitvhub|raghav-sources/i.test(endpointUrl);
+      const isDirectCorsFriendly = /cncverse|plavio|desitvhub|raghav-sources/i.test(endpointUrl);
       const timeoutMs = isSlowAddon ? 15500 : 10500;
       if (isDirectCorsFriendly) {
         // PlavioHD, CNCVerse, DesiFlix & Raghav support direct CORS (*): bypass Render proxy latency & 429 limits first
@@ -802,7 +802,7 @@ export const stremioAddonService = {
           const [, manifestQuery] = (addon.manifestUrl || '').split('?');
           const cleanBase = addon.baseUrl.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/+$/, '');
           const addonHint = `${addon.manifestUrl || ''} ${addon.name || ''}`;
-          const isPlavio = /plavio|palvio/i.test(addonHint);
+          const isPlavio = /plavio/i.test(addonHint);
           const isPlavioOrCnc = isPlavio || /cncverse/i.test(addonHint);
           const usesImdb = isPlavio || shouldUseImdbNumberingForStremioAddon(addonHint);
           const tmdbFallbackSeg =
@@ -842,7 +842,7 @@ export const stremioAddonService = {
           if (
             params.mediaType === 'tv' &&
             episodeMapping?.differsFromTmdb &&
-            /plavio|palvio|hdhub|cncverse/i.test(addonHint)
+            /plavio|hdhub|cncverse/i.test(addonHint)
           ) {
             const explicitImdbCount = streams.filter((st) => {
               const fn = st.behaviorHints?.filename || '';

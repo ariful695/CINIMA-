@@ -23,7 +23,9 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   NUVIO_PLUGIN_REPOS,
   NuvioDirectoryRepo,
+  PdfAlternativeEntry,
   STREMIO_ADDONS_NET_DIRECTORY,
+  STREAMING_ALTERNATIVES_DIRECTORY,
   StremioNetDirectoryAddon,
 } from '../data/nuvioAndStremioCatalog';
 import {
@@ -32,12 +34,18 @@ import {
   UnifiedLiveSource,
 } from '../services/liveTvAddonService';
 import { InstalledNuvioRepo, nuvioService } from '../services/nuvioService';
+import { storageService } from '../services/storageService';
 import { normalizeStremioUrlKey } from '../services/stremioAddonService';
 import { ProviderHealthEntry, useAppState } from '../state/AppContext';
-import { CloudStreamRepository, StremioAddonConfig } from '../types/media';
-import { TokenCreditStatusBadge } from './TokenCreditStatusBadge';
+import {
+  CloudStreamRepository,
+  CustomBridgeServer,
+  CustomBridgeType,
+  StremioAddonConfig,
+} from '../types/media';
+import { resolveApiUrl } from '../utils/apiBase';
 
-type DirectoryTab = 'cloudstream' | 'nuvio' | 'stremio' | 'live';
+type DirectoryTab = 'cloudstream' | 'nuvio' | 'stremio' | 'live' | 'directory';
 type StremioCategoryTab =
   | 'All'
   | 'Streams'
@@ -107,6 +115,22 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
   const [nuvioPluginHealth, setNuvioPluginHealth] = useState<Record<string, 'ok' | 'error'>>({});
   const [checkingNuvioScrapers, setCheckingNuvioScrapers] = useState(false);
   const [nuvioScraperError, setNuvioScraperError] = useState<string | null>(null);
+
+  // Providers (46) & Self-Hosted Bridge state
+  const [directoryCategory, setDirectoryCategory] = useState<
+    'All' | PdfAlternativeEntry['category']
+  >('All');
+  const [customBridges, setCustomBridges] = useState<CustomBridgeServer[]>(() =>
+    storageService.getCustomBridgeServers()
+  );
+  const [bridgeType, setBridgeType] = useState<CustomBridgeType>('prowlarr');
+  const [bridgeName, setBridgeName] = useState('');
+  const [bridgeBaseUrl, setBridgeBaseUrl] = useState('');
+  const [bridgeApiKey, setBridgeApiKey] = useState('');
+  const [bridgeUsername, setBridgeUsername] = useState('');
+  const [bridgePassword, setBridgePassword] = useState('');
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+  const [bridgeStatus, setBridgeStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const hasAutoPingedRef = useRef(false);
 
@@ -500,6 +524,74 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
     );
   }, [searchQuery]);
 
+  const filteredDirectoryEntries = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return STREAMING_ALTERNATIVES_DIRECTORY.filter((entry) => {
+      const catOk = directoryCategory === 'All' || entry.category === directoryCategory;
+      const qOk =
+        !q ||
+        entry.name.toLowerCase().includes(q) ||
+        entry.category.toLowerCase().includes(q) ||
+        entry.url.toLowerCase().includes(q) ||
+        String(entry.num) === q;
+      return catOk && qOk;
+    });
+  }, [directoryCategory, searchQuery]);
+
+  const handleSaveBridge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawUrl = bridgeBaseUrl.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(rawUrl)) {
+      setBridgeStatus({ ok: false, msg: 'Enter a valid http:// or https:// server URL.' });
+      return;
+    }
+    setBridgeBusy(true);
+    setBridgeStatus(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/providers/custom-bridge'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: bridgeType,
+          baseUrl: rawUrl,
+          apiKey: bridgeApiKey.trim() || undefined,
+          username: bridgeUsername.trim() || undefined,
+          password: bridgePassword.trim() || undefined,
+          action: 'test',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!data.ok) {
+        setBridgeStatus({ ok: false, msg: data.error || 'Could not reach server.' });
+        return;
+      }
+      const label = bridgeName.trim() || `${bridgeType.toUpperCase()} Server`;
+      const server: CustomBridgeServer = {
+        id: `${bridgeType}-${Date.now()}`,
+        type: bridgeType,
+        name: label,
+        baseUrl: rawUrl,
+        apiKey: bridgeApiKey.trim() || undefined,
+        username: bridgeUsername.trim() || undefined,
+        password: bridgePassword.trim() || undefined,
+        enabled: true,
+      };
+      const updated = storageService.addCustomBridgeServer(server);
+      setCustomBridges(updated);
+      setBridgeName('');
+      setBridgeBaseUrl('');
+      setBridgeApiKey('');
+      setBridgeUsername('');
+      setBridgePassword('');
+      setBridgeStatus({ ok: true, msg: `Connected & saved ${label}.` });
+      notify(`Connected ${label}`);
+    } catch {
+      setBridgeStatus({ ok: false, msg: 'Connection failed. Check server URL & CORS.' });
+    } finally {
+      setBridgeBusy(false);
+    }
+  };
+
   const handleProbeSingleLive = async (source: UnifiedLiveSource) => {
     setLiveProbeMap((prev) => ({
       ...prev,
@@ -585,7 +677,6 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      <TokenCreditStatusBadge />
       {/* Notifications */}
       <AnimatePresence>
         {successMsg && (
@@ -629,38 +720,27 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
             </div>
           )}
           <div>
-            <h1 className="font-display text-2xl font-bold tracking-tight text-white flex items-center gap-2 flex-wrap">
-              <span>
-                {directoryTab === 'cloudstream' && selectedRepo
-                  ? selectedRepo.name
-                  : directoryTab === 'nuvio' && selectedNuvioRepo
-                  ? selectedNuvioRepo.name
-                  : 'Extensions & Add-ons'}
-              </span>
-              {!isInsideDetail && (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                  {directoryTab === 'cloudstream'
-                    ? 'cloudstreamrepo.com'
-                    : directoryTab === 'nuvio'
-                    ? 'nuvioplugin.com'
-                    : directoryTab === 'live'
-                    ? 'Stremio Live & Sports'
-                    : 'stremio-addons.net'}
-                </span>
-              )}
+            <h1 className="font-display text-2xl font-bold tracking-tight text-white">
+              {directoryTab === 'cloudstream' && selectedRepo
+                ? selectedRepo.name
+                : directoryTab === 'nuvio' && selectedNuvioRepo
+                ? selectedNuvioRepo.name
+                : 'Extensions & Add-ons'}
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
               {directoryTab === 'cloudstream' && selectedRepo
-                ? `${selectedRepo.providers.length} total providers • ${selectedRepo.downloadedCount} downloaded`
+                ? `${selectedRepo.providers.length} providers • ${selectedRepo.downloadedCount} installed`
                 : directoryTab === 'nuvio' && selectedNuvioRepo
-                ? `${selectedNuvioRepo.plugins.length} live Nuvio plugins by ${selectedNuvioRepo.author}`
+                ? `${selectedNuvioRepo.plugins.length} plugins by ${selectedNuvioRepo.author}`
                 : directoryTab === 'cloudstream'
-                ? `${repositories.length} CloudStream repos • ${totalProviders} plugins`
+                ? `${repositories.length} repos • ${totalProviders} plugins`
                 : directoryTab === 'nuvio'
-                ? `${combinedNuvioRepos.length} Nuvio repos • ${totalNuvioPluginCount} live scrapers (${installedNuvioRepos.filter((r) => r.enabled).length} active)`
+                ? `${combinedNuvioRepos.length} repos • ${totalNuvioPluginCount} scrapers`
                 : directoryTab === 'live'
-                ? `${unifiedLiveSources.filter((s) => s.enabled).length} active sources · ${directoryLiveStremioAddons.length} Live add-ons`
-                : `${pureStremioAddons.filter((a) => a.enabled).length} active installed • ${STREMIO_ADDONS_NET_DIRECTORY.length} catalog add-ons`}
+                ? `${unifiedLiveSources.filter((s) => s.enabled).length} active Live TV sources`
+                : directoryTab === 'directory'
+                ? `${STREAMING_ALTERNATIVES_DIRECTORY.length} providers & ${customBridges.length} connected bridges`
+                : `${pureStremioAddons.filter((a) => a.enabled).length} active • ${STREMIO_ADDONS_NET_DIRECTORY.length} add-ons`}
             </p>
           </div>
         </div>
@@ -893,6 +973,28 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
             <Tv className="relative z-10 h-3.5 w-3.5" />
             <span className="relative z-10">Live TV ({unifiedLiveSources.length})</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDirectoryTab('directory');
+              setSearchQuery('');
+            }}
+            className={`relative min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ui-tactile ${
+              directoryTab === 'directory'
+                ? 'border-amber-500 text-white shadow-md'
+                : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
+            }`}
+          >
+            {directoryTab === 'directory' && (
+              <motion.span
+                layoutId="ext-directory-liquid"
+                transition={{ type: 'spring', stiffness: 350, damping: 26 }}
+                className="absolute inset-0 rounded-xl bg-amber-600 shadow-md shadow-amber-600/30"
+              />
+            )}
+            <Sparkles className="relative z-10 h-3.5 w-3.5" />
+            <span className="relative z-10">Providers ({STREAMING_ALTERNATIVES_DIRECTORY.length})</span>
+          </button>
         </div>
       )}
 
@@ -905,14 +1007,16 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder={
             directoryTab === 'nuvio'
-              ? 'Search Nuvio repos or plugins (e.g. Yoru, 4KHDHub, UHDMovies, Spidey, MovieBox)...'
+              ? 'Search Nuvio repos or plugins...'
               : directoryTab === 'stremio'
-              ? 'Search installed or 180+ Stremio add-ons (e.g. Torrentio, Peerflix, StremThru, USA TV)...'
+              ? 'Search Stremio add-ons...'
               : directoryTab === 'live'
-              ? 'Search CricFy Sports or Live TV & Sports add-ons...'
+              ? 'Search Live TV sources...'
+              : directoryTab === 'directory'
+              ? 'Search 46 providers (Zilean, Popcorn Time, PeerTube, Jellyfin, Orion...)...'
               : selectedRepo
-              ? `Search within ${selectedRepo.name} (${selectedRepo.providers.length} plugins)...`
-              : 'Search CloudStream repositories or plugins (e.g. Phisher, MultiMovies, HDhub4u)...'
+              ? `Search within ${selectedRepo.name}...`
+              : 'Search CloudStream repositories...'
           }
           className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-black/40 border border-white/[0.12] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
         />
@@ -1698,6 +1802,266 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: STREAMING ALTERNATIVES DIRECTORY (46) & SELF-HOSTED BRIDGES */}
+      {directoryTab === 'directory' && (
+        <div className="space-y-6 ui-enter">
+          {/* Self-Hosted Server Bridge Connector */}
+          <form
+            onSubmit={(e) => void handleSaveBridge(e)}
+            className="rounded-2xl liquid-glass border border-amber-500/25 p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Self-Hosted Bridge Connector</h2>
+                <p className="text-xs text-slate-400">
+                  Connect Prowlarr, Jackett, Jellyfin, Plex, Emby, Orion, or Xtream IPTV
+                </p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold w-fit">
+                {customBridges.length} connected
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <select
+                aria-label="Bridge Type"
+                value={bridgeType}
+                onChange={(e) => setBridgeType(e.target.value as CustomBridgeType)}
+                className="min-h-[42px] px-3.5 rounded-xl bg-[#0D111C] border border-white/[0.12] text-xs font-medium text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                <option value="prowlarr">Prowlarr (#12)</option>
+                <option value="jackett">Jackett (#13)</option>
+                <option value="jellyfin">Jellyfin (#26)</option>
+                <option value="plex">Plex (#27)</option>
+                <option value="emby">Emby (#28)</option>
+                <option value="orion">Orionoid (#31/#46)</option>
+                <option value="xtream">Xtream IPTV (#43/#44)</option>
+              </select>
+              <input
+                type="text"
+                value={bridgeName}
+                onChange={(e) => setBridgeName(e.target.value)}
+                placeholder="Label (optional)"
+                className="min-h-[42px] px-3.5 rounded-xl bg-black/40 border border-white/[0.12] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+              <input
+                type="url"
+                value={bridgeBaseUrl}
+                onChange={(e) => setBridgeBaseUrl(e.target.value)}
+                placeholder="https://server.example.com"
+                className="min-h-[42px] px-3.5 rounded-xl bg-black/40 border border-white/[0.12] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-tabular sm:col-span-2"
+              />
+              {bridgeType === 'xtream' ? (
+                <>
+                  <input
+                    type="text"
+                    value={bridgeUsername}
+                    onChange={(e) => setBridgeUsername(e.target.value)}
+                    placeholder="Username"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-black/40 border border-white/[0.12] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                  <input
+                    type="password"
+                    value={bridgePassword}
+                    onChange={(e) => setBridgePassword(e.target.value)}
+                    placeholder="Password"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-black/40 border border-white/[0.12] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </>
+              ) : (
+                <input
+                  type="password"
+                  value={bridgeApiKey}
+                  onChange={(e) => setBridgeApiKey(e.target.value)}
+                  placeholder="API Key / Token"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-black/40 border border-white/[0.12] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 sm:col-span-2"
+                />
+              )}
+              <button
+                type="submit"
+                disabled={bridgeBusy}
+                className="ui-tactile min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-semibold text-white inline-flex items-center justify-center gap-2 sm:col-span-2"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{bridgeBusy ? 'Testing...' : 'Test & Connect Server'}</span>
+              </button>
+            </div>
+
+            {bridgeStatus && (
+              <p className={`text-xs font-medium ${bridgeStatus.ok ? 'text-emerald-300' : 'text-red-300'}`}>
+                {bridgeStatus.msg}
+              </p>
+            )}
+
+            {customBridges.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.08]">
+                {customBridges.map((srv) => (
+                  <div
+                    key={srv.id}
+                    className="rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white truncate">
+                        {srv.name}{' '}
+                        <span className="text-[10px] uppercase text-amber-300">{srv.type}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate font-mono-tabular">{srv.baseUrl}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setCustomBridges(storageService.toggleCustomBridgeServer(srv.id, !srv.enabled))}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border ${
+                          srv.enabled
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                            : 'bg-white/5 text-slate-400 border-white/15'
+                        }`}
+                      >
+                        {srv.enabled ? 'On' : 'Off'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomBridges(storageService.removeCustomBridgeServer(srv.id))}
+                        aria-label={`Remove ${srv.name}`}
+                        className="h-7 w-7 rounded-lg bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-300 flex items-center justify-center"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+
+          {/* Category Filter Chips */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {(
+              [
+                'All',
+                'Streaming App',
+                'Scraper & Indexer',
+                'Debrid & P2P',
+                'Media Server',
+                'Live TV & IPTV',
+              ] as const
+            ).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setDirectoryCategory(cat)}
+                className={`min-h-[36px] px-3.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  directoryCategory === cat
+                    ? 'bg-amber-600 text-white shadow-md'
+                    : 'bg-black/30 hover:bg-white/[0.08] text-slate-300 border border-white/[0.08]'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* 46-Entry Directory Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {filteredDirectoryEntries.map((entry) => {
+              const manifestKey = entry.manifestUrl ? normalizeStremioUrlKey(entry.manifestUrl) : '';
+              const installed = manifestKey ? installedByManifest.get(manifestKey) : undefined;
+              return (
+                <div
+                  key={`pdf-alt-${entry.num}`}
+                  className="perf-row live-glass-card rounded-2xl liquid-glass border border-white/[0.10] p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono-tabular text-slate-400">#{entry.num}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          entry.kind === 'builtin'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : entry.kind === 'stremio'
+                            ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                            : entry.kind === 'bridge'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : 'bg-white/[0.06] text-slate-300 border-white/10'
+                        }`}
+                      >
+                        {entry.kind === 'builtin'
+                          ? 'Built-in Live'
+                          : entry.kind === 'stremio'
+                          ? 'Stremio Ready'
+                          : entry.kind === 'bridge'
+                          ? 'Server Bridge'
+                          : entry.category}
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-semibold text-white truncate">{entry.name}</h3>
+                    <p className="text-[11px] text-slate-400 truncate font-mono-tabular">{entry.url}</p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {entry.manifestUrl && (
+                      installed ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleStremioAddon(installed.id, !installed.enabled)}
+                          className={`min-h-[34px] px-3 rounded-lg text-[11px] font-semibold border transition-colors ${
+                            installed.enabled
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                              : 'bg-white/5 text-slate-400 border-white/15'
+                          }`}
+                        >
+                          {installed.enabled ? 'Active' : 'Paused'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={installingAddonSlug === `pdf-${entry.num}`}
+                          onClick={() =>
+                            void handleInstallStremioFromDir({
+                              id: `pdf-stremio-${entry.num}`,
+                              slug: `pdf-${entry.num}`,
+                              name: entry.name,
+                              manifestUrl: entry.manifestUrl as string,
+                              description: entry.category,
+                              logo: '',
+                              category: 'Streams',
+                            })
+                          }
+                          className="min-h-[34px] px-3 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-60 text-[11px] font-semibold text-white transition-colors"
+                        >
+                          {installingAddonSlug === `pdf-${entry.num}` ? 'Adding...' : 'Install Add-on'}
+                        </button>
+                      )
+                    )}
+                    {entry.bridgeType && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBridgeType(entry.bridgeType as CustomBridgeType);
+                          setBridgeName(entry.name);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/35 text-[11px] font-semibold text-amber-200 transition-colors"
+                      >
+                        Configure
+                      </button>
+                    )}
+                    <a
+                      href={entry.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[34px] px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-medium text-slate-200 inline-flex items-center transition-colors ml-auto"
+                    >
+                      Site
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

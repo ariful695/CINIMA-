@@ -853,7 +853,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const lastResumeAttemptAtRef = useRef<number>(0);
   const resumeSeekAttemptsRef = useRef<number>(0);
   const prematureReconnectCountRef = useRef<number>(0);
-  const seekFeedbackTimerRef = useRef<number | null>(null);
+  const leftSeekTimerRef = useRef<number | null>(null);
+  const rightSeekTimerRef = useRef<number | null>(null);
   const lastUiTimeUpdateRef = useRef<number>(0);
   const lastTimeAdvancementMsRef = useRef<number>(Date.now());
   const lastKnownVideoCurTimeRef = useRef<number>(-1);
@@ -892,8 +893,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const [streamError, setStreamError] = useState<string | null>(null);
   const [liveSwitchToast, setLiveSwitchToast] = useState<string | null>(null);
   const [resumedNoticeTime, setResumedNoticeTime] = useState<number | null>(null);
-  const [seekFeedback, setSeekFeedback] = useState<{
-    dir: 'back' | 'forward';
+  const [leftSeekFeedback, setLeftSeekFeedback] = useState<{
+    amount: number;
+    key: number;
+  } | null>(null);
+  const [rightSeekFeedback, setRightSeekFeedback] = useState<{
     amount: number;
     key: number;
   } | null>(null);
@@ -1007,7 +1011,39 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       return;
     }
 
-    const baseList = [session.liveChannel, ...(session.fallbackFeeds || [])];
+    const rawList = [session.liveChannel, ...(session.fallbackFeeds || [])];
+    const baseList: LiveChannel[] = [];
+    const seenBaseUrls = new Set<string>();
+    for (const ch of rawList) {
+      if (!ch) continue;
+      if (ch.streamUrl && !seenBaseUrls.has(ch.streamUrl)) {
+        seenBaseUrls.add(ch.streamUrl);
+        baseList.push(ch);
+      } else if (!ch.streamUrl) {
+        baseList.push(ch);
+      }
+      if (Array.isArray(ch.fallbackFeeds)) {
+        ch.fallbackFeeds.forEach((fb, fbIdx) => {
+          const fbUrl = (fb?.url || '').trim();
+          if (!fbUrl || seenBaseUrls.has(fbUrl)) return;
+          seenBaseUrls.add(fbUrl);
+          baseList.push({
+            ...ch,
+            id: `${ch.id}-mirror-${fbIdx}`,
+            streamUrl: fbUrl,
+            playlistName: fb.label || ch.playlistName,
+            headers: fb.headers || ch.headers,
+            streamFormat: /\.mpd(\?|$)/i.test(fbUrl)
+              ? 'dash'
+              : /\.(mp4|mkv|webm)(\?|$)/i.test(fbUrl)
+              ? 'mp4'
+              : 'hls',
+            stremioMeta: undefined,
+            fallbackFeeds: undefined,
+          });
+        });
+      }
+    }
     const directReady = baseList.filter(
       (ch) =>
         Boolean(ch?.streamUrl) &&
@@ -1151,10 +1187,35 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
   const liveFeedsList = useMemo(() => {
     if (!isLive || !session.liveChannel) return [];
+    const expandedFallback: LiveChannel[] = [];
+    for (const ch of [session.liveChannel, ...(session.fallbackFeeds || [])]) {
+      if (!ch) continue;
+      expandedFallback.push(ch);
+      if (Array.isArray(ch.fallbackFeeds)) {
+        ch.fallbackFeeds.forEach((fb, fbIdx) => {
+          const fbUrl = (fb?.url || '').trim();
+          if (!fbUrl) return;
+          expandedFallback.push({
+            ...ch,
+            id: `${ch.id}-mirror-${fbIdx}`,
+            streamUrl: fbUrl,
+            playlistName: fb.label || ch.playlistName,
+            headers: fb.headers || ch.headers,
+            streamFormat: /\.mpd(\?|$)/i.test(fbUrl)
+              ? 'dash'
+              : /\.(mp4|mkv|webm)(\?|$)/i.test(fbUrl)
+              ? 'mp4'
+              : 'hls',
+            stremioMeta: undefined,
+            fallbackFeeds: undefined,
+          });
+        });
+      }
+    }
     const sourcePool =
       resolvedLiveFeeds.length > 0
         ? resolvedLiveFeeds
-        : [session.liveChannel, ...(session.fallbackFeeds || [])];
+        : expandedFallback;
     const seen = new Set<string>();
     const list = sourcePool.filter((ch) => {
       if (!ch?.streamUrl || ch.streamUrl.startsWith('stremio-lazy://')) return false;
@@ -3620,17 +3681,32 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     (delta: number) => {
       const current = getAbsolutePlaybackPosition();
       seekToSeconds(current + delta);
-      if (seekFeedbackTimerRef.current !== null) {
-        window.clearTimeout(seekFeedbackTimerRef.current);
+      const stepAbs = Math.abs(delta);
+      if (delta < 0) {
+        if (leftSeekTimerRef.current !== null) {
+          window.clearTimeout(leftSeekTimerRef.current);
+        }
+        setRightSeekFeedback(null);
+        setLeftSeekFeedback((prev) => ({
+          amount: (prev ? prev.amount : 0) + stepAbs,
+          key: Date.now(),
+        }));
+        leftSeekTimerRef.current = window.setTimeout(() => {
+          setLeftSeekFeedback(null);
+        }, 680);
+      } else {
+        if (rightSeekTimerRef.current !== null) {
+          window.clearTimeout(rightSeekTimerRef.current);
+        }
+        setLeftSeekFeedback(null);
+        setRightSeekFeedback((prev) => ({
+          amount: (prev ? prev.amount : 0) + stepAbs,
+          key: Date.now(),
+        }));
+        rightSeekTimerRef.current = window.setTimeout(() => {
+          setRightSeekFeedback(null);
+        }, 680);
       }
-      setSeekFeedback({
-        dir: delta < 0 ? 'back' : 'forward',
-        amount: Math.abs(delta),
-        key: Date.now(),
-      });
-      seekFeedbackTimerRef.current = window.setTimeout(() => {
-        setSeekFeedback(null);
-      }, 650);
     },
     [getAbsolutePlaybackPosition, seekToSeconds]
   );
@@ -4682,23 +4758,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         </div>
       )}
 
-      {/* Tactile Seek Feedback Toast (-10s / +10s) */}
-      {seekFeedback && !streamError && (
+      {/* Isolated Left Rewind Seek Feedback (-Xs) */}
+      {leftSeekFeedback && !streamError && (
         <div
-          key={seekFeedback.key}
-          className="ui-pop pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-24 z-30 px-4 py-2 rounded-2xl bg-[#0E121C]/92 border border-white/15 flex items-center gap-2 text-xs font-mono-tabular font-bold text-white shadow-2xl"
+          key={`left-${leftSeekFeedback.key}`}
+          className="ui-seek-left pointer-events-none absolute top-1/2 left-[8%] sm:left-[14%] -translate-y-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[#0E121C]/92 border border-white/15 flex items-center gap-2 text-xs font-mono-tabular font-bold text-white shadow-2xl"
         >
-          {seekFeedback.dir === 'back' ? (
-            <>
-              <RotateCcw className="h-4 w-4 text-white" />
-              <span>-{seekFeedback.amount}s</span>
-            </>
-          ) : (
-            <>
-              <span>+{seekFeedback.amount}s</span>
-              <RotateCw className="h-4 w-4 text-white" />
-            </>
-          )}
+          <RotateCcw className="h-4 w-4 text-white" />
+          <span>-{leftSeekFeedback.amount}s</span>
+        </div>
+      )}
+
+      {/* Isolated Right Forward Seek Feedback (+Xs) */}
+      {rightSeekFeedback && !streamError && (
+        <div
+          key={`right-${rightSeekFeedback.key}`}
+          className="ui-seek-right pointer-events-none absolute top-1/2 right-[8%] sm:right-[14%] -translate-y-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[#0E121C]/92 border border-white/15 flex items-center gap-2 text-xs font-mono-tabular font-bold text-white shadow-2xl"
+        >
+          <span>+{rightSeekFeedback.amount}s</span>
+          <RotateCw className="h-4 w-4 text-white" />
         </div>
       )}
 

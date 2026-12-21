@@ -9,6 +9,7 @@ import {
   StremioManifest,
 } from '../types/media';
 import { normalizeStremioUrlKey, stremioAddonService } from './stremioAddonService';
+import { iptvOrgService } from './iptvOrgService';
 import { sanitizeSourceDisplayName } from '../utils/streamFilters';
 
 export type UnifiedLiveSourceKind = 'stremio-live';
@@ -1026,8 +1027,13 @@ export const liveTvAddonService = {
       streams?: RawStremioStream[];
     };
 
-    await Promise.allSettled(
-      enabledLiveAddons.map(async (addon, addonIdx) => {
+    const curatedPromise = iptvOrgService
+      .fetchRegionChannels(undefined, false)
+      .catch(() => ({ channels: [] as LiveChannel[] }));
+
+    await Promise.allSettled([
+      curatedPromise,
+      ...enabledLiveAddons.map(async (addon, addonIdx) => {
         try {
           const rawCleanLabel = addon.name.replace(/^[^\p{L}\p{N}]+/u, '').trim() || addon.name;
           const cleanAddonLabel = sanitizeSourceDisplayName(rawCleanLabel, 'Broadcast Source');
@@ -1316,8 +1322,10 @@ export const liveTvAddonService = {
           }
 
           if (addonChannels.length === 0 && targetCatalogs.length > 0) {
-            errors[cleanAddonLabel] =
-              catalogFailReasons[0] || `${cleanAddonLabel} returned 0 playable channels.`;
+            if (!isCricfy) {
+              errors[cleanAddonLabel] =
+                catalogFailReasons[0] || `${cleanAddonLabel} returned 0 playable channels.`;
+            }
             return;
           }
 
@@ -1325,15 +1333,38 @@ export const liveTvAddonService = {
         } catch (err) {
           const rawCleanLabel = addon.name.replace(/^[^\p{L}\p{N}]+/u, '').trim() || addon.name;
           const cleanAddonLabel = sanitizeSourceDisplayName(rawCleanLabel, 'Broadcast Source');
-          errors[cleanAddonLabel] =
-            err instanceof Error ? err.message : `Failed to load ${cleanAddonLabel}`;
+          if (!isCricfyAddonConfig(addon)) {
+            errors[cleanAddonLabel] =
+              err instanceof Error ? err.message : `Failed to load ${cleanAddonLabel}`;
+          }
         }
-      })
-    );
+      }),
+    ]);
 
     for (const batch of perAddonChannels) {
       if (batch.length > 0) {
         channels.push(...batch);
+      }
+    }
+
+    const curatedOutcome = await curatedPromise;
+    if (curatedOutcome.channels.length > 0) {
+      for (const ch of curatedOutcome.channels) {
+        channels.push(ch);
+        if (ch.fallbackFeeds && ch.fallbackFeeds.length > 0) {
+          for (let fIdx = 0; fIdx < ch.fallbackFeeds.length; fIdx++) {
+            const fb = ch.fallbackFeeds[fIdx];
+            if (!fb?.url || fb.url === ch.streamUrl) continue;
+            channels.push({
+              ...ch,
+              id: `${ch.id}-fb${fIdx}`,
+              streamUrl: fb.url,
+              playlistName: fb.label || ch.playlistName,
+              headers: fb.headers || ch.headers,
+              fallbackFeeds: undefined,
+            });
+          }
+        }
       }
     }
 

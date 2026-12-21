@@ -2819,3 +2819,63 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
     "category": "Music"
   }
 ];
+
+export interface PdfAlternativeEntry {
+  num: number;
+  name: string;
+  url: string;
+  kind: 'builtin' | 'stremio' | 'bridge' | 'reference';
+  category: 'Streaming App' | 'Scraper & Indexer' | 'Debrid & P2P' | 'Media Server' | 'Live TV & IPTV';
+  manifestUrl?: string;
+  bridgeType?: 'prowlarr' | 'jackett' | 'jellyfin' | 'plex' | 'emby' | 'orion' | 'xtream';
+}
+
+export const STREAMING_ALTERNATIVES_DIRECTORY: PdfAlternativeEntry[] = [
+  { num: 1, name: 'Vega', url: 'https://vega-app.in', kind: 'reference', category: 'Streaming App' },
+  { num: 2, name: 'SkyStream', url: 'https://github.com/akashdh11/skystream', kind: 'reference', category: 'Streaming App' },
+  { num: 3, name: 'Hikari', url: 'https://github.com/codegeasse1/hikari', kind: 'reference', category: 'Streaming App' },
+  { num: 4, name: 'Syncler', url: 'https://syncler.net', kind: 'reference', category: 'Streaming App' },
+  { num: 5, name: 'Weyd', url: 'https://weyd.app', kind: 'reference', category: 'Streaming App' },
+  { num: 6, name: 'Stremize', url: 'https://stremize.com', kind: 'reference', category: 'Streaming App' },
+  { num: 7, name: 'Debrid Stream', url: 'https://debridstream.com', kind: 'reference', category: 'Debrid & P2P' },
+  { num: 8, name: 'VyseTV', url: 'https://vysetv.cc', kind: 'reference', category: 'Streaming App' },
+  { num: 9, name: 'Sora', url: 'https://github.com/cranci1/Sora', kind: 'reference', category: 'Streaming App' },
+  { num: 10, name: 'Omni', url: 'https://omni.stkc.win', kind: 'reference', category: 'Streaming App' },
+  { num: 11, name: 'StremioX', url: 'https://github.com/yvdjee/stremiox', kind: 'reference', category: 'Streaming App' },
+  { num: 12, name: 'Prowlarr', url: 'https://prowlarr.com', kind: 'bridge', bridgeType: 'prowlarr', category: 'Scraper & Indexer' },
+  { num: 13, name: 'Jackett', url: 'https://github.com/Jackett/Jackett', kind: 'bridge', bridgeType: 'jackett', manifestUrl: 'https://jackettio.elfhosted.com/manifest.json', category: 'Scraper & Indexer' },
+  { num: 14, name: 'Zilean', url: 'https://github.com/iPromKnight/zilean', kind: 'builtin', category: 'Scraper & Indexer' },
+  { num: 15, name: 'Riven', url: 'https://github.com/rivenmedia/riven', kind: 'reference', category: 'Debrid & P2P' },
+  { num: 16, name: 'SchröDrive', url: 'https://github.com/moderniselife/SchroDrive', kind: 'reference', category: 'Debrid & P2P' },
+  { num: 17, name: 'Debrid Media Manager (DMM)', url: 'https://debridmediamanager.com', kind: 'builtin', category: 'Debrid & P2P' },
+  { num: 18, name: 'WebTorrent Desktop', url: 'https://webtorrent.io/desktop', kind: 'builtin', category: 'Debrid & P2P' },
+  { num: 19, name: 'LeonFlix', url: 'https://leonflixtv.cfd', kind: 'reference', category: 'Streaming App' },
+  { num: 20, name: 'Popcorn Time', url: 'https://popcorntime.app', kind: 'builtin', category: 'Streaming App' },
+  { num: 21, name: 'ARVIO', url: 'https://github.com/ProdigyV21/ARVIO', kind: 'reference', category: 'Streaming App' },
+  { num: 22, name: 'STRMR', url: 'https://github.com/strmrdev', kind: 'reference', category: 'Streaming App' },
+  { num: 23, name: 'Cove Ninja', url: 'https://alternativeto.net/software/stremio/?p=3', kind: 'reference', category: 'Streaming App' },
+  { num: 24, name: 'Cinaura', url: 'https://cinaura.tv/alternatives/stremio', kind: 'reference', category: 'Streaming App' },
+  { num: 25, name: 'Magnolia', url: 'https://alternativeto.net/software/stremio/?p=3', kind: 'reference', category: 'Streaming App' },
+  { num: 26, name: 'Jellyfin', url: 'https://jellyfin.org/downloads', kind: 'bridge', bridgeType: 'jellyfin', category: 'Media Server' },
+  { num: 27, name: 'Plex', url: 'https://www.plex.tv/media-server-downloads', kind: 'bridge', bridgeType: 'plex', category: 'Media Server' },
+  { num: 28, name: 'Emby', url: 'https://emby.media/download', kind: 'bridge', bridgeType: 'emby', category: 'Media Server' },
+  { num: 29, name: 'Kyoo', url: 'https://alternativeto.net/software/stremio/?p=3', kind: 'reference', category: 'Media Server' },
+  { num: 30, name: 'Oblecto', url: 'https://alternativeto.net/software/stremio/?p=3', kind: 'reference', category: 'Media Server' },
+  { num: 31, name: 'Orion', url: 'https://stremio.orionoid.com', kind: 'stremio', manifestUrl: 'https://5a0d1888fa64-orion.baby-beamup.club/manifest.json', bridgeType: 'orion', category: 'Scraper & Indexer' },
+  { num: 32, name: 'Annatar', url: 'https://annatar.elfhosted.com', kind: 'reference', category: 'Scraper & Indexer' },
+  { num: 33, name: 'WuPlay', url: 'https://github.com/wuplayapp/wuplay-releases', kind: 'reference', category: 'Streaming App' },
+  { num: 34, name: 'DodoStream', url: 'https://github.com/DodoraApp/DodoStream', kind: 'reference', category: 'Streaming App' },
+  { num: 35, name: 'Plavio', url: 'https://github.com/PlavioMedia/Plavio', kind: 'stremio', manifestUrl: 'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json', category: 'Streaming App' },
+  { num: 36, name: 'Fusion (iOS/macOS/tvOS)', url: 'https://itsrenoria.github.io/fusion-starter-kit', kind: 'reference', category: 'Streaming App' },
+  { num: 37, name: 'OpenFlix', url: 'https://github.com/nobaross/OpenFlix', kind: 'reference', category: 'Media Server' },
+  { num: 38, name: 'PeerTube', url: 'https://joinpeertube.org', kind: 'builtin', category: 'Streaming App' },
+  { num: 39, name: 'Rapidbay', url: 'https://github.com/hauxir/rapidbay', kind: 'reference', category: 'Debrid & P2P' },
+  { num: 40, name: 'PseudoTV Live', url: 'https://github.com/PseudoTV/PseudoTV_Live', kind: 'reference', category: 'Live TV & IPTV' },
+  { num: 41, name: 'OSMC (Open Source Media Center)', url: 'https://osmc.tv', kind: 'reference', category: 'Media Server' },
+  { num: 42, name: 'Universal Media Server', url: 'https://www.universalmediaserver.com', kind: 'reference', category: 'Media Server' },
+  { num: 43, name: 'TiviMate', url: 'https://tivimate.com', kind: 'bridge', bridgeType: 'xtream', category: 'Live TV & IPTV' },
+  { num: 44, name: 'IPTV Smarters Pro', url: 'https://www.iptvsmarters.com', kind: 'bridge', bridgeType: 'xtream', category: 'Live TV & IPTV' },
+  { num: 45, name: 'MediaPortal', url: 'https://www.team-mediaportal.com', kind: 'reference', category: 'Media Server' },
+  { num: 46, name: 'Orion (Orionoid)', url: 'https://orionoid.com', kind: 'bridge', bridgeType: 'orion', manifestUrl: 'https://5a0d1888fa64-orion.baby-beamup.club/manifest.json', category: 'Scraper & Indexer' },
+];
+

@@ -1,4 +1,5 @@
 import {
+  CustomBridgeServer,
   JsonStreamEndpoint,
   MediaItem,
   ProviderToggles,
@@ -19,6 +20,7 @@ const KEYS = {
   FAVORITE_CHANNELS: 'kinostream_favorite_channels',
   PROVIDER_TOGGLES: 'kinostream_provider_toggles',
   PLAYER_BUFFER_MB: 'kinostream_player_buffer_mb',
+  CUSTOM_BRIDGES: 'kinostream_custom_bridge_servers',
 } as const;
 
 export const DEFAULT_PROVIDER_TOGGLES: ProviderToggles = {
@@ -218,6 +220,15 @@ export const DEFAULT_VERIFIED_STREAM_ADDONS: StremioAddonConfig[] = [
     enabled: true,
     description: 'Dedicated Anime torrent index across Nyaa, AnimeTosho & AniRena via Kitsu',
     version: '2.6.7',
+  },
+  {
+    id: 'stremionet-jackettio',
+    name: 'Jackettio (Indexed P2P)',
+    manifestUrl: 'https://jackettio.elfhosted.com/manifest.json',
+    baseUrl: 'https://jackettio.elfhosted.com',
+    enabled: true,
+    description: 'Fast Jackett-backed Stremio P2P stream indexer',
+    version: '1.0.0',
   },
 ];
 
@@ -889,5 +900,35 @@ export const storageService = {
       body: JSON.stringify({ mode: profile }),
     }).catch(() => {});
   },
+
+  getCustomBridgeServers(): CustomBridgeServer[] {
+    return safeParse<CustomBridgeServer[]>(localStorage.getItem(KEYS.CUSTOM_BRIDGES), []);
+  },
+
+  saveCustomBridgeServers(servers: CustomBridgeServer[]): void {
+    safeSetItem(KEYS.CUSTOM_BRIDGES, JSON.stringify(servers));
+  },
+
+  addCustomBridgeServer(server: CustomBridgeServer): CustomBridgeServer[] {
+    const existing = this.getCustomBridgeServers().filter((s) => s.id !== server.id);
+    const updated = [server, ...existing];
+    this.saveCustomBridgeServers(updated);
+    return updated;
+  },
+
+  removeCustomBridgeServer(id: string): CustomBridgeServer[] {
+    const updated = this.getCustomBridgeServers().filter((s) => s.id !== id);
+    this.saveCustomBridgeServers(updated);
+    return updated;
+  },
+
+  toggleCustomBridgeServer(id: string, enabled: boolean): CustomBridgeServer[] {
+    const updated = this.getCustomBridgeServers().map((s) =>
+      s.id === id ? { ...s, enabled } : s
+    );
+    this.saveCustomBridgeServers(updated);
+    return updated;
+  },
 };
+
 

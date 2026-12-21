@@ -885,7 +885,7 @@ class AppPreferences(context: Context) {
 
     fun exportConfigJson(): String {
         val root = JSONObject()
-        root.put("app", "Euthopiar")
+        root.put("app", "AVOPLAY")
         root.put("schemaVersion", 1)
         root.put("exportedAt", System.currentTimeMillis())
 

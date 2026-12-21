@@ -175,6 +175,11 @@ export interface LiveChannel {
   needsRemux?: boolean;
   streamFormat?: 'hls' | 'dash' | 'mp4';
   drm?: LiveDrmConfig;
+  fallbackFeeds?: Array<{
+    url: string;
+    label?: string;
+    headers?: Record<string, string>;
+  }>;
   stremioMeta?: {
     addonId: string;
     addonName: string;
@@ -183,6 +188,26 @@ export interface LiveChannel {
     metaType: string;
     metaId: string;
   };
+}
+
+export type CustomBridgeType =
+  | 'prowlarr'
+  | 'jackett'
+  | 'jellyfin'
+  | 'plex'
+  | 'emby'
+  | 'orion'
+  | 'xtream';
+
+export interface CustomBridgeServer {
+  id: string;
+  type: CustomBridgeType;
+  name: string;
+  baseUrl: string;
+  apiKey?: string;
+  username?: string;
+  password?: string;
+  enabled: boolean;
 }
 
 export interface JsonStreamEndpoint {

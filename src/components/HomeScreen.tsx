@@ -730,7 +730,7 @@ export const HomeScreen: React.FC = React.memo(() => {
 
       {/* Trending Today Section */}
       {trendingTodayItems.length > 0 && (
-        <CarouselRow title="Trending Today" subtitle="Top trending titles today">
+        <CarouselRow title="Trending Today">
           {trendingTodayItems.map((item) => (
             <div key={`today-${item.mediaType}-${item.id}`} className="shrink-0 w-[142px] sm:w-[164px]">
               <MediaCard item={item} posterOnly glassHover onQuickPlay={handleHeroPlay} />

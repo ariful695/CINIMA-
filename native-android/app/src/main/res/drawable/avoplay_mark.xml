@@ -1,13 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFDFE" android:pathData="M26,5 L82,5 C94,5 103,14 103,26 L103,82 C103,94 94,103 82,103 L26,103 C14,103 5,94 5,82 L5,26 C5,14 14,5 26,5 Z"/>
-    <path android:fillColor="#FFF6FAFF" android:pathData="M27,9 L81,9 C91,9 99,17 99,27 L99,81 C99,91 91,99 81,99 L27,99 C17,99 9,91 9,81 L9,27 C9,17 17,9 27,9 Z"/>
-    <path android:fillColor="#00000000" android:strokeColor="#D8E2EE" android:strokeWidth="1.8" android:pathData="M27,7 L81,7 C92,7 101,16 101,27 L101,81 C101,92 92,101 81,101 L27,101 C16,101 7,92 7,81 L7,27 C7,16 16,7 27,7 Z"/>
-    <path android:fillColor="#00000000" android:strokeColor="#75D8FF" android:strokeWidth="5.2" android:strokeLineCap="round" android:pathData="M14,72 C26,93 42,94 58,79 C73,64 85,60 96,69"/>
-    <path android:fillColor="#00000000" android:strokeColor="#FFB22D" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M14,75 C27,96 43,97 60,82 C74,69 86,66 96,74"/>
-    <path android:fillColor="#00000000" android:strokeColor="#258AFF" android:strokeWidth="5.2" android:strokeLineCap="round" android:pathData="M14,34 C27,13 43,12 59,27 C74,41 86,44 96,34"/>
-    <path android:fillColor="#00000000" android:strokeColor="#FFB52F" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M14,30 C28,9 45,9 62,24 C76,37 87,40 96,30"/>
-    <path android:fillColor="#FF080A0F" android:pathData="M55,22 C51,22 49,25 49,29 L49,62 C45,59 40,58 35,60 C26,63 23,71 27,78 C31,85 41,86 49,81 C55,77 59,71 59,64 L59,43 L76,52 L76,65 C76,69 80,71 84,69 L93,63 C97,60 97,54 93,51 L62,25 C60,23 58,22 55,22 Z"/>
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Emerald origami A + Play prism foreground centered in Android adaptive safe zone -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M54,23 C49.5,23 45.8,26.5 42.8,33.5 L56.2,38.4 L71,52.6 C65,36 60.5,23 54,23 Z" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M41.8,38 L24,83 C32.8,83.4 39,80 42.5,73 L42.5,38 Z" />
+    <path
+        android:fillColor="#6EE7B7"
+        android:pathData="M45.2,38 L45.2,71.8 L72.4,54.8 L45.2,38 Z M50.7,47 L63.1,54.8 L50.7,62.8 Z" />
+    <path
+        android:fillColor="#0D9488"
+        android:pathData="M73.8,56.6 L53.8,68.8 C59.8,69.5 64.4,73 68.7,79.6 C72.2,83.4 77.2,84.2 84.5,83 L73.8,56.6 Z" />
 </vector>

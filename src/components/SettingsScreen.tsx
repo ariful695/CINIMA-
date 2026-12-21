@@ -42,7 +42,6 @@ import {
 } from '../types/media';
 import { MediaCard } from './MediaCard';
 import { PWAInstallButton } from './PWAInstallButton';
-import { TokenCreditStatusBadge } from './TokenCreditStatusBadge';
 
 export const SettingsScreen: React.FC = React.memo(() => {
   const {
@@ -256,17 +255,12 @@ export const SettingsScreen: React.FC = React.memo(() => {
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      <TokenCreditStatusBadge />
-
       {/* Header & Sub-tab Switch */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
             My List &amp; Settings
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Personalize playback, appearance, and offline app preferences
-          </p>
         </div>
 
         <div className="flex items-center gap-1.5 p-1 rounded-xl liquid-glass w-fit">
@@ -819,7 +813,7 @@ export const SettingsScreen: React.FC = React.memo(() => {
                     Native Android Build (Kotlin &amp; ExoPlayer)
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Package <code className="text-slate-200">com.euthopiar.app</code> &bull; Media3 ExoPlayer, Picture-in-Picture &amp; background downloads.
+                    AVOPLAY Android &bull; Media3 ExoPlayer &amp; Picture-in-Picture
                   </p>
                 </div>
               </div>

@@ -367,11 +367,13 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiHasDrmActive by mutableStateOf(false)
     private var uiHasSubtitles by mutableStateOf(false)
 
-    // Seek animation & monotonic position-preservation state
-    private var uiSeekDirection by mutableIntStateOf(0) // -1 back, +1 fwd, 0 hidden
-    private var uiSeekAccumSec by mutableIntStateOf(0)
-    private var uiSeekSeq by mutableIntStateOf(0)
-    private var lastSeekDirection = 0
+    // Independent Left & Right Seek animation state (prevents cross-screen flipping mid-fade)
+    private var uiLeftSeekVisible by mutableStateOf(false)
+    private var uiLeftSeekAccumSec by mutableIntStateOf(0)
+    private var uiLeftSeekSeq by mutableIntStateOf(0)
+    private var uiRightSeekVisible by mutableStateOf(false)
+    private var uiRightSeekAccumSec by mutableIntStateOf(0)
+    private var uiRightSeekSeq by mutableIntStateOf(0)
     private var uiIsScrubbing by mutableStateOf(false)
     private var uiScrubTargetMs by mutableLongStateOf(-1L)
     private var seekSettlingUntilMs: Long = 0L
@@ -781,7 +783,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun formatProviderDisplayLabel(src: StreamSource): String {
         val baseName = if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn("${src.providerName} ${src.id}")) {
-            "PALVIO HD"
+            "PLAVIO HD"
         } else {
             src.providerName
         }
@@ -1091,13 +1093,27 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         }
 
-        // Auto-dismiss double-tap seek pill
-        LaunchedEffect(uiSeekSeq) {
-            if (uiSeekDirection != 0) {
-                delay(850L)
-                uiSeekDirection = 0
-                uiSeekAccumSec = 0
-                lastSeekDirection = 0
+        // Auto-dismiss independent Left rewind seek pill
+        LaunchedEffect(uiLeftSeekSeq) {
+            if (uiLeftSeekVisible) {
+                delay(780L)
+                uiLeftSeekVisible = false
+                delay(200L)
+                if (!uiLeftSeekVisible) {
+                    uiLeftSeekAccumSec = 0
+                }
+            }
+        }
+
+        // Auto-dismiss independent Right forward seek pill
+        LaunchedEffect(uiRightSeekSeq) {
+            if (uiRightSeekVisible) {
+                delay(780L)
+                uiRightSeekVisible = false
+                delay(200L)
+                if (!uiRightSeekVisible) {
+                    uiRightSeekAccumSec = 0
+                }
             }
         }
 
@@ -1228,16 +1244,15 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
 
-            // Double-Tap Seek Smoked Glass Pill
+            // Independent Left Rewind Seek Smoked Glass Pill
             AnimatedVisibility(
-                visible = uiSeekDirection != 0 && !uiLocked,
-                enter = fadeIn(tween(120)),
-                exit = fadeOut(tween(180)),
+                visible = uiLeftSeekVisible && !uiLocked,
+                enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.88f, animationSpec = tween(130)),
+                exit = fadeOut(tween(170)) + scaleOut(targetScale = 0.92f, animationSpec = tween(170)),
                 modifier = Modifier
-                    .align(if (uiSeekDirection > 0) Alignment.CenterEnd else Alignment.CenterStart)
+                    .align(Alignment.CenterStart)
                     .padding(horizontal = 42.dp)
             ) {
-                val forward = uiSeekDirection > 0
                 Box(
                     modifier = Modifier.frostedGlass(
                         shape = RoundedCornerShape(22.dp),
@@ -1252,13 +1267,51 @@ class NativePlayerActivity : AppCompatActivity() {
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
-                            imageVector = if (forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                            imageVector = Icons.Rounded.FastRewind,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
                         Text(
-                            text = if (forward) "+${uiSeekAccumSec}s" else "-${uiSeekAccumSec}s",
+                            text = "-${uiLeftSeekAccumSec}s",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // Independent Right Forward Seek Smoked Glass Pill
+            AnimatedVisibility(
+                visible = uiRightSeekVisible && !uiLocked,
+                enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.88f, animationSpec = tween(130)),
+                exit = fadeOut(tween(170)) + scaleOut(targetScale = 0.92f, animationSpec = tween(170)),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(horizontal = 42.dp)
+            ) {
+                Box(
+                    modifier = Modifier.frostedGlass(
+                        shape = RoundedCornerShape(22.dp),
+                        baseTint = PlayerGlassColors.GlassElevated,
+                        sheenTopAlpha = 0.12f,
+                        borderAlpha = 0.24f
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FastForward,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = "+${uiRightSeekAccumSec}s",
                             color = Color.White,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1753,9 +1806,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
 
-            // Euthopiar-style P2P Swarm Prebuffer Radar & Glass HUD
+            // P2P Swarm Prebuffer Radar & Glass HUD
             if (uiP2pVisible) {
-                val p2pAnim = rememberInfiniteTransition(label = "p2pEuthopiarPrebuffer")
+                val p2pAnim = rememberInfiniteTransition(label = "p2pAvoPrebuffer")
                 val orbitAngle by p2pAnim.animateFloat(
                     initialValue = 0f,
                     targetValue = 360f,
@@ -3479,13 +3532,17 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun performSeekDelta(isForward: Boolean, stepSec: Int) {
         if (isLive || player == null) return
         val dir = if (isForward) 1 else -1
-        if (lastSeekDirection != dir) {
-            uiSeekAccumSec = 0
-            lastSeekDirection = dir
+        if (isForward) {
+            uiLeftSeekVisible = false
+            uiRightSeekAccumSec = if (uiRightSeekVisible) uiRightSeekAccumSec + stepSec else stepSec
+            uiRightSeekVisible = true
+            uiRightSeekSeq++
+        } else {
+            uiRightSeekVisible = false
+            uiLeftSeekAccumSec = if (uiLeftSeekVisible) uiLeftSeekAccumSec + stepSec else stepSec
+            uiLeftSeekVisible = true
+            uiLeftSeekSeq++
         }
-        uiSeekAccumSec += stepSec
-        uiSeekDirection = dir
-        uiSeekSeq++
 
         val basePos = if (System.currentTimeMillis() < seekSettlingUntilMs && activeSeekPendingMs >= 0L) {
             activeSeekPendingMs

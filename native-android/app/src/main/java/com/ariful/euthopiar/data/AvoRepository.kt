@@ -2126,7 +2126,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         continue
                     }
 
-                    val displayProviderName = if (isPlavio) "PALVIO HD" else addon.name
+                    val displayProviderName = if (isPlavio) "PLAVIO HD" else addon.name
                     val sizeGbNum = hintsVideoSize?.let { it / (1024.0 * 1024.0 * 1024.0) }
                         ?: sizeMatch?.let { sz ->
                             val num = Regex("([0-9]+(?:\\.[0-9]+)?)").find(sz)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
@@ -2161,7 +2161,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             isDirectPlayable = true,
                             isVerified = fastPlayableVerified,
                             headers = headersMap,
-                            note = if (isPlavio) "PALVIO HD · Direct" else "Stremio · ${addon.name}",
+                            note = if (isPlavio) "PLAVIO HD · Direct" else "Stremio · ${addon.name}",
                             seeders = seedersCount,
                             isP2P = false
                         )
@@ -2726,7 +2726,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             } else null
 
-            // Wave 0 (Highest Priority): Fire PALVIO HD IMMEDIATELY at t=0ms with tmdb: or cached IMDb,
+            // Wave 0 (Highest Priority): Fire PLAVIO HD IMMEDIATELY at t=0ms with tmdb: or cached IMDb,
             // and supply lazyMappingProvider so both Movies and TV automatically retry with tt<imdbId>/kitsu: once ready!
             val sharedLazyMapping: (suspend () -> EpisodeMappingInfo) = if (epMappingJob != null) {
                 { epMappingJob.await() }
@@ -2982,6 +2982,128 @@ class AvoRepository(private val prefs: AppPreferences) {
                 launch {
                     val arch = resolveArchiveStreams(item.archiveIdentifier)
                     emitBatch(arch, emptyList())
+                }
+            }
+
+            // PDF Provider #38 (PeerTube decentralized SepiaSearch direct HLS/MP4)
+            if (item.title.trim().length >= 2) {
+                launch {
+                    val raw = getText("${baseUrl()}/api/providers/peertube?query=${encode(item.title.trim())}", 7)
+                    if (!raw.isNullOrBlank()) {
+                        val list = runCatching {
+                            val arr = JSONObject(raw).optJSONArray("items") ?: JSONArray()
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.optJSONObject(i) ?: continue
+                                    val playUrl = o.optString("url").trim()
+                                    if (!playUrl.startsWith("http")) continue
+                                    val format = o.optString("format", if (playUrl.contains(".m3u8", true)) "hls" else "mp4")
+                                    add(
+                                        StreamSource(
+                                            id = "peertube-$i-${playUrl.hashCode()}",
+                                            providerName = "PeerTube",
+                                            label = o.optString("title", item.title),
+                                            quality = o.optString("quality", "HD"),
+                                            url = playUrl,
+                                            format = format,
+                                            audioLanguage = o.optString("language", "Original"),
+                                            isDirectPlayable = true,
+                                            isVerified = false,
+                                            note = "PeerTube · ${o.optString("host")}"
+                                        )
+                                    )
+                                }
+                            }
+                        }.getOrDefault(emptyList())
+                        if (list.isNotEmpty()) emitBatch(list, emptyList())
+                    }
+                }
+            }
+
+            // PDF Providers #14 (Zilean DMM Index) & #20 (Popcorn Time API)
+            if (allowTorrentSources) {
+                launch {
+                    val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: withTimeoutOrNull(2_000L) { imdbJob.await() }
+                    if (resolvedImdb.isNullOrBlank() || !resolvedImdb.startsWith("tt", true)) return@launch
+
+                    val seasonQ = if (season != null && season > 0) "&season=$season" else ""
+                    val episodeQ = if (episode != null && episode > 0) "&episode=$episode" else ""
+                    val mediaTypeStr = if (item.mediaType == MediaType.MOVIE) "movie" else "tv"
+
+                    val zileanJob = async {
+                        val raw = getText("${baseUrl()}/api/providers/zilean?imdbId=${encode(resolvedImdb)}$seasonQ$episodeQ", 7)
+                        if (raw.isNullOrBlank()) return@async emptyList<StreamSource>()
+                        runCatching {
+                            val arr = JSONObject(raw).optJSONArray("items") ?: JSONArray()
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.optJSONObject(i) ?: continue
+                                    val hash = o.optString("infoHash").trim().lowercase()
+                                    if (!Regex("^[a-f0-9]{40}$").matches(hash)) continue
+                                    val titleStr = o.optString("rawTitle", o.optString("parsedTitle", item.title))
+                                    val magnet = "magnet:?xt=urn:btih:$hash&dn=${encode(titleStr)}"
+                                    val langsArr = o.optJSONArray("languages")
+                                    val lang = if (langsArr != null && langsArr.length() > 0) langsArr.optString(0, "Original") else "Original"
+                                    val sizeBytes = o.optLong("sizeBytes", 0L)
+                                    add(
+                                        StreamSource(
+                                            id = "zilean-$hash-$i",
+                                            providerName = "Zilean DMM",
+                                            label = titleStr,
+                                            quality = o.optString("resolution").ifBlank { "HD" },
+                                            url = magnet,
+                                            format = "torrent",
+                                            audioLanguage = lang,
+                                            sizeLabel = formatScraperBytesLabel(sizeBytes),
+                                            isDirectPlayable = false,
+                                            isVerified = false,
+                                            note = "Zilean · DMM Cached Index",
+                                            isP2P = true
+                                        )
+                                    )
+                                }
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+
+                    val popcornJob = async {
+                        val raw = getText("${baseUrl()}/api/providers/popcorntime?imdbId=${encode(resolvedImdb)}&mediaType=$mediaTypeStr$seasonQ$episodeQ", 7)
+                        if (raw.isNullOrBlank()) return@async emptyList<StreamSource>()
+                        runCatching {
+                            val arr = JSONObject(raw).optJSONArray("items") ?: JSONArray()
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.optJSONObject(i) ?: continue
+                                    val magnet = o.optString("magnetUrl").trim()
+                                    if (!magnet.startsWith("magnet:", true)) continue
+                                    val seeds = o.optInt("seeds", 0)
+                                    add(
+                                        StreamSource(
+                                            id = "popcorntime-$i-${magnet.hashCode()}",
+                                            providerName = "Popcorn Time",
+                                            label = o.optString("title", item.title),
+                                            quality = o.optString("quality", "HD"),
+                                            url = magnet,
+                                            format = "torrent",
+                                            audioLanguage = o.optString("language", "en").uppercase(Locale.US),
+                                            sizeLabel = o.optString("filesize").ifBlank { null },
+                                            isDirectPlayable = false,
+                                            isVerified = false,
+                                            note = "Popcorn Time · $seeds seeds",
+                                            seeders = seeds,
+                                            isP2P = true
+                                        )
+                                    )
+                                }
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+
+                    val zList = zileanJob.await()
+                    if (zList.isNotEmpty()) emitBatch(zList, emptyList())
+                    val pList = popcornJob.await()
+                    if (pList.isNotEmpty()) emitBatch(pList, emptyList())
                 }
             }
         }
@@ -4519,10 +4641,79 @@ class AvoRepository(private val prefs: AppPreferences) {
         val fancodeChannelsJob = async {
             fetchFanCodeBundle(System.currentTimeMillis()).first
         }
+        val curatedLiveTvJob = async {
+            val raw = getText("${baseUrl()}/api/live-tv/curated", 12) ?: return@async emptyList<LiveChannel>()
+            runCatching {
+                val arr = JSONObject(raw).optJSONArray("channels") ?: JSONArray()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val streamUrl = o.optString("streamUrl").trim()
+                        if (streamUrl.isBlank()) continue
+                        val headersObj = o.optJSONObject("headers")
+                        val headersMap = buildMap<String, String> {
+                            if (headersObj != null) {
+                                val keys = headersObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = headersObj.optString(k)
+                                    if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                                }
+                            }
+                        }
+                        val fbUrls = mutableListOf<String>()
+                        val fbHeaders = mutableListOf<Map<String, String>>()
+                        val fbFormats = mutableListOf<String>()
+                        val fbDrms = mutableListOf<LiveDrmConfig?>()
+                        val fbArr = o.optJSONArray("fallbackFeeds")
+                        if (fbArr != null) {
+                            for (j in 0 until fbArr.length()) {
+                                val fo = fbArr.optJSONObject(j) ?: continue
+                                val fUrl = fo.optString("url").trim()
+                                if (fUrl.isBlank()) continue
+                                val fHdrObj = fo.optJSONObject("headers")
+                                val fHdrMap = buildMap<String, String> {
+                                    if (fHdrObj != null) {
+                                        val fKeys = fHdrObj.keys()
+                                        while (fKeys.hasNext()) {
+                                            val fk = fKeys.next()
+                                            val fv = fHdrObj.optString(fk)
+                                            if (fk.isNotBlank() && fv.isNotBlank()) put(fk, fv)
+                                        }
+                                    }
+                                }
+                                fbUrls.add(fUrl)
+                                fbHeaders.add(fHdrMap)
+                                fbFormats.add(if (fUrl.contains(".m3u8", true)) "hls" else "")
+                                fbDrms.add(null)
+                            }
+                        }
+                        add(
+                            LiveChannel(
+                                id = o.optString("id", "curated-$i"),
+                                name = o.optString("name", "Channel"),
+                                group = o.optString("group", "Live TV"),
+                                logo = o.optString("logo").ifBlank { null },
+                                streamUrl = streamUrl,
+                                headers = headersMap,
+                                playlistName = o.optString("playlistName", "Live TV"),
+                                fallbackUrls = fbUrls,
+                                format = if (streamUrl.contains(".m3u8", true)) "hls" else "",
+                                fallbackHeaders = fbHeaders,
+                                fallbackFormats = fbFormats,
+                                fallbackDrms = fbDrms,
+                                language = o.optString("language", "")
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
 
         allChannels.addAll(cricfyJob.await())
         allChannels.addAll(playfyJob.await())
         allChannels.addAll(fancodeChannelsJob.await())
+        allChannels.addAll(curatedLiveTvJob.await())
         allChannels.addAll(samsungInJob.await())
         allChannels.addAll(plexInJob.await())
         allChannels.addAll(freeTvIndiaJob.await())

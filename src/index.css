@@ -140,6 +140,28 @@
   }
 }
 
+@keyframes ui-seek-left-pulse {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, -50%, 0) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
+}
+
+@keyframes ui-seek-right-pulse {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, -50%, 0) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
+}
+
 .ui-enter {
   animation: ui-fade-slide-up 200ms var(--ease-liquid) both;
 }
@@ -147,6 +169,14 @@
 .ui-pop {
   transform-origin: top center;
   animation: ui-menu-pop 160ms var(--ease-spring) both;
+}
+
+.ui-seek-left {
+  animation: ui-seek-left-pulse 150ms var(--ease-spring) both;
+}
+
+.ui-seek-right {
+  animation: ui-seek-right-pulse 150ms var(--ease-spring) both;
 }
 
 .ui-tactile {

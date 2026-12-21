@@ -490,7 +490,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
         />
       ) : liveLoading && groupedChannels.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20">
-          <Material3Loader size={52} color={accent.hex} label="Loading PlayFy & Live TV..." showContainer />
+          <Material3Loader size={52} color={accent.hex} label="Loading channels..." showContainer />
         </div>
       ) : groupedChannels.length === 0 ? (
         <div className="rounded-3xl bg-white/[0.04] border border-white/10 py-14 px-6 text-center space-y-3">
@@ -541,7 +541,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
         </div>
       ) : (
         /* Channel Cards Grid */
-        <div className="space-y-3">
+        <div className="space-y-3 ui-enter">
           {selectedCategory && (
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-2">

@@ -1550,11 +1550,15 @@ private fun AvoPlayOpeningSplash() {
     androidx.compose.ui.viewinterop.AndroidView(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color(0xFF050508)),
         factory = { context ->
+            val darkBg = android.graphics.Color.parseColor("#050508")
             android.widget.FrameLayout(context).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
+                setBackgroundColor(darkBg)
                 val video = android.widget.VideoView(context).apply {
+                    alpha = 0f
+                    setBackgroundColor(darkBg)
+                    setZOrderOnTop(false)
                     layoutParams = android.widget.FrameLayout.LayoutParams(
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -1570,6 +1574,15 @@ private fun AvoPlayOpeningSplash() {
                     setOnPreparedListener { player ->
                         player.isLooping = false
                         player.setVolume(0f, 0f)
+                        player.setOnInfoListener { _, what, _ ->
+                            if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                animate().alpha(1f).setDuration(140L).start()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         start()
                     }
                 }
