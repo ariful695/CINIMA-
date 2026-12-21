@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.358",
-  "latestVersionCode": 358,
+  "latestVersion": "1.2.359",
+  "latestVersionCode": 359,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.358-358/AVOPLAY.apk",
-  "sha256": "1af5f1a617a0dd62dabb2c821ddd889d73e352290f9663d5d5e1b853283251b8",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.359-359/AVOPLAY.apk",
+  "sha256": "0658291212f1e80a47e429efcd0d5a47d41ecbf404ffbf1edd3ac96a4e829842",
   "fileSizeBytes": 21463107,
-  "releaseNotes": "• build: fix Docker CI workflow path filters for AI Studio assets\n• ci: add GitHub Actions workflow for GHCR and update deployment configs\n• fix(player): optimize stream source ranking and playback networking",
+  "releaseNotes": "• fix(ci): sanitize image name generation in GitHub Actions\n• build: fix Docker CI workflow path filters for AI Studio assets\n• ci: add GitHub Actions workflow for GHCR and update deployment configs",
   "forceUpdate": false,
-  "updatedAt": "2026-12-21T06:03:11.888Z"
+  "updatedAt": "2026-12-21T06:10:24.703Z"
 }
