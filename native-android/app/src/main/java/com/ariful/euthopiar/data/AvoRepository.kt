@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -18,21 +19,27 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 class AvoRepository(private val prefs: AppPreferences) {
 
@@ -329,11 +336,15 @@ class AvoRepository(private val prefs: AppPreferences) {
         fun isAllowedStreamLanguage(source: StreamSource, isAnime: Boolean = true): Boolean {
             val lang = source.audioLanguage.trim()
             val combined = "$lang ${source.label}".lowercase()
+            val hasPrimaryAllowed = Regex(
+                "(?<![a-z0-9])(hindi|hin|bengali|bangla|english|eng)(?![a-z0-9])|🇮🇳|🇬🇧|🇺🇸|🇧🇩",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(lang)
+            if (hasPrimaryAllowed) return true
             if (Regex("(?<![a-z0-9])(hindi|hin|bengali|bangla)(?![a-z0-9])|🇮🇳", RegexOption.IGNORE_CASE).containsMatchIn(combined)) {
                 return true
             }
             if (Regex("(?<![a-z0-9])(english|eng|dual[\\s._-]*audio|multi[\\s._-]*audio)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(combined)) {
-                // Allow Dual/Multi/English unless explicitly marked with ONLY foreign non-target languages
                 val foreignHit = disallowedForeignDubRegex.containsMatchIn(lang)
                 if (!foreignHit) return true
             }
@@ -362,7 +373,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         url: String,
         timeoutReadSec: Long = 22,
         extraHeaders: Map<String, String> = emptyMap()
-    ): HttpTextResult = withContext(Dispatchers.IO) {
+    ): HttpTextResult = suspendCancellableCoroutine { continuation ->
         try {
             val isStremioTarget = url.contains("plavio", true) ||
                 url.contains("cncverse", true) ||
@@ -411,15 +422,39 @@ class AvoRepository(private val prefs: AppPreferences) {
                     .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
                     .build()
             }
-            customClient.newCall(req).execute().use { res ->
-                val retryAfter = res.header("Retry-After")?.trim()?.toIntOrNull()?.coerceIn(1, 15) ?: 0
-                if (!res.isSuccessful) {
-                    return@withContext HttpTextResult(null, res.code, retryAfter)
-                }
-                HttpTextResult(res.body?.string(), res.code, retryAfter)
+            val call = customClient.newCall(req)
+            continuation.invokeOnCancellation {
+                runCatching { call.cancel() }
             }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resume(HttpTextResult(null, 0, 0))
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        val retryAfter = res.header("Retry-After")?.trim()?.toIntOrNull()?.coerceIn(1, 15) ?: 0
+                        val text = if (res.isSuccessful) {
+                            try {
+                                res.body?.string()
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                        if (continuation.isActive) {
+                            continuation.resume(HttpTextResult(text, res.code, retryAfter))
+                        }
+                    }
+                }
+            })
         } catch (_: Exception) {
-            HttpTextResult(null, 0, 0)
+            if (continuation.isActive) {
+                continuation.resume(HttpTextResult(null, 0, 0))
+            }
         }
     }
 
@@ -427,7 +462,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         getTextWithStatus(url, timeoutReadSec).body
 
     private suspend fun postJson(url: String, jsonBody: String, timeoutReadSec: Long = 24): String? =
-        withContext(Dispatchers.IO) {
+        suspendCancellableCoroutine { continuation ->
             try {
                 val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
                 val req = Request.Builder()
@@ -444,12 +479,32 @@ class AvoRepository(private val prefs: AppPreferences) {
                 } else {
                     client
                 }
-                customClient.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@withContext null
-                    res.body?.string()
+                val call = customClient.newCall(req)
+                continuation.invokeOnCancellation {
+                    runCatching { call.cancel() }
                 }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use { res ->
+                            val text = if (res.isSuccessful) {
+                                try {
+                                    res.body?.string()
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            } else {
+                                null
+                            }
+                            if (continuation.isActive) continuation.resume(text)
+                        }
+                    }
+                })
             } catch (_: Exception) {
-                null
+                if (continuation.isActive) continuation.resume(null)
             }
         }
 
@@ -1002,11 +1057,16 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (Regex("(?<![a-z0-9])(russian|ukrainian)(?![a-z0-9])|🇷🇺|🇺🇦", RegexOption.IGNORE_CASE).containsMatchIn(primary)) tags.add("Russian")
         if (tags.isEmpty() && primary.contains("🇮🇳")) tags.add("Hindi")
 
+        val preferredTagOrder = listOf("Hindi", "Bengali", "English", "Japanese")
+        val sortedTags = tags.sortedBy { t ->
+            val idx = preferredTagOrder.indexOf(t)
+            if (idx >= 0) idx else preferredTagOrder.size
+        }
         val hasDualOrMultiHint = Regex("(?<![a-z0-9])(dual[\\s._-]*audio|multi[\\s._-]*audio|dual|multi)(?![a-z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(primary)
-        if (tags.size >= 2) return tags.take(2).joinToString(" / ")
-        if (tags.size == 1) {
-            if (hasDualOrMultiHint) return "Dual Audio (${tags.first()})"
-            return tags.first()
+        if (sortedTags.size >= 2) return sortedTags.take(2).joinToString(" / ")
+        if (sortedTags.size == 1) {
+            if (hasDualOrMultiHint) return "Dual Audio (${sortedTags.first()})"
+            return sortedTags.first()
         }
         if (hasDualOrMultiHint) {
             return "Dual Audio"
@@ -1105,7 +1165,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val targetYear = item.releaseDate.take(4).toIntOrNull()
                 if (metas != null && targetNorm.isNotBlank()) {
                     var matchedId: String? = null
-                    var partialMatchedId: String? = null
                     for (i in 0 until metas.length()) {
                         val candidate = metas.optJSONObject(i) ?: continue
                         val cid = candidate.optString("imdb_id").ifBlank { candidate.optString("id") }.trim()
@@ -1122,17 +1181,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                             matchedId = cid
                             break
                         }
-                        if (partialMatchedId == null && kotlin.math.min(cNorm.length, targetNorm.length) >= 6 &&
-                            (cNorm.contains(targetNorm) || targetNorm.contains(cNorm))
-                        ) {
-                            partialMatchedId = cid
-                        }
                     }
-                    val chosenImdb = matchedId ?: partialMatchedId
-                    if (!chosenImdb.isNullOrBlank()) {
-                        imdbCache[cacheKey] = chosenImdb
-                        sharedImdbCache[cacheKey] = chosenImdb
-                        return@coroutineScope chosenImdb
+                    if (!matchedId.isNullOrBlank()) {
+                        imdbCache[cacheKey] = matchedId
+                        sharedImdbCache[cacheKey] = matchedId
+                        return@coroutineScope matchedId
                     }
                 }
             } catch (_: Exception) {
@@ -1236,12 +1289,53 @@ class AvoRepository(private val prefs: AppPreferences) {
         return null
     }
 
+    private fun isTargetUnreleasedOrFuture(target: ServerPickerTarget): Boolean {
+        val rawDate = target.item.releaseDate.trim()
+        if (rawDate.isBlank()) return false
+        return try {
+            if (rawDate.length >= 10) {
+                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val relMs = sdf.parse(rawDate.take(10))?.time
+                if (relMs != null) return relMs > System.currentTimeMillis() + (2 * 24 * 60 * 60 * 1000L)
+            }
+            val yr = rawDate.take(4).toIntOrNull() ?: return false
+            val curYr = Calendar.getInstance(TimeZone.getTimeZone("UTC")).get(Calendar.YEAR)
+            yr > curYr
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun extractDecodedUrlFilename(rawUrl: String): String {
+        if (rawUrl.isBlank()) return ""
+        val decodedFull = runCatching { java.net.URLDecoder.decode(rawUrl, "UTF-8") }.getOrElse { rawUrl }
+        Regex("response-content-disposition=[^&#]*filename\\*?=(?:UTF-8''|\"|')?([^\"'&;]+)", RegexOption.IGNORE_CASE)
+            .find(decodedFull)?.groupValues?.getOrNull(1)?.trim()?.let { dispName ->
+                val cleanDisp = dispName.replace(Regex("[\"';]+$"), "").trim()
+                if (cleanDisp.length >= 4) return cleanDisp
+            }
+        val cleanPath = decodedFull.substringBefore("?").substringBefore("#")
+        val lastSeg = cleanPath.substringAfterLast('/').trim()
+        val lowerSeg = lastSeg.lowercase()
+        val isGenericSeg = lowerSeg.isBlank() ||
+            lowerSeg in setOf("master.m3u8", "playlist.m3u8", "index.m3u8", "master.txt", "playlist.txt", "video.mp4", "stream.mp4", "download", "play", "stream", "file") ||
+            Regex("^[a-f0-9_-]{24,}$").matches(lowerSeg.substringBeforeLast('.'))
+        return if (!isGenericSeg && (lastSeg.contains('.') || lastSeg.contains('-') || lastSeg.contains('_'))) {
+            lastSeg
+        } else {
+            ""
+        }
+    }
+
     private fun isStreamMetadataMatchingTarget(
         target: ServerPickerTarget,
         filename: String,
         title: String,
         name: String,
-        mapping: EpisodeMappingInfo? = null
+        mapping: EpisodeMappingInfo? = null,
+        rawUrl: String = ""
     ): Boolean {
         val yearRegex = Regex("\\b(19\\d{2}|20\\d{2})\\b(?!\\s*[x×]\\s*\\d)", RegexOption.IGNORE_CASE)
         val epTagRegex = Regex("\\bS0*(\\d{1,2})\\s*E0*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
@@ -1250,7 +1344,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             "movie", "film", "full", "series", "season", "episode", "part",
             "hindi", "english", "bengali", "tamil", "telugu", "malayalam", "kannada", "dual", "audio",
             "multi", "org", "orig", "original", "dub", "dubbed", "sub", "subbed", "esub", "esubs",
-            "bluray", "brrip", "bdrip", "webdl", "webrip", "hdrip", "hdcam", "camrip", "hevc", "x264", "x265", "avc",
+            "bluray", "brrip", "bdrip", "webdl", "webrip", "hdrip", "hdcam", "camrip", "hdtc", "hdts", "hevc", "x264", "x265", "avc",
             "10bit", "8bit", "fhd", "uhd", "hdr", "hdr10", "dv", "server", "stream", "direct", "mirror",
             "hd", "sd", "mp4", "mkv", "avi", "webm", "dash", "hls", "fast", "cloud", "plavio", "palvio",
             "cncverse", "desiflix", "hdhub", "hdhub4u", "4khdhub", "nuvio", "cloudstream", "play", "watch", "aac", "ac3", "eac3", "ddp", "atmos"
@@ -1262,8 +1356,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         val season = target.seasonNumber ?: 1
         val episode = target.episodeNumber ?: 1
 
-        val combinedProbe = "$filename $title $name".replace(Regex("[._]+"), " ")
-        val releaseMarkerRegex = Regex("\\(\\s*(?:19\\d{2}|20\\d{2})\\s*\\)|\\b(?:19\\d{2}|20\\d{2}|480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|brrip|bdrip|hevc|x264|x265|s\\d{1,2}\\s*e\\d{1,3}|season\\s*\\d+)\\b", RegexOption.IGNORE_CASE)
+        val urlExtractedFilename = extractDecodedUrlFilename(rawUrl)
+        val combinedProbe = "$filename $urlExtractedFilename $title $name".replace(Regex("[._]+"), " ")
+        val releaseMarkerRegex = Regex("\\(\\s*(?:19\\d{2}|20\\d{2})\\s*\\)|\\b(?:19\\d{2}|20\\d{2}|480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|brrip|bdrip|hdtc|hdts|hdcam|camrip|hevc|x264|x265|s\\d{1,2}\\s*e\\d{1,3}|season\\s*\\d+)\\b", RegexOption.IGNORE_CASE)
         val isGenericServerLabel = Regex("^(?:hd\\s*server|server|direct|mirror|stream|play|watch|source|backup|desktop|original|auto)(?:\\s*\\d+)?$", RegexOption.IGNORE_CASE)
         val titleLine = title.substringBefore("\n").trim()
         val hasRealTitleWords: (String) -> Boolean = { raw ->
@@ -1275,6 +1370,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
         val candidateSource = when {
             filename.isNotBlank() -> filename
+            urlExtractedFilename.isNotBlank() && hasRealTitleWords(urlExtractedFilename) -> urlExtractedFilename
             titleLine.isNotBlank() && releaseMarkerRegex.containsMatchIn(titleLine) && hasRealTitleWords(titleLine) -> titleLine
             titleLine.isNotBlank() && hasRealTitleWords(titleLine) -> titleLine
             else -> ""
@@ -1346,6 +1442,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
                 if (!matchesTargetEp) return false
             }
+            if (filename.isNotBlank() && !matchesOrderedTitlePrefix(filename)) return false
+            if (urlExtractedFilename.isNotBlank() && hasRealTitleWords(urlExtractedFilename) && !matchesOrderedTitlePrefix(urlExtractedFilename)) {
+                return false
+            }
             if (candidateSource.isNotBlank() && !matchesOrderedTitlePrefix(candidateSource)) {
                 return false
             }
@@ -1362,6 +1462,14 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (foundYears.isNotEmpty() && foundYears.none { kotlin.math.abs(it - targetYearInt) <= 1 }) {
                 return false
             }
+        }
+        // Independently validate filename, decoded URL filename, and descriptive titleLine so no addon wrapper masks a wrong URL file
+        if (filename.isNotBlank() && !matchesOrderedTitlePrefix(filename)) return false
+        if (urlExtractedFilename.isNotBlank() && hasRealTitleWords(urlExtractedFilename) && !matchesOrderedTitlePrefix(urlExtractedFilename)) {
+            return false
+        }
+        if (titleLine.isNotBlank() && hasRealTitleWords(titleLine) && !matchesOrderedTitlePrefix(titleLine)) {
+            return false
         }
         return matchesOrderedTitlePrefix(candidateSource)
     }
@@ -1436,7 +1544,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                     val label = s.optString("label").ifBlank { "HD Server ${i + 1}" }
                     val provider = s.optString("providerName").ifBlank { "Nuvio Server" }
-                    if (target != null && !isStreamMetadataMatchingTarget(target, filename = "", title = label, name = provider)) {
+                    if (target != null && !isStreamMetadataMatchingTarget(target, filename = "", title = label, name = provider, rawUrl = finalStreamUrl)) {
                         continue
                     }
                     val serverDeclaredLang = s.optString("audioLanguage").trim()
@@ -1689,8 +1797,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
                         winner
                     } else {
-                        // Hedge direct vs backend proxy after a fast 350ms (PALVIO HD) / 500ms head start, then first winner completes immediately
-                        val hedgeDelayMs = if (isPlavio) 350L else 500L
+                        // Hedge direct vs backend proxy only if direct doesn't finish within 1.15s, preventing duplicate Render load
+                        val hedgeDelayMs = 1_150L
                         val directJob = async { getTextWithStatus(endpointUrl, directTimeoutSec) }
                         val fastRes = withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
                         var winner = fastRes?.body
@@ -1814,11 +1922,15 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val filename = hintsObj?.optString("filename").orEmpty()
                     val bingeGroup = hintsObj?.optString("bingeGroup").orEmpty()
                     var rawUrl = s.optString("url").trim()
+                    val urlExtractedFilename = extractDecodedUrlFilename(rawUrl)
+                    val decodedUrlLangHint = runCatching {
+                        java.net.URLDecoder.decode(rawUrl, "UTF-8").replace(Regex("[/_.-]+"), " ")
+                    }.getOrDefault("")
                     val combined = listOf(name, title, filename, bingeGroup, rawUrl)
                         .filter { it.isNotBlank() }
                         .joinToString(" ")
 
-                    if (!isStreamMetadataMatchingTarget(target, filename, title, name, mapping)) {
+                    if (!isStreamMetadataMatchingTarget(target, filename, title, name, mapping, rawUrl)) {
                         continue
                     }
 
@@ -1845,7 +1957,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         Regex("480p|sd", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> "480p"
                         else -> "HD"
                     }
-                    val lang = detectAudioLanguageLabel(combined, addon.name)
+                    val lang = detectAudioLanguageLabel("$combined $urlExtractedFilename $decodedUrlLangHint", addon.name)
                     val seedersCount = Regex("(?:👤|🌱|seeders?:?)\\s*(\\d+)", RegexOption.IGNORE_CASE)
                         .find(combined)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     val sizeMatch = Regex("(\\d+(?:\\.\\d+)?\\s*(?:GB|MB|GiB|MiB))", RegexOption.IGNORE_CASE)
@@ -1975,7 +2087,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                         addon.id.contains("hyper", true) ||
                         addon.manifestUrl.contains("stravo.site", true) ||
                         rawUrl.contains("hakunaymatata.", true)
-                    if (isStravoOrMoviebox && filename.isBlank()) {
+                    if (isStravoOrMoviebox && filename.isBlank() && urlExtractedFilename.isBlank()) {
+                        continue
+                    }
+
+                    val isFutureUnreleased = isTargetUnreleasedOrFuture(target)
+                    // Unreleased future movies never legitimately exist as clean Hotstar/Netflix/Prime WEB-DL OTT rips (catches CNCVerse fake NetMirror links)
+                    if (isFutureUnreleased && target.item.mediaType == MediaType.MOVIE &&
+                        Regex("\\b(hotstar|jiocinema|netflix|prime\\s*video|amzn|dsnp|zee5|sonyliv)\\b", RegexOption.IGNORE_CASE)
+                            .containsMatchIn("$filename $urlExtractedFilename $title $name")
+                    ) {
+                        continue
+                    }
+                    // Skip cleartext raw-IP HTTP links for unreleased titles or unverified bridges
+                    if (isFutureUnreleased && Regex("^http://\\d+\\.\\d+\\.\\d+\\.\\d+").containsMatchIn(rawUrl)) {
                         continue
                     }
 
@@ -1984,8 +2109,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val num = Regex("([0-9]+(?:\\.[0-9]+)?)").find(sz)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                         if (num == null) null else if (sz.contains("mb", true) || sz.contains("mib", true)) num / 1024.0 else num
                     }
-                    val hasVerifiableTitle = filename.isNotBlank() || Regex("[a-zA-Z]{3,}").containsMatchIn(title) &&
-                        !Regex("^(?:\\p{So}|\\s|\\d+|p|hd|fhd|uhd|4k|original|audio|mp4|dash|hls|gb|mb|•|\\[|\\]|-)+$", RegexOption.IGNORE_CASE).matches(title.substringBefore("\n").trim())
+                    val genericTitleCheck = Regex("^(?:\\p{So}|\\s|\\d+|p|hd|fhd|uhd|4k|original|audio|mp4|dash|hls|gb|mb|•|\\[|\\]|-)+$", RegexOption.IGNORE_CASE)
+                    val hasVerifiableTitle = filename.isNotBlank() || urlExtractedFilename.isNotBlank() || (
+                        Regex("[a-zA-Z]{3,}").containsMatchIn(title) &&
+                            !genericTitleCheck.matches(title.substringBefore("\n").trim())
+                        )
                     val fastPlayableVerified = !isMkv && hasVerifiableTitle && !isStravoOrMoviebox && (sizeGbNum == null || sizeGbNum <= 6.5)
 
                     add(
@@ -2431,8 +2559,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val allNuvio = (DefaultProviders.NUVIO_REPOS + customProviders.filter { it.kind == ProviderKind.NUVIO })
             .filter { !disabledIds.contains(it.id) }
-        val hindiPriorityUrls = allNuvio.take(6).map { it.manifestUrl }
-        val generalUrls = allNuvio.drop(6).map { it.manifestUrl }
+        val hindiPriorityUrls = allNuvio.take(2).map { it.manifestUrl }
+        val generalUrls = allNuvio.drop(2).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
 
         val enabledCloudStream = (DefaultProviders.CLOUDSTREAM_REPOS + customProviders.filter { it.kind == ProviderKind.CLOUDSTREAM })
@@ -2610,7 +2738,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val hasStravo = otherDirectAddons.any {
                             it.id.equals("stremio-stravo", true) || it.id.equals("stremio-hyper", true) || it.manifestUrl.contains("stravo.site", true)
                         }
-                        val waitMs = if (hasStravo) 700L else 350L
+                        val waitMs = if (hasStravo) 400L else 280L
                         val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
                             ?: withTimeoutOrNull(waitMs) { imdbJob.await() }
@@ -2637,11 +2765,11 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Stagger backend calls so Render Free (512 MB RAM / 0.1 CPU) never OOM-crashes into 502 restarts!
             val instantDone = CompletableDeferred<Unit>()
 
-            // Wave 0B: Instant-Lane Nuvio (castle, desiflix, hdhub4u, 4khdhub, netmirror, anime)
+            // Wave 0B: Instant-Lane Nuvio (runs top 2 core manifests, server returns fastest playable mirror regardless of language)
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
-                        val instantRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls.take(3), "&lane=instant"), 5), target)
+                        val instantRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=instant"), 4), target)
                         if (instantRes.sources.isNotEmpty() || instantRes.subtitles.isNotEmpty()) {
                             emitBatch(instantRes.sources, instantRes.subtitles, forceEmit = true)
                         }
@@ -2653,8 +2781,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 0C: YouTube Cinema & Anime (starts slightly after lane=instant so Render CPU prioritizes instant first)
-            if (!disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank()) {
+            // Wave 0C: YouTube Cinema & Anime (skip completely for unreleased/future movies so fake fan-edits never play!)
+            if (!disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
                 launch {
                     withTimeoutOrNull(1_100L) { instantDone.await() }
                     val ytUrl = buildString {

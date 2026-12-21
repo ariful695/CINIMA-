@@ -241,7 +241,7 @@ object StreamingPlaybackCacheManager {
         prebufferWarmExecutor.execute {
             try {
                 val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(merged)
-                val headBytes = warmHttpHead(cleanUrl, safeHeaders, 256 * 1024) ?: return@execute
+                val headBytes = warmHttpHead(cleanUrl, safeHeaders, 48 * 1024) ?: return@execute
                 if (headBytes.size < 7) return@execute
                 val headPrefix = String(headBytes, 0, minOf(headBytes.size, 32), Charsets.US_ASCII)
                 if (!headPrefix.contains("#EXTM3U", ignoreCase = true)) return@execute
@@ -250,12 +250,12 @@ object StreamingPlaybackCacheManager {
                 val playlistText = String(headBytes, Charsets.UTF_8)
                 val firstHop = extractFirstHlsFollowUpUrl(playlistText, cleanUrl) ?: return@execute
                 if (firstHop.second) {
-                    val variantBytes = warmHttpHead(firstHop.first, safeHeaders, 128 * 1024) ?: return@execute
+                    val variantBytes = warmHttpHead(firstHop.first, safeHeaders, 32 * 1024) ?: return@execute
                     val variantText = String(variantBytes, Charsets.UTF_8)
                     val segHop = extractFirstHlsFollowUpUrl(variantText, firstHop.first) ?: return@execute
-                    warmHttpHead(segHop.first, safeHeaders, 192 * 1024)
+                    warmHttpHead(segHop.first, safeHeaders, 48 * 1024)
                 } else {
-                    warmHttpHead(firstHop.first, safeHeaders, 192 * 1024)
+                    warmHttpHead(firstHop.first, safeHeaders, 48 * 1024)
                 }
             } catch (_: Throwable) {
             }

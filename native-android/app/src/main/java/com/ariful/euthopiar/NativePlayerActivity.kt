@@ -3775,7 +3775,7 @@ class NativePlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
-            .setSeekParameters(SeekParameters.EXACT)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .build()
@@ -3846,7 +3846,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     activeSeekPendingMs = expectedResume
                                     lastSeekInvocationAtMs = System.currentTimeMillis()
                                     seekSettlingUntilMs = System.currentTimeMillis() + 2_200L
-                                    exo.setSeekParameters(SeekParameters.EXACT)
+                                    exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                     exo.seekTo(expectedResume)
                                 }
                             }
@@ -4627,7 +4627,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             val mediaSource = sourceFactory?.createMediaSource(mediaItem)
-            exo.setSeekParameters(SeekParameters.EXACT)
+            exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (mediaSource != null) {
                 if (safeStartPos > 0L) {
                     exo.setMediaSource(mediaSource, safeStartPos)
