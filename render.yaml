@@ -2,8 +2,17 @@ services:
   - type: web
     name: euthopiar
     runtime: docker
+    region: singapore
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
+    buildFilter:
+      ignoredPaths:
+        - native-android/**
+        - android/**
+        - .github/**
+        - update.json
+        - README.md
+        - "**/*.md"
     envVars:
       - key: NODE_ENV
         value: production

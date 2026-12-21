@@ -1,0 +1,16 @@
+node_modules
+dist
+dev-dist
+.git
+.github
+.aistudio
+android
+native-android
+public/assets/aistudio
+*.apk
+*.aab
+*.log
+.env
+.env.local
+update.json
+README.md
