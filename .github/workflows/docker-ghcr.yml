@@ -6,6 +6,7 @@ on:
     branches:
       - main
     paths:
+      - ".github/workflows/docker-ghcr.yml"
       - "Dockerfile"
       - ".dockerignore"
       - "package.json"
@@ -16,8 +17,7 @@ on:
       - "tsconfig.json"
       - "src/**"
       - "public/**"
-    paths-ignore:
-      - "public/assets/aistudio/**"
+      - "!public/assets/aistudio/**"
 
 permissions:
   contents: read
