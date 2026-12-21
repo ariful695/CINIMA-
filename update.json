@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.365",
-  "latestVersionCode": 365,
+  "latestVersion": "1.2.366",
+  "latestVersionCode": 366,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.365-365/AVOPLAY.apk",
-  "sha256": "2d54b80d1ab6c3ece1172b8d939cfe0766d784f297c6f95a6eca1b34067be210",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.366-366/AVOPLAY.apk",
+  "sha256": "9644f7403d88fc665c0605f24cfa1470ef6702ea996cd30da0b572b4e8f62abd",
   "fileSizeBytes": 21463107,
-  "releaseNotes": "• fix(player): optimize playback seeking and cache prewarming\n• fix: prevent mockbuster title mismatches and adjust server tiers\n• feat(player,repo): enhance audio language detection and stream labels",
+  "releaseNotes": "• fix: enhance stream selection and playback reliability\n• fix(player): optimize playback seeking and cache prewarming\n• fix: prevent mockbuster title mismatches and adjust server tiers",
   "forceUpdate": false,
-  "updatedAt": "2026-12-21T12:28:03.388Z"
+  "updatedAt": "2026-12-21T13:14:10.015Z"
 }
