@@ -3640,7 +3640,7 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     private fun extractM3uAttr(extInfLine: String, attr: String): String {
-        val m = Regex("""$attr\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE).find(extInfLine)
+        val m = Regex("$attr\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(extInfLine)
         return m?.groupValues?.getOrNull(1)?.trim().orEmpty()
     }
 

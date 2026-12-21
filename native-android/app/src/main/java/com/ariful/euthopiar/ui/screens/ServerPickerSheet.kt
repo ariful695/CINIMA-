@@ -394,9 +394,9 @@ private fun sortSourcesLikeWebsite(
                     false -> 2
                 }
             }
+            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 50L } // Measured lowest latency wins first!
             .thenByDescending { scoreServerChoice(it, title, language, preferredQuality) }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
-            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
             .thenByDescending { it.speedKbps ?: -1L }
     )
 
@@ -458,7 +458,7 @@ private fun sizeStartupPenalty(source: StreamSource, preferredQuality: String): 
 
 private fun rankAutoplaySources(
     sources: List<StreamSource>,
-    preferHindi: Boolean,
+    preferHindi: Boolean = false,
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
     sources.sortedWith(
@@ -470,14 +470,14 @@ private fun rankAutoplaySources(
                     false -> 2
                 }
             }
-            .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
-            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 80L } // Actual measured fastest server wins!
+            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 50L } // Actual measured fastest server wins!
             .thenBy { qualityPreferenceMatch(it, preferredQuality) }
             .thenBy { sizeStartupPenalty(it, preferredQuality) }
             .thenBy { autoplayFormatPriority(it) }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
+            .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
             .thenByDescending { websiteQualityRank(it.quality) }
             .thenByDescending { it.seeders ?: 0 }
     )
@@ -516,7 +516,7 @@ fun triggerAutoplayPrefetch(
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
     autoplayCache[key]?.let { existing ->
-        val ttl = if (existing.selection.sources.any(::hasHindiAudio)) AUTOPLAY_CACHE_TTL_MS else 45_000L
+        val ttl = AUTOPLAY_CACHE_TTL_MS
         if (now - existing.cachedAtMs < ttl) {
             prewarmSelectionStreams(existing.selection)
             return
@@ -545,8 +545,8 @@ fun triggerAutoplayPrefetch(
 
 /**
  * Resolves fastest autoplay candidate cleanly with strict priority and in-flight/cache reuse:
- * 1) PALVIO HD / Direct Hindi MP4 (starts immediately as soon as Hindi direct arrives)
- * 2) Other direct providers (waits fairly up to 4.8s for PALVIO HD & Hindi Fast-Lane before picking English)
+ * 1) PALVIO HD / Direct MP4 (starts immediately as soon as direct arrives)
+ * 2) Other direct providers (fast multi-threaded probe)
  * 3) P2P torrent fallback (after direct providers fail/finish)
  */
 suspend fun resolveBestAutoplayStream(
@@ -555,12 +555,12 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 380L,
     directFallbackTimeoutMs: Long = 160L,
-    initialSourceTimeoutMs: Long = 7_500L
+    initialSourceTimeoutMs: Long = 3_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
     autoplayCache[key]?.let { cached ->
-        val ttl = if (cached.selection.sources.any(::hasHindiAudio)) AUTOPLAY_CACHE_TTL_MS else 45_000L
+        val ttl = AUTOPLAY_CACHE_TTL_MS
         if (now - cached.cachedAtMs < ttl) {
             prewarmSelectionStreams(cached.selection)
             return cached.selection
@@ -613,16 +613,16 @@ suspend fun resolveBestAutoplayStream(
 
 private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(700, TimeUnit.MILLISECONDS)
-        .readTimeout(750, TimeUnit.MILLISECONDS)
-        .callTimeout(900, TimeUnit.MILLISECONDS)
+        .connectTimeout(600, TimeUnit.MILLISECONDS)
+        .readTimeout(650, TimeUnit.MILLISECONDS)
+        .callTimeout(800, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
             !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
             src.url.startsWith("http", ignoreCase = true) &&
             src.isReachable == null
-    }.take(5)
+    }.take(4)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -695,7 +695,7 @@ private suspend fun probeTopAutoplayCandidates(candidates: List<StreamSource>): 
         }
     }
 
-    withTimeoutOrNull(950L) {
+    withTimeoutOrNull(850L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -709,7 +709,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 280L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 6_500L
+    initialSourceTimeoutMs: Long = 3_500L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -755,8 +755,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 .distinctBy { it.url.trim().lowercase() }
                 .filterNot { probeCache.containsKey(it.url.trim()) }
             if (unprobedDirect.isNotEmpty()) {
-                val hasHindi = next.sources.any(::hasHindiAudio)
-                val toProbe = rankAutoplaySources(unprobedDirect, preferHindi = hasHindi, preferredQuality = preferredQuality).take(5)
+                val toProbe = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = preferredQuality).take(4)
                 val probedBatch = probeTopAutoplayCandidates(toProbe)
                 probedBatch.forEach { p ->
                     if (p.isReachable != null) {
@@ -765,7 +764,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 }
                 val liveNow = probedBatch.filter { it.isReachable == true }
                 if (liveNow.isNotEmpty()) {
-                    verifiedWinner = rankAutoplaySources(liveNow, preferHindi = hasHindi, preferredQuality = preferredQuality).first()
+                    verifiedWinner = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = preferredQuality).first()
                     StreamingPlaybackCacheManager.prebufferHeadAsync(verifiedWinner.url, verifiedWinner.headers)
                     break
                 }
@@ -790,10 +789,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     }
     if (candidatePool.isEmpty()) return@coroutineScope null
 
-    val hasHindi = candidatePool.any(::hasHindiAudio)
-    val ordered = rankAutoplaySources(candidatePool, preferHindi = hasHindi, preferredQuality = preferredQuality)
+    val ordered = rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = preferredQuality)
         .filter { it.isReachable != false }
-        .ifEmpty { rankAutoplaySources(candidatePool, preferHindi = hasHindi, preferredQuality = preferredQuality) }
+        .ifEmpty { rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = preferredQuality) }
 
     val selected = verifiedWinner
         ?: ordered.firstOrNull { it.isReachable == true }

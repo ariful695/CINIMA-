@@ -3646,7 +3646,7 @@ class NativePlayerActivity : AppCompatActivity() {
             startupPrebufferSeconds = prefs.getStartupPrebufferSeconds()
         )
 
-        val defaultFactory = DefaultMediaSourceFactory(disguisedFactory, sharedExtractorsFactory!!)
+        val defaultFactory = DefaultMediaSourceFactory(cachedDataSourceFactory ?: disguisedFactory, sharedExtractorsFactory!!)
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
