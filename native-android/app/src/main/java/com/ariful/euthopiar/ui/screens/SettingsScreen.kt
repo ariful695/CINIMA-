@@ -1825,7 +1825,11 @@ fun SettingsScreen(
                                         .background(Color.White.copy(alpha = 0.20f))
                                         .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
                                         .then(rememberSpringTapModifier(onClick = {
-                                            onSaveServerUrl(serverInput)
+                                            val normalized = serverInput.trim().trimEnd('/').let {
+                                                if (it.isNotBlank() && !it.startsWith("http://", true) && !it.startsWith("https://", true)) "https://$it" else it
+                                            }
+                                            serverInput = normalized
+                                            onSaveServerUrl(normalized)
                                             healthStatus = "Saved server URL"
                                         }, scaleDown = 0.94f))
                                         .padding(vertical = 11.dp),
@@ -1838,8 +1842,12 @@ fun SettingsScreen(
                                         .border(1.dp, hairlineColor, RoundedCornerShape(12.dp))
                                         .then(rememberSpringTapModifier(onClick = {
                                             scope.launch {
+                                                val normalized = serverInput.trim().trimEnd('/').let {
+                                                    if (it.isNotBlank() && !it.startsWith("http://", true) && !it.startsWith("https://", true)) "https://$it" else it
+                                                }
+                                                serverInput = normalized
                                                 healthStatus = "Testing..."
-                                                val (ok, ms) = repository.testServerHealth(serverInput)
+                                                val (ok, ms) = repository.testServerHealth(normalized)
                                                 healthStatus = if (ok) "Online (${ms}ms)" else "Unreachable"
                                             }
                                         }, scaleDown = 0.94f))
@@ -1848,7 +1856,8 @@ fun SettingsScreen(
                                 ) { Text("Test", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                             }
                             if (!healthStatus.isNullOrBlank()) {
-                                Text(healthStatus!!, color = AvoColors.Emerald, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                val statusColor = if (healthStatus!!.startsWith("Unreachable")) Color(0xFFFF5E6A) else AvoColors.Emerald
+                                Text(healthStatus!!, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
 
