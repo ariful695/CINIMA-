@@ -123,6 +123,14 @@ class MusicPlayerController(
         private set
     var lyricsSyncOffsetMs by mutableLongStateOf(0L)
         private set
+    var lyricsAnimationMode by mutableStateOf(
+        runCatching {
+            com.ariful.euthopiar.data.LyricsAnimationMode.valueOf(prefs?.getLyricsAnimationMode() ?: "APPLE")
+        }.getOrDefault(com.ariful.euthopiar.data.LyricsAnimationMode.APPLE)
+    )
+        private set
+    var lyricsLineByLineOnly by mutableStateOf(prefs?.isLyricsLineByLineOnly() ?: false)
+        private set
     var seekSequence by mutableIntStateOf(0)
         private set
     val lyrics: String?
@@ -490,7 +498,7 @@ class MusicPlayerController(
         lastEndedTrackId = null
         errorMessage = null
         lyricsData = null
-        lyricsSyncOffsetMs = 0L
+        lyricsSyncOffsetMs = prefs?.getLyricsSyncOffsetMs(track.id) ?: 0L
         lyricsLoading = true
         isBuffering = true
         val initialPos = if (isRestore && pendingRestoreTrackId == track.id) pendingRestorePositionMs ?: 0L else 0L
@@ -792,13 +800,29 @@ class MusicPlayerController(
     }
 
     fun adjustLyricsSync(deltaMs: Long) {
-        lyricsSyncOffsetMs = (lyricsSyncOffsetMs + deltaMs).coerceIn(-5000L, 5000L)
+        val next = (lyricsSyncOffsetMs + deltaMs).coerceIn(-5000L, 5000L)
+        lyricsSyncOffsetMs = next
+        currentTrack?.id?.let { prefs?.setLyricsSyncOffsetMs(it, next) }
         seekSequence++
     }
 
     fun resetLyricsSync() {
         lyricsSyncOffsetMs = 0L
+        currentTrack?.id?.let { prefs?.setLyricsSyncOffsetMs(it, 0L) }
         seekSequence++
+    }
+
+    fun cycleLyricsAnimationMode() {
+        val modes = com.ariful.euthopiar.data.LyricsAnimationMode.entries
+        val next = modes[(modes.indexOf(lyricsAnimationMode) + 1) % modes.size]
+        lyricsAnimationMode = next
+        prefs?.setLyricsAnimationMode(next.name)
+    }
+
+    fun toggleLyricsLineByLine() {
+        val next = !lyricsLineByLineOnly
+        lyricsLineByLineOnly = next
+        prefs?.setLyricsLineByLineOnly(next)
     }
 
     fun startSleepTimer(minutes: Int) {

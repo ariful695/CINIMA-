@@ -3265,6 +3265,10 @@ fun MusicNowPlayingSheet(
                                                 onSeekToLine = { lineTimeMs ->
                                                     controller.seekTo((lineTimeMs - controller.lyricsSyncOffsetMs).coerceAtLeast(0L))
                                                 },
+                                                animationMode = controller.lyricsAnimationMode,
+                                                lineByLineOnly = controller.lyricsLineByLineOnly,
+                                                onCycleAnimationMode = { controller.cycleLyricsAnimationMode() },
+                                                onToggleLineByLine = { controller.toggleLyricsLineByLine() },
                                                 topEdgeColor = palette.gradientTop.mixWith(palette.gradientMid, 0.28f),
                                                 bottomEdgeColor = palette.gradientMid.mixWith(palette.gradientBottom, 0.72f)
                                             )

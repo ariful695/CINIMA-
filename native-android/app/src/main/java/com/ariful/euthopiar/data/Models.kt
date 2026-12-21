@@ -213,11 +213,21 @@ data class LiveEventItem(
     val hasDedicatedStream: Boolean = true
 )
 
+enum class LyricsAnimationMode(val label: String) {
+    APPLE("APPLE"),
+    KARAOKE("KARAOKE"),
+    GLOW("GLOW"),
+    SLIDE("SLIDE"),
+    FADE("FADE"),
+    NONE("NONE")
+}
+
 data class LyricWord(
     val text: String,
     val timeMs: Long,
     val endTimeMs: Long? = null,
-    val spaceBefore: Boolean = true
+    val spaceBefore: Boolean = true,
+    val hasTrailingSpace: Boolean = false
 )
 
 data class SyncedLyricLine(
@@ -226,7 +236,8 @@ data class SyncedLyricLine(
     val endTimeMs: Long? = null,
     val words: List<LyricWord> = emptyList(),
     val singer: String? = null,
-    val isBackground: Boolean = false
+    val isBackground: Boolean = false,
+    val transliteration: String? = null
 )
 
 data class MusicLyricsData(
@@ -234,7 +245,9 @@ data class MusicLyricsData(
     val lines: List<SyncedLyricLine> = emptyList(),
     val plainLyrics: String? = null,
     val hasWordSync: Boolean = false,
-    val provider: String = ""
+    val provider: String = "",
+    val granularity: String = "line",
+    val language: String? = null
 )
 
 data class MusicTrack(

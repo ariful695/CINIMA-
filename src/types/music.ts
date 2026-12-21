@@ -97,14 +97,20 @@ export interface WordTiming {
   text: string;
   time: number; // in seconds
   endTime?: number;
+  spaceBefore?: boolean;
+  hasTrailingSpace?: boolean;
 }
 
+export type LyricsGranularity = 'syllable' | 'word' | 'line' | 'plain';
+
+export type LyricsAnimationMode = 'NONE' | 'FADE' | 'KARAOKE' | 'GLOW' | 'APPLE' | 'SLIDE';
+
 export type LyricsProviderSource =
+  | 'Paxsenix'
   | 'BetterLyrics'
   | 'LyricsPlus'
-  | 'Lyprio'
-  | 'lrc.red'
   | 'Unison'
+  | 'SimpMusic'
   | 'LrcLib'
   | 'KuGou'
   | 'YouTube Music';
@@ -116,12 +122,15 @@ export interface SyncedLyricLine {
   words?: WordTiming[];
   singer?: string;
   isBackground?: boolean;
+  transliteration?: string;
 }
 
 export interface LyricsData {
   synced: boolean;
   hasWordSync?: boolean;
+  granularity?: LyricsGranularity;
   provider?: LyricsProviderSource;
+  language?: string;
   lines: SyncedLyricLine[];
   plainLyrics?: string;
   sourceUrl?: string;

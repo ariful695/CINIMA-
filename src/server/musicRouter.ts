@@ -766,43 +766,64 @@ musicRouter.get('/artist', async (req: Request, res: Response) => {
   }
 });
 
-// 9. Multi-Provider Lyrics (Metrolist waterfall: BetterLyrics, LyricsPlus, LrcLib, KuGou, YouTube Music)
+// 9. Multi-Provider Lyrics (Paxsenix, BetterLyrics, Unison, LyricsPlus, SimpMusic, LrcLib, KuGou, YouTube Music)
 musicRouter.get('/lyrics/providers', (_req: Request, res: Response) => {
   res.json([
     {
-      id: 'BetterLyrics',
-      name: 'BetterLyrics',
-      description: 'Word-synced TTML with singer roles, background vocals, and syllable timing',
+      id: 'Paxsenix',
+      name: 'Paxsenix',
+      description: 'Apple Music syllable-level sync with background vocals & singer roles',
       hasWordSync: true,
       defaultPriority: 1,
     },
     {
-      id: 'LyricsPlus',
-      name: 'LyricsPlus',
-      description: 'Apple Music, Musixmatch & Spotify word-by-word and line-synced source',
+      id: 'BetterLyrics',
+      name: 'BetterLyrics',
+      description: 'Word-synced TTML XML with singer roles and syllable timing',
       hasWordSync: true,
       defaultPriority: 2,
     },
     {
+      id: 'Unison',
+      name: 'Unison',
+      description: 'Word-synced TTML XML mirror',
+      hasWordSync: true,
+      defaultPriority: 3,
+    },
+    {
+      id: 'LyricsPlus',
+      name: 'LyricsPlus',
+      description: 'Apple Music, Musixmatch & Spotify word/syllable JSON across rotating mirrors',
+      hasWordSync: true,
+      defaultPriority: 4,
+    },
+    {
+      id: 'SimpMusic',
+      name: 'SimpMusic',
+      description: 'YouTube videoId lyrics lookup',
+      hasWordSync: false,
+      defaultPriority: 5,
+    },
+    {
       id: 'LrcLib',
       name: 'LrcLib',
-      description: 'Community database with duration-matched line-synced or plain lyrics',
+      description: 'Duration-scored community LRC database',
       hasWordSync: false,
-      defaultPriority: 3,
+      defaultPriority: 6,
     },
     {
       id: 'KuGou',
       name: 'KuGou',
-      description: 'Line-synced LRC database',
+      description: 'Base64-decoded line-synced LRC database',
       hasWordSync: false,
-      defaultPriority: 4,
+      defaultPriority: 7,
     },
     {
       id: 'YouTube Music',
       name: 'YouTube Music',
-      description: 'Native InnerTube lyrics fallback',
+      description: 'Native captions fallback',
       hasWordSync: false,
-      defaultPriority: 5,
+      defaultPriority: 8,
     },
   ]);
 });

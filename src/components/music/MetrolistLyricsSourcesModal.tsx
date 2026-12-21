@@ -13,35 +13,45 @@ export interface LyricsProviderInfo {
 
 export const METROLIST_LYRICS_SOURCES: LyricsProviderInfo[] = [
   {
+    id: 'Paxsenix',
+    title: 'Paxsenix',
+    description: 'Apple Music syllable-level sync with background vocals & singer roles',
+    hasWordSync: true,
+  },
+  {
     id: 'BetterLyrics',
     title: 'BetterLyrics',
-    description:
-      'Word-synced TTML with singer roles, background vocals, and syllable timing',
+    description: 'Word-synced TTML with singer roles, background vocals & syllable timing',
+    hasWordSync: true,
+  },
+  {
+    id: 'Unison',
+    title: 'Unison',
+    description: 'Word-synced TTML mirror',
     hasWordSync: true,
   },
   {
     id: 'LyricsPlus',
     title: 'LyricsPlus',
-    description:
-      'Apple Music, Musixmatch & Spotify word-by-word and line-synced lyrics',
+    description: 'Apple Music, Musixmatch & Spotify JSON across rotating mirrors',
     hasWordSync: true,
   },
   {
     id: 'LrcLib',
     title: 'LrcLib',
-    description: 'Community database with duration-matched line-synced or plain lyrics',
+    description: 'Duration-matched community line-synced & plain lyrics',
     hasWordSync: false,
   },
   {
     id: 'KuGou',
     title: 'KuGou',
-    description: 'Line-synced LRC database',
+    description: 'Base64-decoded line-synced LRC database',
     hasWordSync: false,
   },
   {
     id: 'YouTube Music',
     title: 'YouTube Music',
-    description: 'Native InnerTube lyrics fallback',
+    description: 'Native captions fallback',
     hasWordSync: false,
   },
 ];
@@ -172,7 +182,7 @@ export const MetrolistLyricsSourcesModal: React.FC<MetrolistLyricsSourcesModalPr
 
           {/* Footer Info */}
           <footer className="px-6 py-4 border-t border-white/8 text-center text-xs text-white/45 max-w-xl w-full mx-auto">
-            Metrolist waterfall tries word-synced sources first (BetterLyrics & Lyprio), then community LRC databases.
+            Priority ranks Syllable &gt; Word &gt; Line &gt; Plain automatically across Paxsenix, BetterLyrics, Unison, LyricsPlus, LrcLib, and KuGou.
           </footer>
         </motion.div>
       )}

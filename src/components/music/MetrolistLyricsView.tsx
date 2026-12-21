@@ -1,9 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Loader2, Music2, ArrowDown, Sparkles, SlidersHorizontal } from 'lucide-react';
+import { Loader2, Music2, ArrowDown, Sparkles, SlidersHorizontal, AlignCenter } from 'lucide-react';
 import { useMusicProgress } from '../../state/MusicContext';
-import { LyricsData, SyncedLyricLine, WordTiming } from '../../types/music';
+import { LyricsAnimationMode, LyricsData, SyncedLyricLine, WordTiming } from '../../types/music';
 import { MetrolistPalette } from '../../utils/metrolistPalette';
+
+const LYRICS_ANIM_MODES: LyricsAnimationMode[] = ['APPLE', 'KARAOKE', 'GLOW', 'SLIDE', 'FADE', 'NONE'];
+const STORAGE_ANIM_MODE_KEY = 'avo_lyrics_anim_mode';
+const STORAGE_LINE_ONLY_KEY = 'avo_lyrics_line_only';
+
+function loadSavedAnimMode(): LyricsAnimationMode {
+  try {
+    const val = window.localStorage.getItem(STORAGE_ANIM_MODE_KEY) as LyricsAnimationMode | null;
+    if (val && LYRICS_ANIM_MODES.includes(val)) return val;
+  } catch {
+    // ignore
+  }
+  return 'APPLE';
+}
+
+function loadSavedLineOnly(): boolean {
+  try {
+    return window.localStorage.getItem(STORAGE_LINE_ONLY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function shouldAddTrailingSpace(words: WordTiming[], idx: number): boolean {
+  if (idx >= words.length - 1) return false;
+  const current = words[idx];
+  if (typeof current.hasTrailingSpace === 'boolean') return current.hasTrailingSpace;
+  return words[idx + 1]?.spaceBefore !== false;
+}
 
 interface MetrolistLyricsViewProps {
   lyricsData: LyricsData | null;
@@ -42,87 +71,135 @@ function tokenizeLine(text: string): WordToken[] {
     });
 }
 
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
 /**
- * Word-level karaoke renderer:
- * If word-level timestamps exist (BetterLyrics, Lyprio, lrc.red, Unison), renders precise word wipes.
- * Otherwise falls back to proportional line progress sweep.
+ * Renders word/syllable-level lyrics across all 6 animation modes:
+ * NONE, FADE, KARAOKE, GLOW, APPLE, SLIDE.
+ * Preserves exact CJK spacing via `hasTrailingSpace` (no forced gaps between tokens).
  */
-const KaraokeLineText: React.FC<{
+const SyncedLineText: React.FC<{
   line: SyncedLyricLine;
   nextLineTime: number;
   currentTime: number;
   isActive: boolean;
+  animationMode: LyricsAnimationMode;
+  lineByLineOnly: boolean;
   palette: MetrolistPalette;
-}> = React.memo(({ line, nextLineTime, currentTime, isActive }) => {
-  // 1. Precise Word-By-Word mode when `words` array is present
-  if (line.words && line.words.length > 0) {
-    return (
-      <span className="inline-flex flex-wrap items-baseline justify-center gap-x-1.5 gap-y-0.5">
-        {line.words.map((w, idx) => {
-          const wStart = w.time;
-          const nextWord = line.words?.[idx + 1];
-          const wEnd = w.endTime || (nextWord ? nextWord.time : w.time + 0.45);
-          const isPassed = currentTime >= wEnd;
-          const isFuture = currentTime < wStart;
+}> = React.memo(({ line, nextLineTime, currentTime, isActive, animationMode, lineByLineOnly, palette }) => {
+  const words = !lineByLineOnly && line.words && line.words.length > 0 ? line.words : null;
 
-          if (!isActive) {
+  if (words) {
+    return (
+      <span className="inline">
+        {words.map((w, idx) => {
+          const addSpace = shouldAddTrailingSpace(words, idx);
+          const wStart = w.time;
+          const nextWord = words[idx + 1];
+          const wEnd = w.endTime && w.endTime > wStart ? w.endTime : nextWord ? nextWord.time : wStart + 0.42;
+          const duration = Math.max(0.001, wEnd - wStart);
+          const p = clamp01((currentTime - wStart) / duration);
+          const isPassed = p >= 1;
+          const isFuture = p <= 0;
+          const pct = (p * 100).toFixed(1);
+          const softEnd = Math.min(100, p * 100 + 14).toFixed(1);
+
+          if (!isActive || animationMode === 'NONE') {
             return (
-              <span key={idx} className="transition-opacity duration-300">
-                {w.text}
-              </span>
+              <React.Fragment key={idx}>
+                <span
+                  className={isActive && currentTime >= wStart ? 'text-white font-bold' : undefined}
+                  style={isActive && currentTime < wStart ? { color: 'rgba(255,255,255,0.40)' } : undefined}
+                >
+                  {w.text}
+                </span>
+                {addSpace ? ' ' : null}
+              </React.Fragment>
+            );
+          }
+
+          if (animationMode === 'FADE') {
+            const alpha = isPassed ? 1 : isFuture ? 0.34 : 0.34 + 0.66 * p;
+            return (
+              <React.Fragment key={idx}>
+                <span style={{ color: `rgba(255,255,255,${alpha.toFixed(3)})` }}>{w.text}</span>
+                {addSpace ? ' ' : null}
+              </React.Fragment>
             );
           }
 
           if (isPassed) {
+            const glowShadow =
+              animationMode === 'GLOW' || animationMode === 'APPLE'
+                ? `0 0 18px ${palette.accentContainer}88, 0 0 10px rgba(255,255,255,0.42)`
+                : animationMode === 'KARAOKE' || animationMode === 'SLIDE'
+                  ? '0 0 14px rgba(255,255,255,0.34)'
+                  : undefined;
             return (
-              <span
-                key={idx}
-                className="text-white font-bold transition-all duration-150"
-                style={{ textShadow: '0 0 16px rgba(255, 255, 255, 0.45)' }}
-              >
-                {w.text}
-              </span>
+              <React.Fragment key={idx}>
+                <span className="text-white font-bold" style={glowShadow ? { textShadow: glowShadow } : undefined}>
+                  {w.text}
+                </span>
+                {addSpace ? ' ' : null}
+              </React.Fragment>
             );
           }
 
           if (isFuture) {
             return (
-              <span key={idx} style={{ color: 'rgba(255, 255, 255, 0.36)' }}>
-                {w.text}
-              </span>
+              <React.Fragment key={idx}>
+                <span style={{ color: 'rgba(255,255,255,0.36)' }}>{w.text}</span>
+                {addSpace ? ' ' : null}
+              </React.Fragment>
             );
           }
 
-          // In-flight active word swipe
-          const duration = Math.max(0.08, wEnd - wStart);
-          const wordPct = Math.max(0, Math.min(100, ((currentTime - wStart) / duration) * 100));
+          // Active in-flight token
+          const liftPx = animationMode === 'APPLE' ? -2.2 * Math.sin(p * Math.PI) : 0;
+          const slideX = animationMode === 'SLIDE' ? (1 - p) * 2.5 : 0;
+          const activeScale = animationMode === 'APPLE' ? 1 + 0.045 * Math.sin(p * Math.PI) : 1;
+          const activeShadow =
+            animationMode === 'GLOW'
+              ? `0 0 24px ${palette.accentContainer}CC, 0 0 12px rgba(255,255,255,0.75)`
+              : animationMode === 'APPLE'
+                ? '0 0 16px rgba(255,255,255,0.58)'
+                : undefined;
 
           return (
-            <span
-              key={idx}
-              className="inline-block scale-[1.04] transition-transform duration-75"
-              style={{
-                backgroundImage: `linear-gradient(90deg, #FFFFFF ${wordPct.toFixed(1)}%, rgba(255, 255, 255, 0.38) ${Math.min(100, wordPct + 12).toFixed(1)}%)`,
-                WebkitBackgroundClip: 'text',
-                backgroundClip: 'text',
-                color: 'transparent',
-                WebkitTextFillColor: 'transparent',
-                textShadow: '0 0 18px rgba(255, 255, 255, 0.65)',
-              }}
-            >
-              {w.text}
-            </span>
+            <React.Fragment key={idx}>
+              <span
+                className="inline-block"
+                style={{
+                  transform:
+                    liftPx !== 0 || slideX !== 0 || activeScale !== 1
+                      ? `translate3d(${slideX.toFixed(2)}px, ${liftPx.toFixed(2)}px, 0) scale(${activeScale.toFixed(3)})`
+                      : undefined,
+                  backgroundImage: `linear-gradient(90deg, #FFFFFF ${pct}%, rgba(255,255,255,0.36) ${softEnd}%)`,
+                  WebkitBackgroundClip: 'text',
+                  backgroundClip: 'text',
+                  color: 'transparent',
+                  WebkitTextFillColor: 'transparent',
+                  textShadow: activeShadow,
+                  willChange: 'transform',
+                }}
+              >
+                {w.text}
+              </span>
+              {addSpace ? ' ' : null}
+            </React.Fragment>
           );
         })}
       </span>
     );
   }
 
-  // 2. Proportional normalized [0..1] syllable sweep when only line timestamp is present
-  if (isActive) {
+  // Line-level fallback (or user opted into Line-by-Line mode)
+  if (isActive && !lineByLineOnly && animationMode !== 'NONE' && animationMode !== 'FADE') {
     const lineEnd = line.endTime && line.endTime > line.time ? line.endTime : nextLineTime;
     const spanSec = Math.max(0.45, lineEnd - line.time);
-    const normalizedProgress = Math.max(0, Math.min(1, (currentTime - line.time) / spanSec));
+    const normalizedProgress = clamp01((currentTime - line.time) / spanSec);
     return <ActiveSweepLine text={line.text} progress={normalizedProgress} />;
   }
 
@@ -131,10 +208,10 @@ const KaraokeLineText: React.FC<{
 
 const ActiveSweepLine: React.FC<{
   text: string;
-  progress: number; // 0..1 fraction
+  progress: number;
 }> = ({ text, progress }) => {
   const tokens = useMemo(() => tokenizeLine(text), [text]);
-  const clamped = Math.max(0, Math.min(1, progress));
+  const clamped = clamp01(progress);
 
   return (
     <span className="inline">
@@ -147,7 +224,7 @@ const ActiveSweepLine: React.FC<{
             <span
               key={i}
               className="text-white font-bold"
-              style={{ textShadow: '0 0 16px rgba(255, 255, 255, 0.40)' }}
+              style={{ textShadow: '0 0 16px rgba(255, 255, 255, 0.38)' }}
             >
               {tok.text}
             </span>
@@ -161,7 +238,7 @@ const ActiveSweepLine: React.FC<{
           );
         }
         const span = Math.max(0.0001, tok.endRatio - tok.startRatio);
-        const wordPct = Math.max(0, Math.min(100, ((clamped - tok.startRatio) / span) * 100));
+        const wordPct = clamp01((clamped - tok.startRatio) / span) * 100;
         const softEnd = Math.min(100, wordPct + 14);
         return (
           <span
@@ -197,14 +274,40 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
     const containerRef = useRef<HTMLDivElement | null>(null);
     const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-    // Anchor timestamp for 60fps local interpolation between audio timeupdate events
+    const [animationMode, setAnimationMode] = useState<LyricsAnimationMode>(loadSavedAnimMode);
+    const [lineByLineOnly, setLineByLineOnly] = useState<boolean>(loadSavedLineOnly);
+
+    const cycleAnimationMode = () => {
+      setAnimationMode((prev) => {
+        const next = LYRICS_ANIM_MODES[(LYRICS_ANIM_MODES.indexOf(prev) + 1) % LYRICS_ANIM_MODES.length];
+        try {
+          window.localStorage.setItem(STORAGE_ANIM_MODE_KEY, next);
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    };
+
+    const toggleLineByLine = () => {
+      setLineByLineOnly((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem(STORAGE_LINE_ONLY_KEY, next ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    };
+
+    // High-resolution frame-synced clock interpolation (delta-time capped)
     const anchorRef = useRef<{ time: number; perf: number }>({
       time: currentTime,
       perf: typeof performance !== 'undefined' ? performance.now() : 0,
     });
     const [smoothTime, setSmoothTime] = useState(currentTime);
 
-    // Manual scroll hold so user browsing lyrics doesn't fight auto-centering
     const manualScrollUntilRef = useRef(0);
     const scrollClearTimerRef = useRef<number | null>(null);
     const [userScrolledAway, setUserScrolledAway] = useState(false);
@@ -236,7 +339,8 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
 
       let rafId = 0;
       const tick = (now: number) => {
-        const elapsed = Math.min(0.45, Math.max(0, (now - anchorRef.current.perf) / 1000));
+        // Delta-time cap keeps interpolation stable across tab switches / stutters
+        const elapsed = Math.min(0.35, Math.max(0, (now - anchorRef.current.perf) / 1000));
         setSmoothTime(anchorRef.current.time + elapsed);
         rafId = requestAnimationFrame(tick);
       };
@@ -244,6 +348,7 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
       return () => cancelAnimationFrame(rafId);
     }, [isPlaying, linesCount]);
 
+    // Uniform offset applied to both active-line selection and word progress
     const adjustedTime = (isPlaying ? smoothTime : currentTime) + offsetSec;
     const lines = lyricsData?.lines || [];
 
@@ -258,13 +363,12 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
       }
     }
 
-    // Reset manual scroll lock whenever track lyrics change
     useEffect(() => {
       manualScrollUntilRef.current = 0;
       setUserScrolledAway(false);
     }, [lyricsData]);
 
-    // Smooth critically damped spring-like scroll loop centering the active lyric line
+    // True viewport centering: offset = (H_viewport / 2) - (H_activeItem / 2)
     const targetScrollIdxRef = useRef<number>(-1);
     targetScrollIdxRef.current = activeIdx;
 
@@ -284,18 +388,13 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
           const elRect = activeEl.getBoundingClientRect();
           const relativeTop = elRect.top - containerRect.top + container.scrollTop;
           const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-          const desiredTop = Math.max(
-            0,
-            Math.min(
-              maxScroll,
-              relativeTop + elRect.height / 2 - container.clientHeight * 0.42
-            )
-          );
+          const centerOffset = container.clientHeight / 2 - elRect.height / 2;
+          const desiredTop = Math.max(0, Math.min(maxScroll, relativeTop - centerOffset));
           const diff = desiredTop - container.scrollTop;
 
           if (Math.abs(diff) > 0.6) {
             const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
-            const alpha = 1 - Math.exp(-8.5 * dt);
+            const alpha = 1 - Math.exp(-8.8 * dt);
             container.scrollTop += diff * alpha;
             lastTs = now;
             rafId = requestAnimationFrame(animateScroll);
@@ -332,10 +431,8 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
         const elRect = activeEl.getBoundingClientRect();
         const relativeTop = elRect.top - containerRect.top + container.scrollTop;
         const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-        const desiredTop = Math.max(
-          0,
-          Math.min(maxScroll, relativeTop + elRect.height / 2 - container.clientHeight * 0.42)
-        );
+        const centerOffset = container.clientHeight / 2 - elRect.height / 2;
+        const desiredTop = Math.max(0, Math.min(maxScroll, relativeTop - centerOffset));
         container.scrollTo({ top: desiredTop, behavior: 'smooth' });
       }
     };
@@ -344,7 +441,7 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
       return (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-white/60 min-h-[180px]">
           <Loader2 className="h-7 w-7 animate-spin" style={{ color: palette.accentContainer }} />
-          <p className="text-xs font-medium">Resolving lyrics from Metrolist waterfall...</p>
+          <p className="text-xs font-medium">Loading synced lyrics...</p>
         </div>
       );
     }
@@ -367,7 +464,7 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
               className="mt-2 px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-2 active:scale-95 transition-transform"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Change Lyrics Source</span>
+              <span>Change Source</span>
             </button>
           )}
         </div>
@@ -375,12 +472,18 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
     }
 
     const providerName = lyricsData?.provider || 'BetterLyrics';
+    const granularityLabel =
+      lyricsData?.granularity === 'syllable'
+        ? 'Syllable'
+        : hasWordSync || lyricsData?.granularity === 'word'
+          ? 'Word'
+          : 'Line';
 
     return (
       <div className="relative flex-1 min-h-0 flex flex-col">
-        {/* Metrolist Source Pill Badge */}
-        {onOpenSources && (
-          <div className="flex justify-center pb-2 shrink-0">
+        {/* Compact Provider + Animation Mode + Line-by-Line controls */}
+        <div className="flex flex-wrap items-center justify-center gap-1.5 pb-2 shrink-0">
+          {onOpenSources && (
             <button
               type="button"
               onClick={onOpenSources}
@@ -388,19 +491,47 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
                 backgroundColor: 'rgba(255, 255, 255, 0.08)',
                 borderColor: 'rgba(255, 255, 255, 0.12)',
               }}
-              className="px-3.5 py-1 rounded-full text-[11px] font-medium text-white/80 hover:text-white flex items-center gap-1.5 border backdrop-blur-md transition-all active:scale-95"
+              className="px-3 py-1 rounded-full text-[11px] font-medium text-white/82 hover:text-white flex items-center gap-1.5 border backdrop-blur-md transition-all active:scale-95"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span>{providerName}</span>
-              {hasWordSync && (
+              {(granularityLabel === 'Syllable' || granularityLabel === 'Word') && (
                 <span className="flex items-center gap-0.5 text-amber-300 font-semibold">
                   <Sparkles className="h-2.5 w-2.5" />
-                  Syllable Sync
+                  {granularityLabel}
                 </span>
               )}
             </button>
-          </div>
-        )}
+          )}
+
+          <button
+            type="button"
+            onClick={cycleAnimationMode}
+            title="Cycle lyrics animation mode"
+            style={{
+              backgroundColor: 'rgba(255, 255, 255, 0.07)',
+              borderColor: 'rgba(255, 255, 255, 0.12)',
+            }}
+            className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold tracking-wide text-white/80 hover:text-white border backdrop-blur-md transition-all active:scale-95"
+          >
+            {animationMode}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleLineByLine}
+            title="Toggle line-by-line mode"
+            style={{
+              backgroundColor: lineByLineOnly ? palette.accentContainer : 'rgba(255, 255, 255, 0.07)',
+              borderColor: lineByLineOnly ? palette.accentContainer : 'rgba(255, 255, 255, 0.12)',
+              color: lineByLineOnly ? palette.onAccentContent : 'rgba(255,255,255,0.78)',
+            }}
+            className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1 border backdrop-blur-md transition-all active:scale-95"
+          >
+            <AlignCenter className="h-2.5 w-2.5" />
+            <span>{lineByLineOnly ? 'Line Only' : 'Word Sync'}</span>
+          </button>
+        </div>
 
         <div
           ref={containerRef}
@@ -414,13 +545,13 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
               'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
           }}
           className={`flex-1 overflow-y-auto px-4 no-scrollbar text-center ${
-            expanded ? 'py-24 space-y-7' : 'py-16 space-y-6'
+            expanded ? 'py-28 space-y-7' : 'py-20 space-y-6'
           }`}
         >
           {lines.map((line, idx) => {
             const isActive = idx === activeIdx;
             const dist = activeIdx >= 0 ? Math.abs(idx - activeIdx) : 2;
-            const targetOpacity = isActive ? 1 : dist === 1 ? 0.45 : dist === 2 ? 0.28 : 0.20;
+            const targetOpacity = isActive ? 1 : dist === 1 ? 0.46 : dist === 2 ? 0.28 : 0.19;
             const targetScale = isActive ? 1.05 : dist === 1 ? 0.98 : 0.95;
 
             return (
@@ -453,13 +584,20 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
                   isActive ? 'font-bold' : 'font-semibold'
                 } ${line.isBackground ? 'italic text-white/70 text-[18px] sm:text-[21px]' : 'text-white'}`}
               >
-                <KaraokeLineText
+                <SyncedLineText
                   line={line}
                   nextLineTime={lines[idx + 1]?.time ?? line.time + 4}
                   currentTime={adjustedTime}
                   isActive={isActive}
+                  animationMode={animationMode}
+                  lineByLineOnly={lineByLineOnly}
                   palette={palette}
                 />
+                {line.transliteration && (
+                  <span className="block mt-1 text-[13px] sm:text-[14px] font-normal text-white/55 tracking-normal">
+                    {line.transliteration}
+                  </span>
+                )}
               </motion.button>
             );
           })}

@@ -6156,16 +6156,19 @@ class AvoRepository(private val prefs: AppPreferences) {
         return clean.removeSuffix("s").toDoubleOrNull() ?: 0.0
     }
 
-    private fun parseDirectTtmlLyrics(ttml: String): MusicLyricsData? {
+    private fun parseDirectTtmlLyrics(ttml: String, providerName: String = "BetterLyrics"): MusicLyricsData? {
         if (!ttml.contains("<p", ignoreCase = true)) return null
         val pRegex = Regex("<p\\b([^>]*)>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
         val spanRegex = Regex("<span\\b([^>]*)>([\\s\\S]*?)</span>", RegexOption.IGNORE_CASE)
         val attrBegin = Regex("begin=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
         val attrEnd = Regex("end=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
         val attrAgent = Regex("ttm:agent=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        val attrLang = Regex("xml:lang=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
         val tagStrip = Regex("<[^>]+>")
+        val language = attrLang.find(ttml)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
 
         var hasWordSync = false
+        var nonCjkJoinedCount = 0
         val parsedLines = mutableListOf<SyncedLyricLine>()
         for (pm in pRegex.findAll(ttml)) {
             val pAttrs = pm.groupValues[1]
@@ -6192,6 +6195,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 prevHadTrailingSpace = rawInner.lastOrNull()?.isWhitespace() == true
                 if (wordText.isBlank()) continue
 
+                if (words.isNotEmpty()) {
+                    val prev = words.last()
+                    words[words.lastIndex] = prev.copy(hasTrailingSpace = spaceBefore)
+                    if (!spaceBefore && prev.text.any { it in 'a'..'z' || it in 'A'..'Z' } && wordText.any { it in 'a'..'z' || it in 'A'..'Z' }) {
+                        nonCjkJoinedCount++
+                    }
+                }
+
                 val wStartMs = attrBegin.find(sAttrs)?.groupValues?.getOrNull(1)
                     ?.let { (parseTtmlSeconds(it) * 1000.0).toLong().coerceAtLeast(0L) }
                     ?: lineStartMs
@@ -6203,7 +6214,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         text = wordText,
                         timeMs = wStartMs,
                         endTimeMs = wEndMsRaw?.takeIf { it > wStartMs },
-                        spaceBefore = if (words.isEmpty()) false else spaceBefore
+                        spaceBefore = if (words.isEmpty()) false else spaceBefore,
+                        hasTrailingSpace = false
                     )
                 )
             }
@@ -6211,8 +6223,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 hasWordSync = true
                 buildString {
                     words.forEachIndexed { idx, w ->
-                        if (idx > 0 && w.spaceBefore) append(' ')
                         append(w.text)
+                        if (idx < words.lastIndex && w.hasTrailingSpace) append(' ')
                     }
                 }
             } else {
@@ -6233,12 +6245,19 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
         val sorted = parsedLines.sortedBy { it.timeMs }
         if (sorted.isEmpty()) return null
+        val gran = when {
+            !hasWordSync -> "line"
+            ttml.contains("itunes:timing=\"Syllable\"", true) || nonCjkJoinedCount >= 2 -> "syllable"
+            else -> "word"
+        }
         return MusicLyricsData(
             synced = true,
             lines = sorted,
             plainLyrics = sorted.joinToString("\n") { it.text },
             hasWordSync = hasWordSync,
-            provider = "BetterLyrics"
+            provider = providerName,
+            granularity = gran,
+            language = language
         )
     }
 
@@ -6268,6 +6287,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val spaceBefore = words.isNotEmpty() && (prevTrailingSpace || rawText.firstOrNull()?.isWhitespace() == true)
                         prevTrailingSpace = rawText.lastOrNull()?.isWhitespace() == true
                         if (trimmed.isBlank()) continue
+                        if (words.isNotEmpty()) {
+                            val prev = words.last()
+                            words[words.lastIndex] = prev.copy(hasTrailingSpace = spaceBefore)
+                        }
                         val wtMs = sObj.optLong("time", startMs).coerceAtLeast(0L)
                         val wDurMs = sObj.optLong("duration", 0L)
                         words.add(
@@ -6275,7 +6298,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 text = trimmed,
                                 timeMs = wtMs,
                                 endTimeMs = if (wDurMs > 0L) wtMs + wDurMs else null,
-                                spaceBefore = if (words.isEmpty()) false else spaceBefore
+                                spaceBefore = if (words.isEmpty()) false else spaceBefore,
+                                hasTrailingSpace = false
                             )
                         )
                     }
@@ -6284,8 +6308,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val lineText = item.optString("text").trim().ifBlank {
                     buildString {
                         words.forEachIndexed { idx, w ->
-                            if (idx > 0 && w.spaceBefore) append(' ')
                             append(w.text)
+                            if (idx < words.lastIndex && w.hasTrailingSpace) append(' ')
                         }
                     }
                 }
@@ -6302,13 +6326,22 @@ class AvoRepository(private val prefs: AppPreferences) {
                     )
                 }
             }
+            val declaredType = root.optString("type").lowercase()
+            val language = root.optJSONObject("metadata")?.optString("language")?.takeIf { it.isNotBlank() && it != "null" }
+            val gran = when {
+                !detectedWordSync -> "line"
+                declaredType.contains("syllable") -> "syllable"
+                else -> "word"
+            }
             if (outLines.isEmpty()) null
             else MusicLyricsData(
                 synced = true,
                 lines = outLines.sortedBy { it.timeMs },
                 plainLyrics = outLines.joinToString("\n") { it.text },
                 hasWordSync = detectedWordSync,
-                provider = "LyricsPlus"
+                provider = "LyricsPlus",
+                granularity = gran,
+                language = language
             )
         } catch (_: Exception) {
             null
@@ -6325,7 +6358,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         val durParam = if (track.durationSec > 0) "&duration=${track.durationSec}" else ""
         val albumParam = if (track.album.isNotBlank()) "&album=${encode(track.album)}" else ""
 
-        // Query Metrolist backend + direct on-device BetterLyrics & LyricsPlus concurrently so accurate word-synced lyrics arrive fast
+        // Query backend (races Paxsenix, BetterLyrics, Unison, LyricsPlus, LrcLib, KuGou)
+        // plus direct on-device BetterLyrics, Unison & rotating LyricsPlus mirrors concurrently
         val backendDeferred = async {
             val url = "${baseUrl()}/api/music/lyrics?track=${encode(track.title)}&artist=${encode(track.artist)}&id=${encode(track.id)}$durParam$albumParam"
             val body = getText(url, 8) ?: return@async null
@@ -6334,6 +6368,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val syncedFlag = json.optBoolean("synced", false)
                 val hasWordSyncFlag = json.optBoolean("hasWordSync", false)
                 val providerName = json.optString("provider", "")
+                val granStr = json.optString("granularity", if (hasWordSyncFlag) "word" else if (syncedFlag) "line" else "plain")
+                val langStr = json.optString("language").takeIf { it.isNotBlank() && it != "null" }
                 var detectedWordSync = hasWordSyncFlag
                 val parsedLines = buildList {
                     val arr = json.optJSONArray("lines")
@@ -6347,6 +6383,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val text = obj.optString("text").trim()
                             val singer = obj.optString("singer").takeIf { it.isNotBlank() && it != "null" }
                             val isBg = obj.optBoolean("isBackground", false)
+                            val translit = obj.optString("transliteration").takeIf { it.isNotBlank() && it != "null" }
                             val wordsList = buildList {
                                 val wArr = obj.optJSONArray("words")
                                 if (wArr != null) {
@@ -6361,12 +6398,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                                         } else {
                                             wIdx > 0
                                         }
+                                        val trailingSpace = if (wObj.has("hasTrailingSpace") && !wObj.isNull("hasTrailingSpace")) {
+                                            wObj.optBoolean("hasTrailingSpace", false)
+                                        } else {
+                                            false
+                                        }
                                         add(
                                             LyricWord(
                                                 text = wText,
                                                 timeMs = (wtSec * 1000.0).toLong().coerceAtLeast(0L),
                                                 endTimeMs = if (wEndSec > wtSec) (wEndSec * 1000.0).toLong() else null,
-                                                spaceBefore = if (wIdx == 0) false else spaceBefore
+                                                spaceBefore = if (wIdx == 0) false else spaceBefore,
+                                                hasTrailingSpace = trailingSpace
                                             )
                                         )
                                     }
@@ -6381,7 +6424,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                                         endTimeMs = endMs,
                                         words = wordsList,
                                         singer = singer,
-                                        isBackground = isBg
+                                        isBackground = isBg,
+                                        transliteration = translit
                                     )
                                 )
                             }
@@ -6394,7 +6438,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                     lines = parsedLines,
                     plainLyrics = plain,
                     hasWordSync = detectedWordSync,
-                    provider = providerName
+                    provider = providerName,
+                    granularity = granStr,
+                    language = langStr
                 )
             } catch (_: Exception) {
                 null
@@ -6410,44 +6456,81 @@ class AvoRepository(private val prefs: AppPreferences) {
             val raw = getText(boiduUrl, 5) ?: return@async null
             try {
                 val ttml = JSONObject(raw).optString("ttml")
-                if (ttml.isNotBlank()) parseDirectTtmlLyrics(ttml) else null
+                if (ttml.isNotBlank()) parseDirectTtmlLyrics(ttml, "BetterLyrics") else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val unisonDeferred = async {
+            val unisonUrl = buildString {
+                append("https://unison.boidu.dev/getLyrics?s=${encode(cleanTitle)}&a=${encode(primaryArtist)}")
+                if (track.durationSec > 0) append("&d=${track.durationSec}")
+                if (track.album.isNotBlank()) append("&al=${encode(track.album)}")
+            }
+            val raw = getText(unisonUrl, 5) ?: return@async null
+            try {
+                val obj = JSONObject(raw)
+                val ttml = obj.optString("ttml").ifBlank { obj.optString("lyrics") }
+                if (ttml.contains("<p", true)) parseDirectTtmlLyrics(ttml, "Unison") else null
             } catch (_: Exception) {
                 null
             }
         }
 
         val lyricsPlusDeferred = async {
-            val lpUrl = buildString {
-                append("https://lyricsplus.binimum.org/v2/lyrics/get?title=${encode(cleanTitle)}&artist=${encode(primaryArtist)}")
+            val mirrors = listOf(
+                "https://lyricsplus.binimum.org",
+                "https://lyricsplus.atomix.one",
+                "https://lyricsplus-seven.vercel.app",
+                "https://lyricsplus.prjktla.workers.dev",
+                "https://lyrics-plus-backend.vercel.app"
+            )
+            val query = buildString {
+                append("/v2/lyrics/get?title=${encode(cleanTitle)}&artist=${encode(primaryArtist)}")
                 if (track.durationSec > 0) append("&duration=${track.durationSec}")
                 if (track.album.isNotBlank()) append("&album=${encode(track.album)}")
                 append("&source=apple,lyricsplus,musixmatch,spotify,musixmatch-word")
             }
-            val raw = getText(lpUrl, 5) ?: return@async null
-            parseLyricsPlusJson(raw)
+            for (mirror in mirrors) {
+                val raw = getText("$mirror$query", 4) ?: continue
+                val parsed = parseLyricsPlusJson(raw)
+                if (parsed != null && parsed.lines.isNotEmpty()) return@async parsed
+            }
+            null
         }
 
-        val directBoidu = boiduDeferred.await()
-        if (directBoidu != null && directBoidu.hasWordSync && directBoidu.lines.isNotEmpty()) {
-            backendDeferred.cancel()
-            lyricsPlusDeferred.cancel()
-            return@coroutineScope directBoidu
-        }
-        val directPlus = lyricsPlusDeferred.await()
-        if (directPlus != null && directPlus.hasWordSync && directPlus.lines.isNotEmpty()) {
-            backendDeferred.cancel()
-            return@coroutineScope directPlus
+        fun rankScore(d: MusicLyricsData): Int {
+            val base = when (d.granularity.lowercase()) {
+                "syllable" -> 400
+                "word" -> 300
+                "line" -> 200
+                else -> if (d.hasWordSync) 300 else if (d.synced) 200 else 100
+            }
+            val bonus = when (d.provider.lowercase()) {
+                "paxsenix" -> 40
+                "betterlyrics" -> 32
+                "unison" -> 28
+                "lyricsplus" -> 24
+                "lrclib" -> 18
+                "kugou" -> 12
+                else -> 0
+            }
+            return base + bonus
         }
 
-        val backendRes = backendDeferred.await()
-        if (backendRes != null && backendRes.lines.isNotEmpty()) {
-            if (backendRes.hasWordSync) return@coroutineScope backendRes
-            // Prefer real word-synced TTML if either direct provider returned synced lines without word-sync flag
-            if (directBoidu != null && directBoidu.lines.isNotEmpty()) return@coroutineScope directBoidu
-            if (directPlus != null && directPlus.lines.isNotEmpty()) return@coroutineScope directPlus
-            return@coroutineScope backendRes
-        }
-        directBoidu ?: directPlus ?: MusicLyricsData()
+        val results = listOfNotNull(
+            backendDeferred.await(),
+            boiduDeferred.await(),
+            unisonDeferred.await(),
+            lyricsPlusDeferred.await()
+        )
+        val bestSynced = results
+            .filter { it.lines.isNotEmpty() }
+            .maxByOrNull { rankScore(it) }
+        if (bestSynced != null) return@coroutineScope bestSynced
+
+        results.firstOrNull { !it.plainLyrics.isNullOrBlank() } ?: MusicLyricsData()
     }
 
     // ==================== PROVIDER HEALTH & SERVER STATUS ====================

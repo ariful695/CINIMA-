@@ -1110,4 +1110,33 @@ class AppPreferences(context: Context) {
             .putBoolean("setting_external_subtitles", true)
             .apply()
     }
+
+    fun getLyricsAnimationMode(): String =
+        prefs.getString("setting_lyrics_anim_mode", "APPLE") ?: "APPLE"
+
+    fun setLyricsAnimationMode(mode: String) {
+        prefs.edit().putString("setting_lyrics_anim_mode", mode).apply()
+    }
+
+    fun isLyricsLineByLineOnly(): Boolean =
+        prefs.getBoolean("setting_lyrics_line_only", false)
+
+    fun setLyricsLineByLineOnly(enabled: Boolean) {
+        prefs.edit().putBoolean("setting_lyrics_line_only", enabled).apply()
+    }
+
+    fun getLyricsSyncOffsetMs(trackId: String): Long {
+        if (trackId.isBlank()) return 0L
+        return prefs.getLong("lyrics_offset_$trackId", 0L).coerceIn(-5000L, 5000L)
+    }
+
+    fun setLyricsSyncOffsetMs(trackId: String, offsetMs: Long) {
+        if (trackId.isBlank()) return
+        val clamped = offsetMs.coerceIn(-5000L, 5000L)
+        if (clamped == 0L) {
+            prefs.edit().remove("lyrics_offset_$trackId").apply()
+        } else {
+            prefs.edit().putLong("lyrics_offset_$trackId", clamped).apply()
+        }
+    }
 }
