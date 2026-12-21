@@ -816,10 +816,10 @@ function isStreamTitleRelevant(
   mapping?: EpisodeMappingResult | null
 ): boolean {
   // Always reject obvious trailers, samples, teasers, clips, or shorts
-  if (/\b(trailer|teaser|sample|promo|preview|clip|sneakpeek|short|featurette|bts)\b/i.test(rawText)) {
+  if (/\b(trailer|teaser|sample|promo|preview|clip|sneak[-_ ]?peek|short|featurette|bts|tv[-_ ]?spot|trl)\b/i.test(rawText)) {
     return false;
   }
-  if (/\/(trailer|sample|promo|clip|teaser)\b/i.test(streamUrl)) {
+  if (/\/(trailer|sample|promo|preview|clip|teaser|trl)\b/i.test(streamUrl)) {
     return false;
   }
 
@@ -2762,6 +2762,8 @@ function parseTargetQualityHeight(q?: string): number | null {
   return null;
 }
 
+const activeTranscodeProcs = new Map<string, ReturnType<typeof spawn>>();
+
 async function pipeStreamThroughFfmpegRemux(
   inputSource: string | NodeJS.ReadableStream,
   res: express.Response,
@@ -2788,7 +2790,8 @@ async function pipeStreamThroughFfmpegRemux(
   const isMpegTsInputUrl =
     typeof inputSource === 'string' && /\.ts(\?|$)/i.test(inputSource.split('#')[0]);
 
-  // Fast reachability pre-check (1.8s) on external non-HLS URLs, plus multi-language probe when needed
+  const targetHeightEarly = parseTargetQualityHeight(targetQuality);
+  // Skip slow sequential HTTP pre-check + ffprobe on explicit Cloud Quality Transcode so ffmpeg starts generating first frame immediately!
   const wantsSpecificMultiLang = Boolean(
     preferredLang &&
       !/^(original|multi|dual)$/i.test(preferredLang.trim()) &&
@@ -2796,15 +2799,21 @@ async function pipeStreamThroughFfmpegRemux(
       !isHlsInputUrl &&
       !isLocalInputSource
   );
-  if (typeof inputSource === 'string' && !probed && !isHlsInputUrl && !isLocalInputSource) {
+  if (
+    typeof inputSource === 'string' &&
+    !probed &&
+    !isHlsInputUrl &&
+    !isLocalInputSource &&
+    (!targetHeightEarly || wantsSpecificMultiLang)
+  ) {
     try {
       const r = await fetch(inputSource, {
         headers: {
           ...mergedHeaders,
-          Range: wantsSpecificMultiLang ? 'bytes=0-655359' : 'bytes=0-1023',
+          Range: wantsSpecificMultiLang ? 'bytes=0-327679' : 'bytes=0-1023',
         },
         redirect: 'follow',
-        signal: AbortSignal.timeout(1800),
+        signal: AbortSignal.timeout(1500),
       });
       const ct = (r.headers.get('content-type') || '').toLowerCase();
       if (
@@ -2900,8 +2909,8 @@ async function pipeStreamThroughFfmpegRemux(
         '-loglevel', 'info',
         '-fflags', isMpegTsInputUrl || isHlsInputUrl ? '+genpts+discardcorrupt+nobuffer' : '+discardcorrupt',
         '-avoid_negative_ts', 'make_zero',
-        '-probesize', isLocalInputSource ? '262144' : '800000',
-        '-analyzeduration', isLocalInputSource ? '250000' : '800000',
+        '-probesize', isLocalInputSource ? '262144' : isHlsInputUrl ? '1200000' : '600000',
+        '-analyzeduration', isLocalInputSource ? '250000' : isHlsInputUrl ? '1200000' : '600000',
       ];
       let fineSeekSeconds = 0;
       if (!useStdinPipe && isSeeking && seekSeconds) {
@@ -2909,8 +2918,8 @@ async function pipeStreamThroughFfmpegRemux(
           // With -c:v copy, align both video and audio cleanly to the nearest keyframe so frame 0 does not freeze or drift from audio
           args.push('-noaccurate_seek', '-ss', String(seekSeconds));
         } else {
-          // Two-stage seek when transcoding: fast coarse input seek + frame-accurate post-input trim
-          const coarseSeek = Math.max(0, seekSeconds - 4);
+          // Two-stage seek when transcoding: fast coarse input seek + small accurate trim (max 2s decode warmup)
+          const coarseSeek = Math.max(0, seekSeconds - 2);
           fineSeekSeconds = seekSeconds - coarseSeek;
           if (coarseSeek > 0) {
             args.push('-ss', String(coarseSeek));
@@ -2926,14 +2935,16 @@ async function pipeStreamThroughFfmpegRemux(
             '-rw_timeout', '12000000',
             '-reconnect', '1',
             '-reconnect_streamed', '1',
+            '-reconnect_on_network_error', '1',
             ...(isHlsInputUrl ? ['-reconnect_at_eof', '1'] : []),
-            '-reconnect_delay_max', '5'
+            '-reconnect_delay_max', '4'
           );
-          const headerStr =
-            Object.entries(mergedHeaders)
-              .map(([k, v]) => `${k}: ${v}`)
-              .join('\r\n') + '\r\n';
-          args.push('-headers', headerStr);
+          const headerLines = Object.entries(mergedHeaders)
+            .filter(([k, v]) => Boolean(k?.trim()) && Boolean(v?.trim()))
+            .map(([k, v]) => `${k.trim()}: ${v.trim()}`);
+          if (headerLines.length > 0) {
+            args.push('-headers', headerLines.join('\r\n') + '\r\n');
+          }
         }
         args.push('-i', inputSource);
         if (fineSeekSeconds > 0) {
@@ -2960,8 +2971,9 @@ async function pipeStreamThroughFfmpegRemux(
         args.push('-map', '0:a:0?');
       }
 
-      // Transcode video if resolution scaling requested or HEVC/seeked TS/pipe stream needs H.264 re-encode
-      let crf = '24';
+      // Render-tuned libx264 presets: strict thread cap (-threads 2) prevents cgroup CPU stall & OOM on 512MB RAM
+      let crf = '26';
+      let audioBitrate = '96k';
       let scaleFilter = "scale='trunc(min(1280,iw)/2)*2':-2";
       let maxrateArgs: string[] = [];
 
@@ -2969,22 +2981,28 @@ async function pipeStreamThroughFfmpegRemux(
         scaleFilter = `scale=-2:'min(ih,${targetHeight})':flags=fast_bilinear`;
         if (targetHeight <= 144) {
           crf = '32';
-          maxrateArgs = ['-maxrate', '250k', '-bufsize', '500k'];
+          audioBitrate = '64k';
+          maxrateArgs = ['-maxrate', '220k', '-bufsize', '440k'];
         } else if (targetHeight <= 240) {
           crf = '30';
-          maxrateArgs = ['-maxrate', '450k', '-bufsize', '900k'];
+          audioBitrate = '64k';
+          maxrateArgs = ['-maxrate', '380k', '-bufsize', '760k'];
         } else if (targetHeight <= 360) {
           crf = '28';
-          maxrateArgs = ['-maxrate', '800k', '-bufsize', '1600k'];
+          audioBitrate = '96k';
+          maxrateArgs = ['-maxrate', '550k', '-bufsize', '1100k'];
         } else if (targetHeight <= 480) {
-          crf = '26';
-          maxrateArgs = ['-maxrate', '1400k', '-bufsize', '2800k'];
+          crf = '27';
+          audioBitrate = '96k';
+          maxrateArgs = ['-maxrate', '900k', '-bufsize', '1800k'];
         } else if (targetHeight <= 720) {
-          crf = '24';
-          maxrateArgs = ['-maxrate', '3000k', '-bufsize', '6000k'];
+          crf = '26';
+          audioBitrate = '128k';
+          maxrateArgs = ['-maxrate', '1550k', '-bufsize', '3100k'];
         } else {
-          crf = '22';
-          maxrateArgs = ['-maxrate', '6000k', '-bufsize', '12000k'];
+          crf = '25';
+          audioBitrate = '128k';
+          maxrateArgs = ['-maxrate', '2600k', '-bufsize', '5200k'];
         }
       }
 
@@ -2994,28 +3012,46 @@ async function pipeStreamThroughFfmpegRemux(
               '-c:v', 'libx264',
               '-preset', 'ultrafast',
               '-tune', 'zerolatency',
+              '-profile:v', 'main',
+              '-level', '3.1',
               '-crf', crf,
               ...maxrateArgs,
               '-vf', scaleFilter,
               '-pix_fmt', 'yuv420p',
               '-vsync', 'cfr',
-              '-g', '24',
-              '-threads', '0',
+              '-g', '48',
+              '-keyint_min', '24',
+              '-sc_threshold', '0',
+              '-threads', '2',
             ]
           : ['-c:v', 'copy']),
         '-af', 'aresample=async=1000:min_comp=0.01',
         '-c:a', 'aac',
         '-ac', '2',
-        '-b:a', '192k',
+        '-b:a', audioBitrate,
         '-max_interleave_delta', '0',
         '-muxdelay', '0',
         '-muxpreload', '0',
+        '-frag_duration', '500000',
         '-f', 'mp4',
         '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
         'pipe:1'
       );
 
+      // Preempt any stale transcode for the same upstream URL so changing quality/seeking never fights an older ffmpeg process for 0.1 CPU
+      const transcodeKey = typeof inputSource === 'string' && shouldTranscodeVideo ? inputSource : '';
+      if (transcodeKey) {
+        const prevProc = activeTranscodeProcs.get(transcodeKey);
+        if (prevProc) {
+          try { prevProc.kill('SIGKILL'); } catch {}
+          activeTranscodeProcs.delete(transcodeKey);
+        }
+      }
+
       const ff = spawn('ffmpeg', args, { stdio: [useStdinPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+      if (transcodeKey) {
+        activeTranscodeProcs.set(transcodeKey, ff);
+      }
 
       let sentAnyBytes = false;
       let finished = false;
@@ -3023,13 +3059,16 @@ async function pipeStreamThroughFfmpegRemux(
         if (finished) return;
         finished = true;
         clearTimeout(startupTimer);
+        if (transcodeKey && activeTranscodeProcs.get(transcodeKey) === ff) {
+          activeTranscodeProcs.delete(transcodeKey);
+        }
         resolve(outcome);
       };
 
       const startupBudgetMs = isLocalInputSource
-        ? 22000
+        ? 24000
         : shouldTranscodeVideo
-        ? 18000
+        ? 24000
         : mode === 'url'
         ? 14000
         : 12000;
@@ -6524,7 +6563,7 @@ async function startServer() {
       return res.json({ sources: [], subtitles: [], scraperResults: [] });
     }
 
-    const cacheKey = `v18::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::lang=${langPref}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
+    const cacheKey = `v19::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::lang=${langPref}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
     if (!refresh) {
       const cachedStreamRes = streamsResultCache.get(cacheKey);
       if (cachedStreamRes && Date.now() - cachedStreamRes.fetchedAt < 4 * 60 * 1000) {
@@ -6860,6 +6899,7 @@ async function startServer() {
         _detectedLangs: string[];
         _probedAudioCount?: number;
         _firstAudioLang?: string;
+        _sizeMb?: number;
         _subtitles?: Array<{
           id: string;
           label: string;
@@ -7046,6 +7086,36 @@ async function startServer() {
                 return;
               }
 
+              const hintsVideoSize = Number((raw.behaviorHints as Record<string, unknown> | undefined)?.videoSize || 0);
+              const hintsDuration = Number((raw.behaviorHints as Record<string, unknown> | undefined)?.duration || 0);
+              const parsedSizeMatch = rawText.match(/(\d+(?:\.\d+)?)\s*(gb|gib|mb|mib)\b/i);
+              const parsedSizeMb = hintsVideoSize > 0
+                ? hintsVideoSize / (1024 * 1024)
+                : parsedSizeMatch
+                ? parsedSizeMatch[2].toLowerCase().startsWith('g')
+                  ? parseFloat(parsedSizeMatch[1]) * 1024
+                  : parseFloat(parsedSizeMatch[1])
+                : undefined;
+
+              const isHls =
+                streamUrl.toLowerCase().includes('.m3u8') ||
+                /\/m3u8(?:\/|\?|$)/i.test(streamUrl) ||
+                /\b(?:m3u8|hls)\b/i.test(rawText);
+
+              // Reject short trailer clips (<8 min) or tiny single-file movie rips (<140 MB disguised as full movies)
+              if (mediaType === 'movie') {
+                if (hintsDuration > 0 && hintsDuration < 480) return;
+                if (
+                  !isHls &&
+                  parsedSizeMb &&
+                  parsedSizeMb > 0 &&
+                  parsedSizeMb < 140 &&
+                  (!tmdbMeta?.runtimeMinutes || tmdbMeta.runtimeMinutes >= 35)
+                ) {
+                  return;
+                }
+              }
+
               seenUrls.add(streamUrl);
               globalSeenRawUrls.add(streamUrl);
 
@@ -7070,11 +7140,6 @@ async function startServer() {
                 firstLine = firstLine.replace(/\bS0?1\s*E0?1\b/gi, '').replace(/\s{2,}/g, ' ').trim();
               }
               firstLine = firstLine.slice(0, 108);
-
-              const isHls =
-                streamUrl.toLowerCase().includes('.m3u8') ||
-                /\/m3u8(?:\/|\?|$)/i.test(streamUrl) ||
-                /\b(?:m3u8|hls)\b/i.test(rawText);
 
               const isExplicitMp4Cdn =
                 !isHls &&
@@ -7142,6 +7207,7 @@ async function startServer() {
                 _isHevc: isHevc,
                 _hasMultiOrUntagged: hasMultiOrUntagged,
                 _detectedLangs: detectedLangs,
+                _sizeMb: parsedSizeMb,
                 _subtitles: candSubtitles,
               });
             });
@@ -7222,12 +7288,24 @@ async function startServer() {
         return 1;
       };
 
+      const streamWeightTier = (c: CandidateSource): number => {
+        if (c.format === 'hls') return 0;
+        if (c._sizeMb && c._sizeMb > 0) {
+          if (c._sizeMb <= 1850) return 0;
+          if (c._sizeMb <= 4200) return 1;
+          return 2;
+        }
+        return /4k|2160/i.test(c.quality || '') ? 2 : 0;
+      };
+
       candidates.sort((a, b) => {
         const langDiff = languagePriority(a.audioLanguage) - languagePriority(b.audioLanguage);
         if (langDiff !== 0) return langDiff;
         const aMkv = a._isMkv ? 1 : 0;
         const bMkv = b._isMkv ? 1 : 0;
         if (aMkv !== bMkv) return aMkv - bMkv;
+        const wDiff = streamWeightTier(a) - streamWeightTier(b);
+        if (wDiff !== 0) return wDiff;
         // Direct MP4 first (0), then HLS (1)
         return (a.format === 'mp4' ? 0 : 1) - (b.format === 'mp4' ? 0 : 1);
       });
@@ -7380,6 +7458,19 @@ async function startServer() {
             }
             rejectedUrls.add(cand.id);
             return;
+          }
+
+          // Reject tiny non-HLS movie files (<140 MB) discovered via Content-Range or Content-Length (e.g. disguised 8MB-32MB trailers)
+          if (cand.format !== 'hls' && mediaType === 'movie' && (!tmdbMeta?.runtimeMinutes || tmdbMeta.runtimeMinutes >= 35)) {
+            const cr = probeRes.headers.get('content-range') || '';
+            const totalCrBytes = cr.match(/\/(\d+)$/)?.[1] ? Number(cr.match(/\/(\d+)$/)![1]) : NaN;
+            const clBytes = probeRes.status === 200 ? Number(probeRes.headers.get('content-length') || '') : NaN;
+            const totalFileBytes = Number.isFinite(totalCrBytes) ? totalCrBytes : clBytes;
+            if (Number.isFinite(totalFileBytes) && totalFileBytes > 0 && totalFileBytes < 140 * 1024 * 1024) {
+              void probeRes.body?.cancel().catch(() => {});
+              rejectedUrls.add(cand.id);
+              return;
+            }
           }
 
           // Inspect Content-Disposition filename for episode leaks or wrong movies
@@ -7589,7 +7680,7 @@ async function startServer() {
                 cand._rawUrl.includes('imgcdn.kim') ||
                 cand._rawUrl.includes('freecdn4.top');
               if (totalSec > 0) {
-                if (!isNetMirrorHls && isDurationMismatched(totalSec)) {
+                if ((mediaType === 'movie' && totalSec < 480) || (!isNetMirrorHls && isDurationMismatched(totalSec))) {
                   rejectedUrls.add(cand.id);
                   return;
                 }
@@ -7756,6 +7847,8 @@ async function startServer() {
           const aMkv = a._isMkv ? 1 : 0;
           const bMkv = b._isMkv ? 1 : 0;
           if (aMkv !== bMkv) return aMkv - bMkv;
+          const wDiff = streamWeightTier(a) - streamWeightTier(b);
+          if (wDiff !== 0) return wDiff;
           return (a.format === 'mp4' ? 0 : 1) - (b.format === 'mp4' ? 0 : 1);
         })
         .map(
@@ -7769,6 +7862,7 @@ async function startServer() {
             _detectedLangs: _dl,
             _probedAudioCount: _pac,
             _firstAudioLang: _fal,
+            _sizeMb: _smb,
             _subtitles: _subs,
             ...publicSource
           }) => {
@@ -9173,6 +9267,7 @@ async function startServer() {
         middlewareMode: true,
         hmr: false,
         ws: false,
+        allowedHosts: true,
       },
       appType: 'spa',
     });

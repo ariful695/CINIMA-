@@ -2,5 +2,7 @@
   "name": "EUTHOPIAR",
   "description": "Unified Movie, TV Series, and Live TV streaming aggregator with TMDB metadata, M3U playlist parsing, and adaptive HLS playback.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

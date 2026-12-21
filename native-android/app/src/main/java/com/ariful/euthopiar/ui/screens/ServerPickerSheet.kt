@@ -354,7 +354,9 @@ private fun scoreServerChoice(
     }
     val words = targetTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").split(Regex("\\s+")).filter { it.length >= 3 }
     if (words.isNotEmpty() && words.all { source.label.lowercase().contains(it) }) score += 120
-    score += websiteQualityRank(source.quality) * 45
+    if (prefQ.isNotBlank() && prefQ != "auto") {
+        score += websiteQualityRank(source.quality) * 20
+    }
     if ((source.seeders ?: 0) > 0) score += minOf(90, kotlin.math.round((source.seeders ?: 0) / 6.0).toInt())
     return score
 }
@@ -397,8 +399,8 @@ private fun sortSourcesLikeWebsite(
                     false -> 2
                 }
             }
-            .thenBy { sizeStartupPenalty(it, preferredQuality) } // Avoid 20GB-65GB remux MKVs choking mobile startup!
-            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 50L } // Measured lowest latency wins next!
+            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Lowest exact measured latency wins regardless of resolution!
+            .thenBy { sizeStartupPenalty(it, preferredQuality) }
             .thenByDescending { scoreServerChoice(it, title, language, preferredQuality) }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
             .thenByDescending { it.speedKbps ?: -1L }
@@ -430,33 +432,32 @@ private fun autoplayFormatPriority(source: StreamSource): Int {
 }
 
 private fun qualityPreferenceMatch(source: StreamSource, preferredQuality: String): Int {
-    val prefQ = preferredQuality.lowercase()
     val srcQ = source.quality.lowercase()
+    // Speed-first autoplay: never favor 1080p/4K over fast 720p/480p/360p; only push ultra-heavy 4K/2160p down unless explicitly 4K
+    val prefQ = preferredQuality.lowercase()
     if (prefQ.isBlank() || prefQ == "auto") {
-        // On Auto, prioritize fast-loading 1080p ahead of 720p and ultra-heavy 4K files
-        return when {
-            srcQ.contains("1080") || srcQ.contains("fhd") -> 0
-            srcQ.contains("720") || srcQ == "hd" -> 1
-            srcQ.contains("4k") || srcQ.contains("2160") -> 2
-            else -> 3
-        }
+        return if (srcQ.contains("4k") || srcQ.contains("2160")) 1 else 0
     }
-    val matched = (prefQ.contains("4k") || prefQ.contains("2160")) && (srcQ.contains("4k") || srcQ.contains("2160")) ||
-        prefQ.contains("1080") && srcQ.contains("1080") ||
-        prefQ.contains("720") && srcQ.contains("720") ||
-        prefQ.contains("480") && srcQ.contains("480") ||
-        prefQ.contains("360") && srcQ.contains("360")
-    return if (matched) 0 else 1
+    return if (srcQ.contains("4k") || srcQ.contains("2160")) {
+        if (prefQ.contains("4k") || prefQ.contains("2160")) 0 else 1
+    } else 0
 }
 
 private fun sizeStartupPenalty(source: StreamSource, preferredQuality: String): Int {
-    val prefQ = preferredQuality.lowercase()
-    if (prefQ.contains("4k") || prefQ.contains("2160")) return 0
-    val gb = parseSizeGb(source.sizeLabel) ?: parseSizeGb(source.label) ?: return 1
+    val lowUrl = source.url.lowercase()
+    val fmt = source.format.lowercase()
+    val isSegmented = fmt == "hls" || fmt == "dash" || lowUrl.contains(".m3u8") || lowUrl.contains(".mpd") || lowUrl.contains("chunklist")
+    if (isSegmented) return 0 // Adaptive HLS/DASH manifests start immediately regardless of listed size
+    val srcQ = source.quality.lowercase()
+    val gb = parseSizeGb(source.sizeLabel) ?: parseSizeGb(source.label)
+    if (gb == null) {
+        return if (srcQ.contains("4k") || srcQ.contains("2160")) 2 else 0
+    }
     return when {
-        gb <= 5.5 -> 0
-        gb <= 10.0 -> 1
-        else -> 2
+        gb <= 1.8 -> 0 // Light fast-start MP4/HD streams
+        gb <= 4.2 -> 1 // Medium bitrate files
+        gb <= 8.5 -> 2 // Heavy multi-GB rips
+        else -> 3
     }
 }
 
@@ -466,7 +467,7 @@ private fun rankAutoplaySources(
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
     sources.sortedWith(
-        compareBy<StreamSource> { autoplayTier(it) } // Tier 0-2 are direct, Tier 5 is P2P!
+        compareBy<StreamSource> { autoplayTier(it) } // Tier 0-2 direct, Tier 5 P2P
             .thenBy {
                 when (it.isReachable) {
                     true -> 0
@@ -474,15 +475,14 @@ private fun rankAutoplaySources(
                     false -> 2
                 }
             }
-            .thenBy { sizeStartupPenalty(it, preferredQuality) } // Avoid giant 20GB-65GB remux MKVs winning on fast HEAD/Range!
-            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 50L } // Actual measured fastest server wins!
-            .thenBy { qualityPreferenceMatch(it, preferredQuality) }
+            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Fastest measured server ALWAYS wins regardless of quality!
+            .thenBy { sizeStartupPenalty(it, preferredQuality) } // Before probing: lightest fast streams/HLS first, avoiding heavy 4K/multi-GB rips
+            .thenBy { qualityPreferenceMatch(it, preferredQuality) } // Deprioritize heavy 4K unless fastest/only
             .thenBy { autoplayFormatPriority(it) }
+            .thenBy { it.connectMs ?: Long.MAX_VALUE }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }
-            .thenBy { it.connectMs ?: Long.MAX_VALUE }
             .thenBy { if (preferHindi && hasHindiAudio(it)) 0 else 1 }
-            .thenByDescending { websiteQualityRank(it.quality) }
             .thenByDescending { it.seeders ?: 0 }
     )
 
@@ -616,7 +616,8 @@ suspend fun resolveBestAutoplayStream(
 
 private suspend fun probeTopAutoplayCandidates(
     candidates: List<StreamSource>,
-    preferredQuality: String = "Auto"
+    preferredQuality: String = "Auto",
+    isMovieTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
         .connectTimeout(500, TimeUnit.MILLISECONDS)
@@ -652,11 +653,19 @@ private suspend fun probeTopAutoplayCandidates(
                 probeTimeoutClient.newCall(req).execute().use { res ->
                     val elapsedMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
                     val ct = res.header("Content-Type").orEmpty().lowercase()
+                    val crHeader = res.header("Content-Range").orEmpty()
+                    val totalSizeBytes = Regex("/(\\d+)$").find(crHeader)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                        ?: (if (res.code == 200) res.header("Content-Length")?.toLongOrNull() else null)
                     val buf = ByteArray(2048)
                     val read = try { res.body?.byteStream()?.read(buf) ?: 0 } catch (_: Exception) { 0 }
                     val head = if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
                     val isHlsManifest = head.startsWith("#EXTM3U", ignoreCase = true)
                     val isDashManifest = head.contains("<MPD", ignoreCase = true)
+                    val isTinyMovieTrailer = isMovieTarget &&
+                        !isHlsManifest &&
+                        !isDashManifest &&
+                        totalSizeBytes != null &&
+                        totalSizeBytes in 1L until (140L * 1024L * 1024L)
                     val isHtmlOrJson = !isHlsManifest && !isDashManifest && (
                         ct.contains("text/html") ||
                             ct.contains("application/json") ||
@@ -670,6 +679,8 @@ private suspend fun probeTopAutoplayCandidates(
                         else -> src.format
                     }
                     when {
+                        isTinyMovieTrailer ->
+                            src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = false)
                         (res.isSuccessful || res.code == 206) && !isHtmlOrJson ->
                             src.copy(
                                 format = resolvedFormat,
@@ -766,8 +777,21 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 .distinctBy { it.url.trim().lowercase() }
                 .filterNot { probeCache.containsKey(it.url.trim()) }
             if (unprobedDirect.isNotEmpty()) {
-                val toProbe = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = preferredQuality).take(4)
-                val probedBatch = probeTopAutoplayCandidates(toProbe, preferredQuality)
+                val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = "Auto")
+                val diverseBatch = buildList {
+                    val seenProviders = HashSet<String>()
+                    rankedUnprobed.forEach { cand ->
+                        if (size < 4 && seenProviders.add(cand.providerName.lowercase())) add(cand)
+                    }
+                    rankedUnprobed.forEach { cand ->
+                        if (size < 4 && none { it.url == cand.url }) add(cand)
+                    }
+                }
+                val probedBatch = probeTopAutoplayCandidates(
+                    diverseBatch,
+                    preferredQuality = "Auto",
+                    isMovieTarget = target.item.mediaType == MediaType.MOVIE
+                )
                 probedBatch.forEach { p ->
                     if (p.isReachable != null) {
                         probeCache[p.url.trim()] = p
@@ -775,7 +799,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 }
                 val liveNow = probedBatch.filter { it.isReachable == true }
                 if (liveNow.isNotEmpty()) {
-                    verifiedWinner = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = preferredQuality).first()
+                    verifiedWinner = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
                     break
                 }
             }
@@ -800,9 +824,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     }
     if (candidatePool.isEmpty()) return@coroutineScope null
 
-    val ordered = rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = preferredQuality)
+    val ordered = rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = "Auto")
         .filter { it.isReachable != false }
-        .ifEmpty { rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = preferredQuality) }
+        .ifEmpty { rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = "Auto") }
 
     val selected = verifiedWinner
         ?: ordered.firstOrNull { it.isReachable == true }

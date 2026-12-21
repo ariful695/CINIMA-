@@ -1358,6 +1358,14 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val urlExtractedFilename = extractDecodedUrlFilename(rawUrl)
         val combinedProbe = "$filename $urlExtractedFilename $title $name".replace(Regex("[._]+"), " ")
+        val trailerClipRegex = Regex(
+            "\\b(?:trailer|teaser|official[-_\\s]*promo|promo|preview|sneak[-_\\s]?peek|featurette|tv[-_\\s]?spot|sample|behind[-_\\s]?the[-_\\s]?scenes|bts|trl)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val trailerUrlRegex = Regex("/(?:trailer|teaser|promo|preview|sample|trl)\\b", RegexOption.IGNORE_CASE)
+        if (trailerClipRegex.containsMatchIn(combinedProbe) || trailerUrlRegex.containsMatchIn(rawUrl)) {
+            return false
+        }
         val releaseMarkerRegex = Regex("\\(\\s*(?:19\\d{2}|20\\d{2})\\s*\\)|\\b(?:19\\d{2}|20\\d{2}|480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|brrip|bdrip|hdtc|hdts|hdcam|camrip|hevc|x264|x265|s\\d{1,2}\\s*e\\d{1,3}|season\\s*\\d+)\\b", RegexOption.IGNORE_CASE)
         val isGenericServerLabel = Regex("^(?:hd\\s*server|server|direct|mirror|stream|play|watch|source|backup|desktop|original|auto)(?:\\s*\\d+)?$", RegexOption.IGNORE_CASE)
         val titleLine = title.substringBefore("\n").trim()
@@ -1570,6 +1578,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                             else -> ""
                         }
                     }
+                    val sizeLabelStr = s.optString("sizeLabel").takeIf { it.isNotBlank() }
+                    if (target?.item?.mediaType == MediaType.MOVIE &&
+                        resolvedFormat != "hls" && resolvedFormat != "dash" &&
+                        sizeLabelStr != null
+                    ) {
+                        val mbMatch = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(mb|mib)\\b", RegexOption.IGNORE_CASE).find(sizeLabelStr)
+                        val parsedMb = mbMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                        if (parsedMb != null && parsedMb > 0.0 && parsedMb < 140.0) {
+                            continue
+                        }
+                    }
                     parsedSources.add(
                         StreamSource(
                             id = s.optString("id").ifBlank { "src-$i" },
@@ -1579,7 +1598,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             url = finalStreamUrl,
                             format = resolvedFormat,
                             audioLanguage = rawLang,
-                            sizeLabel = s.optString("sizeLabel").takeIf { it.isNotBlank() },
+                            sizeLabel = sizeLabelStr,
                             isDirectPlayable = !isP2P && s.optBoolean("isDirectPlayable", true),
                             isVerified = s.optBoolean("isVerified", false),
                             headers = headersMap,
@@ -1960,8 +1979,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val lang = detectAudioLanguageLabel("$combined $urlExtractedFilename $decodedUrlLangHint", addon.name)
                     val seedersCount = Regex("(?:👤|🌱|seeders?:?)\\s*(\\d+)", RegexOption.IGNORE_CASE)
                         .find(combined)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    val hintsVideoSize = hintsObj?.optLong("videoSize", -1L)?.takeIf { it > 0L }
+                    val hintsDurationSec = hintsObj?.optLong("duration", -1L)?.takeIf { it > 0L }
                     val sizeMatch = Regex("(\\d+(?:\\.\\d+)?\\s*(?:GB|MB|GiB|MiB))", RegexOption.IGNORE_CASE)
                         .find(combined)?.groupValues?.getOrNull(1)
+                        ?: hintsVideoSize?.let { formatScraperBytesLabel(it) }
                     val isHevc = Regex("h\\.?265|hevc|x265|10\\s*-?bit", RegexOption.IGNORE_CASE).containsMatchIn(combined)
                     val cleanUrlPath = rawUrl.substringBefore("?").lowercase()
                     val isExplicitMkvLabel = filename.endsWith(".mkv", true) ||
@@ -2105,9 +2127,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
 
                     val displayProviderName = if (isPlavio) "PALVIO HD" else addon.name
-                    val sizeGbNum = sizeMatch?.let { sz ->
-                        val num = Regex("([0-9]+(?:\\.[0-9]+)?)").find(sz)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-                        if (num == null) null else if (sz.contains("mb", true) || sz.contains("mib", true)) num / 1024.0 else num
+                    val sizeGbNum = hintsVideoSize?.let { it / (1024.0 * 1024.0 * 1024.0) }
+                        ?: sizeMatch?.let { sz ->
+                            val num = Regex("([0-9]+(?:\\.[0-9]+)?)").find(sz)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                            if (num == null) null else if (sz.contains("mb", true) || sz.contains("mib", true)) num / 1024.0 else num
+                        }
+                    // Reject short clips / trailers (<8 min or single-file movie <140 MB disguised as "Full Movie")
+                    if (target.item.mediaType == MediaType.MOVIE) {
+                        if (hintsDurationSec != null && hintsDurationSec < 480L) {
+                            continue
+                        }
+                        if (!isHls && !isDash && sizeGbNum != null && sizeGbNum > 0.0 && (sizeGbNum * 1024.0) < 140.0) {
+                            continue
+                        }
                     }
                     val genericTitleCheck = Regex("^(?:\\p{So}|\\s|\\d+|p|hd|fhd|uhd|4k|original|audio|mp4|dash|hls|gb|mb|•|\\[|\\]|-)+$", RegexOption.IGNORE_CASE)
                     val hasVerifiableTitle = filename.isNotBlank() || urlExtractedFilename.isNotBlank() || (

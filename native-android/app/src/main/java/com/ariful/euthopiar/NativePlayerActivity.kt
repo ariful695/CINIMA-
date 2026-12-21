@@ -423,9 +423,15 @@ class NativePlayerActivity : AppCompatActivity() {
     private val bufferingTimeout = Runnable {
         val active = player ?: return@Runnable
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
+            val activeUrl = currentActiveUrl()
+            val isCloudTranscode = uiTranscodeQuality != null || activeUrl.contains("quality=", true)
+            if (isCloudTranscode) {
+                revertFromTranscodeQuality()
+                return@Runnable
+            }
             val preserved = capturePreservedPositionMs()
             if (preserved > 0L) startPosMs = preserved
-            if (!isLive && activeSeekPendingMs >= 4_000L && !currentActiveUrl().contains("remux=1", true)) {
+            if (!isLive && activeSeekPendingMs >= 4_000L && !activeUrl.contains("remux=1", true)) {
                 if (performServerRemuxSeek(preserved)) return@Runnable
             }
             if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
@@ -3147,6 +3153,10 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         }
         rebuilt.appendQueryParameter("quality", quality)
+        val prefLang = prefs.getPreferredAudioLanguages().firstOrNull()?.takeIf { it.isNotBlank() }
+        if (prefLang != null && parsed.getQueryParameter("lang").isNullOrBlank()) {
+            rebuilt.appendQueryParameter("lang", prefLang)
+        }
         return rebuilt.build().toString()
     }
 
@@ -3154,11 +3164,17 @@ class NativePlayerActivity : AppCompatActivity() {
         if (isLive) return
         val baseSourceUrl = if (currentFallbackIdx in fallbackUrls.indices) fallbackUrls[currentFallbackIdx] else streamUrl
         val dur = effectiveSeekDurationMs()
+        if (dur > 0L) {
+            knownStreamDurationMs = maxOf(knownStreamDurationMs, dur)
+            uiDurationMs = knownStreamDurationMs
+        }
         val preserved = capturePreservedPositionMs()
         val clamped = if (dur > 0L) preserved.coerceIn(0L, dur) else preserved.coerceAtLeast(0L)
         val seekSec = (clamped / 1000L).coerceAtLeast(0L)
         val transcodeUrl = buildProxyTranscodeUrlWithSeek(baseSourceUrl, quality, seekSec) ?: return
 
+        resetPerServerRecoveryFlags()
+        proxyRelayAttempted = true
         uiTranscodeQuality = quality
         uiActiveQualityLabel = quality
         remuxBaseOffsetMs = seekSec * 1000L
@@ -3166,6 +3182,7 @@ class NativePlayerActivity : AppCompatActivity() {
         lastKnownPlaybackPosMs = clamped
         activeSeekPendingMs = clamped
         pendingInitialResumeMs = 0L
+        seekSettlingUntilMs = System.currentTimeMillis() + 3_500L
         uiCurrentPosMs = clamped
         forcedMimeOverride = MimeTypes.VIDEO_MP4
         activePlaybackUrlOverride = transcodeUrl
@@ -3815,12 +3832,14 @@ class NativePlayerActivity : AppCompatActivity() {
                         val hasBackup = !proxyRelayAttempted || currentFallbackIdx + 1 < fallbackUrls.size
                         val activeNow = currentActiveUrl()
                         val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true)
+                        val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
                         val stallTimeoutMs = when {
                             isLive && isProxyOrRemux -> 14_000L
                             isLive -> 8_000L
-                            hasBackup && isProxyOrRemux -> 7_500L
+                            isCloudTranscode -> 26_000L
+                            hasBackup && isProxyOrRemux -> 16_000L
                             hasBackup -> 5_000L
-                            else -> 10_000L
+                            else -> 12_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
@@ -3831,9 +3850,24 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_READY -> {
                         uiIsEnded = false
                         val rawExoDur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                        if (!isLive &&
+                            MediaType.from(mediaTypeRaw) == MediaType.MOVIE &&
+                            remuxBaseOffsetMs == 0L &&
+                            uiTranscodeQuality == null &&
+                            exo.isCurrentMediaItemSeekable &&
+                            rawExoDur in 8_000L..480_000L &&
+                            currentFallbackIdx + 1 < fallbackUrls.size
+                        ) {
+                            uiHandler.removeCallbacks(bufferingTimeout)
+                            recordServerResult(currentActiveUrl(), false)
+                            advanceToNextFallbackOrError("Skipped short trailer clip (${rawExoDur / 1000L}s)")
+                            return
+                        }
                         if (rawExoDur > 0L) {
                             knownStreamDurationMs = rawExoDur
                             uiDurationMs = rawExoDur
+                        } else if (uiDurationMs <= 0L && knownStreamDurationMs > 0L) {
+                            uiDurationMs = knownStreamDurationMs
                         }
                         val actualPos = currentPlaybackPositionMs()
                         val expectedResume = pendingInitialResumeMs
@@ -4096,6 +4130,10 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun handleRecoverableOrFailoverError(error: PlaybackException) {
+        if (uiTranscodeQuality != null || currentActiveUrl().contains("quality=", true)) {
+            revertFromTranscodeQuality()
+            return
+        }
         val exo = player
         val cause = error.cause
 

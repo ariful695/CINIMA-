@@ -155,5 +155,8 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       allowedHosts: true as const,
     },
+    preview: {
+      allowedHosts: true as const,
+    },
   };
 });
