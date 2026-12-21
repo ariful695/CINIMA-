@@ -16,6 +16,7 @@ import {
 import {
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
   doc,
@@ -33,11 +34,15 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0
 const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
 
 function createFirestoreInstance(): Firestore {
+  const transportSettings = {
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 20 },
+  };
   try {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        ...transportSettings,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -45,7 +50,18 @@ function createFirestoreInstance(): Firestore {
       databaseId
     );
   } catch {
-    return getFirestore(app, databaseId);
+    try {
+      return initializeFirestore(
+        app,
+        {
+          ...transportSettings,
+          localCache: memoryLocalCache(),
+        },
+        databaseId
+      );
+    } catch {
+      return getFirestore(app, databaseId);
+    }
   }
 }
 
@@ -112,13 +128,18 @@ export async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.toLowerCase().includes('offline')) {
-      console.warn('Firebase client is operating in offline mode.');
+    const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (message.includes('offline') || message.includes('unavailable') || message.includes('could not reach')) {
+      console.warn('Firebase client is operating in offline mode until backend is reachable.');
     }
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 0);
+}
 
 export {
   signInWithPopup,
