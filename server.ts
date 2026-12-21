@@ -498,19 +498,30 @@ async function resolveImdbIdServerSide(
           metas?: Array<{ id?: string; imdb_id?: string; name?: string; releaseInfo?: string }>;
         };
         const targetNorm = searchTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const match = (cJson.metas || []).find((m) => {
-          const mId = m.imdb_id || m.id || '';
-          if (!/^tt\d+$/i.test(mId)) return false;
-          const mNorm = (m.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          if (!mNorm) return false;
-          const nameMatches = mNorm === targetNorm || mNorm.includes(targetNorm) || targetNorm.includes(mNorm);
-          if (!nameMatches) return false;
-          if (searchYear && m.releaseInfo) {
-            const yr = parseInt(String(m.releaseInfo).slice(0, 4), 10);
-            if (Number.isFinite(yr) && Math.abs(yr - searchYear) > 1) return false;
-          }
-          return true;
-        });
+        const metas = cJson.metas || [];
+        const isValidYear = (releaseInfo?: string): boolean => {
+          if (!searchYear) return true;
+          if (!releaseInfo) return false;
+          const yr = parseInt(String(releaseInfo).slice(0, 4), 10);
+          return Number.isFinite(yr) && Math.abs(yr - searchYear) <= 1;
+        };
+        const match =
+          metas.find((m) => {
+            const mId = m.imdb_id || m.id || '';
+            if (!/^tt\d+$/i.test(mId)) return false;
+            const mNorm = (m.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            return mNorm === targetNorm && isValidYear(m.releaseInfo);
+          }) ||
+          (targetNorm.length >= 6
+            ? metas.find((m) => {
+                const mId = m.imdb_id || m.id || '';
+                if (!/^tt\d+$/i.test(mId)) return false;
+                const mNorm = (m.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                if (!mNorm || Math.min(mNorm.length, targetNorm.length) < 6) return false;
+                const nameMatches = mNorm.includes(targetNorm) || targetNorm.includes(mNorm);
+                return nameMatches && isValidYear(m.releaseInfo);
+              })
+            : undefined);
         const resolved = match?.imdb_id || match?.id;
         if (resolved && /^tt\d+$/i.test(resolved)) {
           imdbResolveCache.set(cacheKey, { fetchedAt: Date.now(), imdbId: resolved });
@@ -856,6 +867,15 @@ function isStreamTitleRelevant(
       (typeof mapping?.absoluteEpisode === 'number' && sig.episodesOnly.includes(mapping.absoluteEpisode));
   }
 
+  if (
+    mediaType === 'movie' &&
+    meta?.title &&
+    !/\bS\d{1,2}\s*E\d{1,3}\b/i.test(meta.title) &&
+    /\b(?:S\d{1,2}\s*E\d{1,3}|Episode\s*\d{1,3})\b/i.test(rawText)
+  ) {
+    return false;
+  }
+
   if (!meta || !meta.title) return true;
 
   // Check if a filename/url leaks an obviously wrong title (like SpongeBob for Fight Club)
@@ -950,7 +970,29 @@ function isStreamTitleRelevant(
         return false;
       }
 
-      // Guard 1-word titles (e.g. "Jawan") against unrelated multi-word titles ("Jawan of Vellimala", "Kuriyan Jawan Bapu Preshaan")
+      // Guard against sequel/part number mismatches on movies (e.g. "Dune" vs "Dune: Part Two", "Avatar" vs "Avatar 2")
+      const extractSeqNum = (s: string): number | null => {
+        const roman: Record<string, number> = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6 };
+        const norm = s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+        const mNum = norm.match(/\b(?:chapter|part|vol|volume|book)\s*([2-9])\b|\b([2-9])\s*$/i);
+        if (mNum) {
+          const n = parseInt(mNum[1] || mNum[2] || '', 10);
+          if (Number.isFinite(n)) return n;
+        }
+        const mRom = norm.match(/\b(ii|iii|iv|v|vi)\b$/i);
+        if (mRom && roman[mRom[1]]) return roman[mRom[1]];
+        return null;
+      };
+      if (mediaType === 'movie') {
+        const prefixForSeq = (rawText || '')
+          .split(/\n|\(\s*(?:19\d{2}|20\d{2})\s*\)|\[\s*(?:19\d{2}|20\d{2}|\d{3,4}p)|\b(?:480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|hdtv)\b/i)[0] || '';
+        const targetSeq = extractSeqNum(meta.title);
+        const candSeq = extractSeqNum(prefixForSeq);
+        if (targetSeq && candSeq && targetSeq !== candSeq) return false;
+        if (!targetSeq && candSeq && candSeq > 1) return false;
+      }
+
+      // Guard 1-word titles (e.g. "Jawan", "Avatar") against sequels/unrelated multi-word titles ("Jawan of Vellimala", "Avatar Fire")
       if (primaryList.length === 1) {
         const expectedSetAll = new Set(expectedTokens);
         const prefixRaw = (rawText || '')
@@ -960,6 +1002,11 @@ function isStreamTitleRelevant(
           'moviehub4us', 'moviemad', 'bolly4u', 'hubcloud', 'gdflix', 'vcloud',
           'extended', 'cut', 'uncut', 'official', 'hd', 'fhd', 'uhd', 'full',
           'movie', 'film', 'series', 'season', 'episode', 'part', 'the', 'a', 'an',
+          'tamil', 'telugu', 'malayalam', 'kannada', 'marathi', 'punjabi', 'bengali',
+          'bangla', 'eng', 'hin', 'tam', 'tel', 'mal', 'kan', 'org', 'orig', 'original',
+          'hq', 'cam', 'hdcam', 'hdts', 'rip', 'predvd', 'v2', 'remastered', 'unrated',
+          'directors', 'director', 'special', 'edition', 'imax', 'nf', 'amzn', 'zee5',
+          'sonyliv', 'hotstar', 'jio', 'jiocinema', 'aha', 'sunnxt', 'castle', 'desiflix',
         ]);
         const prefixTokens = tokenizeTitle(prefixRaw);
         const extraPrefixTokens = prefixTokens.filter(
@@ -970,7 +1017,7 @@ function isStreamTitleRelevant(
             !/^s\d{1,2}e\d{1,3}$/i.test(t)
         );
         const hasOfSubtitle = new RegExp(`\\b${primaryList[0]}\\s+of\\s+\\w+`, 'i').test(prefixRaw);
-        if (hasOfSubtitle || extraPrefixTokens.length >= 2) {
+        if (hasOfSubtitle || extraPrefixTokens.length >= 1) {
           return false;
         }
       }
@@ -1183,7 +1230,7 @@ const customRequire = (modName: string) => {
 async function fetchNuvioManifest(manifestUrl: string, forceRefresh = false): Promise<NuvioManifest> {
   if (!forceRefresh) {
     const cached = manifestCache.get(manifestUrl);
-    if (cached && Date.now() - cached.fetchedAt < 10 * 60 * 1000) {
+    if (cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000) {
       return cached.data;
     }
   }
@@ -1215,11 +1262,11 @@ async function fetchNuvioManifest(manifestUrl: string, forceRefresh = false): Pr
 
 async function fetchScraperCode(scriptUrl: string, timeoutMs = 8500, maxAttempts = 2): Promise<string> {
   const dead = deadScriptCache.get(scriptUrl);
-  if (dead && Date.now() - dead.fetchedAt < 10 * 60 * 1000) {
+  if (dead && Date.now() - dead.fetchedAt < 15 * 60 * 1000) {
     throw new Error(`Failed to load scraper script: HTTP ${dead.status}`);
   }
   const cached = scriptCache.get(scriptUrl);
-  if (cached && Date.now() - cached.fetchedAt < 15 * 60 * 1000) {
+  if (cached && Date.now() - cached.fetchedAt < 60 * 60 * 1000) {
     return cached.code;
   }
   let lastErr: unknown;
@@ -1666,7 +1713,8 @@ function detectAllLanguagesInText(text: string): string[] {
     if (lang && !found.includes(lang)) found.push(lang);
   };
 
-  if (/(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani)(?![a-z0-9])|(?<![a-z0-9])hi(?![a-z0-9])(?![\s-]?(?:fi|res|speed|def|end|hat|tech)(?![a-z0-9]))|\[hin(?:di)?\]|\(hin(?:di)?\)|hin[\s._+-]+eng|eng[\s._+-]+hin|🇮🇳/i.test(text)) add('Hindi');
+  // Match explicit Hindi tags only; keep the 🇮🇳 flag as a fallback below so Tamil/Telugu/Bengali/Malayalam streams with 🇮🇳 are never mislabeled as Hindi.
+  if (/(?<![a-z0-9])(hindi|hin|bolly|bollywood|hindustani)(?![a-z0-9])|\[hi\]|\(hi\)|(?<![a-z0-9])hi[\s._+-]+(?:eng|en|dub|audio)(?![a-z0-9])|(?<![a-z0-9])(?:eng|en)[\s._+-]+hi(?![a-z0-9])|hin[\s._+-]+eng|eng[\s._+-]+hin/i.test(text)) add('Hindi');
   if (/(?<![a-z0-9])(bengali|bangla|ben|bdix)(?![a-z0-9])|🇧🇩/i.test(text)) add('Bengali');
   if (/(?<![a-z0-9])(tamil|tam)(?![a-z0-9])/i.test(text)) add('Tamil');
   if (/(?<![a-z0-9])(telugu|tel)(?![a-z0-9])/i.test(text)) add('Telugu');
@@ -1715,11 +1763,12 @@ function extractAudioLanguages(raw: NuvioRawStream & { _serverKey?: string }, sc
       ]
         .filter(Boolean)
         .join(' ')
-    : [raw.language, raw.name, raw.title, raw.description, hintFilename, hintBinge].filter(Boolean).join(' ');
+    : [raw.language, raw.name, raw.title, raw.description, hintFilename].filter(Boolean).join(' ');
 
   const lower = sanitizedRawText.toLowerCase();
-  const hasMultiHint = /(?<![a-z0-9])(dual[\s._-]?audio|multi[\s._-]?(audio|lang|language)?)(?![a-z0-9])/i.test(sanitizedRawText);
-  const detected = detectAllLanguagesInText(sanitizedRawText);
+  const hasMultiHint = /(?<![a-z0-9])(dual[\s._-]?audio|multi[\s._-]?(audio|lang|language)?)(?![a-z0-9])/i.test(`${sanitizedRawText} ${hintBinge}`);
+  const detectedPrimary = detectAllLanguagesInText(sanitizedRawText);
+  const detected = detectedPrimary.length > 0 ? detectedPrimary : detectAllLanguagesInText(hintBinge);
 
   if (detected.length > 0) {
     return detected;
@@ -6382,7 +6431,7 @@ async function startServer() {
       return res.json({ sources: [], subtitles: [], scraperResults: [] });
     }
 
-    const cacheKey = `v15::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
+    const cacheKey = `v16::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
     if (!refresh) {
       const cachedStreamRes = streamsResultCache.get(cacheKey);
       if (cachedStreamRes && Date.now() - cachedStreamRes.fetchedAt < 4 * 60 * 1000) {
@@ -6424,7 +6473,12 @@ async function startServer() {
             }
           })
         ),
-        fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
+        isInstantLane && fallbackTitle
+          ? Promise.race([
+              fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
+              new Promise<TmdbTitleMeta | null>((resolve) => setTimeout(() => resolve(null), 900)),
+            ])
+          : fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
         shouldFetchCb ? fetchNuvioManifest(CB_PROVIDERS_MANIFEST).catch(() => null) : Promise.resolve(null),
         mediaType === 'tv'
           ? resolveServerEpisodeMapping({ tmdbId: Number(tmdbId), season, episode }).catch(() => null)
@@ -6726,8 +6780,8 @@ async function startServer() {
         count: number;
       }> = [];
 
-      const scraperFetchTimeout = isInstantLane ? 1800 : isFastLane ? 2600 : 3500;
-      const scraperExecTimeout = isInstantLane ? 2400 : isFastLane ? 4500 : 8000;
+      const scraperFetchTimeout = isInstantLane ? 1200 : isFastLane ? 2400 : 3500;
+      const scraperExecTimeout = isInstantLane ? 1900 : isFastLane ? 4200 : 7500;
 
       const batchPromise = Promise.allSettled(
         scrapersToRun.map(async (scraper) => {
@@ -6994,10 +7048,10 @@ async function startServer() {
       );
 
       if (scrapersToRun.length > 0) {
-        const softDeadlineMs = isInstantLane ? 950 : isFastLane ? 2600 : 5400;
-        const hardDeadlineMs = isInstantLane ? 1550 : isFastLane ? 4200 : 7600;
-        const minWaitMs = isInstantLane ? 220 : isFastLane ? 950 : 2600;
-        const pollMs = isInstantLane ? 90 : 180;
+        const softDeadlineMs = isInstantLane ? 850 : isFastLane ? 2400 : 5200;
+        const hardDeadlineMs = isInstantLane ? 1300 : isFastLane ? 3900 : 7200;
+        const minWaitMs = isInstantLane ? 160 : isFastLane ? 850 : 2400;
+        const pollMs = isInstantLane ? 60 : 160;
         const batchStart = Date.now();
         await Promise.race([
           batchPromise,
@@ -7172,7 +7226,7 @@ async function startServer() {
           let probeRes = await fetch(cand._rawUrl, {
             headers,
             redirect: 'follow',
-            signal: AbortSignal.timeout(isInstantLane ? 950 : isFastLane ? 1800 : 2800),
+            signal: AbortSignal.timeout(isInstantLane ? 750 : isFastLane ? 1600 : 2600),
           });
 
           // Some CDNs reject Range headers with 416/405 — retry once with normal GET and cancel after 512 bytes
@@ -7336,7 +7390,7 @@ async function startServer() {
               const varRes = await fetch(variantUrl, {
                 headers: varHeaders,
                 redirect: 'follow',
-                signal: AbortSignal.timeout(isFastLane ? 1800 : 2400),
+                signal: AbortSignal.timeout(isInstantLane ? 650 : isFastLane ? 1500 : 2200),
               });
               if (!varRes.ok) {
                 void varRes.body?.cancel().catch(() => {});
@@ -7370,9 +7424,9 @@ async function startServer() {
                 Range: 'bytes=0-511',
               },
               redirect: 'follow',
-              signal: AbortSignal.timeout(isFastLane ? 1800 : 2400),
+              signal: AbortSignal.timeout(isInstantLane ? 650 : isFastLane ? 1500 : 2200),
             });
-            if ((segRes.status === 403 || segRes.status === 405 || segRes.status === 416)) {
+            if (!isInstantLane && (segRes.status === 403 || segRes.status === 405 || segRes.status === 416)) {
               void segRes.body?.cancel().catch(() => {});
               segRes = await fetch(firstSegUrl, {
                 headers: {
@@ -7380,7 +7434,7 @@ async function startServer() {
                   ...(cand._rawHeaders || {}),
                 },
                 redirect: 'follow',
-                signal: AbortSignal.timeout(isFastLane ? 1800 : 2400),
+                signal: AbortSignal.timeout(isFastLane ? 1500 : 2200),
               });
             }
             const segCt = (segRes.headers.get('content-type') || '').toLowerCase();
@@ -7393,11 +7447,15 @@ async function startServer() {
               rejectedUrls.add(cand.id);
               return;
             }
-            const segBuf = await readFirstBytes(segRes, 256);
-            const segHead = segBuf.subarray(0, 96).toString('utf8').trimStart().toLowerCase();
-            if (segHead.startsWith('<!doctype') || segHead.startsWith('<html') || segHead.startsWith('{"error')) {
-              rejectedUrls.add(cand.id);
-              return;
+            if (isInstantLane) {
+              void segRes.body?.cancel().catch(() => {});
+            } else {
+              const segBuf = await readFirstBytes(segRes, 256);
+              const segHead = segBuf.subarray(0, 96).toString('utf8').trimStart().toLowerCase();
+              if (segHead.startsWith('<!doctype') || segHead.startsWith('<html') || segHead.startsWith('{"error')) {
+                rejectedUrls.add(cand.id);
+                return;
+              }
             }
 
             const segMatches = Array.from(mediaText.matchAll(/#EXTINF:([\d.]+)/g));
@@ -7471,7 +7529,7 @@ async function startServer() {
       };
 
       const PROBE_BATCH = isInstantLane ? 8 : 20;
-      const probeDeadlineMs = isInstantLane ? 1050 : isFastLane ? 2100 : 3800;
+      const probeDeadlineMs = isInstantLane ? 850 : isFastLane ? 1900 : 3400;
       const attemptedProbeIds = new Set<string>();
       for (let i = 0; i < roundRobinPool.length; i += PROBE_BATCH) {
         if (Date.now() - probeStartTime > probeDeadlineMs) break;

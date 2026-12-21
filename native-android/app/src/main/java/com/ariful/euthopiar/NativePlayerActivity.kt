@@ -710,11 +710,8 @@ class NativePlayerActivity : AppCompatActivity() {
             streamUrl = selected.url
             streamFormatHint = selected.format
             primaryFormatHint = selected.format
-            primaryProviderName = if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn(selected.providerName)) {
-                "PALVIO HD (${selected.quality})"
-            } else {
-                "${selected.providerName} (${selected.quality})"
-            }
+            primaryProviderName = formatProviderDisplayLabel(selected)
+            primaryProviderLanguage = selected.audioLanguage
             customHeaders.clear()
             primaryHeaders.clear()
             selected.headers.forEach { (k, v) ->
@@ -740,13 +737,8 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             fallbackUrls = alternatives.map { it.url }
             fallbackFormatHints = ArrayList(alternatives.map { it.format })
-            fallbackProviderNames = ArrayList(alternatives.map {
-                if (Regex("(?:plavio|palvio)(?:[\\s._-]*hd)?", RegexOption.IGNORE_CASE).containsMatchIn(it.providerName)) {
-                    "PALVIO HD (${it.quality})"
-                } else {
-                    "${it.providerName} (${it.quality})"
-                }
-            })
+            fallbackProviderNames = ArrayList(alternatives.map { formatProviderDisplayLabel(it) })
+            fallbackProviderLanguages = ArrayList(alternatives.map { it.audioLanguage })
             fallbackHeaderBundles = ArrayList(alternatives.map { source ->
                 Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
             })
@@ -833,18 +825,21 @@ class NativePlayerActivity : AppCompatActivity() {
             val nextUrls = ArrayList(fallbackUrls)
             val nextFormats = ArrayList(fallbackFormatHints)
             val nextNames = ArrayList(fallbackProviderNames)
+            val nextLangs = ArrayList(fallbackProviderLanguages)
             val nextBundles = ArrayList(fallbackHeaderBundles)
             val nextDrms = ArrayList(fallbackDrms)
             fresh.forEach { src ->
                 nextUrls.add(src.url.trim())
                 nextFormats.add(src.format)
                 nextNames.add(formatProviderDisplayLabel(src))
+                nextLangs.add(src.audioLanguage)
                 nextBundles.add(Bundle().apply { src.headers.forEach { (k, v) -> putString(k, v) } })
                 nextDrms.add(null)
             }
             fallbackUrls = nextUrls
             fallbackFormatHints = nextFormats
             fallbackProviderNames = nextNames
+            fallbackProviderLanguages = nextLangs
             fallbackHeaderBundles = nextBundles
             fallbackDrms = nextDrms
             refreshUiMirrorInfo()
@@ -2337,11 +2332,12 @@ class NativePlayerActivity : AppCompatActivity() {
                                     isActive = uiCurrentFallbackIdx == -1,
                                     language = if (isLive) primaryProviderLanguage.ifBlank {
                                         AvoRepository.detectLiveFeedLanguage(primaryProviderName, streamUrl)
-                                    } else ""
+                                    } else primaryProviderLanguage.takeIf { it.isNotBlank() && !it.equals("Original", true) }.orEmpty()
                                 )
                             )
                             fallbackUrls.forEachIndexed { idx, fUrl ->
                                 val fTitle = fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }
+                                val fLang = fallbackProviderLanguages.getOrNull(idx).orEmpty()
                                 add(
                                     ServerOptionUi(
                                         mirrorIndex = idx,
@@ -2350,9 +2346,9 @@ class NativePlayerActivity : AppCompatActivity() {
                                         format = fallbackFormatHints.getOrNull(idx).orEmpty().ifBlank { detectShortFormat(fUrl) },
                                         hasDrm = fallbackDrms.getOrNull(idx) != null,
                                         isActive = uiCurrentFallbackIdx == idx,
-                                        language = if (isLive) fallbackProviderLanguages.getOrNull(idx).orEmpty().ifBlank {
+                                        language = if (isLive) fLang.ifBlank {
                                             AvoRepository.detectLiveFeedLanguage(fTitle, fUrl)
-                                        } else ""
+                                        } else fLang.takeIf { it.isNotBlank() && !it.equals("Original", true) }.orEmpty()
                                     )
                                 )
                             }
@@ -2616,7 +2612,13 @@ class NativePlayerActivity : AppCompatActivity() {
 
                     "audio" -> {
                         val tracks = extractTrackOptions(C.TRACK_TYPE_AUDIO)
-                        val prefLang = prefs.getPreferredAudioLanguages().firstOrNull().orEmpty()
+                        val prefLangRaw = prefs.getPreferredAudioLanguages().firstOrNull().orEmpty().lowercase()
+                        val prefLang = when (prefLangRaw) {
+                            "hi", "hin", "hindi" -> "hi"
+                            "bn", "ben", "bengali", "bangla" -> "bn"
+                            "en", "eng", "english" -> "en"
+                            else -> ""
+                        }
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -2637,6 +2639,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                         selected = opt.selected,
                                         onClick = {
                                             selectTrackOption(C.TRACK_TYPE_AUDIO, opt)
+                                            showFailoverPill("Audio: ${opt.label}")
                                             onDismiss()
                                         }
                                     )
@@ -2655,18 +2658,20 @@ class NativePlayerActivity : AppCompatActivity() {
                                 "en" to "English",
                                 "" to "Original / Auto"
                             ).forEach { (code, name) ->
+                                val hasTrack = code.isNotBlank() && tracks.any { matchesAudioTrackLanguage(it, code) }
+                                val mirrorIdx = if (code.isNotBlank()) findMirrorIndexForAudioLanguage(code) else null
+                                val subtitle = when {
+                                    code.isBlank() -> "Use default audio track"
+                                    hasTrack -> "Embedded track available"
+                                    mirrorIdx != null -> if (mirrorIdx == uiCurrentFallbackIdx) "Active on current server" else "Switches to $name server"
+                                    else -> "Not available on loaded servers"
+                                }
                                 GlassOptionRow(
                                     title = name,
-                                    subtitle = null,
+                                    subtitle = subtitle,
                                     selected = prefLang == code,
                                     onClick = {
-                                        val langs = if (code.isBlank()) emptyList() else listOf(code, "en")
-                                        prefs.setPreferredAudioLanguages(langs)
-                                        player?.let { exo ->
-                                            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-                                                .setPreferredAudioLanguages(*langs.toTypedArray())
-                                                .build()
-                                        }
+                                        applyPreferredAudioLanguage(code, name, tracks)
                                         onDismiss()
                                     }
                                 )
@@ -2992,17 +2997,18 @@ class NativePlayerActivity : AppCompatActivity() {
                         if (h > 0) "${h}p$brMbps" else fmt.label ?: "Track ${result.size + 1}"
                     }
                     C.TRACK_TYPE_AUDIO -> {
-                        val lang = fmt.language?.takeIf { it.isNotBlank() }?.let {
-                            Locale(it).displayLanguage.ifBlank { it.uppercase() }
-                        }
+                        val lang = formatLanguageDisplayName(fmt.language)
                         val ch = if (fmt.channelCount > 0) "${fmt.channelCount}ch" else ""
-                        listOfNotNull(fmt.label ?: lang, ch.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Audio ${result.size + 1}" }
+                        val baseLabel = when {
+                            !fmt.label.isNullOrBlank() && !fmt.label.equals("und", true) -> fmt.label
+                            !lang.isNullOrBlank() -> lang
+                            else -> null
+                        }
+                        listOfNotNull(baseLabel, ch.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Audio ${result.size + 1}" }
                     }
                     else -> {
-                        val lang = fmt.language?.takeIf { it.isNotBlank() }?.let {
-                            Locale(it).displayLanguage.ifBlank { it.uppercase() }
-                        }
-                        fmt.label ?: lang ?: "Subtitle ${result.size + 1}"
+                        val lang = formatLanguageDisplayName(fmt.language)
+                        fmt.label?.takeIf { it.isNotBlank() && !it.equals("und", true) } ?: lang ?: "Subtitle ${result.size + 1}"
                     }
                 }
                 result.add(
@@ -3175,6 +3181,124 @@ class NativePlayerActivity : AppCompatActivity() {
         activePlaybackUrlOverride = null
         remuxBaseOffsetMs = 0L
         beginLoadUrl(baseSourceUrl)
+    }
+
+    private fun formatLanguageDisplayName(rawLang: String?): String? {
+        val code = rawLang?.trim()?.lowercase().orEmpty()
+        if (code.isBlank() || code == "und" || code == "unk" || code == "unknown") return null
+        return when (code.substringBefore("-").substringBefore("_")) {
+            "hi", "hin", "hindi" -> "Hindi"
+            "bn", "ben", "bengali", "bangla" -> "Bengali"
+            "en", "eng", "english" -> "English"
+            "ta", "tam", "tamil" -> "Tamil"
+            "te", "tel", "telugu" -> "Telugu"
+            "ml", "mal", "malayalam" -> "Malayalam"
+            "kn", "kan", "kannada" -> "Kannada"
+            "mr", "mar", "marathi" -> "Marathi"
+            "pa", "pan", "punjabi" -> "Punjabi"
+            "ja", "jpn", "japanese" -> "Japanese"
+            "ko", "kor", "korean" -> "Korean"
+            "es", "spa", "spanish" -> "Spanish"
+            "fr", "fre", "fra", "french" -> "French"
+            "de", "ger", "deu", "german" -> "German"
+            "it", "ita", "italian" -> "Italian"
+            "pt", "por", "portuguese" -> "Portuguese"
+            "ru", "rus", "russian" -> "Russian"
+            "ar", "ara", "arabic" -> "Arabic"
+            "zh", "chi", "zho", "chinese" -> "Chinese"
+            else -> runCatching { Locale(code).displayLanguage }.getOrNull()
+                ?.takeIf { it.isNotBlank() && !it.equals("und", true) }
+                ?: rawLang?.uppercase()
+        }
+    }
+
+    private fun audioLanguageAliases(code: String): List<String> = when (code.lowercase()) {
+        "hi", "hin", "hindi" -> listOf("hi", "hin", "hindi")
+        "bn", "ben", "bengali", "bangla" -> listOf("bn", "ben", "bengali", "bangla")
+        "en", "eng", "english" -> listOf("en", "eng", "english")
+        else -> listOf(code.lowercase()).filter { it.isNotBlank() }
+    }
+
+    private fun matchesAudioTrackLanguage(option: TrackOptionUi, langCode: String): Boolean {
+        val aliases = audioLanguageAliases(langCode)
+        if (aliases.isEmpty()) return false
+        val fmt = runCatching { option.rawGroup.getTrackFormat(option.trackIndex) }.getOrNull()
+        val fmtLang = fmt?.language?.trim()?.lowercase().orEmpty()
+        val fmtLangBase = fmtLang.substringBefore("-").substringBefore("_")
+        if (fmtLangBase.isNotBlank() && aliases.contains(fmtLangBase)) return true
+        val probe = "${fmt?.label.orEmpty()} ${option.label}".lowercase()
+        return aliases.any { alias ->
+            alias.length >= 3 && Regex("\\b${Regex.escape(alias)}\\b").containsMatchIn(probe)
+        }
+    }
+
+    private fun findMirrorIndexForAudioLanguage(langCode: String): Int? {
+        val aliases = audioLanguageAliases(langCode)
+        if (aliases.isEmpty()) return null
+        val matchText: (String) -> Boolean = { raw ->
+            val low = raw.lowercase()
+            aliases.any { alias ->
+                if (alias.length >= 3) {
+                    Regex("\\b${Regex.escape(alias)}\\b").containsMatchIn(low)
+                } else {
+                    low == alias
+                }
+            }
+        }
+        val activeLang = if (currentFallbackIdx >= 0) {
+            fallbackProviderLanguages.getOrNull(currentFallbackIdx).orEmpty()
+        } else primaryProviderLanguage
+        val activeName = if (currentFallbackIdx >= 0) {
+            fallbackProviderNames.getOrNull(currentFallbackIdx).orEmpty()
+        } else primaryProviderName
+        if (matchText(activeLang) || matchText(activeName)) {
+            return currentFallbackIdx
+        }
+        if (streamUrl.isNotBlank() && (matchText(primaryProviderLanguage) || matchText(primaryProviderName))) {
+            return -1
+        }
+        fallbackUrls.indices.forEach { idx ->
+            val fLang = fallbackProviderLanguages.getOrNull(idx).orEmpty()
+            val fName = fallbackProviderNames.getOrNull(idx).orEmpty()
+            if (matchText(fLang) || matchText(fName)) {
+                return idx
+            }
+        }
+        return null
+    }
+
+    private fun applyPreferredAudioLanguage(code: String, displayName: String, tracks: List<TrackOptionUi>) {
+        val langs = if (code.isBlank()) emptyList() else listOf(code)
+        prefs.setPreferredAudioLanguages(langs)
+        val exo = player
+        if (exo != null) {
+            // Clear any explicit manual audio override so preferred language takes effect immediately
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .setPreferredAudioLanguages(*langs.toTypedArray())
+                .build()
+        }
+        if (code.isBlank()) {
+            showFailoverPill("Audio set to Original / Auto")
+            return
+        }
+        val matchingTrack = tracks.firstOrNull { matchesAudioTrackLanguage(it, code) }
+        if (matchingTrack != null) {
+            selectTrackOption(C.TRACK_TYPE_AUDIO, matchingTrack)
+            showFailoverPill("Audio switched to $displayName")
+            return
+        }
+        val mirrorIdx = findMirrorIndexForAudioLanguage(code)
+        if (mirrorIdx != null) {
+            if (mirrorIdx == currentFallbackIdx) {
+                showFailoverPill("Already playing $displayName server")
+            } else {
+                switchToMirror(mirrorIdx)
+            }
+            return
+        }
+        showFailoverPill("No $displayName track or server available")
     }
 
     private fun selectTrackOption(trackType: Int, option: TrackOptionUi) {

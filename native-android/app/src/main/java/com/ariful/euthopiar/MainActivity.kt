@@ -798,15 +798,24 @@ private fun AvoPlayNativeApp(
             target.item.title
         }
 
+        val formatLabelWithLang: (StreamSource) -> String = { src ->
+            val langTag = src.audioLanguage.takeIf { it.isNotBlank() && !it.equals("Original", true) }
+            listOfNotNull("${src.providerName} (${src.quality})", langTag).joinToString(" · ")
+        }
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_URL", selected.url)
             putExtra("EXTRA_FORMAT", selected.format)
-            putExtra("EXTRA_PROVIDER_NAME", "${selected.providerName} (${selected.quality})")
+            putExtra("EXTRA_PROVIDER_NAME", formatLabelWithLang(selected))
+            putExtra("EXTRA_PRIMARY_SERVER_LANGUAGE", selected.audioLanguage)
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", ArrayList(fallbackSources.map { it.format }))
             putStringArrayListExtra(
                 "EXTRA_FALLBACK_PROVIDER_NAMES",
-                ArrayList(fallbackSources.map { "${it.providerName} (${it.quality})" })
+                ArrayList(fallbackSources.map(formatLabelWithLang))
+            )
+            putStringArrayListExtra(
+                "EXTRA_FALLBACK_SERVER_LANGUAGES",
+                ArrayList(fallbackSources.map { it.audioLanguage })
             )
             putExtra("EXTRA_TITLE", title)
             putExtra("EXTRA_IS_LIVE", false)
