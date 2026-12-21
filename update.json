@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.355",
-  "latestVersionCode": 355,
+  "latestVersion": "1.2.356",
+  "latestVersionCode": 356,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.355-355/AVOPLAY.apk",
-  "sha256": "3703283939f30c9eafd9b5ae526c97e7b1ca258926808a4f102e98f1ec27c3c9",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.356-356/AVOPLAY.apk",
+  "sha256": "2c517e39ae9d1d19a62d0874e6cd715d0aa7e56df531316ad12208ddf4fb9d63",
   "fileSizeBytes": 21463107,
-  "releaseNotes": "• feat(player): add download quality picker overlay to native player\n• fix(player): optimize stream timeouts and failover logic\n• feat(downloads): add offline download engine and foreground service",
+  "releaseNotes": "• fix(player): optimize stream source ranking and playback networking\n• feat(player): add download quality picker overlay to native player\n• fix(player): optimize stream timeouts and failover logic",
   "forceUpdate": false,
-  "updatedAt": "2026-12-20T15:06:11.804Z"
+  "updatedAt": "2026-12-21T05:13:55.326Z"
 }
