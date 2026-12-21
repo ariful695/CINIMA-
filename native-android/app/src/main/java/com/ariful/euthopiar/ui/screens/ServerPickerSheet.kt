@@ -368,11 +368,14 @@ private fun autoplayTier(source: StreamSource): Int {
     val p2p = isP2pSource(source)
     if (p2p) return 5 // P2P Torrent is strictly Tier 5 (excluded from fast autoplay!)
     if (source.url.startsWith("stremio-lazy://yt|", true)) return 3 // On-device YouTube Cinema/Anime extraction (sits cleanly behind verified HTTP CDN mirrors, ahead of remux & P2P)
+    val hay = "${source.providerName} ${source.id} ${source.url}".lowercase()
+    val isStravoOrMoviebox = hay.contains("stravo") || hay.contains("hyper") || hay.contains("hakunaymatata")
     val directMp4 = isDirectMp4Source(source)
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
-        (directMp4 || isFastDirect) && !isRemux -> 0 // Any fastest direct MP4 or HLS CDN (Plavio, CNCVerse, DesiFlix, HdHub, Showbox, etc.)
+        isStravoOrMoviebox && !isRemux -> 2 // Keep Stravo/MovieBox behind trusted verified addons
+        (directMp4 || isFastDirect) && !isRemux -> 0 // Any fastest direct MP4 or HLS CDN (Plavio, CNCVerse, DesiFlix, HdHub, Nuvio, etc.)
         source.isDirectPlayable && !isRemux -> 1 // Other direct HTTP playable stream
         !isRemux -> 2
         else -> 4 // Proxy remux fallback
@@ -394,7 +397,8 @@ private fun sortSourcesLikeWebsite(
                     false -> 2
                 }
             }
-            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 50L } // Measured lowest latency wins first!
+            .thenBy { sizeStartupPenalty(it, preferredQuality) } // Avoid 20GB-65GB remux MKVs choking mobile startup!
+            .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 50L } // Measured lowest latency wins next!
             .thenByDescending { scoreServerChoice(it, title, language, preferredQuality) }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
             .thenByDescending { it.speedKbps ?: -1L }
@@ -470,9 +474,9 @@ private fun rankAutoplaySources(
                     false -> 2
                 }
             }
+            .thenBy { sizeStartupPenalty(it, preferredQuality) } // Avoid giant 20GB-65GB remux MKVs winning on fast HEAD/Range!
             .thenBy { (it.responseMs ?: it.pingMs ?: Long.MAX_VALUE) / 50L } // Actual measured fastest server wins!
             .thenBy { qualityPreferenceMatch(it, preferredQuality) }
-            .thenBy { sizeStartupPenalty(it, preferredQuality) }
             .thenBy { autoplayFormatPriority(it) }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }
@@ -555,7 +559,7 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 380L,
     directFallbackTimeoutMs: Long = 160L,
-    initialSourceTimeoutMs: Long = 3_500L
+    initialSourceTimeoutMs: Long = 5_200L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -709,7 +713,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 280L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 3_500L
+    initialSourceTimeoutMs: Long = 5_200L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {

@@ -970,6 +970,28 @@ function isStreamTitleRelevant(
         return false;
       }
 
+      // Enforce word order for 2+ token titles so mockbusters like "Doomsday Avengers" never match "Avengers: Doomsday"
+      if (mediaType === 'movie' && primaryList.length >= 2) {
+        const prefixForOrder = (rawText || '')
+          .split(/\n|\(\s*(?:19\d{2}|20\d{2})\s*\)|\[\s*(?:19\d{2}|20\d{2}|\d{3,4}p)|\b(?:480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|hdtv)\b/i)[0] || '';
+        const orderTokens = tokenizeTitle(prefixForOrder);
+        if (orderTokens.length >= 2) {
+          let lastIdx = -1;
+          let inOrderHits = 0;
+          for (const tok of primaryList) {
+            const idx = orderTokens.indexOf(tok);
+            if (idx >= 0 && idx > lastIdx) {
+              inOrderHits += 1;
+              lastIdx = idx;
+            }
+          }
+          const needOrder = primaryList.length === 2 ? 2 : Math.ceil(primaryList.length * 0.7);
+          if (inOrderHits < needOrder) {
+            return false;
+          }
+        }
+      }
+
       // Guard against sequel/part number mismatches on movies (e.g. "Dune" vs "Dune: Part Two", "Avatar" vs "Avatar 2")
       const extractSeqNum = (s: string): number | null => {
         const roman: Record<string, number> = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6 };
@@ -6394,6 +6416,39 @@ async function startServer() {
     }
   });
 
+  // Guard Render Free (512MB RAM / 0.1 CPU) against concurrent uncached Nuvio scraper runs crashing with HTTP 502
+  let activeNuvioRuns = 0;
+  const nuvioWaitQueue: Array<() => void> = [];
+  const acquireNuvioSlot = async (maxWaitMs: number): Promise<boolean> => {
+    if (activeNuvioRuns < 1) {
+      activeNuvioRuns += 1;
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const idx = nuvioWaitQueue.indexOf(grant);
+        if (idx >= 0) nuvioWaitQueue.splice(idx, 1);
+        resolve(false);
+      }, maxWaitMs);
+      const grant = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        activeNuvioRuns += 1;
+        resolve(true);
+      };
+      nuvioWaitQueue.push(grant);
+    });
+  };
+  const releaseNuvioSlot = () => {
+    activeNuvioRuns = Math.max(0, activeNuvioRuns - 1);
+    const next = nuvioWaitQueue.shift();
+    if (next) next();
+  };
+
   // Execute enabled Nuvio scrapers and return directly playable proxied streams + subtitles
   app.get('/api/nuvio/streams', async (req, res) => {
     const tmdbId = String(req.query.tmdbId || '');
@@ -6431,12 +6486,21 @@ async function startServer() {
       return res.json({ sources: [], subtitles: [], scraperResults: [] });
     }
 
-    const cacheKey = `v16::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
+    const cacheKey = `v17::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
     if (!refresh) {
       const cachedStreamRes = streamsResultCache.get(cacheKey);
       if (cachedStreamRes && Date.now() - cachedStreamRes.fetchedAt < 4 * 60 * 1000) {
         return res.json(cachedStreamRes.payload);
       }
+    }
+
+    const gotSlot = await acquireNuvioSlot(isInstantLane ? 1200 : 2500);
+    if (!gotSlot) {
+      const cachedLate = streamsResultCache.get(cacheKey);
+      if (cachedLate && Date.now() - cachedLate.fetchedAt < 10 * 60 * 1000) {
+        return res.json(cachedLate.payload);
+      }
+      return res.json({ sources: [], subtitles: [], scraperResults: [], busy: true });
     }
 
     const fallbackTitle = typeof req.query.title === 'string' ? req.query.title.trim() : '';
@@ -6726,13 +6790,15 @@ async function startServer() {
       ]);
 
       const combinedScrapers = [...primaryScrapers, ...extraCbScrapers];
-      const scrapersToRun = isInstantLane
+      const rawScrapersToRun = isInstantLane
         ? combinedScrapers.filter((s) => INSTANT_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
         : isFastLane
         ? combinedScrapers.filter((s) => FAST_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
         : excludeFast
         ? combinedScrapers.filter((s) => !FAST_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
         : combinedScrapers;
+      const scraperBatchCap = isInstantLane ? 4 : isFastLane ? 7 : 8;
+      const scrapersToRun = rawScrapersToRun.slice(0, scraperBatchCap);
 
       interface CandidateSource {
         id: string;
@@ -7668,6 +7734,8 @@ async function startServer() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to run Nuvio scrapers';
       res.status(500).json({ error: msg, sources: [], subtitles: [], scraperResults: [] });
+    } finally {
+      releaseNuvioSlot();
     }
   });
 
