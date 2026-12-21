@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.362",
-  "latestVersionCode": 362,
+  "latestVersion": "1.2.363",
+  "latestVersionCode": 363,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.362-362/AVOPLAY.apk",
-  "sha256": "fdd310536697c740f53c39e7c85bbd593bb907b85098ea79871944733378d903",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.363-363/AVOPLAY.apk",
+  "sha256": "1457003c2e15f89c4330c6cb9ca5d83a81f79e57d3f85e4dbc62acf4aedab07d",
   "fileSizeBytes": 21463107,
-  "releaseNotes": "• fix(repo): improve stream matching and server URL handling\n• fix(firebase): force long polling and add memory cache fallback\n• chore(android): update default API base URL to cinima-latest",
+  "releaseNotes": "• feat(player,repo): enhance audio language detection and stream labels\n• fix(repo): improve stream matching and server URL handling\n• fix(firebase): force long polling and add memory cache fallback",
   "forceUpdate": false,
-  "updatedAt": "2026-12-21T07:35:02.660Z"
+  "updatedAt": "2026-12-21T09:33:37.733Z"
 }
