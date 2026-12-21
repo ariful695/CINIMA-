@@ -188,6 +188,7 @@ class AppPreferences(context: Context) {
         val saved = prefs.getString("server_base_url", null)?.trim().orEmpty()
         val isStalePreview = saved.contains("ais-pre-", ignoreCase = true) ||
             saved.contains("ais-dev-", ignoreCase = true) ||
+            saved.contains("cinima-1.onrender.com", ignoreCase = true) ||
             saved.contains("localhost", ignoreCase = true) ||
             saved.contains("127.0.0.1", ignoreCase = true)
         val raw = if (saved.isNotBlank() && !isStalePreview && saved.startsWith("http")) {

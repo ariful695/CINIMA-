@@ -1,6 +1,6 @@
 # Native AVOPLAY Android
 
-Native Kotlin + Jetpack Compose application (`com.ariful.euthopiar`), independent of the Capacitor/WebView app. API base is configured as `https://cinima-1.onrender.com`.
+Native Kotlin + Jetpack Compose application (`com.ariful.euthopiar`), independent of the Capacitor/WebView app. API base is configured as `https://cinima-latest.onrender.com`.
 
 ## Run
 Open this directory in Android Studio, use JDK 17 and Android SDK 35, sync Gradle, then run `app` on a device/emulator.

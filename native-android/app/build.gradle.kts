@@ -19,7 +19,7 @@ android {
 
         versionCode = ciVersionCode ?: 3
         versionName = ciVersionName ?: "1.2.0"
-        buildConfigField("String", "API_BASE_URL", "\"https://cinima-1.onrender.com\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://cinima-latest.onrender.com\"")
         buildConfigField("String", "TMDB_API_KEY", "\"7ba2b8ccdcabf66f03d2c5ed45d4e2e6\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$ciUpdateUrl\"")
         buildConfigField("String", "UPDATE_RELEASE_URL", "\"$ciUpdateReleaseUrl\"")
