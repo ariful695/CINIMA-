@@ -5401,6 +5401,283 @@ async function startServer() {
     }
   });
 
+  // Fast parallel reachability racer for movie/series stream mirrors.
+  // Tests multiple candidate URLs concurrently with a small Range peek so clients
+  // never have to check dead/slow providers one by one inside the video element.
+  app.post('/api/stream-probe', async (req, res) => {
+    const body = req.body as {
+      candidates?: Array<{
+        id?: string;
+        url?: string;
+        headers?: Record<string, string>;
+        format?: string;
+      }>;
+      timeoutMs?: number;
+      isMovie?: boolean;
+      earlyExitMs?: number;
+    } | null;
+
+    const rawList = Array.isArray(body?.candidates) ? body!.candidates : [];
+    const candidates = rawList
+      .filter((c) => c && typeof c.id === 'string' && typeof c.url === 'string' && c.url.trim().length > 0)
+      .slice(0, 12);
+
+    if (candidates.length === 0) {
+      return res.json({ results: [], fastestId: null });
+    }
+
+    const timeoutMs = Math.max(500, Math.min(2500, Number(body?.timeoutMs) || 1650));
+    const earlyExitGraceMs = Math.max(80, Math.min(400, Number(body?.earlyExitMs) || 180));
+    const isMovie = Boolean(body?.isMovie);
+
+    type ProbeItemResult = {
+      id: string;
+      reachable: boolean;
+      status: number;
+      latencyMs: number;
+      detectedFormat?: 'hls' | 'dash' | 'mp4';
+      reason?: string;
+    };
+
+    const unwrapProxyCandidate = (
+      rawUrl: string,
+      inputHeaders?: Record<string, string>
+    ): { url: string; headers: Record<string, string>; skipProbe?: boolean } => {
+      const merged: Record<string, string> = {};
+      if (inputHeaders && typeof inputHeaders === 'object') {
+        for (const [k, v] of Object.entries(inputHeaders)) {
+          if (k && typeof v === 'string' && v.trim()) merged[k.trim()] = v.trim();
+        }
+      }
+      const trimmed = rawUrl.trim();
+      if (/\/api\/torrent\/stream/i.test(trimmed) || /infohash=/i.test(trimmed)) {
+        return { url: trimmed, headers: merged, skipProbe: true };
+      }
+      if (/\/api\/stream-proxy/i.test(trimmed)) {
+        try {
+          const u = new URL(trimmed, 'http://localhost');
+          const inner = u.searchParams.get('url')?.trim() || '';
+          if (inner.startsWith('http://') || inner.startsWith('https://')) {
+            const hDecoded = decodeHeadersParam(u.searchParams.get('h') || '');
+            for (const [k, v] of Object.entries(hDecoded)) {
+              if (k && typeof v === 'string' && v.trim() && !merged[k]) merged[k.trim()] = v.trim();
+            }
+            const ref = u.searchParams.get('referer')?.trim();
+            const orig = u.searchParams.get('origin')?.trim();
+            const ua = u.searchParams.get('ua')?.trim();
+            if (ref && !merged['Referer'] && !merged['referer']) merged['Referer'] = ref;
+            if (orig && !merged['Origin'] && !merged['origin']) merged['Origin'] = orig;
+            if (ua && !merged['User-Agent'] && !merged['user-agent']) merged['User-Agent'] = ua;
+            return { url: inner, headers: merged };
+          }
+        } catch {
+          return { url: trimmed, headers: merged, skipProbe: true };
+        }
+      }
+      return { url: trimmed, headers: merged };
+    };
+
+    const resultsById = new Map<string, ProbeItemResult>();
+    const controllers: AbortController[] = [];
+
+    const probeOne = async (cand: {
+      id?: string;
+      url?: string;
+      headers?: Record<string, string>;
+      format?: string;
+    }): Promise<ProbeItemResult> => {
+      const id = String(cand.id || '');
+      const started = Date.now();
+      const { url: targetUrl, headers: rawHeaders, skipProbe } = unwrapProxyCandidate(
+        String(cand.url || ''),
+        cand.headers
+      );
+      if (skipProbe) {
+        return { id, reachable: false, status: 0, latencyMs: 9999, reason: 'skipped' };
+      }
+      if (!/^https?:\/\//i.test(targetUrl)) {
+        return { id, reachable: false, status: 0, latencyMs: 9999, reason: 'non-http' };
+      }
+      const safe = await assertPublicHostnameResolvesSafely(targetUrl).catch(() => false);
+      if (!safe) {
+        return { id, reachable: false, status: 400, latencyMs: Date.now() - started, reason: 'blocked-host' };
+      }
+
+      const headerMap = new Map<string, { name: string; value: string }>();
+      const setH = (n: string, v: string) => headerMap.set(n.toLowerCase(), { name: n, value: v });
+      setH('User-Agent', DEFAULT_UA);
+      setH('Accept', '*/*');
+      setH('Accept-Language', 'en-US,en;q=0.9');
+      for (const [k, v] of Object.entries(rawHeaders)) {
+        if (k && typeof v === 'string' && v.trim()) setH(k, v.trim());
+      }
+      const isLikelyPlaylist = cand.format === 'hls' || /\.m3u8(\?|$)/i.test(targetUrl);
+      if (!isLikelyPlaylist) {
+        setH('Range', 'bytes=0-4095');
+      }
+      const outHeaders: Record<string, string> = {};
+      for (const { name, value } of headerMap.values()) outHeaders[name] = value;
+
+      const ac = new AbortController();
+      controllers.push(ac);
+      const timer = setTimeout(() => ac.abort(), timeoutMs);
+      try {
+        const resp = await fetch(targetUrl, {
+          method: 'GET',
+          headers: outHeaders,
+          redirect: 'follow',
+          signal: ac.signal,
+        });
+        const latencyMs = Math.max(1, Date.now() - started);
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        const cr = resp.headers.get('content-range') || '';
+        const crMatch = cr.match(/\/(\d+)$/);
+        const totalSizeBytes = crMatch
+          ? Number(crMatch[1])
+          : resp.status === 200
+            ? Number(resp.headers.get('content-length') || '0') || null
+            : null;
+
+        let headStr = '';
+        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+        if (resp.body && (resp.ok || resp.status === 206 || [401, 403].includes(resp.status))) {
+          try {
+            reader = resp.body.getReader();
+            const first = await reader.read();
+            if (first.value && first.value.byteLength > 0) {
+              const slice = first.value.subarray(0, Math.min(2048, first.value.byteLength));
+              headStr = Buffer.from(slice).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+            }
+          } catch {
+            // ignore read errors on close
+          } finally {
+            if (reader) {
+              void reader.cancel().catch(() => {});
+            } else {
+              void resp.body.cancel().catch(() => {});
+            }
+          }
+        } else {
+          void resp.body?.cancel().catch(() => {});
+        }
+
+        const isHls = /^#EXTM3U/i.test(headStr) || ct.includes('mpegurl');
+        const isDash = /<MPD[\s>]/i.test(headStr) || ct.includes('dash+xml');
+        const isHtmlOrJson =
+          !isHls &&
+          !isDash &&
+          (ct.includes('text/html') ||
+            ct.includes('application/json') ||
+            /^<!doctype/i.test(headStr) ||
+            /^<html/i.test(headStr) ||
+            /^\{\s*"error"/i.test(headStr));
+
+        if (resp.status === 200 || resp.status === 206) {
+          if (isHtmlOrJson) {
+            return { id, reachable: false, status: resp.status, latencyMs, reason: 'html-or-json' };
+          }
+          if (
+            isMovie &&
+            !isHls &&
+            !isDash &&
+            totalSizeBytes !== null &&
+            totalSizeBytes > 0 &&
+            totalSizeBytes < 140 * 1024 * 1024
+          ) {
+            return { id, reachable: false, status: resp.status, latencyMs, reason: 'too-small-trailer' };
+          }
+          return {
+            id,
+            reachable: true,
+            status: resp.status,
+            latencyMs,
+            detectedFormat: isHls ? 'hls' : isDash ? 'dash' : undefined,
+          };
+        }
+
+        if ([405, 416, 501].includes(resp.status) && !isHtmlOrJson) {
+          return { id, reachable: true, status: resp.status, latencyMs };
+        }
+        return {
+          id,
+          reachable: false,
+          status: resp.status,
+          latencyMs,
+          reason: `http-${resp.status}`,
+        };
+      } catch (err) {
+        const latencyMs = Math.max(1, Date.now() - started);
+        const aborted = err instanceof Error && err.name === 'AbortError';
+        return {
+          id,
+          reachable: false,
+          status: 0,
+          latencyMs,
+          reason: aborted ? 'timeout' : 'network-error',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    await new Promise<void>((resolve) => {
+      let remaining = candidates.length;
+      let done = false;
+      let graceTimer: NodeJS.Timeout | null = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        for (const c of controllers) {
+          try {
+            c.abort();
+          } catch {}
+        }
+        resolve();
+      };
+      const hardTimer = setTimeout(finish, timeoutMs + 120);
+
+      for (const cand of candidates) {
+        void probeOne(cand).then((r) => {
+          resultsById.set(r.id, r);
+          remaining -= 1;
+          if (r.reachable && !graceTimer && !done) {
+            graceTimer = setTimeout(() => {
+              clearTimeout(hardTimer);
+              finish();
+            }, earlyExitGraceMs);
+          }
+          if (remaining <= 0) {
+            clearTimeout(hardTimer);
+            finish();
+          }
+        });
+      }
+    });
+
+    const results = candidates.map((c) => {
+      const id = String(c.id || '');
+      return (
+        resultsById.get(id) || {
+          id,
+          reachable: false,
+          status: 0,
+          latencyMs: timeoutMs,
+          reason: 'pending-cutoff',
+        }
+      );
+    });
+
+    const reachable = results
+      .filter((r) => r.reachable)
+      .sort((a, b) => a.latencyMs - b.latencyMs);
+
+    return res.json({
+      results,
+      fastestId: reachable[0]?.id || null,
+    });
+  });
+
   // Streaming HLS/MP4/VTT proxy with custom Referer/Origin/User-Agent headers, Range seeking, m3u8 rewriting & MKV remux
   app.get('/api/stream-proxy', async (req, res) => {
     const targetUrl = req.query.url as string;

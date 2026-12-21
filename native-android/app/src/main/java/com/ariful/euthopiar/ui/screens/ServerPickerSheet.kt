@@ -620,16 +620,16 @@ private suspend fun probeTopAutoplayCandidates(
     isMovieTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(500, TimeUnit.MILLISECONDS)
-        .readTimeout(550, TimeUnit.MILLISECONDS)
-        .callTimeout(680, TimeUnit.MILLISECONDS)
+        .connectTimeout(850, TimeUnit.MILLISECONDS)
+        .readTimeout(900, TimeUnit.MILLISECONDS)
+        .callTimeout(1100, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
             !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
             src.url.startsWith("http", ignoreCase = true) &&
             src.isReachable == null
-    }.take(4)
+    }.take(8)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -717,7 +717,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(700L) {
+    withTimeoutOrNull(1_150L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -783,10 +783,10 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 val diverseBatch = buildList {
                     val seenProviders = HashSet<String>()
                     rankedUnprobed.forEach { cand ->
-                        if (size < 4 && seenProviders.add(cand.providerName.lowercase())) add(cand)
+                        if (size < 8 && seenProviders.add(cand.providerName.lowercase())) add(cand)
                     }
                     rankedUnprobed.forEach { cand ->
-                        if (size < 4 && none { it.url == cand.url }) add(cand)
+                        if (size < 8 && none { it.url == cand.url }) add(cand)
                     }
                 }
                 val probedBatch = probeTopAutoplayCandidates(
@@ -802,13 +802,11 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 val liveNow = probedBatch.filter { it.isReachable == true }
                 if (liveNow.isNotEmpty()) {
                     val bestNow = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
-                    val directCount = next.sources.count { isRealDirectHttp(it) && !it.providerName.equals("PeerTube", ignoreCase = true) }
+                    val isFastFormat = autoplayTier(bestNow) <= 1 && autoplayFormatPriority(bestNow) <= 1
                     val elapsedMs = System.currentTimeMillis() - startedAt
-                    if (directCount >= 3 || elapsedMs >= 1_800L) {
-                        verifiedWinner = bestNow
+                    verifiedWinner = bestNow
+                    if (isFastFormat || elapsedMs >= 650L) {
                         break
-                    } else {
-                        verifiedWinner = bestNow
                     }
                 }
             }

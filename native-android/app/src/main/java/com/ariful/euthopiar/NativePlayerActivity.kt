@@ -258,7 +258,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val prebufferExecutor = Executors.newSingleThreadExecutor()
-    private val streamProbeExecutor = Executors.newFixedThreadPool(4)
+    private val streamProbeExecutor = Executors.newFixedThreadPool(10)
     private var prebufferCancelFlag: AtomicBoolean? = null
 
     private var streamUrl: String = ""
@@ -3906,8 +3906,8 @@ class NativePlayerActivity : AppCompatActivity() {
                             isLive && isProxyOrRemux -> 14_000L
                             isLive -> 8_000L
                             isCloudTranscode -> 26_000L
-                            hasBackup && isProxyOrRemux -> 16_000L
-                            hasBackup -> 5_000L
+                            hasBackup && isProxyOrRemux -> 14_000L
+                            hasBackup -> 4_000L
                             else -> 12_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
@@ -4250,8 +4250,8 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        val shouldRemuxViaRelay = isFormatError && mimeSniffRetried && activeDrmConfig() == null && !isLive
-        if (!isHardDeadHttp && !proxyRelayAttempted && tryProxyRelayForCurrentServer(
+        val shouldRemuxViaRelay = isFormatError && mimeSniffRetried && activeDrmConfig() == null && !isLive && !hasBackupMirror
+        if (!isHardDeadHttp && !proxyRelayAttempted && !(hasBackupMirror && isFormatError) && tryProxyRelayForCurrentServer(
                 reason = httpCode?.let { "HTTP $it" } ?: error.errorCodeName,
                 forceRemux = shouldRemuxViaRelay
             )
@@ -4543,16 +4543,19 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
         uiIsBuffering = true
-        val probeTargets = candidates.take(6)
-        val probeTail = candidates.drop(6)
+        val probeTargets = candidates.take(10)
+        val probeTail = candidates.drop(10)
         val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-            .connectTimeout(1_100, TimeUnit.MILLISECONDS)
-            .readTimeout(1_100, TimeUnit.MILLISECONDS)
-            .callTimeout(1_400, TimeUnit.MILLISECONDS)
+            .connectTimeout(1_000, TimeUnit.MILLISECONDS)
+            .readTimeout(1_000, TimeUnit.MILLISECONDS)
+            .callTimeout(1_300, TimeUnit.MILLISECONDS)
             .build()
-        streamProbeExecutor.execute {
+        lifecycleScope.launch(Dispatchers.IO) {
             val results = java.util.concurrent.ConcurrentHashMap<Int, Triple<Pair<String, Bundle>, Long, Boolean>>()
+            val deadUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             val latch = java.util.concurrent.CountDownLatch(probeTargets.size)
+            val firstWinnerLatch = java.util.concurrent.CountDownLatch(1)
+            val winnerFound = AtomicBoolean(false)
             probeTargets.forEachIndexed { originalIndex, candidate ->
                 streamProbeExecutor.execute {
                     try {
@@ -4598,9 +4601,14 @@ class NativePlayerActivity : AppCompatActivity() {
                                                 peekStr.startsWith("{\"error\"", true)
                                             ) || (peekStr.contains("/test/segment_", true) && peekStr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
                                         reachable = !isBadBody
-                                    } else if (response.code in listOf(401, 403, 405, 416, 501)) {
+                                        if (isBadBody) deadUrls.add(rawCandidateUrl)
+                                    } else if (response.code in listOf(401, 403, 404, 410, 429, 451, 405, 416, 501)) {
                                         val errCt = response.header("Content-Type").orEmpty().lowercase()
-                                        reachable = !errCt.contains("text/html") && response.code in listOf(405, 416, 501)
+                                        val softOk = !errCt.contains("text/html") && response.code in listOf(405, 416, 501)
+                                        reachable = softOk
+                                        if (!softOk && response.code in listOf(401, 403, 404, 410, 451)) {
+                                            deadUrls.add(rawCandidateUrl)
+                                        }
                                     }
                                 }
                                 latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
@@ -4615,13 +4623,20 @@ class NativePlayerActivity : AppCompatActivity() {
                         val p2pPenalty = if (isP2P) 100_000L else 0L
                         val score = if (reachable) latencyMs + p2pPenalty + historyPenalty + originalIndex * 5L else 30_000L + p2pPenalty + historyPenalty + originalIndex * 5L
                         results[originalIndex] = Triple(candidate, score, reachable)
+                        if (reachable && !isP2P && winnerFound.compareAndSet(false, true)) {
+                            firstWinnerLatch.countDown()
+                        }
                     } finally {
                         latch.countDown()
                     }
                 }
             }
             try {
-                latch.await(1_450, TimeUnit.MILLISECONDS)
+                // Exit early as soon as ANY direct mirror responds reachable (plus brief 180ms grace to pick an even faster CDN)
+                val gotWinner = firstWinnerLatch.await(1_350, TimeUnit.MILLISECONDS)
+                if (gotWinner) {
+                    latch.await(180, TimeUnit.MILLISECONDS)
+                }
             } catch (_: InterruptedException) {
             }
 
@@ -4630,8 +4645,13 @@ class NativePlayerActivity : AppCompatActivity() {
             }.sortedBy { it.second }.map { it.first }
             val ordered = rankedHead + probeTail
 
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                deadUrls.forEach { dead ->
+                    if (dead != ordered.firstOrNull()?.first) {
+                        triedUrls.add(dead)
+                    }
+                }
                 if (ordered.isNotEmpty()) {
                     streamUrl = ordered.first().first
                     streamFormatHint = formatsByUrl[streamUrl].orEmpty()
@@ -4991,34 +5011,133 @@ class NativePlayerActivity : AppCompatActivity() {
                 break
             }
         }
-        if (nextIdx < fallbackUrls.size) {
-            currentFallbackIdx = nextIdx
+        val untriedIndices = (nextIdx until fallbackUrls.size).filter { i ->
+            val u = fallbackUrls[i]
+            val norm = u.trim().substringBefore("#").lowercase()
+            !triedUrls.contains(u) && !triedNormalized.contains(norm)
+        }
+        val untriedDirect = untriedIndices.filter { i ->
+            val u = fallbackUrls[i]
+            !u.startsWith("stremio-lazy://", ignoreCase = true) &&
+                !u.contains("/api/torrent/stream", true) &&
+                !u.contains("infoHash=", true) &&
+                u.startsWith("http", true)
+        }
+        fun launchMirrorAtIndex(targetIdx: Int) {
+            currentFallbackIdx = targetIdx
             resetPerServerRecoveryFlags()
-            streamFormatHint = fallbackFormatHints.getOrNull(nextIdx).orEmpty()
+            streamFormatHint = fallbackFormatHints.getOrNull(targetIdx).orEmpty()
             customHeaders.clear()
-            fallbackHeaderBundles.getOrNull(nextIdx)?.let { headers ->
+            fallbackHeaderBundles.getOrNull(targetIdx)?.let { headers ->
                 headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }
             }
             refreshUiMirrorInfo()
-            val nextUrl = fallbackUrls[nextIdx]
-            val nextLabel = fallbackProviderNames.getOrNull(nextIdx).orEmpty()
-                .ifBlank { "Server ${nextIdx + 2}/${fallbackUrls.size + 1}" }
+            val nextUrl = fallbackUrls[targetIdx]
+            val nextLabel = fallbackProviderNames.getOrNull(targetIdx).orEmpty()
+                .ifBlank { "Server ${targetIdx + 2}/${fallbackUrls.size + 1}" }
             uiErrorMsg = null
             uiIsBuffering = true
             showFailoverPill("Switching to $nextLabel")
-            if (nextIdx + 1 < fallbackUrls.size) {
-                val upcomingUrl = fallbackUrls[nextIdx + 1]
+            if (targetIdx + 1 < fallbackUrls.size) {
+                val upcomingUrl = fallbackUrls[targetIdx + 1]
                 if (upcomingUrl.startsWith("stremio-lazy://", ignoreCase = true)) {
-                    preResolveLazyMirrorInBackground(nextIdx + 1)
+                    preResolveLazyMirrorInBackground(targetIdx + 1)
                 } else {
                     val upcomingHdrs = mutableMapOf<String, String>()
-                    fallbackHeaderBundles.getOrNull(nextIdx + 1)?.let { b ->
+                    fallbackHeaderBundles.getOrNull(targetIdx + 1)?.let { b ->
                         b.keySet().forEach { k -> b.getString(k)?.let { upcomingHdrs[k] = it } }
                     }
                     StreamingPlaybackCacheManager.prebufferHeadAsync(upcomingUrl, upcomingHdrs)
                 }
             }
             beginLoadUrl(nextUrl)
+        }
+        if (nextIdx < fallbackUrls.size) {
+            // Parallel-probe up to 6 untried direct mirrors so dead ones are skipped in bulk (<1s) instead of tried one by one
+            if (!isLive && untriedDirect.size >= 2) {
+                val batch = untriedDirect.take(6)
+                uiErrorMsg = null
+                uiIsBuffering = true
+                showFailoverPill("Finding fastest live server...")
+                val failoverClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
+                    .connectTimeout(750, TimeUnit.MILLISECONDS)
+                    .readTimeout(750, TimeUnit.MILLISECONDS)
+                    .callTimeout(950, TimeUnit.MILLISECONDS)
+                    .build()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val winnerIdx = java.util.concurrent.atomic.AtomicInteger(-1)
+                    val deadFound = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+                    val allDone = java.util.concurrent.CountDownLatch(batch.size)
+                    val firstOk = java.util.concurrent.CountDownLatch(1)
+                    batch.forEach { idx ->
+                        streamProbeExecutor.execute {
+                            try {
+                                val rawUrl = fallbackUrls.getOrNull(idx) ?: return@execute
+                                val hdrMap = mutableMapOf<String, String>()
+                                fallbackHeaderBundles.getOrNull(idx)?.let { b ->
+                                    b.keySet().forEach { k -> b.getString(k)?.let { hdrMap[k] = it } }
+                                }
+                                val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, hdrMap)
+                                val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+                                val req = Request.Builder().url(cleanUrl).get().apply {
+                                    if (!cleanUrl.contains(".m3u8", true)) header("Range", "bytes=0-2047")
+                                    safeHeaders.forEach { (k, v) -> header(k, v) }
+                                }.build()
+                                failoverClient.newCall(req).execute().use { resp ->
+                                    if (resp.isSuccessful || resp.code == 206) {
+                                        val ct = resp.header("Content-Type").orEmpty().lowercase()
+                                        val buf = ByteArray(1024)
+                                        val n = try { resp.body?.byteStream()?.read(buf) ?: 0 } catch (_: Exception) { 0 }
+                                        val head = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
+                                        val isBad = !head.startsWith("#EXTM3U", true) && !head.contains("<MPD", true) && (
+                                            ct.contains("text/html") || ct.contains("application/json") ||
+                                                head.startsWith("<!doctype", true) || head.startsWith("<html", true) ||
+                                                head.startsWith("{\"error\"", true)
+                                            )
+                                        if (!isBad) {
+                                            if (winnerIdx.compareAndSet(-1, idx)) firstOk.countDown()
+                                        } else {
+                                            deadFound.add(rawUrl)
+                                        }
+                                    } else if (resp.code in listOf(401, 403, 404, 410, 451)) {
+                                        deadFound.add(rawUrl)
+                                    }
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                allDone.countDown()
+                            }
+                        }
+                    }
+                    try {
+                        firstOk.await(950, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                    }
+                    val chosen = winnerIdx.get()
+                    withContext(Dispatchers.Main) {
+                        if (isFinishing || isDestroyed) return@withContext
+                        deadFound.forEach { d ->
+                            if (chosen < 0 || d != fallbackUrls.getOrNull(chosen)) triedUrls.add(d)
+                        }
+                        if (chosen in fallbackUrls.indices) {
+                            launchMirrorAtIndex(chosen)
+                        } else {
+                            // Fall back to first still-untried mirror
+                            val nextAliveIdx = untriedIndices.firstOrNull { i ->
+                                val u = fallbackUrls.getOrNull(i).orEmpty()
+                                u.isNotBlank() && !triedUrls.contains(u)
+                            }
+                            if (nextAliveIdx != null) {
+                                launchMirrorAtIndex(nextAliveIdx)
+                            } else {
+                                showPlaybackError("$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried.")
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            launchMirrorAtIndex(nextIdx)
             return
         }
         val activeDiscovery = liveMirrorDiscoveryJob

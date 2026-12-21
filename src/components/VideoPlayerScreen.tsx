@@ -827,6 +827,19 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const playPromiseRef = useRef<Promise<void> | null>(null);
   const failedSourceIdsRef = useRef<Set<string>>(new Set());
   const failedUrlsRef = useRef<Set<string>>(new Set());
+  const probedHealthMapRef = useRef<
+    Map<
+      string,
+      {
+        reachable: boolean;
+        latencyMs: number;
+        detectedFormat?: 'hls' | 'dash' | 'mp4';
+        reason?: string;
+      }
+    >
+  >(new Map());
+  const probeSessionGenRef = useRef<number>(0);
+  const parallelProbeInFlightRef = useRef<boolean>(false);
   const autoRemuxAttemptedIdsRef = useRef<Set<string>>(new Set());
   const userLockedLanguageRef = useRef<boolean>(false);
   const userSelectedSourceRef = useRef<boolean>(false);
@@ -1723,6 +1736,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   useEffect(() => {
     failedSourceIdsRef.current.clear();
     failedUrlsRef.current.clear();
+    probedHealthMapRef.current.clear();
+    probeSessionGenRef.current += 1;
+    parallelProbeInFlightRef.current = false;
     autoRemuxAttemptedIdsRef.current.clear();
     userLockedLanguageRef.current = false;
     userSelectedSourceRef.current = Boolean(session.preferredSourceId);
@@ -1829,6 +1845,163 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         return src;
       };
 
+      const pickDiverseProbeBatch = (pool: StreamSource[], limit = 8): StreamSource[] => {
+        const directPool = pool.filter((s) => {
+          if (failedSourceIdsRef.current.has(s.id)) return false;
+          if (s.format === 'youtube' || s.format === 'embed') return false;
+          if (s.url.includes('/api/torrent/stream')) return false;
+          const canon = getCanonicalStreamTargetUrl(s.url);
+          if (canon && failedUrlsRef.current.has(canon)) return false;
+          if (probedHealthMapRef.current.has(canon || s.url)) return false;
+          return true;
+        });
+        if (directPool.length === 0) return [];
+        const picked: StreamSource[] = [];
+        const seenProviders = new Set<string>();
+        const seenUrls = new Set<string>();
+        const tryPush = (s: StreamSource) => {
+          const key = getCanonicalStreamTargetUrl(s.url) || s.url;
+          if (seenUrls.has(key) || picked.length >= limit) return;
+          seenUrls.add(key);
+          picked.push(s);
+        };
+        // Prioritize non-remux direct mirrors across distinct providers first for fastest start
+        const sortedForRace = [...directPool].sort((a, b) => {
+          const aRemux = isServerRemuxUrl(a.url) ? 1 : 0;
+          const bRemux = isServerRemuxUrl(b.url) ? 1 : 0;
+          if (aRemux !== bRemux) return aRemux - bRemux;
+          const aHls = a.format === 'hls' || a.format === 'mp4' ? 0 : 1;
+          const bHls = b.format === 'hls' || b.format === 'mp4' ? 0 : 1;
+          return aHls - bHls;
+        });
+        for (const s of sortedForRace) {
+          const pKey = (getShortProviderName(s) || '').toLowerCase();
+          if (pKey && !seenProviders.has(pKey)) {
+            seenProviders.add(pKey);
+            tryPush(s);
+          }
+        }
+        for (const s of sortedForRace) {
+          tryPush(s);
+        }
+        return picked;
+      };
+
+      const runParallelStartupRace = async (pool: StreamSource[], doneFlag: boolean) => {
+        const myProbeGen = probeSessionGenRef.current;
+        const batch = pickDiverseProbeBatch(pool, 8);
+        if (batch.length === 0) {
+          const fallbackPick = selectBestPlayableSource(
+            pool,
+            failedSourceIdsRef.current,
+            session.preferredSourceId,
+            doneFlag,
+            failedUrlsRef.current
+          );
+          if (active && myProbeGen === probeSessionGenRef.current && !activeSourceRef.current && fallbackPick) {
+            setActiveSource(prepareWithResume(fallbackPick));
+          }
+          return;
+        }
+        parallelProbeInFlightRef.current = true;
+        try {
+          const resp = await fetch(resolveApiUrl('/api/stream-probe'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              candidates: batch.map((s) => ({
+                id: s.id,
+                url: s.url,
+                headers: s.headers,
+                format: s.format,
+              })),
+              timeoutMs: 1600,
+              earlyExitMs: 160,
+              isMovie: session.mediaType === 'movie',
+            }),
+          });
+          if (!active || myProbeGen !== probeSessionGenRef.current || activeSourceRef.current) {
+            return;
+          }
+          if (resp.ok) {
+            const data = (await resp.json()) as {
+              results?: Array<{
+                id: string;
+                reachable: boolean;
+                latencyMs: number;
+                detectedFormat?: 'hls' | 'dash' | 'mp4';
+                reason?: string;
+              }>;
+              fastestId?: string | null;
+            };
+            const map = new Map<string, StreamSource>();
+            batch.forEach((s) => map.set(s.id, s));
+            const deterministicDeadReasons = new Set([
+              'html-or-json',
+              'too-small-trailer',
+              'http-404',
+              'http-410',
+              'http-451',
+              'http-401',
+              'http-403',
+              'blocked-host',
+              'network-error',
+            ]);
+            for (const r of data.results || []) {
+              const src = map.get(r.id);
+              if (!src) continue;
+              const canon = getCanonicalStreamTargetUrl(src.url) || src.url;
+              probedHealthMapRef.current.set(canon, {
+                reachable: r.reachable,
+                latencyMs: r.latencyMs,
+                detectedFormat: r.detectedFormat,
+                reason: r.reason,
+              });
+              if (!r.reachable && r.reason && deterministicDeadReasons.has(r.reason)) {
+                failedSourceIdsRef.current.add(src.id);
+                if (canon) failedUrlsRef.current.add(canon);
+              }
+            }
+            const winners = (data.results || [])
+              .filter((r) => r.reachable && map.has(r.id))
+              .sort((a, b) => a.latencyMs - b.latencyMs);
+            if (winners.length > 0) {
+              const bestResult = winners[0];
+              const baseWinner = map.get(bestResult.id)!;
+              const upgradedWinner: StreamSource =
+                bestResult.detectedFormat && baseWinner.format !== bestResult.detectedFormat
+                  ? { ...baseWinner, format: bestResult.detectedFormat }
+                  : baseWinner;
+              setIsBuffering(true);
+              setActiveSource(prepareWithResume(upgradedWinner));
+              return;
+            }
+          }
+        } catch {
+          // Probe unavailable — fall back immediately to best static candidate below
+        } finally {
+          if (myProbeGen === probeSessionGenRef.current) {
+            parallelProbeInFlightRef.current = false;
+          }
+        }
+        if (!active || myProbeGen !== probeSessionGenRef.current || activeSourceRef.current) {
+          return;
+        }
+        const fallbackPick = selectBestPlayableSource(
+          sourcesRef.current.length > 0 ? sourcesRef.current : pool,
+          failedSourceIdsRef.current,
+          session.preferredSourceId,
+          doneFlag,
+          failedUrlsRef.current
+        );
+        if (fallbackPick) {
+          setActiveSource(prepareWithResume(fallbackPick));
+        } else if (doneFlag) {
+          setIsBuffering(false);
+          setStreamError('No playable stream servers were found for this title.');
+        }
+      };
+
       const currentActive = activeSourceRef.current;
       const bestNow = selectBestPlayableSource(
         allowedSources,
@@ -1839,8 +2012,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       );
 
       if (!currentActive || (isBengaliSession && currentActive.format === 'youtube')) {
-        if (bestNow) {
-          setActiveSource(prepareWithResume(bestNow));
+        const directUnprobedCount = allowedSources.filter(
+          (s) =>
+            !failedSourceIdsRef.current.has(s.id) &&
+            s.format !== 'youtube' &&
+            s.format !== 'embed' &&
+            !s.url.includes('/api/torrent/stream') &&
+            !probedHealthMapRef.current.has(getCanonicalStreamTargetUrl(s.url) || s.url)
+        ).length;
+        const shouldParallelRace =
+          !session.preferredSourceId && !isLive && directUnprobedCount >= 2;
+        if (shouldParallelRace) {
+          if (!parallelProbeInFlightRef.current) {
+            setIsBuffering(true);
+            void runParallelStartupRace(allowedSources, isDone);
+          }
+        } else if (bestNow) {
+          if (!parallelProbeInFlightRef.current) {
+            setActiveSource(prepareWithResume(bestNow));
+          }
         } else if (isDone) {
           if (isBengaliSession) {
             setActiveSource(null);
@@ -2357,31 +2547,44 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           : sourcesRef.current;
         const maxAttempts = Math.min(24, Math.max(1, pool.length));
         if (failedSourceIdsRef.current.size < maxAttempts && pool.length > 0) {
-          const activeLang =
-            source.audioLanguage && source.audioLanguage !== 'Original'
-              ? source.audioLanguage
-              : userLockedLanguageRef.current
-              ? source.audioLanguage
-              : session.originalLanguage === 'hi'
-              ? 'Hindi'
-              : source.audioLanguage || undefined;
-          const sameLangFallback = activeLang
-            ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, true, failedUrlsRef.current) ||
-              selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, false, failedUrlsRef.current)
-            : null;
-          const anyLangFallback =
-            sameLangFallback ||
-            (!userLockedLanguageRef.current
-              ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, true, failedUrlsRef.current) ||
-                selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, false, failedUrlsRef.current) ||
-                pool.find((s) => {
-                  if (failedSourceIdsRef.current.has(s.id) || s.id === source.id) return false;
-                  const c = getCanonicalStreamTargetUrl(s.url);
-                  return !c || !failedUrlsRef.current.has(c);
-                }) ||
-                null
-              : null);
-          if (anyLangFallback && anyLangFallback.id !== source.id) {
+          const untriedDirect = pool.filter((s) => {
+            if (failedSourceIdsRef.current.has(s.id) || s.id === source.id) return false;
+            if (s.format === 'youtube' || s.format === 'embed') return false;
+            if (s.url.includes('/api/torrent/stream')) return false;
+            const c = getCanonicalStreamTargetUrl(s.url);
+            return !c || !failedUrlsRef.current.has(c);
+          });
+          const unprobedUntried = untriedDirect.filter(
+            (s) => !probedHealthMapRef.current.has(getCanonicalStreamTargetUrl(s.url) || s.url)
+          );
+          const pickNextFallback = (): StreamSource | null => {
+            const activeLang =
+              source.audioLanguage && source.audioLanguage !== 'Original'
+                ? source.audioLanguage
+                : userLockedLanguageRef.current
+                ? source.audioLanguage
+                : session.originalLanguage === 'hi'
+                ? 'Hindi'
+                : source.audioLanguage || undefined;
+            const sameLangFallback = activeLang
+              ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, true, failedUrlsRef.current) ||
+                selectMostCompatibleSource(pool, failedSourceIdsRef.current, activeLang, false, failedUrlsRef.current)
+              : null;
+            return (
+              sameLangFallback ||
+              (!userLockedLanguageRef.current
+                ? selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, true, failedUrlsRef.current) ||
+                  selectMostCompatibleSource(pool, failedSourceIdsRef.current, undefined, false, failedUrlsRef.current) ||
+                  pool.find((s) => {
+                    if (failedSourceIdsRef.current.has(s.id) || s.id === source.id) return false;
+                    const c = getCanonicalStreamTargetUrl(s.url);
+                    return !c || !failedUrlsRef.current.has(c);
+                  }) ||
+                  null
+                : null)
+            );
+          };
+          const switchToSource = (targetSrc: StreamSource) => {
             const wasPlaying = hasPlayedFramesRef.current;
             qualityBaseSourceRef.current = null;
             pendingQualityFallbackRef.current = null;
@@ -2395,9 +2598,108 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               wasPlaying
                 ? 'Provider disconnected · Switching to alternative server...'
                 : 'Connecting to fastest working server...',
-              2600
+              2200
             );
-            setActiveSource(prepareSourceWithResume(anyLangFallback, curPos));
+            setActiveSource(prepareSourceWithResume(targetSrc, curPos));
+          };
+
+          // Parallel-probe untried mirrors on failover so dead servers are skipped in bulk instead of one by one
+          if (unprobedUntried.length >= 2 && !parallelProbeInFlightRef.current) {
+            const myProbeGen = probeSessionGenRef.current;
+            const batch = unprobedUntried.slice(0, 8);
+            parallelProbeInFlightRef.current = true;
+            setIsBuffering(true);
+            setStreamError(null);
+            showPlayerToast('Finding fastest live server...', 1800);
+            void (async () => {
+              let winner: StreamSource | null = null;
+              try {
+                const resp = await fetch(resolveApiUrl('/api/stream-probe'), {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    candidates: batch.map((s) => ({
+                      id: s.id,
+                      url: s.url,
+                      headers: s.headers,
+                      format: s.format,
+                    })),
+                    timeoutMs: 1200,
+                    earlyExitMs: 120,
+                    isMovie: session.mediaType === 'movie',
+                  }),
+                });
+                if (resp.ok) {
+                  const data = (await resp.json()) as {
+                    results?: Array<{
+                      id: string;
+                      reachable: boolean;
+                      latencyMs: number;
+                      detectedFormat?: 'hls' | 'dash' | 'mp4';
+                      reason?: string;
+                    }>;
+                  };
+                  const byId = new Map<string, StreamSource>();
+                  batch.forEach((s) => byId.set(s.id, s));
+                  const deadReasons = new Set([
+                    'html-or-json',
+                    'too-small-trailer',
+                    'http-404',
+                    'http-410',
+                    'http-451',
+                    'http-401',
+                    'http-403',
+                    'blocked-host',
+                    'network-error',
+                  ]);
+                  for (const r of data.results || []) {
+                    const src = byId.get(r.id);
+                    if (!src) continue;
+                    const canon = getCanonicalStreamTargetUrl(src.url) || src.url;
+                    probedHealthMapRef.current.set(canon, {
+                      reachable: r.reachable,
+                      latencyMs: r.latencyMs,
+                      detectedFormat: r.detectedFormat,
+                      reason: r.reason,
+                    });
+                    if (!r.reachable && r.reason && deadReasons.has(r.reason)) {
+                      failedSourceIdsRef.current.add(src.id);
+                      if (canon) failedUrlsRef.current.add(canon);
+                    }
+                  }
+                  const alive = (data.results || [])
+                    .filter((r) => r.reachable && byId.has(r.id))
+                    .sort((a, b) => a.latencyMs - b.latencyMs);
+                  if (alive.length > 0) {
+                    const base = byId.get(alive[0].id)!;
+                    winner =
+                      alive[0].detectedFormat && base.format !== alive[0].detectedFormat
+                        ? { ...base, format: alive[0].detectedFormat }
+                        : base;
+                  }
+                }
+              } catch {
+                // Fall back to regular picker
+              } finally {
+                if (myProbeGen === probeSessionGenRef.current) {
+                  parallelProbeInFlightRef.current = false;
+                }
+              }
+              if (myProbeGen !== probeSessionGenRef.current) return;
+              const nextSrc = winner || pickNextFallback();
+              if (nextSrc && nextSrc.id !== source.id) {
+                switchToSource(nextSrc);
+              } else {
+                setStreamError(errorMsg);
+                setIsBuffering(false);
+              }
+            })();
+            return;
+          }
+
+          const anyLangFallback = pickNextFallback();
+          if (anyLangFallback && anyLangFallback.id !== source.id) {
+            switchToSource(anyLangFallback);
             return;
           }
         }
@@ -2783,11 +3085,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         : 18000
       : hasAltVodMirrors
       ? isRemuxSrc
-        ? 20000
-        : 8000
+        ? 18000
+        : 4800
       : isRemuxSrc
       ? 24000
-      : 14000;
+      : 12000;
 
     startupStallTimer = window.setTimeout(() => {
       if (cancelled) return;
@@ -2883,13 +3185,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         nudgeOffset: 0.1,
         nudgeMaxRetry: 5,
         maxFragLookUpTolerance: 0.2,
-        manifestLoadingTimeOut: isLive ? 10000 : 12000,
-        levelLoadingTimeOut: isLive ? 10000 : 14000,
+        manifestLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 6500 : 12000,
+        levelLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 8000 : 14000,
         fragLoadingTimeOut: isLive ? 14000 : 18000,
-        manifestLoadingMaxRetry: 2,
-        levelLoadingMaxRetry: 2,
+        manifestLoadingMaxRetry: isLive ? 2 : hasAltVodMirrors ? 1 : 2,
+        levelLoadingMaxRetry: isLive ? 2 : hasAltVodMirrors ? 1 : 2,
         fragLoadingMaxRetry: isLive ? 3 : 4,
-        fragLoadingRetryDelay: 600,
+        fragLoadingRetryDelay: 500,
       });
       hlsRef.current = hls;
       localHls = hls;
@@ -3008,8 +3310,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           const isGeoOrAuthBlocked =
             isLive && !hasPlayedFramesRef.current && [401, 403, 451, 452, 475].includes(httpCode);
           const isHardHttpReject =
-            isLive &&
             !hasPlayedFramesRef.current &&
+            (isLive || hasAltVodMirrors) &&
             [401, 403, 404, 410, 451, 452, 475].includes(httpCode);
           const isUnsupportedHlsDrm =
             isLive &&
@@ -3017,19 +3319,23 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               /sample-aes|skd:\/\/|edef8ba9|widevine|fairplay|keysystem|drm/i.test(
                 `${data.reason || ''} ${data.details || ''}`
               ));
-          const maxRetries = isLive ? 3 : hasPlayedFramesRef.current ? 4 : 2;
-          if (data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR && retryCount < 2) {
+          const maxRetries = isLive ? 3 : hasPlayedFramesRef.current ? 4 : hasAltVodMirrors ? 1 : 2;
+          if (
+            data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR &&
+            !(hasAltVodMirrors && !hasPlayedFramesRef.current) &&
+            retryCount < 2
+          ) {
             retryCount += 1;
             window.setTimeout(() => {
               if (!cancelled) {
                 hls.loadSource(resolveApiUrl(activeSource.url));
               }
-            }, 500);
+            }, 450);
             return;
           }
           if (!isManifestParseErr && !isHardHttpReject && !isUnsupportedHlsDrm && data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCount < maxRetries) {
             retryCount += 1;
-            const retryDelayMs = Math.min(1800, 450 * retryCount);
+            const retryDelayMs = Math.min(1800, 400 * retryCount);
             window.setTimeout(() => {
               if (!cancelled) {
                 hls.startLoad(isLive ? -1 : undefined);
@@ -3037,12 +3343,12 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             }, retryDelayMs);
             return;
           }
-          if (!isManifestParseErr && !isUnsupportedHlsDrm && data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCount < maxRetries) {
+          if (!isManifestParseErr && !isHardHttpReject && !isUnsupportedHlsDrm && data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCount < maxRetries) {
             retryCount += 1;
             hls.recoverMediaError();
             return;
           }
-          if (!isLive && tryNativeFallback()) {
+          if (!isLive && !isHardHttpReject && tryNativeFallback()) {
             return;
           }
 
