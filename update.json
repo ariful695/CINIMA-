@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.369",
-  "latestVersionCode": 369,
+  "latestVersion": "1.2.372",
+  "latestVersionCode": 372,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.369-369/AVOPLAY.apk",
-  "sha256": "86be8de9328aba3d33b4b1f90cac491f315b595697cf7014bf602830b81ab87d",
-  "fileSizeBytes": 21672675,
-  "releaseNotes": "• feat(lyrics): add advanced lyrics sync and animation modes\n• feat(player): add scale animations to NativePlayerActivity\n• refactor: rebrand application to AVOPLAY and improve native player seek states",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.372-372/AVOPLAY.apk",
+  "sha256": "cf9c86e2827b9a9c755b90dabd71ad748e22d57ea7287437721384d05f683e4c",
+  "fileSizeBytes": 21689059,
+  "releaseNotes": "• refactor(ui): extract LyricViewportSurface composable\n• feat(player): add parallel stream probing and server health checks\n• fix(player): enhance stream filtering and playback networking\n• feat(lyrics): add advanced lyrics sync and animation modes",
   "forceUpdate": false,
-  "updatedAt": "2026-12-21T17:30:15.755Z"
+  "updatedAt": "2026-12-22T04:03:55.139Z"
 }
