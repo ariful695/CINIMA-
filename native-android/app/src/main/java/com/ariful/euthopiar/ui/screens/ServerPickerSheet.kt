@@ -494,10 +494,25 @@ private data class CachedAutoplayEntry(
 private val autoplayCache = ConcurrentHashMap<String, CachedAutoplayEntry>()
 private val autoplayInFlight = ConcurrentHashMap<String, CompletableDeferred<AutoplayStreamSelection?>>()
 private val autoplayPrefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-private const val AUTOPLAY_CACHE_TTL_MS = 8 * 60 * 1000L
+private const val AUTOPLAY_CACHE_TTL_MS = 30 * 60 * 1000L
 
 private fun autoplayCacheKey(target: ServerPickerTarget, preferredQuality: String): String =
     "${target.item.mediaType.value}:${target.item.id}:s${target.seasonNumber ?: 0}:e${target.episodeNumber ?: 0}:$preferredQuality"
+
+fun cacheSelectedAutoplaySelection(
+    target: ServerPickerTarget,
+    preferredQuality: String,
+    selected: StreamSource,
+    sources: List<StreamSource>,
+    subtitles: List<SubtitleTrack>
+) {
+    val key = autoplayCacheKey(target, preferredQuality)
+    val ordered = (listOf(selected) + sources.filterNot { it.url == selected.url }).distinctBy { it.url }
+    autoplayCache[key] = CachedAutoplayEntry(
+        cachedAtMs = System.currentTimeMillis(),
+        selection = AutoplayStreamSelection(selected, ordered, subtitles)
+    )
+}
 
 private fun prewarmSelectionStreams(selection: AutoplayStreamSelection) {
     val primary = selection.selected
@@ -557,9 +572,9 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 380L,
-    directFallbackTimeoutMs: Long = 160L,
-    initialSourceTimeoutMs: Long = 5_200L
+    plavioWaitTimeoutMs: Long = 260L,
+    directFallbackTimeoutMs: Long = 140L,
+    initialSourceTimeoutMs: Long = 3_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -729,28 +744,17 @@ private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 280L,
+    plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 2_400L
+    initialSourceTimeoutMs: Long = 3_200L
 ): AutoplayStreamSelection? = coroutineScope {
-    val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
-    val resolverJob = launch {
-        try {
-            repository.resolveStreamsProgressive(target).collect { result ->
-                updates.trySend(result)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-        } finally {
-            updates.close()
-        }
-    }
-
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
-    val startedAt = System.currentTimeMillis()
     val probeCache = ConcurrentHashMap<String, StreamSource>()
-    var verifiedWinner: StreamSource? = null
+    val probeInFlight = ConcurrentHashMap.newKeySet<String>()
+    val winnerSignal = CompletableDeferred<StreamSource>()
+    val discoveryDone = CompletableDeferred<Unit>()
+    val probeJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
+    val isMovie = target.item.mediaType == MediaType.MOVIE
 
     fun isRealDirectHttp(src: StreamSource): Boolean =
         AvoRepository.isAllowedStreamLanguage(src) &&
@@ -759,58 +763,94 @@ private suspend fun resolveBestAutoplayStreamUncached(
             src.url.startsWith("http", ignoreCase = true) &&
             !src.url.startsWith("stremio-lazy://", ignoreCase = true)
 
-    try {
-        while (true) {
-            val now = System.currentTimeMillis()
-            val deadline = startedAt + initialSourceTimeoutMs
-            val remaining = deadline - now
-            if (remaining <= 0L) break
+    // Collect emissions and probe EVERY newly arrived batch concurrently — never blocking batch #2 behind batch #1!
+    val resolverJob = launch {
+        try {
+            repository.resolveStreamsProgressive(target).collect { next ->
+                latest = next
+                if (winnerSignal.isCompleted) return@collect
 
-            val next = withTimeoutOrNull(remaining) {
-                updates.receiveCatching().getOrNull()
-            } ?: break
-            latest = next
+                val unprobedDirect = next.sources
+                    .filter(::isRealDirectHttp)
+                    .filterNot { it.providerName.equals("PeerTube", ignoreCase = true) }
+                    .distinctBy { it.url.trim().lowercase() }
+                    .filter { src ->
+                        val key = src.url.trim()
+                        !probeCache.containsKey(key) && probeInFlight.add(key)
+                    }
+                if (unprobedDirect.isNotEmpty()) {
+                    val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = "Auto")
+                    val diverseBatch = buildList {
+                        val seenProviders = HashSet<String>()
+                        rankedUnprobed.forEach { cand ->
+                            if (size < 8 && seenProviders.add(cand.providerName.lowercase())) add(cand)
+                        }
+                        rankedUnprobed.forEach { cand ->
+                            if (size < 8 && none { it.url == cand.url }) add(cand)
+                        }
+                    }
+                    // Release unpicked URLs so a later batch can probe them if needed
+                    unprobedDirect.forEach { cand ->
+                        if (diverseBatch.none { it.url == cand.url }) {
+                            probeInFlight.remove(cand.url.trim())
+                        }
+                    }
+                    val pJob = launch(Dispatchers.IO) {
+                        val probedBatch = probeTopAutoplayCandidates(
+                            diverseBatch,
+                            preferredQuality = "Auto",
+                            isMovieTarget = isMovie
+                        )
+                        probedBatch.forEach { p ->
+                            val k = p.url.trim()
+                            probeInFlight.remove(k)
+                            if (p.isReachable != null) {
+                                probeCache[k] = p
+                            }
+                        }
+                        val liveNow = probedBatch.filter { it.isReachable == true }
+                        if (liveNow.isNotEmpty()) {
+                            val bestNow = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
+                            winnerSignal.complete(bestNow)
+                        }
+                    }
+                    probeJobs.add(pJob)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        } finally {
+            discoveryDone.complete(Unit)
+        }
+    }
 
-            // Probe ONLY real direct HTTP candidates (never lazy YouTube search results!)
-            // Defer PeerTube until fallback so short/community uploads don't abort real provider discovery early.
-            val unprobedDirect = next.sources
-                .filter(::isRealDirectHttp)
-                .filterNot { it.providerName.equals("PeerTube", ignoreCase = true) }
-                .distinctBy { it.url.trim().lowercase() }
-                .filterNot { probeCache.containsKey(it.url.trim()) }
-            if (unprobedDirect.isNotEmpty()) {
-                val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = "Auto")
-                val diverseBatch = buildList {
-                    val seenProviders = HashSet<String>()
-                    rankedUnprobed.forEach { cand ->
-                        if (size < 8 && seenProviders.add(cand.providerName.lowercase())) add(cand)
-                    }
-                    rankedUnprobed.forEach { cand ->
-                        if (size < 8 && none { it.url == cand.url }) add(cand)
-                    }
+    val verifiedWinner = try {
+        withTimeoutOrNull(initialSourceTimeoutMs) {
+            val raceResult = CompletableDeferred<StreamSource?>()
+            val watcherA = launch {
+                raceResult.complete(winnerSignal.await())
+            }
+            val watcherB = launch {
+                discoveryDone.await()
+                val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
+                withTimeoutOrNull(1_150L) {
+                    snapshotJobs.forEach { it.join() }
                 }
-                val probedBatch = probeTopAutoplayCandidates(
-                    diverseBatch,
-                    preferredQuality = "Auto",
-                    isMovieTarget = target.item.mediaType == MediaType.MOVIE
-                )
-                probedBatch.forEach { p ->
-                    if (p.isReachable != null) {
-                        probeCache[p.url.trim()] = p
-                    }
+                if (!winnerSignal.isCompleted) {
+                    raceResult.complete(null)
                 }
-                val liveNow = probedBatch.filter { it.isReachable == true }
-                if (liveNow.isNotEmpty()) {
-                    val bestNow = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
-                    verifiedWinner = bestNow
-                    // Launch immediately once any direct verified winner responds!
-                    break
-                }
+            }
+            try {
+                raceResult.await()
+            } finally {
+                watcherA.cancel()
+                watcherB.cancel()
             }
         }
     } finally {
-        // Cancel immediately without cancelAndJoin(): leftover slow add-ons never block starting the verified winner!
         resolverJob.cancel()
+        synchronized(probeJobs) { probeJobs.forEach { it.cancel() } }
     }
 
     val realDirectAll = latest.sources
@@ -865,14 +905,17 @@ fun ServerPickerSheet(
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
 
     LaunchedEffect(target, refreshSeed) {
-        isFastLoading = true
+        val forceRefresh = refreshSeed > 0
+        isFastLoading = sources.isEmpty() || forceRefresh
         isFullScanning = true
         isBenchmarking = false
-        sources = emptyList()
-        subtitles = emptyList()
+        if (forceRefresh) {
+            sources = emptyList()
+            subtitles = emptyList()
+        }
         var prewarmedTop = false
         try {
-            repository.resolveStreamsProgressive(target).collect { batch ->
+            repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->
                 val filteredBatch = batch.sources.filter { AvoRepository.isAllowedStreamLanguage(it) }
                 if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
                     val sorted = sortSourcesLikeWebsite(filteredBatch, target.item.title, selectedLanguage, preferredQuality)
@@ -891,7 +934,10 @@ fun ServerPickerSheet(
         }
         isFastLoading = false
         isFullScanning = false
-        if (sources.isNotEmpty()) {
+        val needsBenchmark = sources.filter {
+            !it.isP2P && !it.url.contains("/api/torrent/stream", true) && it.url.startsWith("http", true)
+        }.take(6).any { it.isReachable == null }
+        if (sources.isNotEmpty() && needsBenchmark) {
             isBenchmarking = true
             val probed = sortSourcesLikeWebsite(benchmarkServerSources(sources), target.item.title, selectedLanguage, preferredQuality)
             sources = probed

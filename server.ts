@@ -4698,26 +4698,32 @@ async function probePlayFyUrlReachable(
         m3uLow.includes('com.apple.streamingkeydelivery');
       if (hasUnsupportedHlsDrm && !hasClearKey) {
         status = 'dead';
-      } else if (/\/test\/segment_/i.test(peekText) && m3uLow.includes('#ext-x-playlist-type:vod')) {
+      } else if (
+        (/\/test\/segment_/i.test(peekText) || /segment_000\.ts/i.test(peekText)) &&
+        m3uLow.includes('#ext-x-playlist-type:vod')
+      ) {
         // Countdown / loop placeholder VOD
         status = 'dead';
       } else {
-        // If this is an HLS master playlist, probe its first variant child playlist so expired/403 child CDNs are caught
-        const firstVariantRel = peekText
+        // Probe first variant playlist (master HLS) OR first media segment (media HLS) so 404/403 dead streams are caught
+        const firstEntryRel = peekText
           .split(/\r?\n/)
           .map((l) => l.trim())
           .find((l) => l && !l.startsWith('#'));
+        const isMasterHls = /#EXT-X-STREAM-INF/i.test(peekText);
         if (
-          firstVariantRel &&
-          /#EXT-X-STREAM-INF/i.test(peekText) &&
-          !/^(?:data|blob|skd):/i.test(firstVariantRel)
+          firstEntryRel &&
+          !/^(?:data|blob|skd):/i.test(firstEntryRel)
         ) {
           try {
-            const childAbs = new URL(firstVariantRel, response.url || targetUrl).toString();
+            const childAbs = new URL(firstEntryRel, response.url || targetUrl).toString();
             if (await assertPublicHostnameResolvesSafely(childAbs)) {
+              const childHeaders = isMasterHls
+                ? probeHeaders
+                : { ...probeHeaders, Range: 'bytes=0-1023' };
               const childResObj = await fetchWithSafeRedirects(childAbs, {
                 method: 'GET',
-                headers: probeHeaders,
+                headers: childHeaders,
                 signal: AbortSignal.timeout(2200),
               });
               if (childResObj.blockedBySsrf) {
@@ -4726,7 +4732,7 @@ async function probePlayFyUrlReachable(
                 const cres = childResObj.response;
                 const cct = (cres.headers.get('content-type') || '').toLowerCase();
                 let childPeek = '';
-                if (cres.body && cres.status < 400) {
+                if (cres.body && cres.status < 400 && isMasterHls) {
                   try {
                     const cr = cres.body.getReader();
                     const cbufs: Uint8Array[] = [];
@@ -4747,12 +4753,15 @@ async function probePlayFyUrlReachable(
                 } else {
                   void cres.body?.cancel().catch(() => {});
                 }
-                if (
+                if ([401, 403, 429, 451, 452, 475].includes(cres.status)) {
+                  status = 'blocked';
+                } else if (
                   cres.status >= 400 ||
                   cct.includes('text/html') ||
                   cct.includes('application/json') ||
                   /^<!doctype|^<html|^\{"error"/i.test(childPeek) ||
-                  (/\/test\/segment_/i.test(childPeek) && /#ext-x-playlist-type:vod/i.test(childPeek))
+                  ((/\/test\/segment_/i.test(childPeek) || /segment_000\.ts/i.test(childPeek)) &&
+                    /#ext-x-playlist-type:vod/i.test(childPeek))
                 ) {
                   status = 'dead';
                 } else {
@@ -4763,7 +4772,7 @@ async function probePlayFyUrlReachable(
               status = 'dead';
             }
           } catch {
-            // Transient timeout on child check -> keep as timeout rather than assuming dead unless master itself was dead
+            // Transient timeout on child check -> keep as ok rather than assuming dead
             status = 'ok';
           }
         } else {

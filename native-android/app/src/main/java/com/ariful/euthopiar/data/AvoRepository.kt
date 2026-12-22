@@ -36,9 +36,13 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
 
 class AvoRepository(private val prefs: AppPreferences) {
@@ -146,6 +150,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val sharedLogoCache = ConcurrentHashMap<String, List<String>>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
+        private val sharedResolvedStreamsCache = ConcurrentHashMap<String, Pair<Long, StreamResolutionResult>>()
+        private const val RESOLVED_STREAMS_FRESH_TTL_MS = 12 * 60 * 1000L
+        private const val RESOLVED_STREAMS_STALE_TTL_MS = 25 * 60 * 1000L
         private val cncVerseRequestMutex = Mutex()
         @Volatile
         private var cncVerseCooldownUntilMs: Long = 0L
@@ -169,6 +176,27 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val sharedPlayFyCategoryLogos = ConcurrentHashMap<String, String>()
         private val sharedPlayFyCategoriesOrdered = mutableListOf<PlayFyCategoryMeta>()
+
+        private data class PlayFyDirectConfig(
+            val baseUrl: String,
+            val lora: String,
+            val fetchedAtMs: Long
+        )
+        private const val PLAYFY_RC_URL = "https://firebaseremoteconfig.googleapis.com/v1/projects/239487160038/namespaces/firebase:fetch"
+        private const val PLAYFY_RC_API_KEY = "AIzaSyDdHIwVAD3XgP5bEwZOcR1QIz7gO5q5EoM"
+        private const val PLAYFY_RC_PACKAGE = "com.playfy.tv"
+        private const val PLAYFY_RC_CERT = "31CD6939D1BEAE32D1B0EF2D9460B170116A1885"
+        private const val PLAYFY_RC_APP_ID = "1:239487160038:android:308875071ce6f0fd48f527"
+        private const val PLAYFY_CRYPTO_SALT = "Mc1pOdG+rjLRsO8tlGCxcBFqGIU"
+        private const val PLAYFY_DEFAULT_BASE_URL = "https://easypdfmaker.online"
+        private const val PLAYFY_FALLBACK_BASE_URL = "https://reliablewebcenter.online"
+        private val PLAYFY_FALLBACK_KEY = "ouAzyvGQqd5yAi5G".toByteArray(Charsets.UTF_8)
+        private val PLAYFY_FALLBACK_IV = "QC4a1NX)XXEHq1bf".toByteArray(Charsets.UTF_8)
+        private const val PLAYFY_API_UA = "PLAYFy/1.7 (Android)"
+        private val playFyConfigMutex = Mutex()
+        @Volatile
+        private var sharedPlayFyDirectConfig: PlayFyDirectConfig? = null
+        private val sharedPlayFyDirectEventCache = ConcurrentHashMap<String, Pair<Long, List<LiveChannel>>>()
 
         fun detectLiveFeedLanguage(vararg hints: String?): String {
             val rawJoined = hints.filterNotNull()
@@ -2583,7 +2611,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         return out.take(48)
     }
 
-    fun resolveStreamsProgressive(target: ServerPickerTarget): Flow<StreamResolutionResult> = channelFlow {
+    fun resolveStreamsProgressive(
+        target: ServerPickerTarget,
+        forceRefresh: Boolean = false
+    ): Flow<StreamResolutionResult> = channelFlow {
         val item = target.item
         val season = target.seasonNumber ?: 1
         val episode = target.episodeNumber ?: 1
@@ -2591,6 +2622,16 @@ class AvoRepository(private val prefs: AppPreferences) {
         val disabledIds = prefs.getDisabledProviderIds()
         val customProviders = prefs.getCustomProviders()
         val isAnimeMedia = item.genreIds.contains(16) || item.originalLanguage.equals("ja", ignoreCase = true)
+        val allowP2pForKey = prefs.isAllowP2pEnabled()
+        val cacheKey = "${item.mediaType.value}:${item.id}:s${if (item.mediaType == MediaType.TV) season else 0}:e${if (item.mediaType == MediaType.TV) episode else 0}:p2p$allowP2pForKey"
+        val cacheEntry = if (!forceRefresh) sharedResolvedStreamsCache[cacheKey] else null
+        val cacheAgeMs = if (cacheEntry != null) System.currentTimeMillis() - cacheEntry.first else Long.MAX_VALUE
+        if (cacheEntry != null && cacheEntry.second.sources.isNotEmpty() && cacheAgeMs < RESOLVED_STREAMS_STALE_TTL_MS) {
+            send(cacheEntry.second.copy(plavioCompleted = true))
+            if (cacheAgeMs < RESOLVED_STREAMS_FRESH_TTL_MS) {
+                return@channelFlow
+            }
+        }
 
         val allNuvio = (DefaultProviders.NUVIO_REPOS + customProviders.filter { it.kind == ProviderKind.NUVIO })
             .filter { !disabledIds.contains(it.id) }
@@ -2819,7 +2860,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 0C: YouTube Cinema & Anime (skip completely for unreleased/future movies so fake fan-edits never play!)
             if (!disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
                 launch {
-                    withTimeoutOrNull(1_100L) { instantDone.await() }
+                    withTimeoutOrNull(400L) { instantDone.await() }
                     val ytUrl = buildString {
                         append("${baseUrl()}/api/youtube/streams")
                         append("?title=${encode(item.title)}")
@@ -2862,11 +2903,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 1: Fast-Lane Nuvio (runs AFTER lane=instant completes to avoid concurrent Render 502 OOM)
+            // Wave 1: Fast-Lane Nuvio (short stagger avoids bursting Render while eliminating multi-second waits)
             val fastDone = CompletableDeferred<Unit>()
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(2_600L) { instantDone.await() }
+                    withTimeoutOrNull(500L) { instantDone.await() }
                     try {
                         val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 6), target)
                         if (fastRes.sources.isNotEmpty() || fastRes.subtitles.isNotEmpty()) {
@@ -2880,10 +2921,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 fastDone.complete(Unit)
             }
 
-            // Wave CS: CloudStream backend execution (staggered behind Fast-Lane)
+            // Wave CS: CloudStream backend execution (runs shortly behind Fast-Lane instead of waiting >3s)
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(3_200L) { fastDone.await() }
+                    withTimeoutOrNull(900L) { fastDone.await() }
                     val resolvedImdbForCs = item.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: withTimeoutOrNull(1_000L) { imdbJob.await() }
                     val reposJson = JSONArray().apply {
@@ -2924,10 +2965,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 2: Deep / Multi-hop Nuvio scrapers (runs AFTER Fast-Lane completes)
+            // Wave 2: Deep / Multi-hop Nuvio scrapers (short stagger behind Fast-Lane)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(4_000L) { fastDone.await() }
+                    withTimeoutOrNull(900L) { fastDone.await() }
                     val res = parseNuvioResponse(getText(buildNuvioUrl(allNuvioUrls, "&excludeFast=1"), 7), target)
                     emitBatch(res.sources, res.subtitles)
                 }
@@ -3115,6 +3156,21 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val pList = popcornJob.await()
                     if (pList.isNotEmpty()) emitBatch(pList, emptyList())
                 }
+            }
+        }
+        val finalSnapshot = mutex.withLock {
+            if (accumulatedSources.isEmpty()) null
+            else StreamResolutionResult(
+                sources = accumulatedSources.distinctBy { normalizeSourceUrlKey(it.url) },
+                subtitles = accumulatedSubs.distinctBy { it.url },
+                plavioCompleted = true
+            )
+        }
+        if (finalSnapshot != null) {
+            sharedResolvedStreamsCache[cacheKey] = System.currentTimeMillis() to finalSnapshot
+            if (sharedResolvedStreamsCache.size > 40) {
+                val oldestKey = sharedResolvedStreamsCache.entries.minByOrNull { it.value.first }?.key
+                if (oldestKey != null) sharedResolvedStreamsCache.remove(oldestKey)
             }
         }
     }
@@ -5066,7 +5122,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val srvLang = detectLiveFeedLanguage(srvLangRaw, srvName, srv.optString("description"), rawTitle, cat)
                             val drmCfg = parseLiveDrmConfig(srv, rawUrl)
                             if (isUnplayableLiveUrl(rawUrl, "$rawTitle $srvName", cat, drmCfg, srv)) continue
-                            val hdrs = parseBehaviorHeaders(srv, rawUrl)
+                            val baseHdrs = parseBehaviorHeaders(srv, rawUrl)
+                            val hdrs = if (srvName.isNotBlank() && !baseHdrs.containsKey("X-Server-Name")) {
+                                baseHdrs + ("X-Server-Name" to srvName)
+                            } else baseHdrs
                             val remux = isRemuxNeededForLive(rawUrl, srv, drmCfg)
                             val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
                             if (variants.isNotEmpty()) {
@@ -5411,60 +5470,394 @@ class AvoRepository(private val prefs: AppPreferences) {
                 metaId.startsWith("event:", ignoreCase = true) ||
                     metaId.startsWith("playfy:", ignoreCase = true) ||
                     metaId.startsWith("highlight:", ignoreCase = true) -> metaId
+                metaId.startsWith("playfy-", ignoreCase = true) -> {
+                    val eventNum = metaId.removePrefix("playfy-").trim()
+                    if (eventNum.isNotBlank()) "event:$eventNum" else "event:$metaId"
+                }
                 metaId.startsWith("ev-", ignoreCase = true) -> {
                     val eventNum = metaId.removePrefix("ev-").substringBefore("-").trim()
                     if (eventNum.isNotBlank()) "event:$eventNum" else "event:$metaId"
                 }
                 else -> "event:$metaId"
             }
+            val rawNumericEventId = normalizedPlayFyId
+                .replace(Regex("^playfy:", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(?:event|highlight):", RegexOption.IGNORE_CASE), "")
+                .trim()
             val encodedEventId = encode(normalizedPlayFyId).replace("+", "%20")
             val rawStreamsUrl = "${baseUrl()}/api/playfy/stream/tv/$encodedEventId.json"
-            val body = getText(rawStreamsUrl, 26) ?: return emptyList()
-            return try {
-                val json = JSONObject(body)
-                if (json.optBoolean("isPlaceholderOnly", false)) return emptyList()
-                val streams = json.optJSONArray("streams") ?: return emptyList()
+
+            return coroutineScope {
+                val serverDeferred = async {
+                    val body = getText(rawStreamsUrl, 12) ?: return@async emptyList<LiveChannel>()
+                    try {
+                        val json = JSONObject(body)
+                        if (json.optBoolean("isPlaceholderOnly", false)) return@async emptyList<LiveChannel>()
+                        val streams = json.optJSONArray("streams") ?: return@async emptyList<LiveChannel>()
+                        buildList {
+                            for (i in 0 until streams.length()) {
+                                val st = streams.optJSONObject(i) ?: continue
+                                val rawUrl = st.optString("url").trim()
+                                val stName = st.optString("name").ifBlank { st.optString("title") }.ifBlank { "Server ${i + 1}" }
+                                val stLangRaw = st.optString("language")
+                                    .ifBlank { st.optString("lang") }
+                                    .ifBlank { st.optString("audioLanguage") }
+                                val stLang = detectLiveFeedLanguage(stLangRaw, stName, st.optString("name"), st.optString("description"))
+                                val drmCfg = parseLiveDrmConfig(st, rawUrl)
+                                if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
+                                val baseHdrs = parseBehaviorHeaders(st, rawUrl)
+                                val hdrs = if (stName.isNotBlank() && !baseHdrs.containsKey("X-Server-Name")) {
+                                    baseHdrs + ("X-Server-Name" to stName)
+                                } else baseHdrs
+                                val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
+                                val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
+                                if (variants.isNotEmpty()) {
+                                    val firstVar = variants.first()
+                                    val rest = variants.drop(1)
+                                    add(
+                                        LiveChannel(
+                                            id = "$metaId-$i",
+                                            name = stName,
+                                            group = st.optString("name").ifBlank { "PlayFy Live" },
+                                            streamUrl = firstVar.url,
+                                            headers = firstVar.headers,
+                                            playlistName = st.optString("name").ifBlank { "PlayFy Live" },
+                                            fallbackUrls = rest.map { it.url },
+                                            format = firstVar.format,
+                                            drm = firstVar.drm,
+                                            fallbackHeaders = rest.map { it.headers },
+                                            fallbackFormats = rest.map { it.format },
+                                            fallbackDrms = rest.map { it.drm },
+                                            language = stLang
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                val directDeferred = async {
+                    if (rawNumericEventId.matches(Regex("^[a-zA-Z0-9_-]{1,32}$"))) {
+                        fetchPlayFyDirectEventStreams(rawNumericEventId)
+                    } else {
+                        emptyList()
+                    }
+                }
+
+                val serverList = serverDeferred.await()
+                val directList = directDeferred.await()
+                val seenUrls = HashSet<String>()
                 buildList {
-                    for (i in 0 until streams.length()) {
-                        val st = streams.optJSONObject(i) ?: continue
-                        val rawUrl = st.optString("url").trim()
-                        val stName = st.optString("name").ifBlank { st.optString("title") }.ifBlank { "Server ${i + 1}" }
-                        val stLangRaw = st.optString("language")
-                            .ifBlank { st.optString("lang") }
-                            .ifBlank { st.optString("audioLanguage") }
-                        val stLang = detectLiveFeedLanguage(stLangRaw, stName, st.optString("name"), st.optString("description"))
-                        val drmCfg = parseLiveDrmConfig(st, rawUrl)
-                        if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
-                        val hdrs = parseBehaviorHeaders(st, rawUrl)
-                        val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
-                        val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
-                        if (variants.isNotEmpty()) {
-                            val firstVar = variants.first()
-                            val rest = variants.drop(1)
-                            add(
-                                LiveChannel(
-                                    id = "$metaId-$i",
-                                    name = stName,
-                                    group = st.optString("name").ifBlank { "PlayFy Live" },
-                                    streamUrl = firstVar.url,
-                                    headers = firstVar.headers,
-                                    playlistName = st.optString("name").ifBlank { "PlayFy Live" },
-                                    fallbackUrls = rest.map { it.url },
-                                    format = firstVar.format,
-                                    drm = firstVar.drm,
-                                    fallbackHeaders = rest.map { it.headers },
-                                    fallbackFormats = rest.map { it.format },
-                                    fallbackDrms = rest.map { it.drm },
-                                    language = stLang
-                                )
-                            )
+                    // Put server-probed healthy feeds first, then append every extra direct PlayFy provider (Hotstar, Tapmad, Willow Alt, etc.)
+                    (serverList + directList).forEach { ch ->
+                        val key = ch.streamUrl.trim().substringBefore("|")
+                        if (key.isNotBlank() && seenUrls.add(key)) {
+                            add(ch)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fnv1a32PlayFy(input: String, seed: Long): Long {
+        var h = seed and 0xFFFFFFFFL
+        for (i in input.indices) {
+            h = ((h xor (input[i].code.toLong() and 0xFFL)) * 0x01000193L) and 0xFFFFFFFFL
+        }
+        return h
+    }
+
+    private fun derivePlayFyAesKeyIv(lora: String): Pair<ByteArray, ByteArray>? {
+        if (lora.isBlank()) return null
+        val key = ByteArray(16)
+        var hk = fnv1a32PlayFy(PLAYFY_CRYPTO_SALT, 0x811c9dc5L)
+        var stateK = 0L
+        for (i in 0 until 16) {
+            val saltChar = PLAYFY_CRYPTO_SALT[i % PLAYFY_CRYPTO_SALT.length].code.toLong()
+            hk = (((hk.toInt() * 31).toLong() and 0xFFFFFFFFL) xor ((saltChar + stateK) and 0xFFFFFFFFL)) and 0xFFFFFFFFL
+            key[i] = (lora[(hk % lora.length.toLong()).toInt()].code and 0xFF).toByte()
+            stateK = (stateK + 13L) and 0xFFFFFFFFL
+        }
+        val iv = ByteArray(16)
+        var hi = fnv1a32PlayFy(PLAYFY_CRYPTO_SALT, 0x811c832aL)
+        var stateI = 0L
+        var step = 0
+        for (i in 0 until 16) {
+            val saltChar = PLAYFY_CRYPTO_SALT[step % PLAYFY_CRYPTO_SALT.length].code.toLong()
+            hi = (((hi.toInt() * 29).toLong() and 0xFFFFFFFFL) xor ((saltChar + stateI) and 0xFFFFFFFFL)) and 0xFFFFFFFFL
+            iv[i] = (lora[(hi % lora.length.toLong()).toInt()].code and 0xFF).toByte()
+            step += 3
+            stateI = (stateI + 7L) and 0xFFFFFFFFL
+        }
+        return key to iv
+    }
+
+    private fun unpadPlayFyBytes(buf: ByteArray): ByteArray {
+        if (buf.isEmpty()) return buf
+        val pad = buf[buf.size - 1].toInt() and 0xFF
+        if (pad in 1..16 && buf.size >= pad) {
+            var valid = true
+            for (i in (buf.size - pad) until buf.size) {
+                if ((buf[i].toInt() and 0xFF) != pad) {
+                    valid = false
+                    break
+                }
+            }
+            if (valid) return buf.copyOf(buf.size - pad)
+        }
+        var end = buf.size
+        while (end > 0 && buf[end - 1].toInt() == 0) end--
+        return buf.copyOf(end)
+    }
+
+    private fun decryptPlayFyJsonArray(rawText: String, lora: String): JSONArray? {
+        val trimmed = rawText.trimStart('\uFEFF').trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("[")) {
+            return runCatching { JSONArray(trimmed) }.getOrNull()
+        }
+        val dataB64 = if (trimmed.startsWith("{")) {
+            val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+            obj.optString("data").trim().takeIf { it.isNotBlank() } ?: return null
+        } else {
+            trimmed
+        }
+        val cipherBytes = runCatching { Base64.decode(dataB64, Base64.DEFAULT) }.getOrNull() ?: return null
+        if (cipherBytes.isEmpty() || cipherBytes.size % 16 != 0) return null
+        val candidates = buildList {
+            derivePlayFyAesKeyIv(lora)?.let { add(it) }
+            add(PLAYFY_FALLBACK_KEY to PLAYFY_FALLBACK_IV)
+        }
+        for ((keyBytes, ivBytes) in candidates) {
+            try {
+                val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
+                val plain = String(unpadPlayFyBytes(cipher.doFinal(cipherBytes)), Charsets.UTF_8)
+                    .trimStart('\uFEFF')
+                    .trim()
+                if (plain.startsWith("[")) {
+                    return JSONArray(plain)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private suspend fun getPlayFyDirectConfig(forceRefresh: Boolean = false): PlayFyDirectConfig = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val ttlMs = 30L * 60_000L
+        if (!forceRefresh) {
+            sharedPlayFyDirectConfig?.takeIf { nowMs - it.fetchedAtMs < ttlMs }?.let { return@withContext it }
+        }
+        playFyConfigMutex.withLock {
+            val innerNow = System.currentTimeMillis()
+            if (!forceRefresh) {
+                sharedPlayFyDirectConfig?.takeIf { innerNow - it.fetchedAtMs < ttlMs }?.let { return@withLock it }
+            }
+            try {
+                val payload = JSONObject().apply {
+                    put("appVersion", "1.7")
+                    put("appInstanceIdToken", "")
+                    put("languageCode", "en-IN")
+                    put("appBuild", "8")
+                    put("appInstanceId", UUID.randomUUID().toString().replace("-", ""))
+                    put("countryCode", "IN")
+                    put("analyticsUserProperties", JSONObject())
+                    put("appId", PLAYFY_RC_APP_ID)
+                    put("platformVersion", "33")
+                    put("sdkVersion", "22.1.2")
+                    put("packageName", PLAYFY_RC_PACKAGE)
+                }.toString()
+                val req = Request.Builder()
+                    .url(PLAYFY_RC_URL)
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 13; Pixel 5 Build/TQ3A.230901.001)")
+                    .header("X-Android-Cert", PLAYFY_RC_CERT)
+                    .header("X-Android-Package", PLAYFY_RC_PACKAGE)
+                    .header("X-Firebase-RC-Fetch-Type", "BASE/1")
+                    .header("X-Goog-Api-Key", PLAYFY_RC_API_KEY)
+                    .header("X-Google-GFE-Can-Retry", "yes")
+                    .build()
+                clientTimeout7s.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val entries = JSONObject(res.body?.string().orEmpty()).optJSONObject("entries")
+                        val rawBase = entries?.optString("baseUrl")?.trim()?.trimEnd('/').orEmpty()
+                        val lora = entries?.optString("lora")?.trim().orEmpty()
+                        if (rawBase.startsWith("http", ignoreCase = true)) {
+                            return@withLock PlayFyDirectConfig(rawBase, lora, innerNow).also {
+                                sharedPlayFyDirectConfig = it
+                            }
                         }
                     }
                 }
             } catch (_: Exception) {
-                emptyList()
+            }
+            PlayFyDirectConfig(
+                baseUrl = sharedPlayFyDirectConfig?.baseUrl ?: PLAYFY_DEFAULT_BASE_URL,
+                lora = sharedPlayFyDirectConfig?.lora.orEmpty(),
+                fetchedAtMs = innerNow - (ttlMs - 120_000L)
+            ).also { sharedPlayFyDirectConfig = it }
+        }
+    }
+
+    private fun parsePlayFyApiClearKeys(rawApi: String, itemType: String): LiveDrmConfig? {
+        val trimmed = rawApi.trim().substringBefore("|").trim()
+        if (trimmed.isBlank() || trimmed.equals("null", true) || trimmed.equals("undefined", true) || trimmed.equals("none", true) || trimmed == "0") {
+            return null
+        }
+        val clearKeys = linkedMapOf<String, String>()
+        var licenseUrl: String? = null
+        when {
+            trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> {
+                if (!Regex("/license[^/?#]*\\?(?:[^&#=]+=?)$", RegexOption.IGNORE_CASE).containsMatchIn(trimmed) &&
+                    !Regex("[?&](?:id|key|kid|token)=?$", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+                ) {
+                    licenseUrl = trimmed
+                }
+            }
+            trimmed.startsWith("{") -> {
+                runCatching {
+                    val j = JSONObject(trimmed)
+                    val arr = j.optJSONArray("keys")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val e = arr.optJSONObject(i) ?: continue
+                            val kid = e.optString("kid").trim()
+                            val k = e.optString("k").trim()
+                            if (kid.isNotBlank() && k.isNotBlank()) clearKeys[kid] = k
+                        }
+                    } else {
+                        val kid = j.optString("kid").trim()
+                        val k = j.optString("k").trim()
+                        if (kid.isNotBlank() && k.isNotBlank()) clearKeys[kid] = k
+                    }
+                }
+            }
+            else -> {
+                trimmed.split(',').forEach { pair ->
+                    val colonIdx = pair.indexOf(':')
+                    if (colonIdx > 0) {
+                        val kid = pair.substring(0, colonIdx).trim().removePrefix("0x").removePrefix("0X")
+                        val key = pair.substring(colonIdx + 1).trim().removePrefix("0x").removePrefix("0X")
+                        if (kid.isNotBlank() && key.isNotBlank()) clearKeys[kid] = key
+                    }
+                }
             }
         }
+        val hasCk = clearKeys.isNotEmpty()
+        if (Regex("\\b(widevine|playready|fairplay)\\b", RegexOption.IGNORE_CASE).containsMatchIn(itemType) && !hasCk) {
+            return null
+        }
+        if (!hasCk && licenseUrl != null && Regex("widevine|wv|playready|fairplay", RegexOption.IGNORE_CASE).containsMatchIn(licenseUrl)) {
+            return null
+        }
+        if (!hasCk && licenseUrl == null) return null
+        return LiveDrmConfig(
+            type = "clearKey",
+            clearKeys = clearKeys,
+            licenseUrl = licenseUrl
+        )
+    }
+
+    private suspend fun fetchPlayFyDirectEventStreams(eventId: String): List<LiveChannel> = withContext(Dispatchers.IO) {
+        val cleanId = eventId.trim()
+        if (!cleanId.matches(Regex("^[a-zA-Z0-9_-]{1,32}$"))) return@withContext emptyList()
+        val nowMs = System.currentTimeMillis()
+        sharedPlayFyDirectEventCache[cleanId]?.takeIf { nowMs - it.first < 60_000L }?.let { return@withContext it.second }
+
+        for (attempt in 0..1) {
+            val cfg = getPlayFyDirectConfig(forceRefresh = attempt > 0)
+            val bases = listOf(cfg.baseUrl, PLAYFY_DEFAULT_BASE_URL, PLAYFY_FALLBACK_BASE_URL)
+                .map { it.trimEnd('/') }
+                .filter { it.isNotBlank() }
+                .distinct()
+            for (base in bases) {
+                try {
+                    val req = Request.Builder()
+                        .url("$base/channels/${encode(cleanId)}.json")
+                        .header("User-Agent", PLAYFY_API_UA)
+                        .header("Accept", "application/json")
+                        .build()
+                    val arr = clientTimeout7s.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use null
+                        decryptPlayFyJsonArray(res.body?.string().orEmpty(), cfg.lora)
+                    } ?: continue
+
+                    val seenUrls = HashSet<String>()
+                    val parsed = buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val rawCandidate = item.optString("link").ifBlank { item.optString("webLink") }.trim()
+                            if (rawCandidate.isBlank() || Regex("^<!doctype|^<html", RegexOption.IGNORE_CASE).containsMatchIn(rawCandidate)) continue
+                            val cleanUrl = stripPipeHeaders(rawCandidate).removeSuffix("?").trim()
+                            if (!cleanUrl.startsWith("http://", true) && !cleanUrl.startsWith("https://", true)) continue
+                            if (Regex("video\\.twimg\\.com/amplify_video/2068980653379764224|/test/segment_", RegexOption.IGNORE_CASE).containsMatchIn(cleanUrl)) continue
+
+                            val cleanLower = cleanUrl.substringBefore("?").lowercase()
+                            val isHtmlOrEmbed = Regex("\\.(html?|php|aspx?)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(cleanLower) ||
+                                Regex("/embed(/|\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(cleanLower)
+                            val hasMediaHint = Regex("\\.(m3u8|mpd|mp4|m4v|webm|ts)(\\b|\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(cleanUrl) ||
+                                Regex("/playlist/|/load-playlist", RegexOption.IGNORE_CASE).containsMatchIn(cleanLower)
+                            if (isHtmlOrEmbed && !hasMediaHint) continue
+
+                            val title = item.optString("title").replace(Regex("\\s+"), " ").trim().ifBlank { "Server ${i + 1}" }
+                            if (Regex("\\[(?:offline|dead)\\]", RegexOption.IGNORE_CASE).containsMatchIn(title)) continue
+
+                            val rawType = item.optString("type").trim()
+                            val drmCfg = parsePlayFyApiClearKeys(item.optString("api"), rawType)
+                            val hasUsableCk = drmCfg != null && (drmCfg.clearKeys.isNotEmpty() || !drmCfg.licenseUrl.isNullOrBlank())
+                            if (Regex("\\b(widevine|playready|fairplay)\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawType) && !hasUsableCk) continue
+                            val isCencDash = Regex("/enc/.*cenc[-_]?(?:sd|hd)?\\.mpd|[/_.-]cenc[-_]?(?:sd|hd)?\\.mpd(\\b|\\?|&|$)|/dash(?:-sd)?/enc/", RegexOption.IGNORE_CASE)
+                                .containsMatchIn(cleanUrl)
+                            if (isCencDash && !hasUsableCk) continue
+                            if (!seenUrls.add(cleanUrl)) continue
+
+                            val baseHdrs = parseBehaviorHeaders(null, rawCandidate)
+                            val hdrs = if (!baseHdrs.containsKey("X-Server-Name")) {
+                                baseHdrs + ("X-Server-Name" to title)
+                            } else baseHdrs
+                            val langRaw = item.optString("defaultLanguage")
+                            val lang = detectLiveFeedLanguage(langRaw, title)
+                            val remux = isRemuxNeededForLive(cleanUrl, null, drmCfg)
+                            val variants = buildLiveFeedVariants(cleanUrl, hdrs, remux, drmCfg)
+                            if (variants.isNotEmpty()) {
+                                val firstVar = variants.first()
+                                val rest = variants.drop(1)
+                                add(
+                                    LiveChannel(
+                                        id = "pf-direct-$cleanId-$i",
+                                        name = title,
+                                        group = "PlayFy Live",
+                                        streamUrl = firstVar.url,
+                                        headers = firstVar.headers,
+                                        playlistName = "PlayFy Live",
+                                        fallbackUrls = rest.map { it.url },
+                                        format = firstVar.format,
+                                        drm = firstVar.drm,
+                                        fallbackHeaders = rest.map { it.headers },
+                                        fallbackFormats = rest.map { it.format },
+                                        fallbackDrms = rest.map { it.drm },
+                                        language = lang
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (parsed.isNotEmpty()) {
+                        sharedPlayFyDirectEventCache[cleanId] = nowMs to parsed
+                        return@withContext parsed
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            sharedPlayFyDirectConfig = null
+        }
+        emptyList()
     }
 
     suspend fun resolveLiveStream(metaId: String): Pair<String?, Map<String, String>> {

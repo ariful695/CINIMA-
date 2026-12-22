@@ -905,7 +905,8 @@ fun LiveTvScreen(
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
         val chId = ev.channelId
-        if (chId != null && chId.startsWith("event:", ignoreCase = true) && !hasDirectPlayableInList) {
+        val isPlayFyEvent = chId != null && chId.startsWith("event:", ignoreCase = true)
+        if (isPlayFyEvent && (!hasDirectPlayableInList || ev.channels.size <= 1)) {
             scope.launch {
                 resolvingEventId = ev.id
                 try {

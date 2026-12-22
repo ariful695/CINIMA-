@@ -111,6 +111,7 @@ import com.ariful.euthopiar.ui.screens.MusicPlayerController
 import com.ariful.euthopiar.ui.screens.MusicScreen
 import com.ariful.euthopiar.ui.screens.SearchScreen
 import com.ariful.euthopiar.ui.screens.SettingsScreen
+import com.ariful.euthopiar.ui.screens.cacheSelectedAutoplaySelection
 import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
 import com.ariful.euthopiar.ui.screens.triggerAutoplayPrefetch
 import com.ariful.euthopiar.ui.theme.AvoColors
@@ -786,6 +787,20 @@ private fun AvoPlayNativeApp(
         subtitles: List<SubtitleTrack>
     ) {
         musicController.pauseForVideoPlayback()
+        cacheSelectedAutoplaySelection(target, preferredQuality, selected, allSources, subtitles)
+        if (selected.url.startsWith("http", ignoreCase = true) && !selected.isP2P && !selected.url.contains("/api/torrent/stream", true)) {
+            if (target.effectiveInitialTimeMs >= 4_000L) {
+                StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
+                    context = context,
+                    rawUrl = selected.url,
+                    headers = selected.headers,
+                    resumeMs = target.effectiveInitialTimeMs,
+                    durationMs = 0L
+                )
+            } else {
+                StreamingPlaybackCacheManager.prebufferHeadAsync(selected.url, selected.headers)
+            }
+        }
         val fallbackSources = allSources.filter { it.url.isNotBlank() && it.url != selected.url }.distinctBy { it.url }
         val fallbacks = ArrayList(fallbackSources.map { it.url })
         val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
@@ -811,6 +826,7 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_PROVIDER_NAME", formatLabelWithLang(selected))
             putExtra("EXTRA_PRIMARY_SERVER_LANGUAGE", selected.audioLanguage)
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
+            putExtra("EXTRA_SKIP_BG_DISCOVERY", fallbackSources.size >= 4)
             putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", ArrayList(fallbackSources.map { it.format }))
             putStringArrayListExtra(
                 "EXTRA_FALLBACK_PROVIDER_NAMES",

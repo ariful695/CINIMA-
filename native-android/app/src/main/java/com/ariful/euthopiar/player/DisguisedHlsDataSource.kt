@@ -116,6 +116,8 @@ class DisguisedHlsDataSource(
             } else {
                 rawBytes
             }
+            respHeaders.remove("Content-Encoding")
+            respHeaders.remove("Transfer-Encoding")
             respHeaders["Content-Type"] = listOf("application/dash+xml; charset=utf-8")
             respHeaders["Content-Length"] = listOf(outBytes.size.toString())
             capturedResponseHeaders = respHeaders
