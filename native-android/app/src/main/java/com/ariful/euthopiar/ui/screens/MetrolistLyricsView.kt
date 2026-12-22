@@ -195,32 +195,13 @@ fun MetrolistLyricsView(
             listState.scrollToItem(targetIdx)
             return
         }
-        var visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
-        if (visibleItem == null) {
-            val firstVis = layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
-            val approachIdx = if (targetIdx > firstVis) {
-                (targetIdx - 2).coerceAtLeast(0)
-            } else {
-                (targetIdx + 2).coerceAtMost(lyricsLines.lastIndex)
-            }
-            listState.scrollToItem(index = approachIdx, scrollOffset = 0)
-            withFrameNanos { }
-            visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
-        }
-        val item = visibleItem ?: return
-        val freshViewportH = listState.layoutInfo.viewportSize.height
-        val targetTop = (freshViewportH / 2f) - (item.size / 2f)
-        val delta = item.offset - targetTop
-        if (abs(delta) > 1.5f) {
-            val durationMs = (380 + (abs(delta) * 0.22f).toInt()).coerceIn(380, 620)
-            listState.animateScrollBy(
-                value = delta,
-                animationSpec = tween(
-                    durationMillis = durationMs,
-                    easing = SmoothScrollEasing
-                )
-            )
-        }
+        val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+        val itemHeight = visibleItem?.size ?: (viewportH * 0.10f).toInt()
+        val centerScrollOffset = -((viewportH / 2) - (itemHeight / 2))
+        listState.animateScrollToItem(
+            index = targetIdx,
+            scrollOffset = centerScrollOffset
+        )
     }
 
     // Re-center smoothly whenever the active line advances or manual hold expires
@@ -531,58 +512,58 @@ private fun SyncedLyricRow(
 
     val lineScale by animateFloatAsState(
         targetValue = when {
-            isActive && !isBg && animationMode == LyricsAnimationMode.APPLE -> 1.06f
-            isActive && !isBg -> 1.035f
-            isActive -> 1.02f
-            distanceFromActive == 1 -> 0.965f
-            else -> 0.935f
+            isActive && !isBg && animationMode == LyricsAnimationMode.APPLE -> 1.025f
+            isActive && !isBg -> 1.015f
+            isActive -> 1.01f
+            distanceFromActive == 1 -> 0.985f
+            else -> 0.965f
         },
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 200f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 280f),
         label = "lyricLineScale"
     )
 
     val liftTargetPx = with(density) {
-        if (isActive && animationMode == LyricsAnimationMode.APPLE) (-3.5).dp.toPx() else 0f
+        if (isActive && animationMode == LyricsAnimationMode.APPLE) (-1.5).dp.toPx() else 0f
     }
     val lineLiftPx by animateFloatAsState(
         targetValue = liftTargetPx,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 200f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 280f),
         label = "lyricLineLift"
     )
 
     val slideXTargetPx = with(density) {
-        if (isActive && animationMode == LyricsAnimationMode.SLIDE) 4.dp.toPx() else 0f
+        if (isActive && animationMode == LyricsAnimationMode.SLIDE) 2.dp.toPx() else 0f
     }
     val lineSlideXPx by animateFloatAsState(
         targetValue = slideXTargetPx,
-        animationSpec = tween(durationMillis = 360, easing = SmoothScrollEasing),
+        animationSpec = tween(durationMillis = 320, easing = SmoothScrollEasing),
         label = "lyricLineSlide"
     )
 
     val glowStrength by animateFloatAsState(
         targetValue = when {
             !isActive || isBg -> 0f
-            animationMode == LyricsAnimationMode.GLOW -> 0.58f
-            animationMode == LyricsAnimationMode.APPLE -> 0.36f
-            animationMode == LyricsAnimationMode.KARAOKE -> 0.26f
+            animationMode == LyricsAnimationMode.GLOW -> 0.24f
+            animationMode == LyricsAnimationMode.APPLE -> 0.16f
+            animationMode == LyricsAnimationMode.KARAOKE -> 0.12f
             else -> 0f
         },
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
         label = "lyricLineGlow"
     )
 
     val textColor by animateColorAsState(
         targetValue = if (isActive) Color.White else Color.White.copy(alpha = 0.94f),
-        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
         label = "lyricLineColor"
     )
 
     val baseBlurPx = with(density) {
-        (if (animationMode == LyricsAnimationMode.GLOW) 18.dp else 13.dp).toPx()
+        (if (animationMode == LyricsAnimationMode.GLOW) 6.dp else 4.dp).toPx()
     }
     val shadow = if (glowStrength > 0.01f) {
         Shadow(
-            color = glowTint.copy(alpha = (glowStrength * (if (isPlaying) haloPulse else 1f)).coerceIn(0f, 0.85f)),
+            color = glowTint.copy(alpha = (glowStrength * (if (isPlaying) haloPulse else 1f)).coerceIn(0f, 0.45f)),
             offset = Offset.Zero,
             blurRadius = baseBlurPx * (if (isPlaying) haloPulse else 1f)
         )
@@ -636,7 +617,7 @@ private fun SyncedLyricRow(
                         LyricsAnimationMode.SLIDE -> {
                             val blended = lerp(Color.White.copy(alpha = 0.36f), Color.White, p)
                             if (p in 0.05f..0.99f && animationMode == LyricsAnimationMode.GLOW) {
-                                lerp(blended, glowTint, 0.28f * sin(rawP * PI).toFloat())
+                                lerp(blended, glowTint, 0.16f * sin(rawP * PI).toFloat())
                             } else {
                                 blended
                             }
@@ -646,14 +627,14 @@ private fun SyncedLyricRow(
 
                     val tokenShadow = when {
                         p > 0.06f && animationMode == LyricsAnimationMode.GLOW -> Shadow(
-                            color = glowTint.copy(alpha = (0.64f * p * haloPulse).coerceIn(0f, 0.85f)),
+                            color = glowTint.copy(alpha = (0.24f * p * haloPulse).coerceIn(0f, 0.40f)),
                             offset = Offset.Zero,
-                            blurRadius = baseBlurPx * 1.05f
+                            blurRadius = baseBlurPx * 0.9f
                         )
                         p > 0.10f && animationMode == LyricsAnimationMode.APPLE -> Shadow(
-                            color = glowTint.copy(alpha = (0.40f * p).coerceIn(0f, 0.65f)),
+                            color = glowTint.copy(alpha = (0.16f * p).coerceIn(0f, 0.30f)),
                             offset = Offset.Zero,
-                            blurRadius = baseBlurPx * 0.85f
+                            blurRadius = baseBlurPx * 0.75f
                         )
                         p > 0.18f && animationMode == LyricsAnimationMode.KARAOKE -> shadow
                         else -> null

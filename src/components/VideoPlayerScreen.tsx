@@ -2047,7 +2047,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         !hasPlayedFramesRef.current &&
         !qualityBaseSourceRef.current &&
         !pendingQualityFallbackRef.current &&
-        bestNow
+        bestNow &&
+        bestNow.id !== currentActive.id
       ) {
         const curIsP2POrEmbed =
           currentActive.url.includes('/api/torrent/stream') ||
@@ -2057,15 +2058,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           !bestNow.url.includes('/api/torrent/stream') &&
           bestNow.format !== 'embed' &&
           bestNow.format !== 'youtube';
-        const hasLoadedMetadata = (videoRef.current?.readyState || 0) >= 1;
-        if (!hasLoadedMetadata || (curIsP2POrEmbed && bestIsDirect)) {
-          const curIsHindi = /\b(hindi|hin)\b|🇮🇳/i.test(currentActive.audioLanguage || '');
-          const bestIsHindi = /\b(hindi|hin)\b|🇮🇳/i.test(bestNow.audioLanguage || '');
-          const upgradeToVerified = Boolean(bestNow.isVerified && !currentActive.isVerified && bestIsDirect);
 
-          if ((curIsP2POrEmbed && bestIsDirect) || (!curIsHindi && bestIsHindi && bestIsDirect) || upgradeToVerified) {
-            setActiveSource(prepareWithResume(bestNow));
-          }
+        // Only swap if current source is a slow P2P/embed placeholder and a true direct HTTP/HLS stream has arrived.
+        // Never abort an in-flight connecting direct stream just because a subsequent scraper finishes milliseconds later.
+        if (curIsP2POrEmbed && bestIsDirect) {
+          setActiveSource(prepareWithResume(bestNow));
         }
       }
     };

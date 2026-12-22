@@ -196,17 +196,15 @@ const SyncedLineText: React.FC<{
             if (isPassed) {
               const glowShadow =
                 animationMode === 'GLOW' || animationMode === 'APPLE'
-                  ? `0 0 18px ${palette.accentContainer}88, 0 0 10px rgba(255,255,255,0.42)`
-                  : animationMode === 'KARAOKE' || animationMode === 'SLIDE'
-                    ? '0 0 14px rgba(255,255,255,0.34)'
-                    : undefined;
+                  ? '0 0 6px rgba(255,255,255,0.22)'
+                  : undefined;
               return (
                 <React.Fragment key={idx}>
                   <span
                     className="text-white font-bold"
                     style={{
                       textShadow: glowShadow,
-                      transition: 'text-shadow 260ms ease-out',
+                      transition: 'text-shadow 200ms ease-out',
                     }}
                   >
                     {w.text}
@@ -226,19 +224,19 @@ const SyncedLineText: React.FC<{
             }
 
             const wave = Math.sin(p * Math.PI);
-            const liftPx = animationMode === 'APPLE' ? -2.8 * wave : 0;
-            const slideX = animationMode === 'SLIDE' ? (1 - p) * 3.2 : 0;
+            const liftPx = animationMode === 'APPLE' ? -1.4 * wave : 0;
+            const slideX = animationMode === 'SLIDE' ? (1 - p) * 1.8 : 0;
             const activeScale =
               animationMode === 'APPLE'
-                ? 1 + 0.055 * wave
+                ? 1 + 0.022 * wave
                 : animationMode === 'GLOW'
-                  ? 1 + 0.03 * wave
+                  ? 1 + 0.018 * wave
                   : 1;
             const activeShadow =
               animationMode === 'GLOW'
-                ? `0 0 26px ${palette.accentContainer}CC, 0 0 14px rgba(255,255,255,0.78)`
+                ? '0 0 8px rgba(255,255,255,0.32)'
                 : animationMode === 'APPLE'
-                  ? `0 0 18px ${palette.accentContainer}70, 0 0 10px rgba(255,255,255,0.52)`
+                  ? '0 0 6px rgba(255,255,255,0.24)'
                   : undefined;
 
             return (
@@ -311,8 +309,8 @@ const ActiveSweepLine: React.FC<{
               style={{
                 textShadow:
                   animationMode === 'GLOW'
-                    ? `0 0 20px ${accent}88, 0 0 10px rgba(255,255,255,0.44)`
-                    : '0 0 16px rgba(255, 255, 255, 0.36)',
+                    ? '0 0 8px rgba(255,255,255,0.32)'
+                    : '0 0 6px rgba(255,255,255,0.22)',
               }}
             >
               {tok.text}
@@ -331,8 +329,8 @@ const ActiveSweepLine: React.FC<{
         const wordPct = localP * 100;
         const softEnd = Math.min(100, wordPct + 22);
         const wave = Math.sin(localP * Math.PI);
-        const liftPx = animationMode === 'APPLE' ? -2.0 * wave : 0;
-        const slideX = animationMode === 'SLIDE' ? (1 - localP) * 2.5 : 0;
+        const liftPx = animationMode === 'APPLE' ? -1.2 * wave : 0;
+        const slideX = animationMode === 'SLIDE' ? (1 - localP) * 1.6 : 0;
         return (
           <span
             key={i}
@@ -387,26 +385,25 @@ const LyricLineButton: React.FC<{
   }) => {
     const targetOpacity = isActive
       ? line.isBackground
-        ? 0.88
+        ? 0.90
         : 1
       : dist === 1
-        ? 0.48
+        ? 0.50
         : dist === 2
-          ? 0.27
+          ? 0.30
           : dist === 3
-            ? 0.18
+            ? 0.20
             : isPast
-              ? 0.14
-              : 0.15;
+              ? 0.16
+              : 0.16;
     const targetScale = isActive
       ? animationMode === 'APPLE'
-        ? 1.055
-        : 1.035
+        ? 1.025
+        : 1.015
       : dist === 1
-        ? 0.975
-        : 0.945;
-    const targetBlur = isActive ? 0 : dist === 1 ? 0.5 : dist === 2 ? 1.1 : 1.7;
-    const targetY = isActive && animationMode === 'APPLE' ? -2 : 0;
+        ? 0.985
+        : 0.965;
+    const targetY = isActive && animationMode === 'APPLE' ? -1.5 : 0;
 
     return (
       <button
@@ -416,13 +413,12 @@ const LyricLineButton: React.FC<{
         style={{
           opacity: targetOpacity,
           transform: `translate3d(0, ${targetY}px, 0) scale(${targetScale})`,
-          filter: targetBlur > 0 ? `blur(${targetBlur}px)` : 'none',
           transformOrigin: 'center center',
           transition:
-            'transform 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms cubic-bezier(0.22, 1, 0.36, 1), filter 420ms cubic-bezier(0.22, 1, 0.36, 1)',
-          willChange: isActive || dist <= 2 ? 'transform, opacity' : 'auto',
+            'transform 340ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 300ms cubic-bezier(0.2, 0.9, 0.3, 1)',
+          willChange: isActive || dist <= 1 ? 'transform, opacity' : 'auto',
         }}
-        className={`w-full block text-center font-metrolist-serif text-[21px] sm:text-[26px] leading-[1.36] cursor-pointer outline-none select-none active:scale-95 hover:!opacity-90 hover:!blur-none ${
+        className={`w-full block text-center font-metrolist-serif text-[21px] sm:text-[26px] leading-[1.36] cursor-pointer outline-none select-none active:scale-95 hover:!opacity-90 ${
           isActive ? 'font-bold' : 'font-semibold'
         } ${
           line.isBackground ? 'italic text-white/75 text-[18px] sm:text-[21px]' : 'text-white'
@@ -628,15 +624,16 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
     const computeDesiredScroll = useCallback((idx: number): number | null => {
       const container = containerRef.current;
       if (!container || idx < 0) return null;
-      let center = lineCentersRef.current[idx];
-      if (typeof center !== 'number' || Number.isNaN(center)) {
-        const el = lineRefs.current[idx];
-        if (!el) return null;
-        center = el.offsetTop + el.offsetHeight / 2;
-        lineCentersRef.current[idx] = center;
-      }
+      const el = lineRefs.current[idx];
+      if (!el) return null;
+
+      const containerRect = container.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const currentScroll = container.scrollTop;
+      const targetOffset =
+        currentScroll + (elRect.top - containerRect.top) - (container.clientHeight / 2) + (el.offsetHeight / 2);
       const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-      return Math.max(0, Math.min(maxScroll, center - container.clientHeight / 2));
+      return Math.max(0, Math.min(maxScroll, Math.round(targetOffset)));
     }, []);
 
     useEffect(() => {
@@ -669,8 +666,8 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
           }
           const diff = target - scrollCurrentRef.current;
           if (Math.abs(diff) > 0.35 || Math.abs(scrollVelocityRef.current) > 1.5) {
-            // Critically damped spring (omega = 6.2 rad/s -> silky smooth ~0.55s settle, zero bounce)
-            const omega = 6.2;
+            // Critically damped spring (omega = 7.6 rad/s -> silky smooth ~0.35s settle, zero bounce)
+            const omega = 7.6;
             const springForce = diff * omega * omega;
             const dampingForce = scrollVelocityRef.current * (2 * omega);
             scrollVelocityRef.current += (springForce - dampingForce) * dt;

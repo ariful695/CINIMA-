@@ -5055,14 +5055,14 @@ class NativePlayerActivity : AppCompatActivity() {
         if (nextIdx < fallbackUrls.size) {
             // Parallel-probe up to 6 untried direct mirrors so dead ones are skipped in bulk (<1s) instead of tried one by one
             if (!isLive && untriedDirect.size >= 2) {
-                val batch = untriedDirect.take(6)
+                val batch = untriedDirect.take(8)
                 uiErrorMsg = null
                 uiIsBuffering = true
-                showFailoverPill("Finding fastest live server...")
+                showFailoverPill("Connecting to fastest live server...")
                 val failoverClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-                    .connectTimeout(750, TimeUnit.MILLISECONDS)
-                    .readTimeout(750, TimeUnit.MILLISECONDS)
-                    .callTimeout(950, TimeUnit.MILLISECONDS)
+                    .connectTimeout(550, TimeUnit.MILLISECONDS)
+                    .readTimeout(550, TimeUnit.MILLISECONDS)
+                    .callTimeout(700, TimeUnit.MILLISECONDS)
                     .build()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val winnerIdx = java.util.concurrent.atomic.AtomicInteger(-1)
@@ -5110,7 +5110,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     }
                     try {
-                        firstOk.await(950, TimeUnit.MILLISECONDS)
+                        firstOk.await(700, TimeUnit.MILLISECONDS)
                     } catch (_: InterruptedException) {
                     }
                     val chosen = winnerIdx.get()

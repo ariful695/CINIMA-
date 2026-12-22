@@ -731,7 +731,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 280L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 5_200L
+    initialSourceTimeoutMs: Long = 2_400L
 ): AutoplayStreamSelection? = coroutineScope {
     val updates = Channel<com.ariful.euthopiar.data.StreamResolutionResult>(Channel.CONFLATED)
     val resolverJob = launch {
@@ -802,12 +802,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 val liveNow = probedBatch.filter { it.isReachable == true }
                 if (liveNow.isNotEmpty()) {
                     val bestNow = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
-                    val isFastFormat = autoplayTier(bestNow) <= 1 && autoplayFormatPriority(bestNow) <= 1
-                    val elapsedMs = System.currentTimeMillis() - startedAt
                     verifiedWinner = bestNow
-                    if (isFastFormat || elapsedMs >= 650L) {
-                        break
-                    }
+                    // Launch immediately once any direct verified winner responds!
+                    break
                 }
             }
         }
