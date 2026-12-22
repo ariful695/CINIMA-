@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.373",
-  "latestVersionCode": 373,
+  "latestVersion": "1.2.374",
+  "latestVersionCode": 374,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.373-373/AVOPLAY.apk",
-  "sha256": "28279e41ec6c81e1d12954d0f31dbda4d0a5abf8fa2e584d7edbb66b3528f5ce",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.374-374/AVOPLAY.apk",
+  "sha256": "c9a49cf3b8a3a71cef922ffdde89ec3059cc50a74b7ad2fa2bf0c7345e6aae78",
   "fileSizeBytes": 21689059,
-  "releaseNotes": "• feat(player): optimize stream switching and lyrics scrolling speed\n• refactor(ui): extract LyricViewportSurface composable\n• feat(player): add parallel stream probing and server health checks\n• fix(player): enhance stream filtering and playback networking",
+  "releaseNotes": "• feat(player): add captured stream provider caching and support\n• feat(player): optimize stream switching and lyrics scrolling speed\n• refactor(ui): extract LyricViewportSurface composable",
   "forceUpdate": false,
-  "updatedAt": "2026-12-22T04:44:00.172Z"
+  "updatedAt": "2026-12-22T13:00:27.247Z"
 }
