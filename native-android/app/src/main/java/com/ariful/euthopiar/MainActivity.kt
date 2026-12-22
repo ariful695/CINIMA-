@@ -77,6 +77,7 @@ import com.ariful.euthopiar.data.AvoUserProfile
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.CapturedStreamProvider
 import com.ariful.euthopiar.data.LiveChannel
+import com.ariful.euthopiar.data.LiveEventItem
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.MusicTrack
