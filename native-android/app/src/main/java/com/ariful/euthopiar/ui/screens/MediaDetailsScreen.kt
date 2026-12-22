@@ -74,6 +74,7 @@ import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.EuthopiarMotionTokens
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.ResilientTmdbImage
@@ -241,6 +242,22 @@ fun MediaDetailsScreen(
         isLoadingSeason
     ) {
         if (activeItem.mediaType == MediaType.TV && isLoadingSeason && resumeProgress?.episodeNumber == null) {
+            return@LaunchedEffect
+        }
+        val progressKey = if (activeItem.mediaType == MediaType.TV) {
+            "tv:${activeItem.id}:s${(primaryPlayTarget.seasonNumber ?: 1).coerceAtLeast(1)}e${(primaryPlayTarget.episodeNumber ?: 1).coerceAtLeast(1)}"
+        } else {
+            "movie:${activeItem.id}"
+        }
+        val captured = AppPreferences(context).getCapturedProvider(progressKey)
+        if (captured != null && captured.url.startsWith("http", ignoreCase = true)) {
+            StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
+                context = context,
+                rawUrl = captured.url,
+                headers = captured.headers,
+                resumeMs = maxOf(primaryPlayTarget.effectiveInitialTimeMs, captured.resumePosMs),
+                durationMs = captured.durationMs
+            )
             return@LaunchedEffect
         }
         triggerAutoplayPrefetch(repository, primaryPlayTarget, preferredQuality)

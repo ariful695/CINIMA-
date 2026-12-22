@@ -172,6 +172,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.CapturedStreamProvider
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
@@ -290,6 +291,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var okHttpSourceFactory: OkHttpDataSource.Factory? = null
     private var disguisedHlsFactory: DisguisedHlsDataSource.Factory? = null
     private var cachedDataSourceFactory: DataSource.Factory? = null
+    private var progressiveMomentFactory: DataSource.Factory? = null
     private var sharedExtractorsFactory: DefaultExtractorsFactory? = null
 
     private val customHeaders: MutableMap<String, String> = mutableMapOf()
@@ -302,6 +304,11 @@ class NativePlayerActivity : AppCompatActivity() {
     private var forcedMimeOverride: String? = null
     private var activePlaybackUrlOverride: String? = null
     private var waitingForDiscoveryFallback: Boolean = false
+    private var hasPlayedCurrentServer: Boolean = false
+    private var inPlaceReconnectCount: Int = 0
+    private var bufferingExtensionCount: Int = 0
+    private var lastBufferedSnapshotMs: Long = -1L
+    private var capturedFromCacheMode: Boolean = false
     private val triedUrls: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private val streamHealthPrefs by lazy { getSharedPreferences("avoplay_stream_health", MODE_PRIVATE) }
@@ -429,7 +436,7 @@ class NativePlayerActivity : AppCompatActivity() {
         )
     }
 
-    private val bufferingTimeout = Runnable {
+    private val bufferingTimeout: Runnable = Runnable {
         val active = player ?: return@Runnable
         if (active.playbackState == Player.STATE_BUFFERING && !isFinishing && !isDestroyed) {
             val activeUrl = currentActiveUrl()
@@ -438,13 +445,28 @@ class NativePlayerActivity : AppCompatActivity() {
                 revertFromTranscodeQuality()
                 return@Runnable
             }
+            // Check whether ExoPlayer's buffer is still actively filling before tearing down the stream
+            val currentBuffered = active.bufferedPosition.coerceAtLeast(0L)
+            if (currentBuffered > lastBufferedSnapshotMs + 400L && bufferingExtensionCount < 2) {
+                lastBufferedSnapshotMs = currentBuffered
+                bufferingExtensionCount++
+                uiHandler.postDelayed(bufferingTimeout, 7_000L)
+                return@Runnable
+            }
             val preserved = capturePreservedPositionMs()
             if (preserved > 0L) startPosMs = preserved
-            if (!isLive && activeSeekPendingMs >= 4_000L && !activeUrl.contains("remux=1", true)) {
+            if (!isLive && !active.isCurrentMediaItemSeekable && activeSeekPendingMs >= 4_000L && !activeUrl.contains("remux=1", true)) {
                 if (performServerRemuxSeek(preserved)) return@Runnable
             }
-            if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
-            if (currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)) {
+            // If this provider already played frames cleanly, reconnect the SAME provider in-place before switching
+            if (!isLive && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
+                inPlaceReconnectCount++
+                startPlaybackUrl(activeUrl)
+                return@Runnable
+            }
+            val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+            if (!hasBackup && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
+            if (hasBackup) {
                 advanceToNextFallbackOrError("This stream did not respond in time")
             } else {
                 showPlaybackError("Playback timed out. Check your connection or switch servers.")
@@ -546,6 +568,7 @@ class NativePlayerActivity : AppCompatActivity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
 
         providerDiscoveryMode = intent.getBooleanExtra("EXTRA_PROVIDER_DISCOVERY", false)
+        capturedFromCacheMode = intent.getBooleanExtra("EXTRA_CAPTURED_PROVIDER", false)
         uiProviderDiscovery = providerDiscoveryMode
         streamUrl = intent.getStringExtra("EXTRA_URL") ?: intent.dataString.orEmpty()
         streamTitle = intent.getStringExtra("EXTRA_TITLE") ?: "AVOPLAY Player"
@@ -3712,6 +3735,10 @@ class NativePlayerActivity : AppCompatActivity() {
         forcedMimeOverride = null
         activePlaybackUrlOverride = null
         uiTranscodeQuality = null
+        hasPlayedCurrentServer = false
+        inPlaceReconnectCount = 0
+        bufferingExtensionCount = 0
+        lastBufferedSnapshotMs = -1L
         uiActiveQualityLabel = normalizeQualityTierLabel(currentActiveProviderLabel()).orEmpty()
         uiActiveBitrateLabel = ""
         remuxBaseOffsetMs = 0L
@@ -3836,6 +3863,7 @@ class NativePlayerActivity : AppCompatActivity() {
             )
 
         cachedDataSourceFactory = StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
+        progressiveMomentFactory = StreamingPlaybackCacheManager.wrapProgressiveWithResumeMoments(this, disguisedFactory)
 
         val hwAccelEnabled = prefs.getSettingBoolean("hardware_accel", true)
         val decoderMode = prefs.getSettingString("player_decoder_mode", if (hwAccelEnabled) "AUTO" else "SOFTWARE").uppercase()
@@ -3898,17 +3926,22 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> {
                         uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
+                        lastBufferedSnapshotMs = exo.bufferedPosition.coerceAtLeast(0L)
+                        bufferingExtensionCount = 0
                         val hasBackup = !proxyRelayAttempted || currentFallbackIdx + 1 < fallbackUrls.size
                         val activeNow = currentActiveUrl()
                         val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true)
                         val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
+                        val isSeekingOrResuming = !isLive && (pendingInitialResumeMs >= 4_000L || activeSeekPendingMs >= 4_000L)
                         val stallTimeoutMs = when {
                             isLive && isProxyOrRemux -> 14_000L
-                            isLive -> 8_000L
+                            isLive -> 8_500L
                             isCloudTranscode -> 26_000L
-                            hasBackup && isProxyOrRemux -> 14_000L
-                            hasBackup -> 4_000L
-                            else -> 12_000L
+                            !isLive && hasPlayedCurrentServer -> 18_000L
+                            isSeekingOrResuming -> 14_000L
+                            hasBackup && isProxyOrRemux -> 16_000L
+                            hasBackup -> 8_500L
+                            else -> 14_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
@@ -3961,12 +3994,16 @@ class NativePlayerActivity : AppCompatActivity() {
                         if (pendingSeek < 0L || abs(actualPos - pendingSeek) <= 4_500L) {
                             activeSeekPendingMs = -1L
                         }
+                        hasPlayedCurrentServer = true
+                        inPlaceReconnectCount = 0
+                        bufferingExtensionCount = 0
                         uiHandler.removeCallbacks(bufferingTimeout)
                         recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
                         uiIsBuffering = false
                         uiP2pVisible = false
                         uiErrorMsg = null
                         applySubtitleStyle()
+                        captureWorkingProviderAndMoment(posOverrideMs = actualPos, triggerMomentDownload = true)
                         if (!fallbacksWarmedUp) {
                             fallbacksWarmedUp = true
                             warmUpFallbackCandidates()
@@ -4250,8 +4287,17 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
+        val isHttpBlocked = httpCode in listOf(401, 403)
+        // If this provider was already playing smoothly mid-movie and hit a transient drop, retry IN-PLACE first
+        if (!isLive && !isHardDeadHttp && !isHttpBlocked && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
+            inPlaceReconnectCount++
+            startPlaybackUrl(currentActiveUrl())
+            return
+        }
+
         val shouldRemuxViaRelay = isFormatError && mimeSniffRetried && activeDrmConfig() == null && !isLive && !hasBackupMirror
-        if (!isHardDeadHttp && !proxyRelayAttempted && !(hasBackupMirror && isFormatError) && tryProxyRelayForCurrentServer(
+        val allowRelayBeforeFallback = isHttpBlocked || !hasBackupMirror
+        if (!isHardDeadHttp && !proxyRelayAttempted && allowRelayBeforeFallback && !(hasBackupMirror && isFormatError) && tryProxyRelayForCurrentServer(
                 reason = httpCode?.let { "HTTP $it" } ?: error.errorCodeName,
                 forceRemux = shouldRemuxViaRelay
             )
@@ -4260,6 +4306,9 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         recordServerResult(currentActiveUrl(), false)
+        if (currentFallbackIdx < 0 && capturedFromCacheMode && isHardDeadHttp) {
+            prefs.removeCapturedProvider(currentProgressStorageKey())
+        }
         val msg = formatPlaybackErrorDetail(error)
         if (hasBackupMirror || prefs.getSettingBoolean("smart_failover", true)) {
             advanceToNextFallbackOrError(msg)
@@ -4775,9 +4824,13 @@ class NativePlayerActivity : AppCompatActivity() {
                 streamFormatHint.equals("hls", true) ||
                 streamFormatHint.equals("dash", true) ||
                 clearKeyKids.isNotEmpty()
-            // Progressive files (.mkv/.mp4/pixeldrain) must bypass SimpleCache so byte-range seeks never stall or lock spans
-            val useDirectOnly = isLive || isRemuxOrP2P || !isSegmentedStream
-            val dsFactory: DataSource.Factory? = if (useDirectOnly) disguisedHlsFactory else cachedDataSourceFactory
+            // Progressive VOD files (.mkv/.mp4/pixeldrain) use lock-free Resume Moment slice cache while live/remux/P2P go direct
+            val useDirectNetworkOnly = isLive || isRemuxOrP2P
+            val dsFactory: DataSource.Factory? = when {
+                useDirectNetworkOnly -> disguisedHlsFactory
+                isSegmentedStream -> cachedDataSourceFactory
+                else -> progressiveMomentFactory ?: disguisedHlsFactory
+            }
             val extractors = sharedExtractorsFactory
             val sourceFactory = if (dsFactory != null && extractors != null) {
                 DefaultMediaSourceFactory(dsFactory, extractors).apply {
@@ -5209,20 +5262,81 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun currentProgressStorageKey(): String {
+        val mType = MediaType.from(mediaTypeRaw)
+        return if (mType == MediaType.TV) {
+            "tv:$mediaId:s${seasonNumber.coerceAtLeast(1)}e${episodeNumber.coerceAtLeast(1)}"
+        } else {
+            "movie:$mediaId"
+        }
+    }
+
+    private fun stripTransientSeekParam(rawUrl: String): String {
+        if (!rawUrl.contains("ss=", ignoreCase = true)) return rawUrl
+        return rawUrl
+            .replace(Regex("([?&])ss=\\d+(?=&|$)", RegexOption.IGNORE_CASE), "$1")
+            .replace("?&", "?")
+            .trimEnd('?', '&')
+    }
+
+    private fun captureWorkingProviderAndMoment(posOverrideMs: Long? = null, triggerMomentDownload: Boolean = true) {
+        if (isLive || mediaId <= 0 || !hasPlayedCurrentServer) return
+        val rawActiveUrl = currentActiveUrl().trim()
+        if (!rawActiveUrl.startsWith("http", ignoreCase = true)) return
+        val cleanCaptureUrl = stripTransientSeekParam(rawActiveUrl)
+        val posMs = (posOverrideMs ?: capturePreservedPositionMs()).coerceAtLeast(0L)
+        val durMs = effectiveSeekDurationMs().coerceAtLeast(0L)
+        val progressKey = currentProgressStorageKey()
+        val lang = if (currentFallbackIdx in fallbackProviderLanguages.indices) {
+            fallbackProviderLanguages[currentFallbackIdx]
+        } else {
+            primaryProviderLanguage
+        }.ifBlank { "Original" }
+
+        prefs.saveCapturedProvider(
+            CapturedStreamProvider(
+                key = progressKey,
+                url = cleanCaptureUrl,
+                format = streamFormatHint.ifBlank {
+                    when {
+                        cleanCaptureUrl.contains(".m3u8", true) -> "hls"
+                        cleanCaptureUrl.contains(".mpd", true) -> "dash"
+                        else -> "mp4"
+                    }
+                },
+                providerName = currentActiveProviderLabel().ifBlank { primaryProviderName },
+                audioLanguage = lang,
+                headers = LinkedHashMap(customHeaders),
+                drm = activeDrmConfig(),
+                resumePosMs = posMs,
+                durationMs = durMs,
+                capturedAtMs = System.currentTimeMillis()
+            )
+        )
+        if (triggerMomentDownload) {
+            StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
+                context = applicationContext,
+                rawUrl = cleanCaptureUrl,
+                headers = LinkedHashMap(customHeaders),
+                resumeMs = posMs,
+                durationMs = durMs
+            )
+        }
+    }
+
     private fun saveCurrentProgress() {
         if (isLive || mediaId <= 0 || player == null) return
         val posMs = capturePreservedPositionMs().coerceAtLeast(0L)
         val durMs = effectiveSeekDurationMs().coerceAtLeast(0L)
+        if (hasPlayedCurrentServer) {
+            captureWorkingProviderAndMoment(posOverrideMs = posMs, triggerMomentDownload = true)
+        }
         if (posMs < 2_000L) return
 
         val posSec = posMs / 1000L
         val durSec = durMs / 1000L
         val mType = MediaType.from(mediaTypeRaw)
-        val key = if (mType == MediaType.TV) {
-            "tv:$mediaId:s${seasonNumber.coerceAtLeast(1)}e${episodeNumber.coerceAtLeast(1)}"
-        } else {
-            "movie:$mediaId"
-        }
+        val key = currentProgressStorageKey()
 
         prefs.upsertWatchProgress(
             WatchProgressItem(

@@ -235,6 +235,14 @@ export interface WatchProgressItem {
   updatedAt: number;
 }
 
+export interface CapturedStreamProvider {
+  key: string;
+  source: StreamSource;
+  resumeTime: number;
+  duration: number;
+  capturedAt: number;
+}
+
 export type NavTab = 'home' | 'movies' | 'anime' | 'music' | 'live' | 'search' | 'library';
 
 export type ThemeColor = 'red' | 'purple' | 'blue';

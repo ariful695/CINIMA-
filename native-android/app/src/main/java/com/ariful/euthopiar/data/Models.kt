@@ -120,6 +120,19 @@ data class WatchProgressItem(
         get() = if (currentTimeMs > 0L) currentTimeMs else currentTimeSec * 1000L
 }
 
+data class CapturedStreamProvider(
+    val key: String,
+    val url: String,
+    val format: String = "hls",
+    val providerName: String = "",
+    val audioLanguage: String = "Original",
+    val headers: Map<String, String> = emptyMap(),
+    val drm: LiveDrmConfig? = null,
+    val resumePosMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val capturedAtMs: Long = System.currentTimeMillis()
+)
+
 data class StreamSource(
     val id: String,
     val providerName: String,

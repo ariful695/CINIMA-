@@ -43,6 +43,7 @@ import {
 } from '../services/streamProviderService';
 import { getTmdbImageUrl, tmdbService } from '../services/tmdbService';
 import { storageService } from '../services/storageService';
+import { resumeMomentCache } from '../services/resumeMomentCache';
 import { resolveApiUrl } from '../utils/apiBase';
 import { nativeAndroidBridge } from '../services/nativeAndroidBridge';
 import { Material3Loader } from './Material3Loader';
@@ -191,6 +192,91 @@ function resolveSessionInitialResumeTime(session: PlayerSession): number {
     return 0;
   }
   return saved.currentTime;
+}
+
+function createMomentCachedHlsLoader(): typeof Hls.DefaultConfig.loader {
+  const DefaultLoader = Hls.DefaultConfig.loader;
+  return class MomentCachedHlsLoader {
+    private inner: InstanceType<typeof DefaultLoader>;
+    private cacheTimer: number | null = null;
+    context: Parameters<InstanceType<typeof DefaultLoader>['load']>[0] | null = null;
+    stats: InstanceType<typeof DefaultLoader>['stats'];
+
+    constructor(config: ConstructorParameters<typeof DefaultLoader>[0]) {
+      this.inner = new DefaultLoader(config);
+      this.stats = this.inner.stats;
+    }
+
+    getCacheAge(): number | null {
+      return this.inner.getCacheAge ? this.inner.getCacheAge() : null;
+    }
+
+    getResponseHeader(name: string): string | null {
+      return this.inner.getResponseHeader ? this.inner.getResponseHeader(name) : null;
+    }
+
+    load(
+      context: Parameters<InstanceType<typeof DefaultLoader>['load']>[0],
+      config: Parameters<InstanceType<typeof DefaultLoader>['load']>[1],
+      callbacks: Parameters<InstanceType<typeof DefaultLoader>['load']>[2]
+    ): void {
+      this.context = context;
+      const hit =
+        !context.rangeStart &&
+        !context.rangeEnd &&
+        resumeMomentCache.getCachedEntry(context.url);
+      if (hit) {
+        const expectsText =
+          context.responseType === 'text' ||
+          context.type === 'manifest' ||
+          context.type === 'level' ||
+          context.type === 'audioTrack';
+        const payloadMatches =
+          (expectsText && typeof hit.data === 'string') ||
+          (!expectsText && hit.data instanceof ArrayBuffer);
+        if (payloadMatches) {
+          const byteLen =
+            typeof hit.data === 'string' ? hit.data.length : hit.data.byteLength;
+          const now = performance.now();
+          this.stats.aborted = false;
+          this.stats.loaded = byteLen;
+          this.stats.total = byteLen;
+          this.stats.chunkCount = 1;
+          this.stats.loading = { start: now, first: now, end: now };
+          this.cacheTimer = window.setTimeout(() => {
+            this.cacheTimer = null;
+            if (this.stats.aborted) return;
+            callbacks.onSuccess(
+              { url: hit.url, data: hit.data },
+              this.stats,
+              context,
+              null
+            );
+          }, 0);
+          return;
+        }
+      }
+      this.inner.load(context, config, callbacks);
+      this.stats = this.inner.stats;
+    }
+
+    abort(): void {
+      if (this.cacheTimer !== null) {
+        window.clearTimeout(this.cacheTimer);
+        this.cacheTimer = null;
+        this.stats.aborted = true;
+      }
+      this.inner.abort();
+    }
+
+    destroy(): void {
+      if (this.cacheTimer !== null) {
+        window.clearTimeout(this.cacheTimer);
+        this.cacheTimer = null;
+      }
+      this.inner.destroy();
+    }
+  };
 }
 
 interface P2PPrebufferStatus {
@@ -876,6 +962,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const movieInPlaceRecoveryMapRef = useRef<Map<string, number>>(new Map());
   const movieErrorRecoveryCountRef = useRef<number>(0);
   const lastHealthyPlaybackResetMsRef = useRef<number>(Date.now());
+  const capturedProviderUsedRef = useRef<boolean>(false);
+  const capturedSourceUrlRef = useRef<string>('');
 
   const [sources, setSources] = useState<StreamSource[]>([]);
   const [activeSource, setActiveSource] = useState<StreamSource | null>(null);
@@ -1629,6 +1717,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     qualityBaseSourceRef.current = null;
     pendingQualityFallbackRef.current = null;
     setSelectedQualityOption('auto');
+    capturedProviderUsedRef.current = false;
+    capturedSourceUrlRef.current = '';
     activeSourceRef.current = null;
     setActiveSource(null);
   }, [sessionKey, session.initialTime, isLive]);
@@ -1744,12 +1834,21 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     userSelectedSourceRef.current = Boolean(session.preferredSourceId);
     hasPlayedFramesRef.current = false;
     p2pBypassForSourceRef.current = null;
+    capturedProviderUsedRef.current = false;
+    capturedSourceUrlRef.current = '';
     setIsResolvingStreams(!isLive);
     setShowUnmutePrompt(false);
     setStreamError(null);
     if (!isLive || !session.liveChannel) {
       setIsBuffering(false);
     }
+
+    const watchKey = getWatchProgressKeyForSession(session);
+    const capturedEntry =
+      !isLive && !session.preferredSourceId
+        ? storageService.getCapturedProvider(watchKey)
+        : null;
+
     if (!isLive) {
       activeSourceRef.current = null;
       setActiveSource(null);
@@ -1757,6 +1856,44 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       setSubtitles([]);
       setResolvedSubUrls({});
       setHasFirstFrame(false);
+
+      if (capturedEntry?.source?.url) {
+        const capSrc = capturedEntry.source;
+        const capTarget = Math.floor(
+          Math.max(
+            resolveSessionInitialResumeTime(session),
+            capturedEntry.resumeTime || 0,
+            resumePositionRef.current
+          )
+        );
+        let preparedCap = capSrc;
+        if (capTarget > 3) {
+          resumePositionRef.current = capTarget;
+          initialResumeToastTargetRef.current = capTarget;
+          setCurrentTime(capTarget);
+          if (isServerRemuxUrl(capSrc.url)) {
+            seekOffsetSecondsRef.current = capTarget;
+            pendingResumeTargetRef.current = 0;
+            preparedCap = { ...capSrc, url: buildUrlWithSeekParam(capSrc.url, capTarget) };
+          } else {
+            seekOffsetSecondsRef.current = 0;
+            pendingResumeTargetRef.current = capTarget;
+          }
+        } else {
+          seekOffsetSecondsRef.current = 0;
+          pendingResumeTargetRef.current = 0;
+        }
+        if (capturedEntry.duration > 5 && knownRuntimeRef.current <= 0) {
+          setProbedDurationSeconds(capturedEntry.duration);
+        }
+        capturedProviderUsedRef.current = true;
+        capturedSourceUrlRef.current = capSrc.url;
+        void resumeMomentCache.hydrateFromCacheStorage(capSrc.url);
+        activeSourceRef.current = preparedCap;
+        setSources([capSrc]);
+        setActiveSource(preparedCap);
+        setIsBuffering(true);
+      }
     }
     setDrawerTypeFilter('all');
     setSelectedQualityOption('auto');
@@ -1804,9 +1941,20 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         ? nextSources.map((s) => (s.id === preferredOverride.id ? preferredOverride : s))
         : nextSources;
 
-      const allowedSources = isBengaliSession
+      const baseAllowed = isBengaliSession
         ? mergedIncoming.filter((s) => s.format !== 'youtube')
         : mergedIncoming;
+
+      const allowedSources =
+        capturedEntry?.source?.url &&
+        !failedSourceIdsRef.current.has(capturedEntry.source.id) &&
+        !baseAllowed.some(
+          (s) =>
+            (getCanonicalStreamTargetUrl(s.url) || s.url) ===
+            (getCanonicalStreamTargetUrl(capturedEntry.source.url) || capturedEntry.source.url)
+        )
+          ? [capturedEntry.source, ...baseAllowed]
+          : baseAllowed;
 
       if (allowedSources.length > 0) {
         setSources(allowedSources);
@@ -2191,6 +2339,27 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     [isLive]
   );
 
+  const captureWorkingProviderAndMoment = useCallback(
+    (src: StreamSource | null, timeVal: number, durVal: number) => {
+      if (isLive || !src?.url) return;
+      if (src.format === 'youtube' || src.format === 'embed') return;
+      if (failedSourceIdsRef.current.has(src.id)) return;
+      const safeDuration =
+        Number.isFinite(durVal) && durVal > 5
+          ? durVal
+          : knownRuntimeRef.current > 5
+          ? knownRuntimeRef.current
+          : 0;
+      const cleanSrc: StreamSource = isServerRemuxUrl(src.url)
+        ? { ...src, url: stripSeekParam(src.url) }
+        : src;
+      const key = getWatchProgressKeyForSession(session);
+      storageService.saveCapturedProvider(key, cleanSrc, timeVal, safeDuration);
+      void resumeMomentCache.prefetchResumeMoment(cleanSrc, timeVal, safeDuration);
+    },
+    [isLive, session]
+  );
+
   // Persist watch progress helper (never drops progress when stream duration isn't reported yet)
   const persistProgress = useCallback(
     (timeVal: number, durVal: number) => {
@@ -2219,8 +2388,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         duration: safeDuration,
         updatedAt: Date.now(),
       });
+
+      const curSrc = activeSourceRef.current;
+      if (curSrc && hasPlayedFramesRef.current) {
+        captureWorkingProviderAndMoment(curSrc, timeVal, safeDuration);
+      }
     },
-    [isLive, session, saveWatchProgress]
+    [isLive, session, saveWatchProgress, captureWorkingProviderAndMoment]
   );
 
   const safePlay = useCallback(
@@ -2519,7 +2693,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         // IN-PLACE RECOVERY FOR MOVIE PLAYBACK:
         // If stream was already playing smoothly and encounters a transient drop/stall, reconnect the SAME provider in-place first!
         const existingInPlaceAttempts = movieInPlaceRecoveryMapRef.current.get(source.id) || 0;
-        if (hasPlayedFramesRef.current && existingInPlaceAttempts < 2 && curPos > 5) {
+        if (hasPlayedFramesRef.current && existingInPlaceAttempts < 2 && curPos > 3) {
           movieInPlaceRecoveryMapRef.current.set(source.id, existingInPlaceAttempts + 1);
           setIsBuffering(true);
           setStreamError(null);
@@ -2532,6 +2706,17 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             setReloadTick((t) => t + 1);
           }
           return;
+        }
+
+        if (
+          !hasPlayedFramesRef.current &&
+          capturedProviderUsedRef.current &&
+          capturedSourceUrlRef.current &&
+          stripSeekParam(capturedSourceUrlRef.current) === stripSeekParam(source.url)
+        ) {
+          storageService.removeCapturedProvider(getWatchProgressKeyForSession(session));
+          capturedProviderUsedRef.current = false;
+          capturedSourceUrlRef.current = '';
         }
 
         failedSourceIdsRef.current.add(source.id);
@@ -2716,7 +2901,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     [
       isLive,
       isBengaliSession,
-      session.liveChannel,
+      session,
       liveFeedsList,
       activeLiveFeedIdx,
       markChannelHealth,
@@ -3070,6 +3255,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     const isRemuxSrc = isServerRemuxUrl(activeSource.url);
     const isQualitySwitching =
       pendingQualityFallbackRef.current?.sourceId === activeSource.id;
+    const isResumingSeek =
+      !isLive &&
+      (pendingResumeTargetRef.current > 3 ||
+        seekOffsetSecondsRef.current > 3 ||
+        parsedSs > 3);
     const stallBudgetMs = isLive
       ? hasAltLiveFeeds
         ? 9500
@@ -3083,9 +3273,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       : hasAltVodMirrors
       ? isRemuxSrc
         ? 18000
-        : 4800
+        : isResumingSeek
+        ? 14000
+        : 8500
       : isRemuxSrc
       ? 24000
+      : isResumingSeek
+      ? 16000
       : 12000;
 
     startupStallTimer = window.setTimeout(() => {
@@ -3168,6 +3362,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     if (activeSource.format === 'hls' && Hls.isSupported()) {
       hlsActiveRef.current = true;
       const hls = new Hls({
+        loader: createMomentCachedHlsLoader(),
         enableWorker: true,
         lowLatencyMode: false,
         liveSyncDurationCount: isLive ? 2 : undefined,
@@ -3182,12 +3377,12 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         nudgeOffset: 0.1,
         nudgeMaxRetry: 5,
         maxFragLookUpTolerance: 0.2,
-        manifestLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 6500 : 12000,
-        levelLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 8000 : 14000,
-        fragLoadingTimeOut: isLive ? 14000 : 18000,
-        manifestLoadingMaxRetry: isLive ? 2 : hasAltVodMirrors ? 1 : 2,
-        levelLoadingMaxRetry: isLive ? 2 : hasAltVodMirrors ? 1 : 2,
-        fragLoadingMaxRetry: isLive ? 3 : 4,
+        manifestLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 8000 : 12000,
+        levelLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 9500 : 14000,
+        fragLoadingTimeOut: isLive ? 14000 : 20000,
+        manifestLoadingMaxRetry: isLive ? 2 : 2,
+        levelLoadingMaxRetry: isLive ? 2 : 2,
+        fragLoadingMaxRetry: isLive ? 3 : 5,
         fragLoadingRetryDelay: 500,
       });
       hlsRef.current = hls;
@@ -3316,7 +3511,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               /sample-aes|skd:\/\/|edef8ba9|widevine|fairplay|keysystem|drm/i.test(
                 `${data.reason || ''} ${data.details || ''}`
               ));
-          const maxRetries = isLive ? 3 : hasPlayedFramesRef.current ? 4 : hasAltVodMirrors ? 1 : 2;
+          const maxRetries = isLive ? 3 : hasPlayedFramesRef.current ? 5 : hasAltVodMirrors ? 1 : 2;
           if (
             data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR &&
             !(hasAltVodMirrors && !hasPlayedFramesRef.current) &&
@@ -4795,6 +4990,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 }
               }
               const absCur = seekOffsetSecondsRef.current + (video.currentTime || 0);
+              if (!isLive && activeSource) {
+                const dur = effectiveDuration > 0 ? effectiveDuration : video.duration;
+                captureWorkingProviderAndMoment(activeSource, absCur, dur);
+              }
               if (
                 !isLive &&
                 initialResumeToastTargetRef.current > 5 &&

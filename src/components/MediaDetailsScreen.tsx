@@ -16,6 +16,8 @@ import {
 import { bengaliSerialService, BengaliEpisodeItem } from '../services/bengaliSerialService';
 import { dejavuApiService } from '../services/dejavuApiService';
 import { streamProviderService } from '../services/streamProviderService';
+import { storageService } from '../services/storageService';
+import { resumeMomentCache } from '../services/resumeMomentCache';
 import { getTmdbImageUrl, tmdbService } from '../services/tmdbService';
 import { useAppState } from '../state/AppContext';
 import {
@@ -234,6 +236,27 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
 
     const signal = { active: true };
     void loadDetailsData(signal);
+
+    // Pre-hydrate and warm any previously captured working provider & resume moment for instant replay
+    const warmKey =
+      mediaType === 'tv'
+        ? storageService
+            .getContinueWatching()
+            .find((item) => item.mediaType === 'tv' && item.mediaId === mediaId)?.key ||
+          `tv-${mediaId}-s1e1`
+        : `movie-${mediaId}`;
+    const captured = storageService.getCapturedProvider(warmKey);
+    if (captured?.source?.url) {
+      void resumeMomentCache.hydrateFromCacheStorage(captured.source.url).then(() => {
+        if (!signal.active) return;
+        void resumeMomentCache.prefetchResumeMoment(
+          captured.source,
+          captured.resumeTime,
+          captured.duration
+        );
+      });
+    }
+
     return () => {
       signal.active = false;
     };

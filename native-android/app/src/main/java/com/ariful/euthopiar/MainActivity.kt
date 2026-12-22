@@ -75,6 +75,7 @@ import androidx.core.view.WindowCompat
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoUserProfile
 import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.CapturedStreamProvider
 import com.ariful.euthopiar.data.LiveChannel
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.data.MediaType
@@ -88,6 +89,7 @@ import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.DownloadQualityCandidate
 import com.ariful.euthopiar.ui.components.DownloadQualityPickerOverlay
 import com.ariful.euthopiar.ui.components.FloatingBottomDock
@@ -871,7 +873,76 @@ private fun AvoPlayNativeApp(
         context.startActivity(intent)
     }
 
+    fun launchCapturedProviderPlayer(target: ServerPickerTarget, captured: CapturedStreamProvider) {
+        musicController.pauseForVideoPlayback()
+        val effectiveResumeMs = maxOf(target.effectiveInitialTimeMs, captured.resumePosMs)
+        StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
+            context = context,
+            rawUrl = captured.url,
+            headers = captured.headers,
+            resumeMs = effectiveResumeMs,
+            durationMs = captured.durationMs
+        )
+        val title = if (target.item.mediaType == MediaType.TV) {
+            "${target.item.title} · S${target.seasonNumber ?: 1} E${target.episodeNumber ?: 1}"
+        } else {
+            target.item.title
+        }
+        val intent = Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra("EXTRA_PROVIDER_DISCOVERY", false)
+            putExtra("EXTRA_CAPTURED_PROVIDER", true)
+            putExtra("EXTRA_URL", captured.url)
+            putExtra("EXTRA_FORMAT", captured.format)
+            putExtra("EXTRA_PROVIDER_NAME", captured.providerName)
+            putExtra("EXTRA_PRIMARY_SERVER_LANGUAGE", captured.audioLanguage)
+            putExtra("EXTRA_RESPECT_USER_SELECTION", true)
+            putExtra("EXTRA_TITLE", title)
+            putExtra("EXTRA_IS_LIVE", false)
+            putExtra("EXTRA_START_POS_MS", effectiveResumeMs)
+            putExtra("EXTRA_MEDIA_ID", target.item.id)
+            putExtra("EXTRA_MEDIA_TYPE", target.item.mediaType.value)
+            putExtra("EXTRA_MEDIA_TITLE", target.item.title)
+            putExtra("EXTRA_IMDB_ID", target.item.imdbId)
+            putExtra("EXTRA_RELEASE_DATE", target.item.releaseDate)
+            putExtra("EXTRA_ORIGINAL_LANGUAGE", target.item.originalLanguage)
+            putIntegerArrayListExtra("EXTRA_GENRE_IDS", ArrayList(target.item.genreIds))
+            putExtra("EXTRA_POSTER_PATH", target.item.posterPath)
+            putExtra("EXTRA_BACKDROP_PATH", target.item.backdropPath)
+            putExtra("EXTRA_SEASON_NUM", target.seasonNumber ?: 0)
+            putExtra("EXTRA_EPISODE_NUM", target.episodeNumber ?: 0)
+            putExtra("EXTRA_EPISODE_TITLE", target.episodeTitle)
+            putExtra("EXTRA_PREFERRED_QUALITY", preferredQuality)
+            if (captured.headers.isNotEmpty()) {
+                val bundle = Bundle()
+                captured.headers.forEach { (k, v) -> bundle.putString(k, v) }
+                putExtra("EXTRA_HEADERS", bundle)
+            }
+            captured.drm?.let { drmCfg ->
+                putExtra("EXTRA_DRM_TYPE", drmCfg.type)
+                if (!drmCfg.licenseUrl.isNullOrBlank()) {
+                    putExtra("EXTRA_DRM_LICENSE_URL", drmCfg.licenseUrl)
+                }
+                if (drmCfg.clearKeys.isNotEmpty()) {
+                    val ckBundle = Bundle()
+                    drmCfg.clearKeys.forEach { (k, v) -> ckBundle.putString(k, v) }
+                    putExtra("EXTRA_DRM_CLEAR_KEYS", ckBundle)
+                }
+            }
+        }
+        context.startActivity(intent)
+    }
+
     fun playMediaDirect(target: ServerPickerTarget) {
+        val progressKey = if (target.item.mediaType == MediaType.TV) {
+            "tv:${target.item.id}:s${(target.seasonNumber ?: 1).coerceAtLeast(1)}e${(target.episodeNumber ?: 1).coerceAtLeast(1)}"
+        } else {
+            "movie:${target.item.id}"
+        }
+        val captured = prefs.getCapturedProvider(progressKey)
+        if (captured != null && captured.url.startsWith("http", ignoreCase = true)) {
+            launchCapturedProviderPlayer(target, captured)
+            return
+        }
         triggerAutoplayPrefetch(repository, target, preferredQuality)
         launchDeferredStreamPlayer(target)
     }

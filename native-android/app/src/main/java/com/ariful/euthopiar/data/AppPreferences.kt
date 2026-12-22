@@ -53,7 +53,8 @@ class AppPreferences(context: Context) {
         "liked_tracks_json",
         "recent_music_tracks_json",
         "downloaded_music_tracks_json",
-        "music_playlists_json"
+        "music_playlists_json",
+        "captured_providers_json"
     )
 
     init {
@@ -523,6 +524,135 @@ class AppPreferences(context: Context) {
         val existing = getContinueWatching().filterNot { it.key == entry.key }
         val updated = (listOf(entry) + existing).distinctBy { it.key }.sortedByDescending { it.updatedAt }
         saveContinueWatching(updated)
+    }
+
+    fun getCapturedProvider(progressKey: String): CapturedStreamProvider? {
+        if (progressKey.isBlank()) return null
+        val raw = prefs.getString(profileKey("captured_providers_json"), null) ?: return null
+        return try {
+            val arr = JSONArray(raw)
+            val now = System.currentTimeMillis()
+            val maxAgeMs = 7L * 24L * 60L * 60L * 1000L
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("key") != progressKey) continue
+                val url = o.optString("url").trim()
+                val capturedAt = o.optLong("capturedAtMs", 0L)
+                if (url.isBlank() || (capturedAt > 0L && now - capturedAt > maxAgeMs)) continue
+                val headers = buildMap<String, String> {
+                    o.optJSONObject("headers")?.let { hObj ->
+                        val it = hObj.keys()
+                        while (it.hasNext()) {
+                            val k = it.next()
+                            val v = hObj.optString(k).trim()
+                            if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                        }
+                    }
+                }
+                val drm = o.optJSONObject("drm")?.let { dObj ->
+                    val clearKeys = buildMap<String, String> {
+                        dObj.optJSONObject("clearKeys")?.let { ckObj ->
+                            val it = ckObj.keys()
+                            while (it.hasNext()) {
+                                val k = it.next()
+                                val v = ckObj.optString(k).trim()
+                                if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                            }
+                        }
+                    }
+                    val lic = dObj.optString("licenseUrl").trim().ifBlank { null }
+                    if (clearKeys.isEmpty() && lic == null) null
+                    else LiveDrmConfig(
+                        type = dObj.optString("type", "clearKey").ifBlank { "clearKey" },
+                        clearKeys = clearKeys,
+                        licenseUrl = lic
+                    )
+                }
+                return CapturedStreamProvider(
+                    key = progressKey,
+                    url = url,
+                    format = o.optString("format", "hls").ifBlank { "hls" },
+                    providerName = o.optString("providerName", ""),
+                    audioLanguage = o.optString("audioLanguage", "Original").ifBlank { "Original" },
+                    headers = headers,
+                    drm = drm,
+                    resumePosMs = o.optLong("resumePosMs", 0L).coerceAtLeast(0L),
+                    durationMs = o.optLong("durationMs", 0L).coerceAtLeast(0L),
+                    capturedAtMs = capturedAt
+                )
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveCapturedProvider(entry: CapturedStreamProvider) {
+        if (entry.key.isBlank() || entry.url.isBlank()) return
+        try {
+            val now = System.currentTimeMillis()
+            val maxAgeMs = 7L * 24L * 60L * 60L * 1000L
+            val existingRaw = prefs.getString(profileKey("captured_providers_json"), null)
+            val existingArr = if (!existingRaw.isNullOrBlank()) JSONArray(existingRaw) else JSONArray()
+            val items = mutableListOf<JSONObject>()
+            val newObj = JSONObject().apply {
+                put("key", entry.key)
+                put("url", entry.url.trim())
+                put("format", entry.format)
+                put("providerName", entry.providerName)
+                put("audioLanguage", entry.audioLanguage)
+                put("resumePosMs", entry.resumePosMs.coerceAtLeast(0L))
+                put("durationMs", entry.durationMs.coerceAtLeast(0L))
+                put("capturedAtMs", if (entry.capturedAtMs > 0L) entry.capturedAtMs else now)
+                if (entry.headers.isNotEmpty()) {
+                    put("headers", JSONObject().apply {
+                        entry.headers.forEach { (k, v) ->
+                            if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                        }
+                    })
+                }
+                entry.drm?.let { d ->
+                    put("drm", JSONObject().apply {
+                        put("type", d.type)
+                        if (!d.licenseUrl.isNullOrBlank()) put("licenseUrl", d.licenseUrl)
+                        if (d.clearKeys.isNotEmpty()) {
+                            put("clearKeys", JSONObject().apply {
+                                d.clearKeys.forEach { (k, v) -> put(k, v) }
+                            })
+                        }
+                    })
+                }
+            }
+            items.add(newObj)
+            for (i in 0 until existingArr.length()) {
+                val o = existingArr.optJSONObject(i) ?: continue
+                val k = o.optString("key")
+                val u = o.optString("url")
+                val ts = o.optLong("capturedAtMs", 0L)
+                if (k.isNotBlank() && k != entry.key && u.isNotBlank() && (ts <= 0L || now - ts <= maxAgeMs)) {
+                    items.add(o)
+                }
+            }
+            val outArr = JSONArray()
+            items.take(40).forEach { outArr.put(it) }
+            prefs.edit().putString(profileKey("captured_providers_json"), outArr.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun removeCapturedProvider(progressKey: String) {
+        if (progressKey.isBlank()) return
+        try {
+            val raw = prefs.getString(profileKey("captured_providers_json"), null) ?: return
+            val arr = JSONArray(raw)
+            val out = JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("key") != progressKey) out.put(o)
+            }
+            prefs.edit().putString(profileKey("captured_providers_json"), out.toString()).apply()
+        } catch (_: Exception) {
+        }
     }
 
     fun getDownloadedVideos(): List<DownloadedVideo> {

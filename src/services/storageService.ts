@@ -1,9 +1,11 @@
 import {
+  CapturedStreamProvider,
   CustomBridgeServer,
   JsonStreamEndpoint,
   MediaItem,
   ProviderToggles,
   StremioAddonConfig,
+  StreamSource,
   ThemeColor,
   WatchProgressItem,
 } from '../types/media';
@@ -13,6 +15,7 @@ const KEYS = {
   TMDB_API_KEY: 'kinostream_tmdb_api_key',
   WATCHLIST: 'kinostream_watchlist',
   CONTINUE_WATCHING: 'kinostream_continue_watching',
+  CAPTURED_PROVIDERS: 'kinostream_captured_providers',
   JSON_ENDPOINTS: 'kinostream_json_endpoints',
   STREMIO_ADDONS: 'kinostream_stremio_addons',
   RECENT_SEARCHES: 'kinostream_recent_searches',
@@ -351,6 +354,63 @@ export const storageService = {
 
   clearContinueWatching(): void {
     localStorage.removeItem(KEYS.CONTINUE_WATCHING);
+  },
+
+  getCapturedProvider(key: string): CapturedStreamProvider | null {
+    if (!key) return null;
+    const list = safeParse<CapturedStreamProvider[]>(
+      localStorage.getItem(KEYS.CAPTURED_PROVIDERS),
+      []
+    );
+    const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const match = list.find(
+      (item) =>
+        item &&
+        item.key === key &&
+        item.source?.url &&
+        (!item.capturedAt || now - item.capturedAt <= maxAgeMs)
+    );
+    return match || null;
+  },
+
+  saveCapturedProvider(
+    key: string,
+    source: StreamSource,
+    resumeTime: number,
+    duration: number
+  ): void {
+    if (!key || !source?.url) return;
+    if (source.format === 'youtube' || source.format === 'embed') return;
+    const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const existing = safeParse<CapturedStreamProvider[]>(
+      localStorage.getItem(KEYS.CAPTURED_PROVIDERS),
+      []
+    ).filter(
+      (item) =>
+        item &&
+        item.key !== key &&
+        item.source?.url &&
+        (!item.capturedAt || now - item.capturedAt <= maxAgeMs)
+    );
+    const entry: CapturedStreamProvider = {
+      key,
+      source,
+      resumeTime: Math.max(0, resumeTime),
+      duration: Math.max(0, duration),
+      capturedAt: now,
+    };
+    safeSetItem(KEYS.CAPTURED_PROVIDERS, JSON.stringify([entry, ...existing].slice(0, 30)));
+  },
+
+  removeCapturedProvider(key: string): void {
+    if (!key) return;
+    const list = safeParse<CapturedStreamProvider[]>(
+      localStorage.getItem(KEYS.CAPTURED_PROVIDERS),
+      []
+    ).filter((item) => item && item.key !== key);
+    safeSetItem(KEYS.CAPTURED_PROVIDERS, JSON.stringify(list));
   },
 
   getJsonEndpoints(): JsonStreamEndpoint[] {
