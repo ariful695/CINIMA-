@@ -4007,13 +4007,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                     for (sIdx in 0 until streams.length()) {
                         val st = streams.optJSONObject(sIdx) ?: continue
                         val rawUrl = st.optString("url").trim()
+                        val stServerName = st.optString("name").ifBlank { st.optString("title") }.trim()
                         val stTitle = st.optString("title").ifBlank { st.optString("name") }
                         st.optString("language").takeIf { it.isNotBlank() }?.let { streamLangHints.add(it) }
                         st.optString("lang").takeIf { it.isNotBlank() }?.let { streamLangHints.add(it) }
                         val drmCfg = parseLiveDrmConfig(st, rawUrl)
                         if (isUnplayableLiveUrl(rawUrl, "$cleanedName $stTitle", group, drmCfg, st)) continue
                         if (stTitle.isNotBlank()) streamLangHints.add(stTitle)
-                        val hdrs = parseBehaviorHeaders(st, rawUrl)
+                        val baseHdrs = parseBehaviorHeaders(st, rawUrl)
+                        val hdrs = if (stServerName.isNotBlank() && !baseHdrs.containsKey("X-Server-Name")) {
+                            baseHdrs + ("X-Server-Name" to stServerName)
+                        } else baseHdrs
                         val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
                         val feedVariants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
                         if (feedVariants.isNotEmpty()) {

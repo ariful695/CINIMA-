@@ -1190,12 +1190,16 @@ class NativePlayerActivity : AppCompatActivity() {
                     sib.drm
                 )
                 sib.fallbackUrls.forEachIndexed { idx, fUrl ->
+                    val fbHdrs = sib.fallbackHeaders.getOrNull(idx) ?: sib.headers
+                    val fbSrvName = fbHdrs["X-Server-Name"].orEmpty()
+                        .ifBlank { sib.headers["X-Server-Name"].orEmpty() }
+                        .ifBlank { sib.name }
                     addMirror(
                         fUrl,
                         sib.fallbackFormats.getOrNull(idx) ?: sib.format,
-                        sib.headers["X-Server-Name"].orEmpty().ifBlank { sib.name },
+                        fbSrvName,
                         sib.language,
-                        sib.fallbackHeaders.getOrNull(idx) ?: sib.headers,
+                        fbHdrs,
                         sib.fallbackDrms.getOrNull(idx)
                     )
                 }
@@ -1733,7 +1737,9 @@ class NativePlayerActivity : AppCompatActivity() {
             ) {
                 items(navMatches, key = { it.id }) { ev ->
                     val isCurrent = ev.id == uiLiveEventId
-                    val isEvSingle = ev.team1Short.equals(ev.team2Short, true) && ev.teamA.equals(ev.teamB, true)
+                    val isEvSingle = ev.teamA.isBlank() ||
+                        ev.teamB.isBlank() ||
+                        ev.teamA.equals(ev.teamB, ignoreCase = true)
                     val timeStr = remember(ev.startTimeMs) {
                         if (ev.startTimeMs > 0L) {
                             SimpleDateFormat("hh:mm a", Locale.US).format(Date(ev.startTimeMs)).lowercase(Locale.US)
@@ -1804,14 +1810,15 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
 
                         if (isEvSingle) {
+                            val singleTitle = ev.teamA.ifBlank { ev.title }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                PlayFyTeamAvatar(flagUrl = ev.teamAFlag ?: ev.imageUrl, label = ev.teamA, size = 34.dp)
+                                PlayFyTeamAvatar(flagUrl = ev.teamAFlag ?: ev.imageUrl, label = singleTitle, size = 34.dp)
                                 Text(
-                                    text = ev.teamA,
+                                    text = singleTitle,
                                     color = Color.White,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1822,7 +1829,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                         .weight(1f)
                                         .padding(horizontal = 8.dp)
                                 )
-                                PlayFyTeamAvatar(flagUrl = ev.teamBFlag ?: ev.imageUrl, label = ev.teamB, size = 34.dp)
+                                PlayFyTeamAvatar(flagUrl = ev.teamBFlag ?: ev.teamAFlag ?: ev.imageUrl, label = ev.teamB.ifBlank { singleTitle }, size = 34.dp)
                             }
                         } else {
                             Row(
