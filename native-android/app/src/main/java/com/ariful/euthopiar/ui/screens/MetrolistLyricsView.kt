@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ariful.euthopiar.data.LyricWord
@@ -337,116 +339,157 @@ fun MetrolistLyricsView(
             }
         }
 
-        BoxWithConstraints(
+        LyricViewportSurface(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-        ) {
-            AnimatedVisibility(
-                visible = showIntroDots,
-                enter = fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.85f),
-                exit = fadeOut(tween(260)) + scaleOut(tween(260), targetScale = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = maxHeight * 0.22f)
-            ) {
-                MetrolistInterludeDotsSmooth(
-                    color = Color.White.copy(alpha = 0.86f),
-                    isPlaying = isPlaying
-                )
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(
-                    top = maxHeight * 0.44f,
-                    bottom = maxHeight * 0.44f,
-                    start = 20.dp,
-                    end = 20.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                itemsIndexed(lyricsLines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
-                    val isActive = idx == activeLineIdx
-                    val isPast = activeLineIdx >= 0 && idx < activeLineIdx
-                    val distanceFromActive = if (activeLineIdx >= 0) abs(idx - activeLineIdx) else idx
-                    val nextLineTimeMs = lyricsLines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 4_000L)
-                    SyncedLyricRow(
-                        line = line,
-                        nextLineTimeMs = nextLineTimeMs,
-                        clockPosMsProvider = clockPosMsProvider,
-                        isActive = isActive,
-                        isPast = isPast,
-                        isPlaying = isPlaying,
-                        distanceFromActive = distanceFromActive,
-                        animationMode = animationMode,
-                        lineByLineOnly = lineByLineOnly,
-                        glowTint = glowTint,
-                        haloPulse = if (isActive && isPlaying) haloPulse else 1f,
-                        onClick = {
-                            manualHoldUntilMs = 0L
-                            userScrolledAway = false
-                            onSeekToLine(line.timeMs)
-                        }
-                    )
+                .fillMaxWidth(),
+            showIntroDots = showIntroDots,
+            isPlaying = isPlaying,
+            listState = listState,
+            lyricsLines = lyricsLines,
+            activeLineIdx = activeLineIdx,
+            clockPosMsProvider = clockPosMsProvider,
+            animationMode = animationMode,
+            lineByLineOnly = lineByLineOnly,
+            glowTint = glowTint,
+            haloPulse = if (activeLineIdx >= 0 && isPlaying) haloPulse else 1f,
+            topEdgeColor = topEdgeColor,
+            bottomEdgeColor = bottomEdgeColor,
+            accentColor = accentColor,
+            userScrolledAway = userScrolledAway,
+            scrollTargetIdx = scrollTargetIdx,
+            onLineClick = { line ->
+                manualHoldUntilMs = 0L
+                userScrolledAway = false
+                onSeekToLine(line.timeMs)
+            },
+            onSyncLyricsClick = {
+                manualHoldUntilMs = 0L
+                userScrolledAway = false
+                coroutineScope.launch {
+                    runCatching { centerLineSmoothly(scrollTargetIdx) }
                 }
             }
+        )
+    }
+}
 
-            // Soft top & bottom edge scrims (also prevents Android 10 layer flashing)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to topEdgeColor.copy(alpha = 0.96f),
-                            1f to Color.Transparent
-                        )
-                    )
+@Composable
+private fun LyricViewportSurface(
+    modifier: Modifier = Modifier,
+    showIntroDots: Boolean,
+    isPlaying: Boolean,
+    listState: LazyListState,
+    lyricsLines: List<SyncedLyricLine>,
+    activeLineIdx: Int,
+    clockPosMsProvider: () -> Long,
+    animationMode: LyricsAnimationMode,
+    lineByLineOnly: Boolean,
+    glowTint: Color,
+    haloPulse: Float,
+    topEdgeColor: Color,
+    bottomEdgeColor: Color,
+    accentColor: Color,
+    userScrolledAway: Boolean,
+    scrollTargetIdx: Int,
+    onLineClick: (SyncedLyricLine) -> Unit,
+    onSyncLyricsClick: () -> Unit
+) {
+    BoxWithConstraints(modifier = modifier) {
+        AnimatedVisibility(
+            visible = showIntroDots,
+            enter = fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.85f),
+            exit = fadeOut(tween(260)) + scaleOut(tween(260), targetScale = 0.85f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = maxHeight * 0.22f)
+        ) {
+            MetrolistInterludeDotsSmooth(
+                color = Color.White.copy(alpha = 0.86f),
+                isPlaying = isPlaying
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            1f to bottomEdgeColor.copy(alpha = 0.96f)
-                        )
-                    )
-            )
+        }
 
-            // Floating Sync Lyrics pill when user manually scrolls away
-            AnimatedVisibility(
-                visible = userScrolledAway && scrollTargetIdx >= 0,
-                enter = fadeIn(tween(220)) + slideInVertically(tween(260, easing = SmoothScrollEasing)) { it / 2 },
-                exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 2 },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-            ) {
-                Text(
-                    text = "Sync Lyrics",
-                    color = Color.Black,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(accentColor)
-                        .clickable {
-                            manualHoldUntilMs = 0L
-                            userScrolledAway = false
-                            coroutineScope.launch {
-                                runCatching { centerLineSmoothly(scrollTargetIdx) }
-                            }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            contentPadding = PaddingValues(
+                top = maxHeight * 0.44f,
+                bottom = maxHeight * 0.44f,
+                start = 20.dp,
+                end = 20.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+            itemsIndexed(lyricsLines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
+                val isActive = idx == activeLineIdx
+                val isPast = activeLineIdx >= 0 && idx < activeLineIdx
+                val distanceFromActive = if (activeLineIdx >= 0) abs(idx - activeLineIdx) else idx
+                val nextLineTimeMs = lyricsLines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 4_000L)
+                SyncedLyricRow(
+                    line = line,
+                    nextLineTimeMs = nextLineTimeMs,
+                    clockPosMsProvider = clockPosMsProvider,
+                    isActive = isActive,
+                    isPast = isPast,
+                    isPlaying = isPlaying,
+                    distanceFromActive = distanceFromActive,
+                    animationMode = animationMode,
+                    lineByLineOnly = lineByLineOnly,
+                    glowTint = glowTint,
+                    haloPulse = haloPulse,
+                    onClick = { onLineClick(line) }
                 )
             }
+        }
+
+        // Soft top & bottom edge scrims (also prevents Android 10 layer flashing)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(52.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to topEdgeColor.copy(alpha = 0.96f),
+                        1f to Color.Transparent
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(60.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to bottomEdgeColor.copy(alpha = 0.96f)
+                    )
+                )
+        )
+
+        // Floating Sync Lyrics pill when user manually scrolls away
+        AnimatedVisibility(
+            visible = userScrolledAway && scrollTargetIdx >= 0,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(260, easing = SmoothScrollEasing)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+        ) {
+            Text(
+                text = "Sync Lyrics",
+                color = Color.Black,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accentColor)
+                    .clickable { onSyncLyricsClick() }
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+            )
         }
     }
 }
