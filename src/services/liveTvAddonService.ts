@@ -559,7 +559,7 @@ function sanitizeLiveChannelMeta(params: {
   if (
     /^[\s☰═─•|*_~-]+$/u.test(name) ||
     name.includes('🔒') ||
-    /\[\s*(?:geo-?blocked|offline|dead|drm|widevine|protected|token-?required)\s*\]/i.test(name) ||
+    /\[\s*(?:offline|dead|drm|widevine|protected|token-?required)\s*\]/i.test(name) ||
     /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b|upgrade\s+to\s+premium|go\s+premium|donate|support\s+us|reinstall\s+addon|configure\s+addon|activare\s+obligatorie)\b/i.test(
       `${name} ${extractedGroup}`
     )
@@ -755,7 +755,7 @@ function normalizeResolvedStreams(
     seenFeedUrls.add(feedUrl);
 
     const labelTag = `${s.name || ''} ${s.title || ''}`;
-    if (/\[(?:geo-?blocked|offline|dead)\]/i.test(labelTag)) {
+    if (/\[(?:offline|dead)\]/i.test(labelTag)) {
       continue;
     }
 
@@ -768,8 +768,9 @@ function normalizeResolvedStreams(
     const isDash = isDashStreamUrl(feedUrl, s);
     const needsRemux = detectNeedsStreamRemux(feedUrl, s);
     const streamTag = (s.title || s.name || '').replace(/\s+/g, ' ').trim();
-    const isEventStream =
+    const isPlayFyChannelOrEvent =
       channel.id.startsWith('playfy-event-') ||
+      /playfy/i.test(`${channel.playlistId || ''} ${channel.playlistName || ''} ${channel.stremioMeta?.addonId || ''} ${channel.stremioMeta?.addonName || ''}`) ||
       Boolean(channel.stremioMeta?.metaId?.startsWith('event:'));
     const idx = resolved.length;
     const safePlaylistLabel = sanitizeSourceDisplayName(
@@ -779,7 +780,7 @@ function normalizeResolvedStreams(
     resolved.push({
       ...channel,
       id: idx === 0 ? channel.id : `${channel.id}-feed-${idx}`,
-      name: isEventStream
+      name: isPlayFyChannelOrEvent
         ? (s.name || streamTag || channel.name).trim()
         : streamTag && idx > 0
         ? `${channel.name} (${streamTag})`

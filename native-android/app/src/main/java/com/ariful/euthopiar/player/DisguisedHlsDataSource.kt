@@ -150,12 +150,16 @@ class DisguisedHlsDataSource(
             val ct = upstream.responseHeaders.entries
                 .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
                 ?.value?.firstOrNull()?.lowercase().orEmpty()
-            val isKeyOrBinary = uriStr.contains("key=") ||
-                ct.contains("application/binary") ||
-                ct.contains("application/octet-stream")
-            val mightBeDisguised = !isRangeSeek && !isExplicitManifest && !isM4sOrMp4 && !isKeyOrBinary && !ct.startsWith("video/") && (
+            val isKeyOrKeyPath = uriStr.contains("key=") ||
+                path.endsWith(".key") ||
+                ct.contains("application/binary")
+            val isExplicitSegmentExt = path.endsWith(".ts") || path.endsWith(".aac") ||
+                path.endsWith(".mp3") || path.endsWith(".vtt") || path.endsWith(".srt")
+            val mightBeDisguised = !isRangeSeek && !isExplicitManifest && !isM4sOrMp4 && !isKeyOrKeyPath && !isExplicitSegmentExt && !ct.startsWith("video/") && (
                 ct.startsWith("image/") ||
                     ct.startsWith("text/") ||
+                    ct.contains("application/octet-stream") ||
+                    ct.isBlank() ||
                     path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
                     path.endsWith(".txt") || path.endsWith(".js") || path.endsWith(".webp") ||
                     path.endsWith(".php")

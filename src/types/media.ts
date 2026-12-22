@@ -381,6 +381,8 @@ export interface PlayerSession {
   preferredSourceId?: string;
   liveChannel?: LiveChannel;
   fallbackFeeds?: LiveChannel[];
+  liveEvent?: SportsEvent;
+  liveEventsFeed?: SportsEvent[];
   initialSources?: StreamSource[];
   initialSubtitles?: SubtitleTrack[];
   bengaliSerialSlug?: string;

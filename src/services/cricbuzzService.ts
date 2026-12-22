@@ -1914,7 +1914,7 @@ async function fetchPlayFyLiveEvents(forceRefresh = false): Promise<SportsEvent[
             .filter((srv) => {
               if (!srv?.url || !/^https?:\/\//i.test(srv.url)) return false;
               const srvTitle = `${srv.name || ''} ${srv.title || ''}`;
-              if (/\[(?:geo-?blocked|offline|dead)\]/i.test(srvTitle)) return false;
+              if (/\[(?:offline|dead)\]/i.test(srvTitle)) return false;
               const drmType = (srv.drm?.type || '').toLowerCase();
               const hasStaticClearKey = Boolean(srv.drm?.clearKeys && Object.keys(srv.drm.clearKeys).length > 0);
               if (/\b(widevine|playready|fairplay)\b/i.test(drmType) && !hasStaticClearKey) {
@@ -2146,6 +2146,10 @@ export const cricbuzzService = {
   },
 
   extractCricfyMatchEvents,
+
+  getCachedSportsEvents(): SportsEvent[] {
+    return cachedSportsResult?.events || cachedPlayFyEvents?.events || [];
+  },
 
   async fetchSportsEvents(
     appLiveChannels: LiveChannel[] = [],

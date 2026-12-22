@@ -381,6 +381,15 @@ object PlayerPlaybackNetworking {
             .build()
     }
 
+    val liveHttp1Client: OkHttpClient by lazy {
+        playbackHttpClient.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
     val probeHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .connectTimeout(4, TimeUnit.SECONDS)
@@ -451,7 +460,7 @@ object PlayerPlaybackNetworking {
     fun sanitizeOutboundHeaders(headers: Map<String, String>): Map<String, String> {
         val out = LinkedHashMap<String, String>(headers.size + 2)
         headers.forEach { (k, v) ->
-            if (k.equals("X-Source-Label", ignoreCase = true)) return@forEach
+            if (k.equals("X-Source-Label", ignoreCase = true) || k.equals("X-Server-Name", ignoreCase = true)) return@forEach
             val key = canonicalHeaderName(k)
             val value = cleanHeaderValue(v)
             if (key.isNotBlank() && validHeaderNameRegex.matches(key) && value.isNotBlank()) {

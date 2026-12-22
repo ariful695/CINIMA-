@@ -15,6 +15,7 @@ import {
   Lock,
   Maximize,
   Maximize2,
+  Megaphone,
   Minimize,
   Pause,
   PictureInPicture2,
@@ -36,6 +37,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { bengaliSerialService } from '../services/bengaliSerialService';
+import { cricbuzzService } from '../services/cricbuzzService';
 import { liveTvAddonService } from '../services/liveTvAddonService';
 import {
   resolveSubtitleTrackUrl,
@@ -51,6 +53,7 @@ import { useAppState } from '../state/AppContext';
 import {
   LiveChannel,
   PlayerSession,
+  SportsEvent,
   StreamSource,
   SubtitleTrack,
   THEME_ACCENTS,
@@ -1333,6 +1336,60 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     return list;
   }, [isLive, session.liveChannel, session.fallbackFeeds, resolvedLiveFeeds]);
 
+  const [fetchedLiveEventsFeed, setFetchedLiveEventsFeed] = useState<SportsEvent[]>([]);
+  const liveEventsFeed = useMemo<SportsEvent[]>(() => {
+    if (!isLive) return [];
+    if (session.liveEventsFeed && session.liveEventsFeed.length > 0) {
+      return session.liveEventsFeed;
+    }
+    if (fetchedLiveEventsFeed.length > 0) return fetchedLiveEventsFeed;
+    const cached = cricbuzzService.getCachedSportsEvents();
+    if (cached.length > 0) return cached;
+    return session.liveEvent ? [session.liveEvent] : [];
+  }, [isLive, session.liveEventsFeed, session.liveEvent, fetchedLiveEventsFeed]);
+
+  useEffect(() => {
+    if (!isLive || (session.liveEventsFeed && session.liveEventsFeed.length > 0)) return;
+    if (cricbuzzService.getCachedSportsEvents().length > 0) return;
+    let cancelled = false;
+    void cricbuzzService
+      .fetchSportsEvents(liveChannels)
+      .then((res) => {
+        if (!cancelled && res.events.length > 0) {
+          setFetchedLiveEventsFeed(res.events);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLive, session.liveEventsFeed, liveChannels]);
+
+  const [liveClockNowMs, setLiveClockNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!isLive || isFullscreen) return;
+    setLiveClockNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setLiveClockNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isLive, isFullscreen]);
+
+  const activeLiveEvent = useMemo<SportsEvent | null>(() => {
+    if (!isLive) return null;
+    if (session.liveEvent) return session.liveEvent;
+    const chTitle = (session.liveChannel?.name || session.title || '').toLowerCase();
+    return (
+      liveEventsFeed.find(
+        (ev) =>
+          ev.channels.some((c) => c.streamUrl === session.liveChannel?.streamUrl) ||
+          (chTitle &&
+            (chTitle.includes(ev.team1.name.toLowerCase()) ||
+              chTitle.includes(ev.team2.name.toLowerCase())))
+      ) || null
+    );
+  }, [isLive, session.liveEvent, session.liveChannel, session.title, liveEventsFeed]);
+
   const playbackRateRef = useRef(playbackRate);
   const isMutedRef = useRef(isMuted);
   const volumeRef = useRef(volume);
@@ -1675,6 +1732,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           subtitle: `${chosen.group} · ${sanitizeSourceDisplayName(chosen.playlistName, 'Live Broadcast')}${matchingFallbacks.length > 0 ? ` · ${matchingFallbacks.length + 1} Feeds` : ''}`,
           liveChannel: chosen,
           fallbackFeeds: matchingFallbacks,
+          liveEventsFeed: liveEventsFeed.length > 0 ? liveEventsFeed : undefined,
         });
       }
     },
@@ -1688,6 +1746,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       liveFeedsList.length,
       markChannelHealth,
       startPlayback,
+      liveEventsFeed,
     ]
   );
 
@@ -2523,6 +2582,54 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       playerToastTimerRef.current = null;
     }, durationMs);
   }, []);
+
+  const handleSwitchLiveEvent = useCallback(
+    (ev: SportsEvent) => {
+      if (!isLive) return;
+      if (!ev.channels || ev.channels.length === 0) {
+        showPlayerToast('Streams open near kick-off', 2400);
+        return;
+      }
+      const primary = ev.channels[0];
+      const toLiveCh = (c: SportsEvent['channels'][number]): LiveChannel => ({
+        id: `${ev.id}-${c.id}`,
+        name: c.name,
+        group: ev.matchType || 'Sports',
+        logo: c.logo || ev.team1.flagUrl || ev.team2.flagUrl,
+        streamUrl: c.streamUrl,
+        playlistId: 'sports-events',
+        playlistName: sanitizeSourceDisplayName(c.playlistName, ev.leagueName),
+        isLive: true,
+        country: c.country,
+        headers: c.headers,
+        needsRemux: c.needsRemux,
+        streamFormat: c.streamFormat,
+        drm: c.drm,
+        stremioMeta: c.stremioMeta,
+      });
+      const isSingleEntity =
+        ev.team1.name.trim().toLowerCase() === ev.team2.name.trim().toLowerCase();
+      failedLiveUrlsRef.current.clear();
+      liveRecoveryAttemptMapRef.current.clear();
+      setActiveLiveFeedIdx(0);
+      setStreamError(null);
+      startPlayback({
+        mediaId:
+          ev.matchId ||
+          Math.abs(ev.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)),
+        mediaType: 'live',
+        title: isSingleEntity
+          ? ev.team1.name
+          : `${ev.team1.shortName || ev.team1.name} vs ${ev.team2.shortName || ev.team2.name}`,
+        subtitle: `${ev.leagueName}${ev.matchDesc ? ` · ${ev.matchDesc}` : ''}`,
+        liveEvent: ev,
+        liveEventsFeed: liveEventsFeed.length > 0 ? liveEventsFeed : session.liveEventsFeed,
+        liveChannel: toLiveCh(primary),
+        fallbackFeeds: ev.channels.slice(1).map(toLiveCh),
+      });
+    },
+    [isLive, liveEventsFeed, session.liveEventsFeed, startPlayback, showPlayerToast, setActiveLiveFeedIdx]
+  );
 
   const handlePlaybackFailure = useCallback(
     (source: StreamSource | null, errorMsg: string) => {
@@ -4221,9 +4328,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const toggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
     const isNative = nativeAndroidBridge.isNativeAndroid();
-    const nextFullscreen = isNative ? !isFullscreen : !document.fullscreenElement;
+    const nextFullscreen = isNative || isLive ? !isFullscreen : !document.fullscreenElement;
 
-    if (isNative) {
+    if (isLive) {
+      setIsFullscreen(nextFullscreen);
+      try {
+        if (typeof window !== 'undefined' && window.screen && window.screen.orientation) {
+          if (nextFullscreen && typeof window.screen.orientation.lock === 'function') {
+            void window.screen.orientation.lock('landscape').catch(() => {});
+          } else if (!nextFullscreen && typeof window.screen.orientation.unlock === 'function') {
+            window.screen.orientation.unlock();
+          }
+        }
+      } catch {
+        // Ignore orientation lock restrictions
+      }
+      if (isNative) {
+        await nativeAndroidBridge.setPlayerFullscreen(nextFullscreen, nextFullscreen);
+      }
+    } else if (isNative) {
       await nativeAndroidBridge.setPlayerFullscreen(nextFullscreen, nextFullscreen);
       setIsFullscreen(nextFullscreen);
     }
@@ -4238,11 +4361,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         setIsFullscreen(false);
       }
     } catch {
-      if (isNative) {
+      if (isNative || isLive) {
         setIsFullscreen(nextFullscreen);
       }
     }
-  }, [isFullscreen]);
+  }, [isFullscreen, isLive]);
 
   const handleClose = useCallback(() => {
     const video = videoRef.current;
@@ -4258,8 +4381,43 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     closePlayback();
   }, [closePlayback, effectiveDuration, persistProgress, getAbsolutePlaybackPosition]);
 
-  // Auto-lock screen orientation to landscape and request fullscreen when playing any video
+  // Keep Live TV in portrait split layout on entry; keep Movie/Series player auto-landscape & fullscreen untouched
   useEffect(() => {
+    if (isLive) {
+      setIsFullscreen(false);
+      try {
+        if (typeof window !== 'undefined' && window.screen && window.screen.orientation && typeof window.screen.orientation.unlock === 'function') {
+          window.screen.orientation.unlock();
+        }
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+        void nativeAndroidBridge.setPlayerFullscreen(false, false);
+      } catch {
+        // Ignore
+      }
+      const onFsChange = () => {
+        const fsActive = Boolean(document.fullscreenElement);
+        setIsFullscreen(fsActive);
+        if (!fsActive) {
+          try {
+            window.screen?.orientation?.unlock?.();
+          } catch {}
+        }
+      };
+      document.addEventListener('fullscreenchange', onFsChange);
+      return () => {
+        document.removeEventListener('fullscreenchange', onFsChange);
+        try {
+          window.screen?.orientation?.unlock?.();
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+          }
+          void nativeAndroidBridge.setPlayerFullscreen(false, false);
+        } catch {}
+      };
+    }
+
     try {
       if (typeof window !== 'undefined' && window.screen && window.screen.orientation && typeof window.screen.orientation.lock === 'function') {
         void window.screen.orientation.lock('landscape').catch(() => {});
@@ -4286,7 +4444,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         // Ignore
       }
     };
-  }, []);
+  }, [isLive]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -4704,6 +4862,40 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     setDrawerQualityFilter('all');
   };
 
+  const isPlayFySplit = isLive && !isFullscreen;
+
+  const formatPlayFyDate = (ms?: number) => {
+    if (!ms || !Number.isFinite(ms)) return { timeStr: 'LIVE', dateStr: 'Today' };
+    const d = new Date(ms);
+    const hours24 = d.getHours();
+    const ampm = hours24 >= 12 ? 'pm' : 'am';
+    const h12 = String(hours24 % 12 || 12).padStart(2, '0');
+    const mins = String(d.getMinutes()).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return { timeStr: `${h12}:${mins} ${ampm}`, dateStr: `${dd}/${mm}/${yyyy}` };
+  };
+
+  const matchTimerMeta = (() => {
+    const startMs = activeLiveEvent?.startTimeMs;
+    if (!startMs || !Number.isFinite(startMs)) {
+      return { label: 'Match Started', value: 'LIVE' };
+    }
+    const diffSec = Math.floor(Math.abs(liveClockNowMs - startMs) / 1000);
+    const hrs = Math.floor(diffSec / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    const secs = diffSec % 60;
+    const formatted =
+      hrs > 0
+        ? `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+        : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    return {
+      label: liveClockNowMs >= startMs ? 'Match Started' : 'Starts In',
+      value: formatted,
+    };
+  })();
+
   return (
     <div
       ref={containerRef}
@@ -4717,7 +4909,11 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           '--player-accent-glow': `rgba(${accent.glowRgb}, 0.36)`,
         } as React.CSSProperties
       }
-      className="fixed inset-0 z-50 bg-black select-none flex items-center justify-center overflow-hidden"
+      className={
+        isPlayFySplit
+          ? 'fixed inset-0 z-50 bg-[#09111E] select-none flex flex-col items-center overflow-hidden'
+          : 'fixed inset-0 z-50 bg-black select-none flex items-center justify-center overflow-hidden'
+      }
     >
       {(activeSource?.format === 'youtube' && !isBengaliSession) || activeSource?.format === 'embed' ? (
         <div className="relative h-full w-full flex flex-col bg-black">
@@ -4893,11 +5089,18 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         </div>
       ) : (
         <>
-          {/* Video Element with Brightness filter */}
-          <video
-            ref={videoRef}
-            playsInline
-            crossOrigin={
+          <div
+            className={
+              isPlayFySplit
+                ? 'relative w-full max-w-4xl aspect-video shrink-0 bg-black flex items-center justify-center overflow-hidden'
+                : 'relative h-full w-full flex items-center justify-center overflow-hidden'
+            }
+          >
+            {/* Video Element with Brightness filter */}
+            <video
+              ref={videoRef}
+              playsInline
+              crossOrigin={
               !isLive &&
               subtitles.length > 0 &&
               Boolean(activeSource?.url.startsWith('/api/') || activeSource?.url.startsWith('blob:'))
@@ -6330,6 +6533,221 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           </div>
         )}
       </div>
+
+      {isPlayFySplit && !showControls && !streamError && !isLocked && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void toggleFullscreen();
+          }}
+          aria-label="Enter fullscreen"
+          className="player-interactive absolute bottom-2.5 right-2.5 z-30 h-9 w-9 rounded-lg bg-black/55 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center shadow-lg transition-colors"
+        >
+          <Maximize2 className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+
+    {isPlayFySplit && (
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerMove={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        className="player-interactive w-full max-w-4xl flex-1 min-h-0 flex flex-col bg-[#09111E] overflow-hidden"
+      >
+        {/* PlayFy Horizontal Server Selector Strip */}
+        <div className="px-3 pt-2.5 pb-1.5 flex items-center gap-2.5 overflow-x-auto no-scrollbar shrink-0">
+          {(liveFeedsList.length > 0
+            ? liveFeedsList
+            : session.liveChannel
+            ? [session.liveChannel]
+            : []
+          ).map((feed, idx) => {
+            const isActive = idx === activeLiveFeedIdx;
+            const label = (feed.name || feed.playlistName || `SERVER ${idx + 1}`)
+              .trim()
+              .toUpperCase();
+            return (
+              <button
+                key={`${feed.id}-${idx}`}
+                type="button"
+                onClick={() => {
+                  failedLiveUrlsRef.current.delete(feed.streamUrl);
+                  liveRecoveryAttemptMapRef.current.delete(feed.streamUrl);
+                  inPlaceStallRecoveredRef.current = false;
+                  setStreamError(null);
+                  setIsBuffering(true);
+                  setActiveLiveFeedIdx(idx);
+                }}
+                className={`px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold tracking-wide whitespace-nowrap shrink-0 transition-all active:scale-95 ${
+                  isActive
+                    ? 'bg-[#14243D] border-[#38BDF8] text-white shadow-[0_0_16px_rgba(56,189,248,0.22)]'
+                    : 'bg-[#101A2C] hover:bg-[#15233B] border-[#263856] text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Match VS + Live Timer Header */}
+        <div className="px-4 py-2.5 flex items-center shrink-0">
+          {activeLiveEvent ? (
+            <div className="flex-1 flex items-center justify-around gap-3 min-w-0">
+              {activeLiveEvent.team1.flagUrl ? (
+                <img
+                  src={activeLiveEvent.team1.flagUrl}
+                  alt={activeLiveEvent.team1.name}
+                  className="h-11 w-11 rounded-full object-cover border border-white/15 bg-[#132035] shrink-0"
+                />
+              ) : (
+                <div
+                  className="h-11 w-11 rounded-full flex items-center justify-center text-xs font-bold text-white border border-white/15 shrink-0"
+                  style={{ backgroundColor: activeLiveEvent.team1.accentColor || '#1D3557' }}
+                >
+                  {(activeLiveEvent.team1.shortName || activeLiveEvent.team1.name).slice(0, 3).toUpperCase()}
+                </div>
+              )}
+
+              <span className="text-sm sm:text-base font-bold text-white tracking-wider shrink-0">
+                VS
+              </span>
+
+              {activeLiveEvent.team2.flagUrl ? (
+                <img
+                  src={activeLiveEvent.team2.flagUrl}
+                  alt={activeLiveEvent.team2.name}
+                  className="h-11 w-11 rounded-full object-cover border border-white/15 bg-[#132035] shrink-0"
+                />
+              ) : (
+                <div
+                  className="h-11 w-11 rounded-full flex items-center justify-center text-xs font-bold text-white border border-white/15 shrink-0"
+                  style={{ backgroundColor: activeLiveEvent.team2.accentColor || '#1D3557' }}
+                >
+                  {(activeLiveEvent.team2.shortName || activeLiveEvent.team2.name).slice(0, 3).toUpperCase()}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 flex items-center gap-3 min-w-0 pr-2">
+              {session.liveChannel?.logo && (
+                <img
+                  src={session.liveChannel.logo}
+                  alt=""
+                  className="h-10 w-10 rounded-full object-contain bg-[#132035] p-1 border border-white/15 shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-white truncate">{session.title}</p>
+                <p className="text-xs text-slate-400 truncate">
+                  {session.liveChannel?.group || session.subtitle || 'Live TV'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="h-10 w-px bg-white/15 mx-3 shrink-0" />
+
+          <div className="text-center shrink-0 min-w-[96px]">
+            <p className="text-[11px] font-medium text-slate-200">{matchTimerMeta.label}</p>
+            <p className="text-xs font-mono-tabular font-bold text-[#38BDF8] mt-0.5">
+              {matchTimerMeta.value}
+            </p>
+          </div>
+        </div>
+
+        {/* AVOPLAY Marquee / Announcement Pill */}
+        <div className="mx-3 mb-2.5 px-3.5 py-2 rounded-xl bg-[#101B2E] border border-[#22334D] flex items-center gap-3 shrink-0">
+          <Megaphone className="h-4 w-4 text-[#38BDF8] shrink-0" />
+          <p className="text-xs sm:text-sm font-medium text-slate-100 truncate">
+            Thank you for watching AVOPLAY Live TV
+          </p>
+        </div>
+
+        {/* Scrollable Live Sports Matches List */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-4 space-y-2.5 touch-auto">
+          {liveEventsFeed.map((ev) => {
+            const isSelectedMatch = activeLiveEvent?.id === ev.id;
+            const { timeStr, dateStr } = formatPlayFyDate(ev.startTimeMs);
+            const hasStreams = ev.channels && ev.channels.length > 0;
+            return (
+              <button
+                key={ev.id}
+                type="button"
+                onClick={() => handleSwitchLiveEvent(ev)}
+                className={`w-full text-left rounded-2xl border p-3 transition-colors ${
+                  isSelectedMatch
+                    ? 'bg-[#13223A] border-[#38BDF8]/80 shadow-lg'
+                    : 'bg-[#101A2C] hover:bg-[#152238] border-[#22334D]'
+                } ${!hasStreams ? 'opacity-75' : ''}`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] mb-2.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="inline-flex h-4 w-4 rounded bg-white/10 items-center justify-center text-[9px] font-bold text-[#38BDF8] shrink-0">
+                      {(ev.matchType || 'TV').slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="text-slate-300 font-medium truncate">
+                      {ev.matchType} | {ev.leagueName}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 font-mono-tabular">
+                    <span className="text-[#38BDF8] font-semibold">{timeStr}</span>
+                    <span className="text-white font-semibold">{dateStr}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {ev.team1.flagUrl ? (
+                      <img
+                        src={ev.team1.flagUrl}
+                        alt=""
+                        className="h-9 w-9 rounded-full object-cover border border-white/15 bg-[#132035] shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className="h-9 w-9 rounded-full flex items-center justify-center text-[10px] font-bold text-white border border-white/15 shrink-0"
+                        style={{ backgroundColor: ev.team1.accentColor || '#1D3557' }}
+                      >
+                        {(ev.team1.shortName || ev.team1.name).slice(0, 3).toUpperCase()}
+                      </div>
+                    )}
+                    <span className="text-xs font-medium text-white line-clamp-2">
+                      {ev.team1.name}
+                    </span>
+                  </div>
+
+                  <span className="text-xs font-bold text-slate-200 px-1">VS</span>
+
+                  <div className="flex items-center justify-end gap-2 min-w-0">
+                    <span className="text-xs font-medium text-white line-clamp-2 text-right">
+                      {ev.team2.name}
+                    </span>
+                    {ev.team2.flagUrl ? (
+                      <img
+                        src={ev.team2.flagUrl}
+                        alt=""
+                        className="h-9 w-9 rounded-full object-cover border border-white/15 bg-[#132035] shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className="h-9 w-9 rounded-full flex items-center justify-center text-[10px] font-bold text-white border border-white/15 shrink-0"
+                        style={{ backgroundColor: ev.team2.accentColor || '#1D3557' }}
+                      >
+                        {(ev.team2.shortName || ev.team2.name).slice(0, 3).toUpperCase()}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    )}
     </>
   )}
 

@@ -40,7 +40,7 @@
             android:hardwareAccelerated="true"
             android:theme="@style/Theme.AVOPLAY.Player"
             android:supportsPictureInPicture="true"
-            android:screenOrientation="sensorLandscape" />
+            android:screenOrientation="unspecified" />
 
         <service
             android:name=".MusicPlaybackService"

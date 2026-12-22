@@ -422,9 +422,11 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
           Math.abs(ev.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)),
         mediaType: 'live',
         title: isSingleEntity
-          ? `${channel.name} · ${ev.team1.name}`
-          : `${channel.name} · ${ev.team1.shortName} vs ${ev.team2.shortName}`,
+          ? ev.team1.name
+          : `${ev.team1.shortName} vs ${ev.team2.shortName}`,
         subtitle: `${ev.leagueName}${ev.matchDesc ? ` · ${ev.matchDesc}` : ''}`,
+        liveEvent: ev,
+        liveEventsFeed: events,
         liveChannel: {
           id: `${ev.id}-${channel.id}`,
           name: channel.name,
@@ -444,7 +446,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
         fallbackFeeds,
       });
     },
-    [selectedEventForModal, liveChannels, startPlayback]
+    [selectedEventForModal, liveChannels, events, startPlayback]
   );
 
   return (
@@ -781,7 +783,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                     setSelectedEventForModal(ev);
                     return;
                   }
-                  if (ev.channels.length === 1) {
+                  if (ev.channels.length >= 1) {
                     handleSelectChannel(ev.channels[0], ev);
                   } else {
                     setSelectedEventForModal(ev);
@@ -794,7 +796,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                       setSelectedEventForModal(ev);
                       return;
                     }
-                    if (ev.channels.length === 1) {
+                    if (ev.channels.length >= 1) {
                       handleSelectChannel(ev.channels[0], ev);
                     } else {
                       setSelectedEventForModal(ev);
@@ -934,7 +936,7 @@ export const SportsEventsScreen: React.FC<SportsEventsScreenProps> = React.memo(
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (ev.channels.length === 1) {
+                        if (ev.channels.length >= 1) {
                           handleSelectChannel(ev.channels[0], ev);
                         } else {
                           setSelectedEventForModal(ev);

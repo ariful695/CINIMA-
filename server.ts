@@ -3736,7 +3736,7 @@ const playFyValidatedStreamsCache = new Map<
 >();
 const playFyUrlReachabilityCache = new Map<
   string,
-  { status: 'ok' | 'dead' | 'timeout'; expiresAt: number }
+  { status: 'ok' | 'blocked' | 'dead' | 'timeout'; expiresAt: number }
 >();
 const playFyHostHealthCache = new Map<string, { ok: boolean; expiresAt: number }>();
 const playFyInlineChannelLookup = new Map<string, PlayFyParsedStream>();
@@ -4306,7 +4306,7 @@ function parsePlayFyM3uPlaylist(
           /\b(full\s+highlights?|highlights?\b|\breplay\b|\brecap\b)\b/i.test(
             `${displayName} ${curGroup || ''}`
           ) ||
-          /\[(?:geo-?blocked|offline|dead)\]/i.test(displayName);
+          /\[(?:offline|dead)\]/i.test(displayName);
         if (isUnsupportedDrm || isDeadOrPlaceholder) {
           resetCurrent();
           continue;
@@ -4456,9 +4456,10 @@ async function getPlayFyCategoryChannels(category: PlayFyCategoryEntry): Promise
                   sample.headers,
                   Boolean(sample.drm)
                 );
+                const hostHealthyForServer = status !== 'dead' && status !== 'blocked';
                 playFyHostHealthCache.set(host, {
-                  ok: status !== 'dead',
-                  expiresAt: Date.now() + (status !== 'dead' ? 6 * 60 * 1000 : 8 * 60 * 1000),
+                  ok: hostHealthyForServer,
+                  expiresAt: Date.now() + (hostHealthyForServer ? 6 * 60 * 1000 : 8 * 60 * 1000),
                 });
               } catch {
                 playFyHostHealthCache.set(host, { ok: true, expiresAt: Date.now() + 90 * 1000 });
@@ -4474,17 +4475,21 @@ async function getPlayFyCategoryChannels(category: PlayFyCategoryEntry): Promise
       void probeWork.catch(() => {});
     }
 
-    const healthy = nonExpired.filter((ch) => {
+    const healthyFirst: PlayFyParsedStream[] = [];
+    const datacenterBlockedTail: PlayFyParsedStream[] = [];
+    for (const ch of nonExpired) {
+      let hostOk = true;
       try {
         const host = new URL(ch.url).hostname.toLowerCase();
         const hc = playFyHostHealthCache.get(host);
-        return !hc || hc.ok;
-      } catch {
-        return true;
-      }
-    });
+        if (hc && !hc.ok) hostOk = false;
+      } catch {}
+      if (hostOk) healthyFirst.push(ch);
+      else datacenterBlockedTail.push(ch);
+    }
 
-    const capped = healthy.length > 500 ? healthy.slice(0, 500) : healthy;
+    const ordered = [...healthyFirst, ...datacenterBlockedTail];
+    const capped = ordered.length > 900 ? ordered.slice(0, 900) : ordered;
     if (capped.length === 0 && cached && cached.items.length > 0) {
       return cached.items;
     }
@@ -4571,11 +4576,11 @@ async function probePlayFyUrlReachable(
   targetUrl: string,
   headers?: Record<string, string>,
   hasClearKey = false
-): Promise<'ok' | 'dead' | 'timeout'> {
+): Promise<'ok' | 'blocked' | 'dead' | 'timeout'> {
   const cacheKey = `${targetUrl}::${hasClearKey ? 'ck' : 'nock'}::${headers ? JSON.stringify(headers) : ''}`;
   const cached = playFyUrlReachabilityCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
-    return cached.status;
+    return cached.status as 'ok' | 'blocked' | 'dead' | 'timeout';
   }
 
   if (!(await assertPublicHostnameResolvesSafely(targetUrl))) {
@@ -4587,11 +4592,11 @@ async function probePlayFyUrlReachable(
   const probeHeaders: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
     Accept: '*/*',
-    Range: isManifestTarget ? 'bytes=0-8191' : 'bytes=0-1023',
+    ...(isManifestTarget ? {} : { Range: 'bytes=0-1023' }),
     ...(headers || {}),
   };
 
-  let status: 'ok' | 'dead' | 'timeout' = 'timeout';
+  let status: 'ok' | 'blocked' | 'dead' | 'timeout' = 'timeout';
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1600);
@@ -4657,15 +4662,16 @@ async function probePlayFyUrlReachable(
       void response.body?.cancel().catch(() => {});
     }
 
-    const isGeoOrAuthBlocked = [401, 403, 451, 452, 475].includes(response.status);
+    const isGeoOrAuthBlocked = [401, 403, 429, 451, 452, 475].includes(response.status);
     const isHtmlOrError =
-      isGeoOrAuthBlocked ||
       response.status >= 400 ||
       ct.includes('text/html') ||
       ct.includes('application/json') ||
       /^<!doctype|^<html|^<head|^<body|^\{"error"/i.test(peekText);
 
-    if (isHtmlOrError) {
+    if (isGeoOrAuthBlocked) {
+      status = 'blocked';
+    } else if (isHtmlOrError) {
       status = 'dead';
     } else if (/\.mpd(\b|\?|$)/i.test(targetUrl)) {
       const mpdLow = peekText.toLowerCase();
@@ -4780,11 +4786,12 @@ async function probePlayFyUrlReachable(
 
 function scoreNormalizedPlayFyStream(
   st: PlayFyNormalizedEventStream,
-  probeStatus: 'ok' | 'dead' | 'timeout'
+  probeStatus: 'ok' | 'blocked' | 'dead' | 'timeout'
 ): number {
   let score = 0;
   if (probeStatus === 'ok') score += 5000;
   else if (probeStatus === 'timeout') score += 500;
+  else if (probeStatus === 'blocked') score -= 1500;
   else score -= 10000;
 
   const uLower = st.url.toLowerCase();
@@ -4835,7 +4842,7 @@ async function resolvePlayFyEventStreams(
       /\/playlist\/|\/load-playlist/i.test(cleanLower);
     if (isHtmlOrEmbed && !hasMediaHint) continue;
 
-    if (/\[(?:geo-?blocked|offline|dead)\]/i.test(item.title || '')) {
+    if (/\[(?:offline|dead)\]/i.test(item.title || '')) {
       continue;
     }
 
@@ -4906,13 +4913,12 @@ async function resolvePlayFyEventStreams(
         };
       })
     );
-    const alive = probed.filter((p) => p.status !== 'dead');
-    alive.sort(
+    probed.sort(
       (a, b) =>
         scoreNormalizedPlayFyStream(b.stream, b.status) -
         scoreNormalizedPlayFyStream(a.stream, a.status)
     );
-    finalStreams = alive.map((p) => p.stream);
+    finalStreams = probed.map((p) => p.stream);
   } else {
     finalStreams = realCandidates;
   }
@@ -8758,7 +8764,7 @@ async function startServer() {
           const cached = playFyPlaylistCache.get(slug);
           return !cached || cached.items.length > 0 || Date.now() >= cached.expiresAt;
         });
-        targetCats = (nonEmptyPreferred.length > 0 ? nonEmptyPreferred : categories).slice(0, 14);
+        targetCats = (nonEmptyPreferred.length > 0 ? nonEmptyPreferred : categories).slice(0, 24);
       }
 
       const results = await Promise.all(targetCats.map((cat) => getPlayFyCategoryChannels(cat)));

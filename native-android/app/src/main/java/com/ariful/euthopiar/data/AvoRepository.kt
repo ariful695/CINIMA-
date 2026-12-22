@@ -162,6 +162,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         private var sharedPlayFyEventsCache: Pair<Long, List<LiveEventItem>>? = null
 
         @Volatile
+        var cachedMergedLiveEvents: List<LiveEventItem> = emptyList()
+
+        @Volatile
         private var cricfyDirectBlocked: Boolean = false
 
         private val sharedPlayFyCategoryLogos = ConcurrentHashMap<String, String>()
@@ -3891,20 +3894,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        val hasCk = drm != null && drm.clearKeys.isNotEmpty()
-        val proxyDirect = buildLiveProxyUrl(resolved, headers, forceRemux = false, hasClearKey = hasCk)
-        val proxyRemux = if (!hasDrm) buildLiveProxyUrl(resolved, headers, forceRemux = true, hasClearKey = false) else ""
-
-        if (notWebReady && !hasDrm) {
-            // Try native direct playback first on ExoPlayer (TsExtractor handles raw TS too), then proxy remux
-            addVariant(resolved, headers, formatHint, null)
-            if (proxyRemux.isNotBlank()) addVariant(proxyRemux, emptyMap(), "mp4", null)
-        } else {
-            // Direct first on Android (native OkHttp sends custom Referer/UA/Cookie/Origin without Render datacenter blocks)
-            addVariant(resolved, headers, formatHint, drm)
-            // Single proxy fallback (with &ck=1 for ClearKey DASH rewriting) if CDN needs relay
-            if (proxyDirect.isNotBlank()) addVariant(proxyDirect, emptyMap(), formatHint, drm)
-        }
+        addVariant(resolved, headers, formatHint, drm)
         return out
     }
 
@@ -3984,7 +3974,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             "sony|zee|star\\s*(?:sports|jalsha|plus|gold|movies|bharat)|colors|aath|sab\\b|jalsha|bangla|somoy|jamuna|ekattor|tsports|t\\s*sports|gtv|gazi|maasranga|deepto|ntv|rtv|atn|btv|cricket|ipl|psl|bpl|willow|fancode|crichd|ten\\s*\\d|espn|sky\\s*sports|tnt\\s*sports|bein|discovery|nat\\s*geo|cartoon|nick|pogo|aaj\\s*tak|ndtv|abp",
             RegexOption.IGNORE_CASE
         )
-        val prioritizedIndices = if (total <= 450) {
+        val prioritizedIndices = if (total <= 950) {
             (0 until total).toList()
         } else {
             val high = ArrayList<Int>(256)
@@ -3993,7 +3983,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val nm = metas.optJSONObject(i)?.optString("name").orEmpty()
                 if (priorityRegex.containsMatchIn(nm)) high.add(i) else rest.add(i)
             }
-            (high + rest).take(450)
+            (high + rest).take(950)
         }
         return buildList {
             for (i in prioritizedIndices) {
@@ -4047,7 +4037,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
                 if (variants.isNotEmpty()) {
                     val primary = variants.first()
-                    val fallbacks = variants.drop(1).take(10)
+                    val fallbacks = variants.drop(1).take(24)
                     add(
                         LiveChannel(
                             id = id,
@@ -4753,15 +4743,22 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val mergedVariants = mutableListOf<LiveFeedVariant>()
                 val seenUrls = hashSetOf<String>()
                 playableCopies.forEach { cp ->
+                    val cpHdrs = if (cp.name.isNotBlank() && !cp.headers.containsKey("X-Server-Name")) {
+                        cp.headers + ("X-Server-Name" to cp.name)
+                    } else cp.headers
                     if (cp.streamUrl.isNotBlank() && seenUrls.add(cp.streamUrl)) {
-                        mergedVariants.add(LiveFeedVariant(cp.streamUrl, cp.headers, cp.format, cp.drm))
+                        mergedVariants.add(LiveFeedVariant(cp.streamUrl, cpHdrs, cp.format, cp.drm))
                     }
                     cp.fallbackUrls.forEachIndexed { idx, fUrl ->
                         if (fUrl.isNotBlank() && seenUrls.add(fUrl)) {
+                            val fbHdr = cp.fallbackHeaders.getOrNull(idx).orEmpty()
+                            val fbWithServer = if (cp.name.isNotBlank() && !fbHdr.containsKey("X-Server-Name")) {
+                                fbHdr + ("X-Server-Name" to cp.name)
+                            } else fbHdr
                             mergedVariants.add(
                                 LiveFeedVariant(
                                     url = fUrl,
-                                    headers = cp.fallbackHeaders.getOrNull(idx).orEmpty(),
+                                    headers = fbWithServer,
                                     format = cp.fallbackFormats.getOrNull(idx).orEmpty(),
                                     drm = cp.fallbackDrms.getOrNull(idx)
                                 )
@@ -4771,7 +4768,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
                 lazyCopies.forEach { lc ->
                     if (lc.streamUrl.isNotBlank() && seenUrls.add(lc.streamUrl)) {
-                        mergedVariants.add(LiveFeedVariant(lc.streamUrl, lc.headers, lc.format, lc.drm))
+                        val lcHdr = if (lc.name.isNotBlank() && !lc.headers.containsKey("X-Server-Name")) {
+                            lc.headers + ("X-Server-Name" to lc.name)
+                        } else lc.headers
+                        mergedVariants.add(LiveFeedVariant(lc.streamUrl, lcHdr, lc.format, lc.drm))
                     }
                 }
                 val bestLanguage = sortedCopies
@@ -4779,7 +4779,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     ?: primary.language
                 if (mergedVariants.isNotEmpty()) {
                     val firstVar = mergedVariants.first()
-                    val rest = mergedVariants.drop(1).take(14)
+                    val rest = mergedVariants.drop(1).take(24)
                     primary.copy(
                         logo = bestLogo,
                         streamUrl = firstVar.url,
@@ -5294,7 +5294,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        return mergedEvents.sortedWith(
+        val sorted = mergedEvents.sortedWith(
             compareBy<LiveEventItem>(
                 {
                     when (it.status) {
@@ -5308,6 +5308,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 { if (it.startTimeMs > 0L) it.startTimeMs else Long.MAX_VALUE }
             )
         )
+        if (sorted.isNotEmpty()) {
+            cachedMergedLiveEvents = sorted
+        }
+        return sorted
     }
 
     suspend fun resolveLiveStreams(metaId: String): List<LiveChannel> {
@@ -5420,7 +5424,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     for (i in 0 until streams.length()) {
                         val st = streams.optJSONObject(i) ?: continue
                         val rawUrl = st.optString("url").trim()
-                        val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Live Feed ${i + 1}" }
+                        val stName = st.optString("name").ifBlank { st.optString("title") }.ifBlank { "Server ${i + 1}" }
                         val stLangRaw = st.optString("language")
                             .ifBlank { st.optString("lang") }
                             .ifBlank { st.optString("audioLanguage") }

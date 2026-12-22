@@ -19,6 +19,7 @@ import { getCategoryTileAccent, LiveCategoryOrbBadge } from './LiveCategoryTileV
 import { Material3Loader } from './Material3Loader';
 import { SportsEventsScreen } from './SportsEventsScreen';
 import { sanitizeSourceDisplayName } from '../utils/streamFilters';
+import { cleanMatchChannelName, cricbuzzService } from '../services/cricbuzzService';
 
 interface PlayFyCategoryMeta {
   id: string;
@@ -45,8 +46,6 @@ function normalizeKey(value: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
-
-import { cleanMatchChannelName } from '../services/cricbuzzService';
 
 function normalizeChannelTitle(rawName: string): string {
   return cleanMatchChannelName(rawName || '')
@@ -351,6 +350,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
         subtitle: sanitizeSourceDisplayName(primary.playlistName, grp.group),
         liveChannel: primary,
         fallbackFeeds: fallbacks,
+        liveEventsFeed: cricbuzzService.getCachedSportsEvents(),
       });
     },
     [startPlayback]

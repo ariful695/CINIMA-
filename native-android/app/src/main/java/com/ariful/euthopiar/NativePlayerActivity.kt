@@ -9,11 +9,13 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.content.pm.ActivityInfo
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Rational
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -49,8 +51,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,6 +67,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -74,6 +80,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
@@ -82,6 +89,8 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -136,6 +145,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -173,6 +183,8 @@ import androidx.media3.ui.PlayerView
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.CapturedStreamProvider
+import com.ariful.euthopiar.data.LiveChannel
+import com.ariful.euthopiar.data.LiveEventItem
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
@@ -184,6 +196,7 @@ import com.ariful.euthopiar.player.MasqueradedMimeDataSource
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
+import com.ariful.euthopiar.ui.components.ResilientUrlImage
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -196,6 +209,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -300,6 +315,8 @@ class NativePlayerActivity : AppCompatActivity() {
     // Per-server self-healing recovery flags
     private var mimeSniffRetried: Boolean = false
     private var proxyRelayAttempted: Boolean = false
+    private var http1Retried: Boolean = false
+    private var useLiveHttp1ForCurrent: Boolean = false
     private var textTrackDisabled: Boolean = false
     private var forcedMimeOverride: String? = null
     private var activePlaybackUrlOverride: String? = null
@@ -380,6 +397,19 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiTranscodeQuality by mutableStateOf<String?>(null)
     private var uiHasDrmActive by mutableStateOf(false)
     private var uiHasSubtitles by mutableStateOf(false)
+
+    // PlayFy-style Live TV Portrait / Fullscreen Player state (unused when !isLive)
+    private var uiLiveFullscreen by mutableStateOf(false)
+    private var uiLiveEventId by mutableStateOf("")
+    private var uiLiveTeamA by mutableStateOf("")
+    private var uiLiveTeamB by mutableStateOf("")
+    private var uiLiveFlagA by mutableStateOf("")
+    private var uiLiveFlagB by mutableStateOf("")
+    private var uiLiveLeague by mutableStateOf("")
+    private var uiLiveCategory by mutableStateOf("")
+    private var uiLiveStartMs by mutableLongStateOf(0L)
+    private var uiLiveEndMs by mutableLongStateOf(0L)
+    private var uiLiveMatchEvents by mutableStateOf<List<LiveEventItem>>(emptyList())
 
     // Independent Left & Right Seek animation state (prevents cross-screen flipping mid-fade)
     private var uiLeftSeekVisible by mutableStateOf(false)
@@ -558,6 +588,12 @@ class NativePlayerActivity : AppCompatActivity() {
             "LOWER_THIRD" -> (0.20f + offsetFraction * 0.5f).coerceIn(0.14f, 0.42f)
             else -> offsetFraction.coerceIn(0.03f, 0.28f)
         }
+        isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
+        requestedOrientation = if (isLive && !uiLiveFullscreen) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -565,7 +601,24 @@ class NativePlayerActivity : AppCompatActivity() {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = false
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (isLive && !uiLiveFullscreen) {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+
+        uiLiveEventId = intent.getStringExtra("EXTRA_LIVE_EVENT_ID").orEmpty()
+        uiLiveTeamA = intent.getStringExtra("EXTRA_LIVE_TEAM_A").orEmpty()
+        uiLiveTeamB = intent.getStringExtra("EXTRA_LIVE_TEAM_B").orEmpty()
+        uiLiveFlagA = intent.getStringExtra("EXTRA_LIVE_FLAG_A").orEmpty()
+        uiLiveFlagB = intent.getStringExtra("EXTRA_LIVE_FLAG_B").orEmpty()
+        uiLiveLeague = intent.getStringExtra("EXTRA_LIVE_LEAGUE").orEmpty()
+        uiLiveCategory = intent.getStringExtra("EXTRA_LIVE_CATEGORY").orEmpty()
+        uiLiveStartMs = intent.getLongExtra("EXTRA_LIVE_START_MS", 0L)
+        uiLiveEndMs = intent.getLongExtra("EXTRA_LIVE_END_MS", 0L)
+        if (isLive) {
+            uiLiveMatchEvents = AvoRepository.cachedMergedLiveEvents
+        }
 
         providerDiscoveryMode = intent.getBooleanExtra("EXTRA_PROVIDER_DISCOVERY", false)
         capturedFromCacheMode = intent.getBooleanExtra("EXTRA_CAPTURED_PROVIDER", false)
@@ -580,7 +633,6 @@ class NativePlayerActivity : AppCompatActivity() {
         val rawFallbackFormats = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
         val rawFallbackProviderNames = intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
         val rawFallbackProviderLanguages = intent.getStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES") ?: emptyList()
-        isLive = intent.getBooleanExtra("EXTRA_IS_LIVE", false)
         startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
         val rawFallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS") ?: emptyList()
         @Suppress("DEPRECATION")
@@ -702,6 +754,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
                 if (uiLocked) {
                     uiUnlockHintVisible = true
+                    return
+                }
+                if (isLive && uiLiveFullscreen) {
+                    setLiveFullscreenMode(false)
                     return
                 }
                 saveCurrentProgress()
@@ -1033,11 +1089,147 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildLayout() {
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(AndroidColor.BLACK)
+    private fun setLiveFullscreenMode(fullscreen: Boolean) {
+        uiLiveFullscreen = fullscreen
+        requestedOrientation = if (fullscreen) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (fullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
+    private fun switchToLiveEvent(ev: LiveEventItem) {
+        if (!isLive) return
+        if (ev.status == "upcoming" && !ev.hasDedicatedStream && ev.channels.isEmpty()) {
+            Toast.makeText(this, "Match hasn't started yet · Broadcast streams open near kick-off.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lazyResolveJob?.cancel()
+        uiLiveEventId = ev.id
+        uiLiveTeamA = ev.teamA
+        uiLiveTeamB = ev.teamB
+        uiLiveFlagA = ev.teamAFlag.orEmpty()
+        uiLiveFlagB = ev.teamBFlag.orEmpty()
+        uiLiveLeague = ev.league
+        uiLiveCategory = ev.category
+        uiLiveStartMs = ev.startTimeMs
+        uiLiveEndMs = ev.endTimeMs ?: 0L
+        streamTitle = ev.title
+        uiErrorMsg = null
+        uiIsBuffering = true
+        triedUrls.clear()
+
+        fun applyFeeds(feeds: List<LiveChannel>) {
+            val usable = feeds.filter { it.streamUrl.isNotBlank() }
+            if (usable.isEmpty()) {
+                showPlaybackError("No broadcast server available for ${ev.title}")
+                return
+            }
+            val first = usable.first()
+            streamUrl = first.streamUrl.trim()
+            streamFormatHint = first.format
+            primaryFormatHint = first.format
+            primaryProviderName = first.headers["X-Server-Name"].orEmpty().ifBlank { first.name }
+            primaryProviderLanguage = first.language
+            primaryDrm = first.drm
+            primaryHeaders.clear()
+            first.headers.forEach { (k, v) ->
+                if (!k.equals("X-Server-Name", true) && !k.equals("X-Source-Label", true) && !k.equals("X-Feed-Language", true)) {
+                    primaryHeaders[k] = v
+                }
+            }
+            val seen = hashSetOf(streamUrl)
+            val fbUrls = ArrayList<String>()
+            val fbFormats = ArrayList<String>()
+            val fbNames = ArrayList<String>()
+            val fbLangs = ArrayList<String>()
+            val fbBundles = ArrayList<Bundle>()
+            val fbDrms = ArrayList<LiveDrmConfig?>()
+
+            fun addMirror(url: String, fmt: String, name: String, lang: String, hdrs: Map<String, String>, drmCfg: LiveDrmConfig?) {
+                val clean = url.trim()
+                if (clean.isBlank() || !seen.add(clean) || fbUrls.size >= 24) return
+                fbUrls.add(clean)
+                fbFormats.add(fmt)
+                fbNames.add(name.trim().ifBlank { "Server ${fbUrls.size + 1}" })
+                fbLangs.add(lang)
+                fbBundles.add(Bundle().apply {
+                    hdrs.forEach { (k, v) ->
+                        if (!k.equals("X-Server-Name", true) && !k.equals("X-Source-Label", true) && !k.equals("X-Feed-Language", true)) {
+                            putString(k, v)
+                        }
+                    }
+                })
+                fbDrms.add(drmCfg)
+            }
+
+            first.fallbackUrls.forEachIndexed { idx, fUrl ->
+                addMirror(
+                    fUrl,
+                    first.fallbackFormats.getOrNull(idx) ?: first.format,
+                    first.headers["X-Server-Name"].orEmpty().ifBlank { first.name },
+                    first.language,
+                    first.fallbackHeaders.getOrNull(idx) ?: first.headers,
+                    first.fallbackDrms.getOrNull(idx)
+                )
+            }
+            usable.drop(1).forEach { sib ->
+                addMirror(
+                    sib.streamUrl,
+                    sib.format,
+                    sib.headers["X-Server-Name"].orEmpty().ifBlank { sib.name },
+                    sib.language,
+                    sib.headers,
+                    sib.drm
+                )
+                sib.fallbackUrls.forEachIndexed { idx, fUrl ->
+                    addMirror(
+                        fUrl,
+                        sib.fallbackFormats.getOrNull(idx) ?: sib.format,
+                        sib.headers["X-Server-Name"].orEmpty().ifBlank { sib.name },
+                        sib.language,
+                        sib.fallbackHeaders.getOrNull(idx) ?: sib.headers,
+                        sib.fallbackDrms.getOrNull(idx)
+                    )
+                }
+            }
+            fallbackUrls = fbUrls
+            fallbackFormatHints = fbFormats
+            fallbackProviderNames = fbNames
+            fallbackProviderLanguages = fbLangs
+            fallbackHeaderBundles = fbBundles
+            fallbackDrms = fbDrms
+            switchToMirror(-1)
         }
 
+        val hasDirect = ev.channels.any { it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", true) }
+        val chId = ev.channelId
+        if (!hasDirect && chId != null && chId.startsWith("event:", true)) {
+            lazyResolveJob = lifecycleScope.launch {
+                val resolved = withContext(Dispatchers.IO) {
+                    runCatching { lazyLiveRepository.resolveLiveStreams(chId) }.getOrNull().orEmpty()
+                }
+                if (isFinishing || isDestroyed) return@launch
+                val merged = (resolved + ev.channels).distinctBy { it.streamUrl.trim() }
+                if (merged.isNotEmpty()) {
+                    applyFeeds(merged)
+                } else {
+                    showPlaybackError("No live servers returned for ${ev.title} right now.")
+                }
+            }
+        } else {
+            applyFeeds(ev.channels)
+        }
+    }
+
+    private fun buildLayout() {
         val savedAspect = prefs.getSettingString("player_aspect_ratio", "FIT").uppercase()
         val initialResizeMode = when (savedAspect) {
             "FILL" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -1055,6 +1247,27 @@ class NativePlayerActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
+
+        if (isLive) {
+            val liveCompose = ComposeView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    MaterialTheme(colorScheme = PlayerIndependentColorScheme) {
+                        PlayFyLivePlayerRoot()
+                    }
+                }
+            }
+            setContentView(liveCompose)
+            return
+        }
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(AndroidColor.BLACK)
+        }
         root.addView(playerView)
 
         val composeOverlay = ComposeView(this).apply {
@@ -1071,6 +1284,608 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         root.addView(composeOverlay)
         setContentView(root)
+    }
+
+    @Composable
+    private fun PlayFyLivePlayerRoot() {
+        LaunchedEffect(isLive) {
+            if (isLive && uiLiveMatchEvents.isEmpty()) {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching { lazyLiveRepository.getLiveEvents(forceRefresh = false) }.getOrNull().orEmpty()
+                }
+                if (loaded.isNotEmpty()) {
+                    uiLiveMatchEvents = loaded
+                }
+            }
+        }
+
+        var nowTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(isLive) {
+            while (true) {
+                nowTickMs = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        }
+
+        val serverOptions = remember(
+            streamUrl,
+            primaryProviderName,
+            fallbackUrls,
+            fallbackProviderNames,
+            uiCurrentFallbackIdx
+        ) {
+            buildList {
+                if (streamUrl.isNotBlank()) {
+                    add(
+                        ServerOptionUi(
+                            mirrorIndex = -1,
+                            title = primaryProviderName.ifBlank { "LIVE SERVER 1" },
+                            url = streamUrl,
+                            format = primaryFormatHint.ifBlank { detectShortFormat(streamUrl) },
+                            hasDrm = primaryDrm != null,
+                            isActive = uiCurrentFallbackIdx == -1
+                        )
+                    )
+                }
+                fallbackUrls.forEachIndexed { idx, fUrl ->
+                    val fTitle = fallbackProviderNames.getOrNull(idx).orEmpty()
+                        .ifBlank { "LIVE SERVER ${idx + 2}" }
+                    add(
+                        ServerOptionUi(
+                            mirrorIndex = idx,
+                            title = fTitle,
+                            url = fUrl,
+                            format = fallbackFormatHints.getOrNull(idx).orEmpty().ifBlank { detectShortFormat(fUrl) },
+                            hasDrm = fallbackDrms.getOrNull(idx) != null,
+                            isActive = uiCurrentFallbackIdx == idx
+                        )
+                    )
+                }
+            }
+        }
+
+        if (uiLiveFullscreen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = {
+                        (playerView.parent as? ViewGroup)?.removeView(playerView)
+                        playerView
+                    },
+                    update = { pv ->
+                        if (pv.player !== player) pv.player = player
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Material3PlayerOverlay()
+            }
+            return
+        }
+
+        LaunchedEffect(uiControlsVisible, uiIsPlaying, uiIsBuffering, uiErrorMsg) {
+            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && uiErrorMsg == null) {
+                delay(3_800L)
+                uiControlsVisible = false
+            }
+        }
+
+        val navMatches = remember(uiLiveMatchEvents, uiLiveEventId) {
+            uiLiveMatchEvents
+                .sortedWith(
+                    compareBy<LiveEventItem>(
+                        { if (it.id == uiLiveEventId) 0 else 1 },
+                        { when (it.status.lowercase()) { "live" -> 0; "upcoming" -> 1; else -> 2 } },
+                        { it.startTimeMs }
+                    )
+                )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF09111E))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // 1. 16:9 Top Live Video Viewport
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        uiControlsVisible = !uiControlsVisible
+                    }
+            ) {
+                AndroidView(
+                    factory = {
+                        (playerView.parent as? ViewGroup)?.removeView(playerView)
+                        playerView
+                    },
+                    update = { pv ->
+                        if (pv.player !== player) pv.player = player
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                if (uiIsBuffering && uiErrorMsg == null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .frostedGlass(CircleShape, baseTint = PlayerGlassColors.GlassElevated, sheenTopAlpha = 0.12f, borderAlpha = 0.24f)
+                            .padding(8.dp)
+                    ) {
+                        Material3ExpressiveLoader(
+                            size = 38.dp,
+                            color = Color.White,
+                            containerColor = Color.Transparent
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = uiControlsVisible && uiErrorMsg == null,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(150)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.62f),
+                                    0.32f to Color.Transparent,
+                                    0.68f to Color.Transparent,
+                                    1f to Color.Black.copy(alpha = 0.68f)
+                                )
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            GlassIconOrb(
+                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                size = 34.dp,
+                                iconSize = 17.dp,
+                                onClick = { finish() }
+                            )
+                            LivePulsingBadge()
+                            Text(
+                                text = streamTitle,
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (!uiIsBuffering) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(50.dp)
+                                    .frostedGlass(
+                                        shape = CircleShape,
+                                        baseTint = PlayerGlassColors.GlassElevated,
+                                        sheenTopAlpha = 0.14f,
+                                        borderAlpha = 0.28f,
+                                        highlighted = true
+                                    )
+                                    .clickable {
+                                        val exo = player ?: return@clickable
+                                        if (exo.isPlaying) exo.pause() else exo.play()
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = if (uiIsPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (uiIsPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            GlassIconOrb(
+                                icon = Icons.Rounded.AspectRatio,
+                                contentDescription = "Aspect Ratio",
+                                size = 34.dp,
+                                iconSize = 17.dp,
+                                onClick = {
+                                    uiResizeIdx = (uiResizeIdx + 1) % resizeModes.size
+                                    playerView.resizeMode = resizeModes[uiResizeIdx].first
+                                }
+                            )
+                            GlassIconOrb(
+                                icon = Icons.Rounded.Fullscreen,
+                                contentDescription = "Fullscreen",
+                                size = 34.dp,
+                                iconSize = 19.dp,
+                                onClick = { setLiveFullscreenMode(true) }
+                            )
+                        }
+                    }
+                }
+
+                // Compact in-frame error overlay for 16:9 Portrait viewport
+                if (!uiErrorMsg.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xD9060B14))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Text(
+                                text = uiErrorMsg.orEmpty(),
+                                color = Color(0xFFFEE2E2),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            GlassPillButton(
+                                label = "Retry Stream",
+                                icon = Icons.Rounded.Refresh,
+                                highlighted = true,
+                                onClick = {
+                                    uiErrorMsg = null
+                                    uiIsBuffering = true
+                                    triedUrls.clear()
+                                    switchToMirror(-1)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. PlayFy Server Buttons Row (WILLOW FHD / WILLOW ALT / TNT SPORTS ...)
+            if (serverOptions.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(serverOptions) { _, srv ->
+                        val active = srv.isActive
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) Color(0xFF14243D) else Color(0xFF101A2C))
+                                .border(
+                                    width = if (active) 1.25.dp else 1.dp,
+                                    color = if (active) Color(0xFF38BDF8) else Color(0xFF283852),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable { switchToMirror(srv.mirrorIndex) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = srv.title.uppercase(Locale.US),
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.4.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Active Match Versus & Timer Row
+            val isVersusMatch = uiLiveTeamA.isNotBlank() &&
+                uiLiveTeamB.isNotBlank() &&
+                !uiLiveTeamA.equals(uiLiveTeamB, ignoreCase = true)
+            val isUpcomingMatch = uiLiveStartMs > nowTickMs + 1_000L
+            val timerHeading = if (isUpcomingMatch) "Starts In" else "Match Started"
+            val timerDiffSec = when {
+                uiLiveStartMs <= 0L -> 0L
+                isUpcomingMatch -> ((uiLiveStartMs - nowTickMs) / 1000L).coerceAtLeast(0L)
+                else -> ((nowTickMs - uiLiveStartMs) / 1000L).coerceAtLeast(0L)
+            }
+            val timerFormatted = remember(timerDiffSec) {
+                val hrs = timerDiffSec / 3600L
+                val mins = (timerDiffSec % 3600L) / 60L
+                val secs = timerDiffSec % 60L
+                if (hrs > 0L) String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+                else String.format(Locale.US, "%02d:%02d", mins, secs)
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isVersusMatch) {
+                    Row(
+                        modifier = Modifier.weight(1.35f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = uiLiveTeamA, size = 38.dp)
+                        Text(
+                            text = "VS",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        PlayFyTeamAvatar(flagUrl = uiLiveFlagB, label = uiLiveTeamB, size = 38.dp)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.weight(1.35f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = streamTitle, size = 38.dp)
+                        Text(
+                            text = streamTitle,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 10.dp)
+                        .width(1.dp)
+                        .height(34.dp)
+                        .background(Color(0xFF22324B))
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = timerHeading,
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (uiLiveStartMs > 0L) timerFormatted else "LIVE",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            // 4. Announcement Banner (AVOPLAY)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF101B2E))
+                    .border(1.dp, Color(0xFF22334D), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Campaign,
+                    contentDescription = null,
+                    tint = Color(0xFF38BDF8),
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Thank you for watching AVOPLAY Live TV",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // 5. Scrollable Matches Feed Below Player
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(navMatches, key = { it.id }) { ev ->
+                    val isCurrent = ev.id == uiLiveEventId
+                    val isEvSingle = ev.team1Short.equals(ev.team2Short, true) && ev.teamA.equals(ev.teamB, true)
+                    val timeStr = remember(ev.startTimeMs) {
+                        if (ev.startTimeMs > 0L) {
+                            SimpleDateFormat("hh:mm a", Locale.US).format(Date(ev.startTimeMs)).lowercase(Locale.US)
+                        } else {
+                            "live"
+                        }
+                    }
+                    val dateStr = remember(ev.startTimeMs) {
+                        if (ev.startTimeMs > 0L) {
+                            SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date(ev.startTimeMs))
+                        } else {
+                            ""
+                        }
+                    }
+                    val leagueHeader = listOf(ev.category.trim(), ev.league.trim())
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" | ")
+                        .ifBlank { "Live Sports" }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isCurrent) Color(0xFF14243D) else Color(0xFF111C2E))
+                            .border(
+                                width = if (isCurrent) 1.25.dp else 1.dp,
+                                color = if (isCurrent) Color(0xFF38BDF8) else Color(0xFF24344E),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { switchToLiveEvent(ev) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!ev.imageUrl.isNullOrBlank()) {
+                                PlayFyTeamAvatar(flagUrl = ev.imageUrl, label = ev.league, size = 18.dp)
+                            }
+                            Text(
+                                text = leagueHeader,
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = timeStr,
+                                color = Color(0xFF38BDF8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            if (dateStr.isNotBlank()) {
+                                Text(
+                                    text = dateStr,
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (isEvSingle) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                PlayFyTeamAvatar(flagUrl = ev.teamAFlag ?: ev.imageUrl, label = ev.teamA, size = 34.dp)
+                                Text(
+                                    text = ev.teamA,
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 8.dp)
+                                )
+                                PlayFyTeamAvatar(flagUrl = ev.teamBFlag ?: ev.imageUrl, label = ev.teamB, size = 34.dp)
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PlayFyTeamAvatar(flagUrl = ev.teamAFlag ?: ev.imageUrl, label = ev.teamA, size = 34.dp)
+                                Text(
+                                    text = ev.teamA,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "VS",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = ev.teamB,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                PlayFyTeamAvatar(flagUrl = ev.teamBFlag ?: ev.imageUrl, label = ev.teamB, size = 34.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PlayFyTeamAvatar(flagUrl: String?, label: String, size: Dp) {
+        val clean = flagUrl?.trim().orEmpty()
+        ResilientUrlImage(
+            urls = if (clean.isNotBlank()) listOf(clean) else emptyList(),
+            contentDescription = label,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Color(0xFF1A2840))
+                .border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape),
+            fallbackContent = {
+                Text(
+                    text = label.trim().take(2).uppercase(Locale.US).ifBlank { "TV" },
+                    color = Color.White,
+                    fontSize = (size.value * 0.34f).sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        )
     }
 
     private fun Modifier.frostedGlass(
@@ -1470,6 +2285,16 @@ class NativePlayerActivity : AppCompatActivity() {
                                 playerView.resizeMode = resizeModes[uiResizeIdx].first
                             }
                         )
+
+                        if (isLive) {
+                            GlassIconOrb(
+                                icon = Icons.Rounded.FullscreenExit,
+                                contentDescription = "Exit Fullscreen",
+                                size = 40.dp,
+                                iconSize = 19.dp,
+                                onClick = { setLiveFullscreenMode(false) }
+                            )
+                        }
 
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             GlassIconOrb(
@@ -3731,6 +4556,8 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun resetPerServerRecoveryFlags() {
         mimeSniffRetried = false
         proxyRelayAttempted = false
+        http1Retried = false
+        useLiveHttp1ForCurrent = false
         textTrackDisabled = false
         forcedMimeOverride = null
         activePlaybackUrlOverride = null
@@ -3846,7 +4673,15 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val throughputListener = StreamingPlaybackCacheManager.createThroughputListener()
         val bandwidthMeter = StreamingPlaybackCacheManager.getBandwidthMeter(this)
-        val okHttpFactory = OkHttpDataSource.Factory(PlayerPlaybackNetworking.playbackHttpClient)
+        val liveAwareCallFactory = okhttp3.Call.Factory { req ->
+            val client = if (isLive && useLiveHttp1ForCurrent) {
+                PlayerPlaybackNetworking.liveHttp1Client
+            } else {
+                PlayerPlaybackNetworking.playbackHttpClient
+            }
+            client.newCall(req)
+        }
+        val okHttpFactory = OkHttpDataSource.Factory(liveAwareCallFactory)
             .setTransferListener(throughputListener)
             .setDefaultRequestProperties(PlayerPlaybackNetworking.sanitizeOutboundHeaders(customHeaders))
         okHttpSourceFactory = okHttpFactory
@@ -4146,6 +4981,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         resolved.forEachIndexed { chIdx, ch ->
+            val exactLiveName = ch.headers["X-Server-Name"].orEmpty().ifBlank { ch.name }.trim()
             val labelPrefix = ch.playlistName.ifBlank { baseLabel }
             val modeTag = if (ch.streamUrl.contains("/api/stream-proxy", true)) "Relay" else "Direct"
             appendCandidate(
@@ -4153,13 +4989,19 @@ class NativePlayerActivity : AppCompatActivity() {
                 ch.headers,
                 ch.format,
                 ch.drm,
-                if (resolved.size > 1) "$labelPrefix #${chIdx + 1} · $modeTag" else "$labelPrefix · $modeTag"
+                when {
+                    isLive && exactLiveName.isNotBlank() -> exactLiveName
+                    resolved.size > 1 -> "$labelPrefix #${chIdx + 1} · $modeTag"
+                    else -> "$labelPrefix · $modeTag"
+                }
             )
             ch.fallbackUrls.forEachIndexed { fIdx, fUrl ->
                 val fHdrs = ch.fallbackHeaders.getOrNull(fIdx) ?: ch.headers
                 val fFmt = ch.fallbackFormats.getOrNull(fIdx) ?: ch.format
                 val fDrm = ch.fallbackDrms.getOrNull(fIdx)
+                val fServerName = fHdrs["X-Server-Name"].orEmpty().ifBlank { exactLiveName }
                 val fTag = when {
+                    isLive && fServerName.isNotBlank() -> fServerName
                     fUrl.contains("remux=1", true) -> "$labelPrefix · Remux"
                     fUrl.contains("/api/stream-proxy", true) -> "$labelPrefix · Relay"
                     else -> "$labelPrefix · Backup"
@@ -4281,13 +5123,30 @@ class NativePlayerActivity : AppCompatActivity() {
             causeSummary.contains("EXTM3U", true) ||
             causeSummary.contains("does not start with", true)
 
-        if (!isHardDeadHttp && !mimeSniffRetried && isFormatError) {
+        val isTransientIoOrHttp2 = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+            causeSummary.contains("StreamResetException", true) ||
+            causeSummary.contains("ProtocolException", true) ||
+            causeSummary.contains("HttpDataSourceException", true) ||
+            causeSummary.contains("SocketTimeoutException", true) ||
+            causeSummary.contains("SSLException", true) ||
+            causeSummary.contains("EOFException", true)
+
+        if (isLive && !isHardDeadHttp && !http1Retried && isTransientIoOrHttp2) {
+            http1Retried = true
+            useLiveHttp1ForCurrent = true
+            val cur = currentActiveUrl()
+            triedUrls.remove(cur)
+            startPlaybackUrl(cur)
+            return
+        }
+
+        if (!isHardDeadHttp && !mimeSniffRetried && (isFormatError || (isLive && isTransientIoOrHttp2))) {
             mimeSniffRetried = true
             sniffMimeAndRetryCurrentServer(error)
             return
         }
 
-        val isHttpBlocked = httpCode in listOf(401, 403)
+        val isHttpBlocked = httpCode in listOf(401, 403, 452, 475)
         // If this provider was already playing smoothly mid-movie and hit a transient drop, retry IN-PLACE first
         if (!isLive && !isHardDeadHttp && !isHttpBlocked && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
             inPlaceReconnectCount++
@@ -4296,8 +5155,8 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         val shouldRemuxViaRelay = isFormatError && mimeSniffRetried && activeDrmConfig() == null && !isLive && !hasBackupMirror
-        val allowRelayBeforeFallback = isHttpBlocked || !hasBackupMirror
-        if (!isHardDeadHttp && !proxyRelayAttempted && allowRelayBeforeFallback && !(hasBackupMirror && isFormatError) && tryProxyRelayForCurrentServer(
+        val allowRelayBeforeFallback = isHttpBlocked || !hasBackupMirror || (isLive && isTransientIoOrHttp2)
+        if (!isHardDeadHttp && !proxyRelayAttempted && allowRelayBeforeFallback && !(hasBackupMirror && isFormatError && !isLive) && tryProxyRelayForCurrentServer(
                 reason = httpCode?.let { "HTTP $it" } ?: error.errorCodeName,
                 forceRemux = shouldRemuxViaRelay
             )
@@ -4380,6 +5239,11 @@ class NativePlayerActivity : AppCompatActivity() {
                     return ct to buf.copyOf(total)
                 }
 
+                val probeClient = if (isLive && useLiveHttp1ForCurrent) {
+                    PlayerPlaybackNetworking.liveHttp1Client
+                } else {
+                    PlayerPlaybackNetworking.probeHttpClient
+                }
                 val firstReq = Request.Builder().url(cleanUrl).get().apply {
                     if (!isLive && !cleanUrl.contains(".m3u8", true)) {
                         header("Range", "bytes=0-2047")
@@ -4387,14 +5251,14 @@ class NativePlayerActivity : AppCompatActivity() {
                     safeHeaders.forEach { (k, v) -> header(k, v) }
                 }.build()
                 var probeOutcome: Pair<String, ByteArray>? = null
-                PlayerPlaybackNetworking.probeHttpClient.newCall(firstReq).execute().use { res ->
+                probeClient.newCall(firstReq).execute().use { res ->
                     if (res.isSuccessful || res.code == 206) {
                         probeOutcome = readSample(res)
                     } else if (!isLive && res.code in listOf(405, 416, 501)) {
                         val plainReq = Request.Builder().url(cleanUrl).get().apply {
                             safeHeaders.forEach { (k, v) -> header(k, v) }
                         }.build()
-                        PlayerPlaybackNetworking.probeHttpClient.newCall(plainReq).execute().use { res2 ->
+                        probeClient.newCall(plainReq).execute().use { res2 ->
                             if (res2.isSuccessful || res2.code == 206) {
                                 probeOutcome = readSample(res2)
                             } else {
@@ -4402,7 +5266,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             }
                         }
                     } else if (res.code in listOf(403, 404, 410, 429, 451, 500, 502, 503)) {
-                        isDeadHtmlOrJson = true
+                        isDeadHtmlOrJson = !isLive || res.code in listOf(404, 410)
                     }
                 }
 

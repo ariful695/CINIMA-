@@ -947,7 +947,7 @@ private fun AvoPlayNativeApp(
         launchDeferredStreamPlayer(target)
     }
 
-    fun launchLivePlayer(channel: LiveChannel) {
+    fun launchLivePlayer(channel: LiveChannel, eventItem: LiveEventItem? = null) {
         val primaryUrl = channel.streamUrl.trim()
         val isSupportedScheme = primaryUrl.startsWith("http://", ignoreCase = true) ||
             primaryUrl.startsWith("https://", ignoreCase = true) ||
@@ -965,25 +965,23 @@ private fun AvoPlayNativeApp(
                 AvoRepository.detectLiveFeedLanguage(channel.name, sourceHint, channel.playlistName, channel.group, url)
             }
         }
-        fun describeLiveMirror(url: String, fmt: String, prefix: String, sourceHint: String = "", feedLang: String = ""): String {
-            val langSuffix = feedLang.trim().takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+        fun describeLiveMirror(serverNameHint: String, url: String, index: Int): String {
+            val cleanSrv = serverNameHint.trim()
+            if (cleanSrv.isNotBlank()) return cleanSrv
             if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
-                val src = sourceHint.ifBlank { channel.playlistName.ifBlank { "CricFy" } }
-                return "${channel.name} ($src$langSuffix)"
+                return channel.playlistName.ifBlank { "SERVER ${index + 1}" }
             }
-            val tag = when {
-                url.contains("remux=1", ignoreCase = true) -> "Remux"
-                url.contains("/api/stream-proxy", ignoreCase = true) || url.contains("/api/proxy", ignoreCase = true) -> "Relay"
-                fmt.equals("mpd", ignoreCase = true) || url.contains(".mpd", ignoreCase = true) -> "DASH"
-                fmt.equals("hls", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true) -> "Direct HLS"
-                else -> "Direct"
-            }
-            return "${channel.name} ($prefix · $tag$langSuffix)"
+            return channel.name.ifBlank { "SERVER ${index + 1}" }
         }
 
         val primaryLang = resolveMirrorLanguage(primaryUrl, channel.language, channel.playlistName)
+        val primaryServerLabel = describeLiveMirror(
+            channel.headers["X-Server-Name"].orEmpty().ifBlank { channel.name },
+            primaryUrl,
+            0
+        )
         val seenUrls = HashSet<String>().apply { add(primaryUrl) }
-        val maxFallbacks = 12
+        val maxFallbacks = 24
         val cleanFallbackUrls = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
         val fallbackHeaderBundles = ArrayList<Bundle>(minOf(channel.fallbackUrls.size, maxFallbacks))
         val fallbackFormats = ArrayList<String>(minOf(channel.fallbackUrls.size, maxFallbacks))
@@ -1001,10 +999,14 @@ private fun AvoPlayNativeApp(
             cleanFallbackUrls.add(clean)
             val hdrs = channel.fallbackHeaders.getOrNull(idx).orEmpty()
             val sourceHint = hdrs["X-Source-Label"].orEmpty()
+            val serverHint = hdrs["X-Server-Name"].orEmpty().ifBlank { sourceHint }
             val feedLangHint = resolveMirrorLanguage(clean, hdrs["X-Feed-Language"].orEmpty(), sourceHint)
             fallbackHeaderBundles.add(Bundle().apply {
                 hdrs.forEach { (k, v) ->
-                    if (!k.equals("X-Source-Label", true) && !k.equals("X-Feed-Language", true)) {
+                    if (!k.equals("X-Source-Label", true) &&
+                        !k.equals("X-Feed-Language", true) &&
+                        !k.equals("X-Server-Name", true)
+                    ) {
                         val sk = sanitizeHeaderText(k)
                         val sv = sanitizeHeaderText(v)
                         if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) putString(sk, sv)
@@ -1014,7 +1016,7 @@ private fun AvoPlayNativeApp(
             val fmt = channel.fallbackFormats.getOrNull(idx).orEmpty()
             fallbackFormats.add(fmt)
             fallbackLanguages.add(feedLangHint)
-            fallbackNames.add(describeLiveMirror(clean, fmt, "Mirror ${cleanFallbackUrls.size + 1}", sourceHint, feedLangHint))
+            fallbackNames.add(describeLiveMirror(serverHint, clean, cleanFallbackUrls.size))
             val d = channel.fallbackDrms.getOrNull(idx)
             fallbackDrmJsons.add(
                 if (d == null) "" else runCatching {
@@ -1029,14 +1031,30 @@ private fun AvoPlayNativeApp(
             )
         }
 
+        val liveDisplayTitle = eventItem?.title?.takeIf { it.isNotBlank() } ?: channel.name
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_URL", primaryUrl)
             putExtra("EXTRA_FORMAT", channel.format)
-            putExtra("EXTRA_TITLE", "${channel.name} · LIVE")
-            putExtra("EXTRA_PROVIDER_NAME", describeLiveMirror(primaryUrl, channel.format, "Primary", feedLang = primaryLang))
+            putExtra("EXTRA_TITLE", liveDisplayTitle)
+            putExtra("EXTRA_PROVIDER_NAME", primaryServerLabel)
             putExtra("EXTRA_PRIMARY_SERVER_LANGUAGE", primaryLang)
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putExtra("EXTRA_IS_LIVE", true)
+            if (eventItem != null) {
+                putExtra("EXTRA_LIVE_EVENT_ID", eventItem.id)
+                putExtra("EXTRA_LIVE_TEAM_A", eventItem.teamA)
+                putExtra("EXTRA_LIVE_TEAM_B", eventItem.teamB)
+                putExtra("EXTRA_LIVE_FLAG_A", eventItem.teamAFlag.orEmpty())
+                putExtra("EXTRA_LIVE_FLAG_B", eventItem.teamBFlag.orEmpty())
+                putExtra("EXTRA_LIVE_LEAGUE", eventItem.league)
+                putExtra("EXTRA_LIVE_CATEGORY", eventItem.category)
+                putExtra("EXTRA_LIVE_START_MS", eventItem.startTimeMs)
+                putExtra("EXTRA_LIVE_END_MS", eventItem.endTimeMs ?: 0L)
+            } else {
+                putExtra("EXTRA_LIVE_FLAG_A", channel.logo.orEmpty())
+                putExtra("EXTRA_LIVE_LEAGUE", channel.group.ifBlank { channel.playlistName })
+                putExtra("EXTRA_LIVE_CATEGORY", channel.group)
+            }
             putStringArrayListExtra("EXTRA_FALLBACK_URLS", cleanFallbackUrls)
             putStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES", fallbackNames)
             putStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES", fallbackLanguages)
@@ -1046,11 +1064,16 @@ private fun AvoPlayNativeApp(
             if (channel.headers.isNotEmpty()) {
                 val bundle = Bundle()
                 channel.headers.forEach { (k, v) ->
-                    val sk = sanitizeHeaderText(k)
-                    val sv = sanitizeHeaderText(v)
-                    if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) bundle.putString(sk, sv)
+                    if (!k.equals("X-Source-Label", true) &&
+                        !k.equals("X-Feed-Language", true) &&
+                        !k.equals("X-Server-Name", true)
+                    ) {
+                        val sk = sanitizeHeaderText(k)
+                        val sv = sanitizeHeaderText(v)
+                        if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) bundle.putString(sk, sv)
+                    }
                 }
-                putExtra("EXTRA_HEADERS", bundle)
+                if (!bundle.isEmpty) putExtra("EXTRA_HEADERS", bundle)
             }
             channel.drm?.let { d ->
                 putExtra("EXTRA_DRM_TYPE", d.type)
@@ -1232,7 +1255,7 @@ private fun AvoPlayNativeApp(
                     listState = liveListState,
                     favoriteChannelIds = favoriteChannelIds,
                     onToggleFavoriteChannel = ::toggleFavoriteChannel,
-                    onPlayLiveChannel = ::launchLivePlayer
+                    onPlayLiveChannel = { ch, ev -> launchLivePlayer(ch, ev) }
                 )
 
                 NavTab.DOWNLOADS -> DownloadsScreen(

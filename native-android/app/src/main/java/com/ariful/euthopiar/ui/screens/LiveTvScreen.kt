@@ -555,7 +555,7 @@ fun LiveTvScreen(
     listState: LazyListState,
     favoriteChannelIds: Set<String>,
     onToggleFavoriteChannel: (String) -> Unit,
-    onPlayLiveChannel: (LiveChannel) -> Unit
+    onPlayLiveChannel: (LiveChannel, LiveEventItem?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -666,10 +666,13 @@ fun LiveTvScreen(
 
     LaunchedEffect(Unit) { loadAll(false) }
 
+    var activeLaunchingEvent by remember { mutableStateOf<LiveEventItem?>(null) }
+
     fun launchChannelWithFailover(
         primary: LiveChannel,
         siblingFeeds: List<LiveChannel> = emptyList(),
-        overrideTitle: String? = null
+        overrideTitle: String? = null,
+        eventContext: LiveEventItem? = activeLaunchingEvent
     ) {
         val displayTitle = overrideTitle?.takeIf { it.isNotBlank() } ?: primary.name
         val directBackups = mutableListOf<Triple<String, Map<String, String>, Pair<String, com.ariful.euthopiar.data.LiveDrmConfig?>>>()
@@ -682,10 +685,15 @@ fun LiveTvScreen(
             fmt: String,
             drmCfg: com.ariful.euthopiar.data.LiveDrmConfig?,
             sourceLabel: String = "",
-            feedLanguage: String = ""
+            feedLanguage: String = "",
+            serverName: String = ""
         ) {
             if (url.isBlank() || !seen.add(url)) return
             var enrichedHdrs = hdrs
+            val cleanSrv = serverName.trim()
+            if (cleanSrv.isNotBlank() && !enrichedHdrs.containsKey("X-Server-Name")) {
+                enrichedHdrs = enrichedHdrs + ("X-Server-Name" to cleanSrv)
+            }
             if (url.startsWith("stremio-lazy://", ignoreCase = true) && sourceLabel.isNotBlank()) {
                 enrichedHdrs = enrichedHdrs + ("X-Source-Label" to sourceLabel)
             }
@@ -694,9 +702,9 @@ fun LiveTvScreen(
             }
             val entry = Triple(url, enrichedHdrs, fmt to drmCfg)
             if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
-                if (lazyBackups.size < 8) lazyBackups.add(entry)
+                if (lazyBackups.size < 10) lazyBackups.add(entry)
             } else {
-                if (directBackups.size < 12) directBackups.add(entry)
+                if (directBackups.size < 24) directBackups.add(entry)
             }
         }
 
@@ -708,13 +716,14 @@ fun LiveTvScreen(
                 primary.fallbackFormats.getOrNull(idx) ?: primary.format,
                 primary.fallbackDrms.getOrNull(idx),
                 primary.playlistName,
-                primaryLang
+                primaryLang,
+                primary.name
             )
         }
         rankLiveFeedsWithLanguage(siblingFeeds, selectedLanguageFilter, preferredAudioCodes, displayTitle).forEach { sib ->
             val sibLang = resolveLiveLanguageLabel(sib, displayTitle)
             if (sib.streamUrl != primary.streamUrl) {
-                pushMirror(sib.streamUrl, sib.headers, sib.format, sib.drm, sib.playlistName, sibLang)
+                pushMirror(sib.streamUrl, sib.headers, sib.format, sib.drm, sib.playlistName, sibLang, sib.name)
             }
             sib.fallbackUrls.forEachIndexed { idx, fUrl ->
                 pushMirror(
@@ -723,12 +732,18 @@ fun LiveTvScreen(
                     sib.fallbackFormats.getOrNull(idx) ?: sib.format,
                     sib.fallbackDrms.getOrNull(idx),
                     sib.playlistName,
-                    sibLang
+                    sibLang,
+                    sib.name
                 )
             }
         }
 
-        val allBackups = (directBackups + lazyBackups).take(12)
+        val allBackups = (directBackups + lazyBackups).take(24)
+        val primaryHeadersWithServer = if (primary.name.isNotBlank() && !primary.headers.containsKey("X-Server-Name")) {
+            primary.headers + ("X-Server-Name" to primary.name)
+        } else {
+            primary.headers
+        }
         if (primary.streamUrl.isBlank()) {
             val promoted = allBackups.firstOrNull()
             if (promoted == null) {
@@ -736,10 +751,11 @@ fun LiveTvScreen(
                 return
             }
             val rest = allBackups.drop(1)
+            val promotedServerName = promoted.second["X-Server-Name"]?.takeIf { it.isNotBlank() } ?: primary.name
             runCatching {
                 onPlayLiveChannel(
                     primary.copy(
-                        name = displayTitle,
+                        name = if (eventContext != null) promotedServerName else displayTitle,
                         streamUrl = promoted.first,
                         headers = promoted.second,
                         format = promoted.third.first,
@@ -748,7 +764,8 @@ fun LiveTvScreen(
                         fallbackHeaders = rest.map { it.second },
                         fallbackFormats = rest.map { it.third.first },
                         fallbackDrms = rest.map { it.third.second }
-                    )
+                    ),
+                    eventContext
                 )
             }.onFailure {
                 Toast.makeText(context, "Unable to launch player for $displayTitle.", Toast.LENGTH_SHORT).show()
@@ -758,12 +775,14 @@ fun LiveTvScreen(
         runCatching {
             onPlayLiveChannel(
                 primary.copy(
-                    name = displayTitle,
+                    name = if (eventContext != null) primary.name else displayTitle,
+                    headers = primaryHeadersWithServer,
                     fallbackUrls = allBackups.map { it.first },
                     fallbackHeaders = allBackups.map { it.second },
                     fallbackFormats = allBackups.map { it.third.first },
                     fallbackDrms = allBackups.map { it.third.second }
-                )
+                ),
+                eventContext
             )
         }.onFailure {
             Toast.makeText(context, "Unable to launch player for $displayTitle.", Toast.LENGTH_SHORT).show()
@@ -773,7 +792,8 @@ fun LiveTvScreen(
     fun openChannelPlayback(
         ch: LiveChannel,
         overrideTitle: String? = null,
-        siblingFeeds: List<LiveChannel> = emptyList()
+        siblingFeeds: List<LiveChannel> = emptyList(),
+        eventContext: LiveEventItem? = null
     ) {
         val displayTitle = overrideTitle?.takeIf { it.isNotBlank() } ?: ch.name
         if (ch.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) || ch.streamUrl.isBlank()) {
@@ -791,17 +811,21 @@ fun LiveTvScreen(
                                 launchChannelWithFailover(
                                     primary = nextDirect.copy(logo = ch.logo ?: nextDirect.logo),
                                     siblingFeeds = siblingFeeds.filter { it.streamUrl != nextDirect.streamUrl },
-                                    overrideTitle = displayTitle
+                                    overrideTitle = displayTitle,
+                                    eventContext = eventContext
                                 )
                             } else {
                                 Toast.makeText(context, "Stream offline for $displayTitle. Try another feed.", Toast.LENGTH_SHORT).show()
                             }
                         }
-                        streams.size == 1 -> {
+                        streams.size == 1 || eventContext != null -> {
+                            val primaryResolved = streams.first()
+                            val combinedSiblings = (streams.drop(1) + siblingFeeds).distinctBy { it.streamUrl }
                             launchChannelWithFailover(
-                                primary = streams.first().copy(logo = ch.logo ?: streams.first().logo),
-                                siblingFeeds = siblingFeeds,
-                                overrideTitle = displayTitle
+                                primary = primaryResolved.copy(logo = ch.logo ?: primaryResolved.logo),
+                                siblingFeeds = combinedSiblings,
+                                overrideTitle = displayTitle,
+                                eventContext = eventContext
                             )
                         }
                         else -> {
@@ -821,7 +845,8 @@ fun LiveTvScreen(
             launchChannelWithFailover(
                 primary = ch,
                 siblingFeeds = siblingFeeds,
-                overrideTitle = displayTitle
+                overrideTitle = displayTitle,
+                eventContext = eventContext
             )
         }
     }
@@ -896,39 +921,22 @@ fun LiveTvScreen(
                         preferredAudioCodes,
                         ev.title
                     )
-                    when {
-                        streams.size == 1 -> {
-                            val s = streams.first()
-                            launchChannelWithFailover(
-                                primary = s.copy(logo = ev.imageUrl ?: ev.teamAFlag ?: s.logo),
-                                siblingFeeds = rankedEvChannels,
-                                overrideTitle = ev.title
-                            )
+                    val mergedFeeds = (streams + rankedEvChannels).distinctBy { it.streamUrl }
+                    if (mergedFeeds.isNotEmpty()) {
+                        val firstFeed = mergedFeeds.first()
+                        launchChannelWithFailover(
+                            primary = firstFeed.copy(logo = ev.imageUrl ?: ev.teamAFlag ?: firstFeed.logo),
+                            siblingFeeds = mergedFeeds.drop(1),
+                            overrideTitle = ev.title,
+                            eventContext = ev
+                        )
+                    } else {
+                        val msg = if (ev.status == "upcoming") {
+                            "Match hasn't started yet · Broadcast streams open near kick-off."
+                        } else {
+                            "Broadcast feeds unavailable right now."
                         }
-                        streams.size > 1 -> {
-                            pickerTitle = ev.title
-                            pickerSubtitle = "Verified match feeds (${streams.size} servers)"
-                            pickerPendingSiblings = rankedEvChannels
-                            pickerFeeds = streams
-                        }
-                        rankedEvChannels.isNotEmpty() -> {
-                            if (rankedEvChannels.size == 1) {
-                                openChannelPlayback(rankedEvChannels.first(), overrideTitle = ev.title, siblingFeeds = rankedEvChannels)
-                            } else {
-                                pickerTitle = ev.title
-                                pickerSubtitle = "Select match broadcast feed (${rankedEvChannels.size} available)"
-                                pickerPendingSiblings = emptyList()
-                                pickerFeeds = rankedEvChannels
-                            }
-                        }
-                        else -> {
-                            val msg = if (ev.status == "upcoming") {
-                                "Match hasn't started yet · Broadcast streams open near kick-off."
-                            } else {
-                                "Broadcast feeds unavailable right now."
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 } catch (_: Exception) {
                     Toast.makeText(context, "Failed to load match feeds. Please try again.", Toast.LENGTH_SHORT).show()
@@ -945,17 +953,23 @@ fun LiveTvScreen(
             preferredAudioCodes,
             ev.title
         )
-        if (rankedEvChannels.size > 1) {
-            pickerTitle = ev.title
-            pickerSubtitle = "Select match broadcast feed (${rankedEvChannels.size} available)"
-            pickerPendingSiblings = emptyList()
-            pickerFeeds = rankedEvChannels
-            return
-        }
-
-        val singleCh = rankedEvChannels.firstOrNull()
-        if (singleCh != null) {
-            openChannelPlayback(singleCh, overrideTitle = ev.title, siblingFeeds = rankedEvChannels)
+        if (rankedEvChannels.isNotEmpty()) {
+            val firstDirectOrAny = rankedEvChannels.firstOrNull {
+                it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
+            } ?: rankedEvChannels.first()
+            val siblings = rankedEvChannels.filter { it !== firstDirectOrAny }
+            if (firstDirectOrAny.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) || firstDirectOrAny.streamUrl.isBlank()) {
+                activeLaunchingEvent = ev
+                openChannelPlayback(firstDirectOrAny, overrideTitle = ev.title, siblingFeeds = siblings)
+                activeLaunchingEvent = null
+            } else {
+                launchChannelWithFailover(
+                    primary = firstDirectOrAny,
+                    siblingFeeds = siblings,
+                    overrideTitle = ev.title,
+                    eventContext = ev
+                )
+            }
             return
         }
 
@@ -969,22 +983,21 @@ fun LiveTvScreen(
                         preferredAudioCodes,
                         ev.title
                     )
-                    when {
-                        streams.size == 1 -> launchChannelWithFailover(streams.first(), overrideTitle = ev.title)
-                        streams.size > 1 -> {
-                            pickerTitle = ev.title
-                            pickerSubtitle = "Select match broadcast feed (${streams.size} available)"
-                            pickerPendingSiblings = emptyList()
-                            pickerFeeds = streams
+                    if (streams.isNotEmpty()) {
+                        val firstFeed = streams.first()
+                        launchChannelWithFailover(
+                            primary = firstFeed.copy(logo = ev.imageUrl ?: ev.teamAFlag ?: firstFeed.logo),
+                            siblingFeeds = streams.drop(1),
+                            overrideTitle = ev.title,
+                            eventContext = ev
+                        )
+                    } else {
+                        val msg = if (ev.status == "upcoming") {
+                            "Match hasn't started yet · Broadcast streams open near kick-off."
+                        } else {
+                            "Broadcast feeds unavailable right now."
                         }
-                        else -> {
-                            val msg = if (ev.status == "upcoming") {
-                                "Match hasn't started yet · Broadcast streams open near kick-off."
-                            } else {
-                                "Broadcast feeds unavailable right now."
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 } catch (_: Exception) {
                     Toast.makeText(context, "Failed to load match feeds. Please try again.", Toast.LENGTH_SHORT).show()
@@ -999,12 +1012,13 @@ fun LiveTvScreen(
             onPlayLiveChannel(
                 LiveChannel(
                     id = ev.id,
-                    name = ev.title,
+                    name = ev.league.ifBlank { ev.title },
                     group = ev.category,
                     logo = ev.teamAFlag ?: ev.imageUrl,
                     streamUrl = ev.streamUrl,
                     playlistName = ev.league.ifBlank { "Live Sports" }
-                )
+                ),
+                ev
             )
             return
         }
