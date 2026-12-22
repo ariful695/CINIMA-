@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.378",
-  "latestVersionCode": 378,
+  "latestVersion": "1.2.379",
+  "latestVersionCode": 379,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.378-378/AVOPLAY.apk",
-  "sha256": "2a4c0092944fa19985eb3184140982678085df2beea873789d7c3a4d3695b284",
-  "fileSizeBytes": 21721823,
-  "releaseNotes": "• fix(player): resolve AnimatedVisibility ambiguity in NativePlayerActivity\n• feat(android): import LiveEventItem in MainActivity\n• fix(player): improve fallback stream handling and server naming\n• feat(player): improve live streaming stability and UI layout",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.379-379/AVOPLAY.apk",
+  "sha256": "3657f5245c4623a5d2031ec301abc35221aa4e341ce186797aa0a8150b8812d3",
+  "fileSizeBytes": 21738207,
+  "releaseNotes": "• feat(streaming): optimize stream prebuffering and playback resolution\n• fix(player): resolve AnimatedVisibility ambiguity in NativePlayerActivity\n• feat(android): import LiveEventItem in MainActivity\n• fix(player): improve fallback stream handling and server naming",
   "forceUpdate": false,
-  "updatedAt": "2026-12-22T16:32:28.724Z"
+  "updatedAt": "2026-12-22T17:20:53.470Z"
 }
