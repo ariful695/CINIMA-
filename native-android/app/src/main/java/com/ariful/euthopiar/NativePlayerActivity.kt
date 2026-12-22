@@ -1433,7 +1433,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = uiControlsVisible && uiErrorMsg == null,
                     enter = fadeIn(tween(150)),
                     exit = fadeOut(tween(150)),
