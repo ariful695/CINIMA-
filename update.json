@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.374",
-  "latestVersionCode": 374,
+  "latestVersion": "1.2.378",
+  "latestVersionCode": 378,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.374-374/AVOPLAY.apk",
-  "sha256": "c9a49cf3b8a3a71cef922ffdde89ec3059cc50a74b7ad2fa2bf0c7345e6aae78",
-  "fileSizeBytes": 21689059,
-  "releaseNotes": "• feat(player): add captured stream provider caching and support\n• feat(player): optimize stream switching and lyrics scrolling speed\n• refactor(ui): extract LyricViewportSurface composable",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.378-378/AVOPLAY.apk",
+  "sha256": "2a4c0092944fa19985eb3184140982678085df2beea873789d7c3a4d3695b284",
+  "fileSizeBytes": 21721823,
+  "releaseNotes": "• fix(player): resolve AnimatedVisibility ambiguity in NativePlayerActivity\n• feat(android): import LiveEventItem in MainActivity\n• fix(player): improve fallback stream handling and server naming\n• feat(player): improve live streaming stability and UI layout",
   "forceUpdate": false,
-  "updatedAt": "2026-12-22T13:00:27.247Z"
+  "updatedAt": "2026-12-22T16:32:28.724Z"
 }
