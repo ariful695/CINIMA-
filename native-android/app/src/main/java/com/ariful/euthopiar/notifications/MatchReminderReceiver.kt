@@ -1,5 +1,6 @@
 package com.ariful.euthopiar.notifications
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,9 +8,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.ariful.euthopiar.MainActivity
 import com.ariful.euthopiar.NativePlayerActivity
 import com.ariful.euthopiar.data.AppPreferences
@@ -81,8 +84,12 @@ class MatchReminderReceiver : BroadcastReceiver() {
             .setContentIntent(contentPi)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(requestCodeFor(eventId), notification)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching {
+                NotificationManagerCompat.from(context).notify(requestCodeFor(eventId), notification)
+            }
         }
     }
 
@@ -127,13 +134,14 @@ class MatchReminderReceiver : BroadcastReceiver() {
 
             ensureChannel(context)
             val triggerAtMs = (event.startTimeMs - LEAD_TIME_MS).coerceAtLeast(now + 10_000L)
-            val primaryCh = event.channels.firstOrNull { it.url.isNotBlank() }
+            val primaryCh = event.channels.firstOrNull { it.streamUrl.isNotBlank() }
+            val resolvedStreamUrl = primaryCh?.streamUrl?.takeIf { it.isNotBlank() } ?: event.streamUrl.orEmpty()
 
             val intent = Intent(context, MatchReminderReceiver::class.java).apply {
                 putExtra(EXTRA_EVENT_ID, event.id)
                 putExtra(EXTRA_EVENT_TITLE, event.title.ifBlank { "${event.teamA} vs ${event.teamB}".trim() })
                 putExtra(EXTRA_EVENT_LEAGUE, event.league.ifBlank { event.category })
-                putExtra(EXTRA_STREAM_URL, primaryCh?.url.orEmpty())
+                putExtra(EXTRA_STREAM_URL, resolvedStreamUrl)
                 putExtra(EXTRA_STREAM_FORMAT, primaryCh?.format.orEmpty())
                 putExtra(EXTRA_START_MS, event.startTimeMs)
             }
