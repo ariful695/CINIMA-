@@ -541,7 +541,7 @@ class MusicPlayerController(
     ) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
-            launch {
+            val lyrJob = launch {
                 val loadedLyrics = try {
                     repository.getMusicLyrics(track)
                 } catch (ce: kotlinx.coroutines.CancellationException) {
