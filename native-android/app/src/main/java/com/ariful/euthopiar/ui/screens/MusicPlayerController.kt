@@ -541,13 +541,18 @@ class MusicPlayerController(
     ) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
-            val lyrJob = launch {
-                lyricsData = try {
+            launch {
+                val loadedLyrics = try {
                     repository.getMusicLyrics(track)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (_: Exception) {
                     MusicLyricsData()
                 }
-                lyricsLoading = false
+                if (currentTrack?.id == track.id) {
+                    lyricsData = loadedLyrics
+                    lyricsLoading = false
+                }
             }
 
             val resolved = repository.resolveMusicStream(
@@ -580,6 +585,25 @@ class MusicPlayerController(
                 catalogCache[updatedTrack.id] = updatedTrack
                 if (durationMs <= 0L) {
                     durationMs = updatedTrack.durationSec.toLong() * 1000L
+                }
+                // Re-verify lyrics against the newly discovered real track duration if initial lyrics were empty or duration-mismatched
+                val curLastMs = lyricsData?.lines?.lastOrNull()?.timeMs ?: 0L
+                val realDurMs = updatedTrack.durationSec.toLong() * 1000L
+                val durationLooksWrong = curLastMs > 0L && realDurMs > 0L && kotlin.math.abs(curLastMs - realDurMs) > 25_000L && curLastMs > realDurMs + 15_000L
+                if (lyricsData == null || lyricsData?.lines.isNullOrEmpty() || durationLooksWrong) {
+                    launch {
+                        val verifiedLyrics = try {
+                            repository.getMusicLyrics(updatedTrack)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            MusicLyricsData()
+                        }
+                        if (currentTrack?.id == updatedTrack.id && verifiedLyrics.lines.isNotEmpty()) {
+                            lyricsData = verifiedLyrics
+                            lyricsLoading = false
+                        }
+                    }
                 }
             }
 

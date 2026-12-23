@@ -1115,3 +1115,29 @@ object CuratedCatalog {
         )
     )
 }
+
+data class SkipSegment(
+    val startMs: Long,
+    val endMs: Long,
+    val type: String, // "intro" | "outro" | "recap"
+    val source: String // "AniSkip" | "IntroDB"
+)
+
+data class SkipSegmentsResult(
+    val intro: SkipSegment? = null,
+    val outro: SkipSegment? = null,
+    val recap: SkipSegment? = null
+)
+
+data class OnlineSubtitleOption(
+    val id: String,
+    val fileName: String,
+    val language: String,
+    val languageCode: String,
+    val format: String,
+    val downloadUrl: String,
+    val isGzip: Boolean,
+    val downloads: Int = 0,
+    val rating: String = ""
+)
+

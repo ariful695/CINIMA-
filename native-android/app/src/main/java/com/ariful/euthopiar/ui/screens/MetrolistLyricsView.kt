@@ -290,10 +290,24 @@ fun MetrolistLyricsView(
     var manualHoldUntilMs by remember { mutableLongStateOf(0L) }
     var userScrolledAway by remember { mutableStateOf(false) }
 
-    // Track scroll direction & sequence for Metrolist's staggered cascade wave
+    // Track scroll direction & sequence for Metrolist's subtle cascade wave
     var previousScrollIdx by remember { mutableLongStateOf(-1L) }
     var scrollWaveDirectionDown by remember { mutableStateOf(true) }
     var scrollWaveSeq by remember { mutableLongStateOf(0L) }
+
+    // Reset scroll position immediately when a new song's lyrics load so we never start scrolled down
+    val lyricsIdentity = remember(lyricsLines) {
+        "${lyricsLines.size}:${lyricsLines.firstOrNull()?.text.orEmpty()}:${lyricsLines.lastOrNull()?.timeMs ?: 0L}"
+    }
+    LaunchedEffect(lyricsIdentity) {
+        previousScrollIdx = -1L
+        scrollWaveSeq = 0L
+        manualHoldUntilMs = 0L
+        userScrolledAway = false
+        if (lyricsLines.isNotEmpty() && activeLineIdx <= 0) {
+            runCatching { listState.scrollToItem(0) }
+        }
+    }
 
     // Lock scroll target cleanly to the active line
     val scrollTargetIdx = if (activeLineIdx >= 0) {
@@ -342,11 +356,12 @@ fun MetrolistLyricsView(
             listState.scrollToItem(targetIdx)
             return
         }
-        val anchorY = viewportH * LYRICS_ANCHOR_RATIO
+        val anchorScreenY = viewportH * LYRICS_ANCHOR_RATIO
         val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
         if (visibleItem != null) {
-            val itemCenterY = visibleItem.offset + (visibleItem.size / 2f)
-            val deltaPx = itemCenterY - anchorY
+            val itemCenterScreenY =
+                visibleItem.offset - layoutInfo.viewportStartOffset + (visibleItem.size / 2f)
+            val deltaPx = itemCenterScreenY - anchorScreenY
             if (abs(deltaPx) > 1.5f) {
                 if (emitWave && previousScrollIdx >= 0L && previousScrollIdx.toInt() != targetIdx) {
                     scrollWaveDirectionDown = targetIdx > previousScrollIdx.toInt()
@@ -363,17 +378,15 @@ fun MetrolistLyricsView(
             }
         } else {
             previousScrollIdx = targetIdx.toLong()
-            val estimatedItemH = (viewportH * 0.09f).toInt()
-            val desiredOffset = -(anchorY - estimatedItemH / 2f).toInt()
-            listState.animateScrollToItem(
-                index = targetIdx,
-                scrollOffset = desiredOffset.coerceAtLeast(-(viewportH * 0.45f).toInt())
-            )
+            listState.animateScrollToItem(index = targetIdx, scrollOffset = 0)
             val settledInfo = listState.layoutInfo
+            val settledViewportH = settledInfo.viewportSize.height
             val settledItem = settledInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
-            if (settledItem != null) {
-                val deltaPx = (settledItem.offset + settledItem.size / 2f) - (settledInfo.viewportSize.height * LYRICS_ANCHOR_RATIO)
-                if (abs(deltaPx) > 3f) {
+            if (settledItem != null && settledViewportH > 0) {
+                val itemCenterScreenY =
+                    settledItem.offset - settledInfo.viewportStartOffset + (settledItem.size / 2f)
+                val deltaPx = itemCenterScreenY - (settledViewportH * LYRICS_ANCHOR_RATIO)
+                if (abs(deltaPx) > 2f) {
                     listState.animateScrollBy(
                         value = deltaPx,
                         animationSpec = tween(durationMillis = 320, easing = LyPlusScrollEasing)
@@ -383,7 +396,7 @@ fun MetrolistLyricsView(
         }
     }
 
-    LaunchedEffect(scrollTargetIdx, lyricsLines.size, userScrolledAway) {
+    LaunchedEffect(scrollTargetIdx, lyricsIdentity, userScrolledAway) {
         if (scrollTargetIdx < 0 || lyricsLines.isEmpty()) return@LaunchedEffect
         if (userScrolledAway || SystemClock.elapsedRealtime() < manualHoldUntilMs) return@LaunchedEffect
         try {
@@ -582,12 +595,12 @@ private fun LyricViewportSurface(
                 .background(Color.Black),
             horizontalAlignment = Alignment.CenterHorizontally,
             contentPadding = PaddingValues(
-                top = (maxHeight * LYRICS_ANCHOR_RATIO).coerceAtLeast(112.dp),
-                bottom = (maxHeight * (1f - LYRICS_ANCHOR_RATIO) + 48.dp).coerceAtLeast(220.dp),
+                top = (maxHeight * LYRICS_ANCHOR_RATIO).coerceAtLeast(96.dp),
+                bottom = (maxHeight * (1f - LYRICS_ANCHOR_RATIO) + 72.dp).coerceAtLeast(240.dp),
                 start = 24.dp,
                 end = 24.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(26.dp)
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             itemsIndexed(lyricsLines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
                 val isActive = idx == activeLineIdx
@@ -732,37 +745,46 @@ private fun SyncedLyricRow(
         visibility = if (isActive || !isBg) 1f else 0.7f,
         scale = targetScale
     )
-    val lineLook = remember(line.timeMs) { LineLookState(lineLookTarget) }
+    val lineLook = remember(line.timeMs, line.text) { LineLookState(lineLookTarget) }
     val alphaDurationMs = 750 + staggerDelayMs
     val scaleDurationMs = 800 + staggerDelayMs * 2
     LaunchedEffect(lineLookTarget) {
         lineLook.animateTo(lineLookTarget, alphaDurationMs, scaleDurationMs)
     }
 
-    // Metrolist staggered cascade wave (subtle vertical follow-through using LyPlusSpring)
-    val waveOffsetPx = remember { Animatable(0f) }
-    val waveAmplitudePx = with(density) { 10.dp.toPx() }
+    // Subtle cascade follow-through tuned so it never fights animateScrollBy
+    val waveOffsetPx = remember(line.timeMs, line.text) { Animatable(0f) }
+    val waveAmplitudePx = with(density) { 4.dp.toPx() }
     LaunchedEffect(scrollWaveSeq) {
-        if (scrollWaveSeq <= 0L || userScrolledAway || staggerSteps <= 0) return@LaunchedEffect
+        if (scrollWaveSeq <= 0L) {
+            waveOffsetPx.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (userScrolledAway || staggerSteps <= 0 || distanceFromActive > 6) return@LaunchedEffect
         val dir = if (scrollWaveDirectionDown) 1f else -1f
-        val startOffset = dir * (waveAmplitudePx * (staggerSteps.coerceAtMost(5) / 5f))
-        waveOffsetPx.snapTo(startOffset)
+        val startOffset = dir * (waveAmplitudePx * (staggerSteps.coerceAtMost(4) / 4f))
+        waveOffsetPx.animateTo(
+            targetValue = startOffset,
+            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
+        )
         waveOffsetPx.animateTo(
             targetValue = 0f,
             animationSpec = tween(
-                durationMillis = DefaultScrollSpring.totalMs.roundToInt().coerceAtLeast(180),
-                delayMillis = (staggerDelayMs * 0.55f).roundToInt(),
-                easing = DefaultScrollSpringEasing
+                durationMillis = 420,
+                delayMillis = (staggerDelayMs * 0.35f).roundToInt(),
+                easing = LyPlusScrollEasing
             )
         )
     }
 
     // Active line lift & horizontal slide (Metrolist Apple mode uses subtle lift)
-    val activeLiftAnim = remember { Animatable(if (isActive && animationMode == LyricsAnimationMode.APPLE) 1f else 0f) }
+    val activeLiftAnim = remember(line.timeMs, line.text) {
+        Animatable(if (isActive && animationMode == LyricsAnimationMode.APPLE) 1f else 0f)
+    }
     LaunchedEffect(isActive, animationMode) {
         activeLiftAnim.animateTo(
             targetValue = if (isActive && animationMode == LyricsAnimationMode.APPLE) 1f else 0f,
-            animationSpec = tween(durationMillis = 520, easing = DefaultScrollSpringEasing)
+            animationSpec = tween(durationMillis = 460, easing = LyPlusScrollEasing)
         )
     }
     val liftPx = with(density) { (-2.5f).dp.toPx() } * activeLiftAnim.value
@@ -771,18 +793,18 @@ private fun SyncedLyricRow(
         if (isActive && animationMode == LyricsAnimationMode.SLIDE) 3.dp.toPx() else 0f
     } * activeLiftAnim.value
 
-    // Progressive vertical blur on Android 12+ (Unbounded so zero clipping box!)
+    // Progressive vertical blur on Android 12+ capped smoothly for 60/120fps stability
     val blurRadiusDp = remember(isActive, distanceFromActive, userScrolledAway, isBg) {
         if (isActive || userScrolledAway || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             0.dp
         } else {
             when (distanceFromActive) {
                 0 -> 0.dp
-                1 -> 1.1.dp
-                2 -> 2.4.dp
-                3 -> 4.2.dp
-                4 -> 5.8.dp
-                else -> LYRICS_PROGRESSIVE_BLUR_MAX_DP.dp
+                1 -> 0.7.dp
+                2 -> 1.6.dp
+                3 -> 2.8.dp
+                4 -> 4.0.dp
+                else -> 4.8.dp
             }
         }
     }
@@ -794,7 +816,7 @@ private fun SyncedLyricRow(
     val joiningScript = remember(displayText) { isJoiningScript(displayText) }
 
     // Drive smooth 60/120fps word sweep strictly inside the ACTIVE line only
-    var framePosMs by remember(line.timeMs) { mutableLongStateOf(clockPosMsProvider()) }
+    var framePosMs by remember(line.timeMs, line.text) { mutableLongStateOf(clockPosMsProvider()) }
     LaunchedEffect(useWordSync, isPlaying) {
         if (!useWordSync) return@LaunchedEffect
         framePosMs = clockPosMsProvider()
@@ -865,7 +887,7 @@ private fun SyncedLyricRow(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (useWordSync) {

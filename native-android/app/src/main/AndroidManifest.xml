@@ -68,5 +68,9 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <receiver
+            android:name=".notifications.MatchReminderReceiver"
+            android:exported="false" />
+
     </application>
 </manifest>

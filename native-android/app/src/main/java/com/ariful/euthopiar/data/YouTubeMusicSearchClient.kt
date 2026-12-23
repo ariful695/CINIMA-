@@ -213,6 +213,14 @@ internal object YouTubeMusicSearchClient {
             }
         }
 
+        // 4. Fallback: if WEB_REMIX returned very few songs (missing track issue), query standard YouTube search
+        if (songs.size < 4 && videos.size < 4) {
+            runCatching { searchYouTubeFallback(query) }.getOrDefault(emptyList()).forEach { ytTrack ->
+                if (songs.size < 12) mergeTrack(songs, ytTrack.copy(isVideo = false))
+                mergeTrack(videos, ytTrack.copy(isVideo = true))
+            }
+        }
+
         // Cross-enrich any remaining songs from videos map if same videoId lacks duration
         songs.keys.toList().forEach { id ->
             val song = songs[id] ?: return@forEach
@@ -232,6 +240,57 @@ internal object YouTubeMusicSearchClient {
             artists = artists.values.toList(),
             playlists = playlists.values.toList()
         )
+    }
+
+    private suspend fun searchYouTubeFallback(query: String): List<MusicTrack> {
+        val body = JSONObject()
+            .put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject()
+                        .put("clientName", "WEB")
+                        .put("clientVersion", "2.20250616.01.00")
+                        .put("hl", "en")
+                        .put("gl", "US")
+                )
+            )
+            .put("query", "$query song")
+        val root = request("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body) ?: return emptyList()
+        val renderers = collectObjects(root, "videoRenderer")
+        val out = ArrayList<MusicTrack>()
+        for (r in renderers) {
+            val vid = r.optString("videoId").trim()
+            if (vid.length != 11) continue
+            val title = text(r.optJSONObject("title")).trim()
+            if (title.isBlank()) continue
+            val channel = text(r.optJSONObject("ownerText")).ifBlank { text(r.optJSONObject("longBylineText")) }.trim()
+            val lenStr = text(r.optJSONObject("lengthText")).trim()
+            val durSec = lenStr.split(':').mapNotNull { it.toIntOrNull() }.let { parts ->
+                when (parts.size) {
+                    2 -> parts[0] * 60 + parts[1]
+                    3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                    else -> 0
+                }
+            }
+            // Skip shorts/clips (< 35s) and long compilations/mixes (> 12m) for song searches
+            if (durSec in 1..34 || durSec > 720) continue
+            val thumbs = r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            val cover = if (thumbs != null && thumbs.length() > 0) bestThumbnailUrl(thumbs) else ""
+            out.add(
+                MusicTrack(
+                    id = vid,
+                    title = title,
+                    artist = channel.removeSuffix(" - Topic").ifBlank { "YouTube" },
+                    durationSec = durSec,
+                    durationFormatted = formatDuration(durSec),
+                    coverUrl = cover,
+                    isVideo = true
+                )
+            )
+            if (out.size >= 10) break
+        }
+        return out
     }
 
     private fun mergePair(primary: MusicTrack, secondary: MusicTrack): MusicTrack {
@@ -320,8 +379,8 @@ internal object YouTubeMusicSearchClient {
             ?.let(::text).orEmpty()
         val combinedSubtitle = listOf(subtitle, extraColumnText).filter { it.isNotBlank() }.joinToString(" • ")
 
-        val videoId = findString(renderer, "videoId")
-        val browseId = findString(renderer, "browseId")
+        val videoId = extractPrimaryVideoId(renderer)
+        val browseId = extractPrimaryBrowseId(renderer)
         val image = thumbnail(renderer)
         val runs = subtitleObject?.optJSONArray("runs")
         val artistRun = findArtistRun(runs)
@@ -381,8 +440,8 @@ internal object YouTubeMusicSearchClient {
     private fun parseTwoRow(renderer: JSONObject): ParsedMusic? {
         val title = text(renderer.optJSONObject("title"))
         val subtitle = text(renderer.optJSONObject("subtitle"))
-        val videoId = findString(renderer, "videoId")
-        val browseId = findString(renderer, "browseId")
+        val videoId = extractPrimaryVideoId(renderer)
+        val browseId = extractPrimaryBrowseId(renderer)
         if (title.isBlank()) return null
         val image = thumbnail(renderer)
         if (videoId.isNotBlank()) {
@@ -415,8 +474,8 @@ internal object YouTubeMusicSearchClient {
         val title = text(card.optJSONObject("title"))
         val subtitleObj = card.optJSONObject("subtitle")
         val subtitle = text(subtitleObj)
-        val browseId = findString(card, "browseId")
-        val videoId = findString(card, "videoId")
+        val browseId = extractPrimaryBrowseId(card)
+        val videoId = extractPrimaryVideoId(card)
         val image = thumbnail(card)
         if (title.isBlank()) return null
         val runs = subtitleObj?.optJSONArray("runs")
@@ -614,6 +673,64 @@ internal object YouTubeMusicSearchClient {
             ?.optString("url")
             .orEmpty()
         return ArtworkUrlUtils.upgradeYtmArtworkUrl(raw)
+    }
+
+    /**
+     * Extracts ONLY the item's own playable videoId (never from nested menu/radio/share objects).
+     * Fixes the bug where Artist/Album rows or songs picked up an unrelated nested videoId.
+     */
+    private fun extractPrimaryVideoId(renderer: JSONObject): String {
+        fun cleanId(raw: String?): String =
+            raw?.trim()?.takeIf { it.isNotBlank() && it != "null" && it.length == 11 }.orEmpty()
+
+        // 1. Direct playlistItemData.videoId (most authoritative on YouTube Music song rows)
+        cleanId(renderer.optJSONObject("playlistItemData")?.optString("videoId")).takeIf { it.isNotEmpty() }?.let { return it }
+
+        // 2. Card / row tap endpoint (skip browseEndpoint so Artist/Album cards never become songs)
+        cleanId(renderer.optJSONObject("onTap")?.optJSONObject("watchEndpoint")?.optString("videoId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+        cleanId(renderer.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+        cleanId(renderer.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
+            ?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+
+        // 3. First flex column title link
+        cleanId(renderer.optJSONArray("flexColumns")?.optJSONObject(0)
+            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+            ?.optJSONObject("text")?.optJSONArray("runs")?.optJSONObject(0)
+            ?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+
+        // 4. Thumbnail play overlay button (only direct watchEndpoint, NOT watchPlaylistEndpoint)
+        cleanId(renderer.optJSONObject("overlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
+            ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
+            ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+        cleanId(renderer.optJSONObject("thumbnailOverlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
+            ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
+            ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+
+        return ""
+    }
+
+    /** Extracts ONLY the item's own browseId (never nested menu/artist chip browseIds). */
+    private fun extractPrimaryBrowseId(renderer: JSONObject): String {
+        fun clean(raw: String?): String = raw?.trim()?.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+        clean(renderer.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+        clean(renderer.optJSONObject("onTap")?.optJSONObject("browseEndpoint")?.optString("browseId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+        clean(renderer.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
+            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+        clean(renderer.optJSONArray("flexColumns")?.optJSONObject(0)
+            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+            ?.optJSONObject("text")?.optJSONArray("runs")?.optJSONObject(0)
+            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId"))
+            .takeIf { it.isNotEmpty() }?.let { return it }
+        return ""
     }
 
     private fun findString(root: Any?, key: String): String {

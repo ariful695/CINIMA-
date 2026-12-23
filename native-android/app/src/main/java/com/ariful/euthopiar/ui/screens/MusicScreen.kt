@@ -198,6 +198,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.ariful.euthopiar.audio.AudioFxManager
+import com.ariful.euthopiar.audio.SharedAudioFxPanel
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.DownloadedMusicTrack
 import com.ariful.euthopiar.data.FlixMusicDiscover
@@ -3227,6 +3229,12 @@ fun MusicNowPlayingSheet(
                                             )
                                         }
                                     }
+
+                                    // Shared 200% Volume Booster & 5-Band Equalizer
+                                    SharedAudioFxPanel(
+                                        context = context,
+                                        accentColor = palette.accentContainer
+                                    )
                                 }
                             }
 

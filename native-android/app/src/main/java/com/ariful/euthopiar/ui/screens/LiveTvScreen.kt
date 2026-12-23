@@ -1,8 +1,14 @@
 package com.ariful.euthopiar.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -73,6 +79,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -591,6 +599,53 @@ fun LiveTvScreen(
 
     var resolvingChannelId by remember { mutableStateOf<String?>(null) }
     var resolvingEventId by remember { mutableStateOf<String?>(null) }
+    var remindedMatchIds by remember(prefs) { mutableStateOf(prefs.getRemindedMatchIds()) }
+    var pendingReminderEvent by remember { mutableStateOf<LiveEventItem?>(null) }
+
+    fun toggleMatchReminder(ev: LiveEventItem) {
+        val alreadySet = ev.id in remindedMatchIds
+        if (alreadySet) {
+            com.ariful.euthopiar.notifications.MatchReminderReceiver.cancelReminder(context, ev.id)
+            remindedMatchIds = prefs.removeRemindedMatchId(ev.id)
+            Toast.makeText(context, "Kickoff reminder removed", Toast.LENGTH_SHORT).show()
+        } else {
+            val triggerAt = com.ariful.euthopiar.notifications.MatchReminderReceiver.scheduleReminder(context, ev)
+            if (triggerAt != null) {
+                remindedMatchIds = prefs.addRemindedMatchId(ev.id)
+                val timeStr = formatClockTime(triggerAt)
+                Toast.makeText(context, "Reminder set for $timeStr (10 min before start)", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Match starts too soon or has no start time", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val ev = pendingReminderEvent
+        pendingReminderEvent = null
+        if (granted && ev != null) {
+            toggleMatchReminder(ev)
+        } else if (!granted && ev != null) {
+            Toast.makeText(context, "Enable notifications to receive kickoff alerts", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun requestToggleMatchReminder(ev: LiveEventItem) {
+        if (ev.id in remindedMatchIds) {
+            toggleMatchReminder(ev)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingReminderEvent = ev
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            toggleMatchReminder(ev)
+        }
+    }
     var pickerTitle by remember { mutableStateOf("") }
     var pickerSubtitle by remember { mutableStateOf("") }
     var pickerFeeds by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
@@ -2007,6 +2062,8 @@ fun LiveTvScreen(
                                         nowMs = nowMs,
                                         resolving = resolvingEventId == ev.id,
                                         serverBase = serverBase,
+                                        isReminded = ev.id in remindedMatchIds,
+                                        onToggleReminder = { requestToggleMatchReminder(ev) },
                                         onWatch = { openEventPlayback(ev) }
                                     )
                                 }
@@ -3490,6 +3547,8 @@ private fun LiveEventMatchCard(
     nowMs: Long,
     resolving: Boolean,
     serverBase: String,
+    isReminded: Boolean = false,
+    onToggleReminder: (() -> Unit)? = null,
     onWatch: () -> Unit
 ) {
     val (tapMod, pressed) = rememberLiveTapState(onClick = onWatch, pressedScale = 0.985f)
@@ -3619,6 +3678,28 @@ private fun LiveEventMatchCard(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.7.sp
                     )
+                }
+                if (event.status == "upcoming" && event.startTimeMs > nowMs && onToggleReminder != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (isReminded) Color(0xFF3B82F6).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f))
+                            .border(
+                                1.dp,
+                                if (isReminded) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.18f),
+                                CircleShape
+                            )
+                            .clickable { onToggleReminder() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isReminded) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                            contentDescription = if (isReminded) "Remove match reminder" else "Remind me 10 min before kickoff",
+                            tint = if (isReminded) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
         }

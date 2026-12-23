@@ -583,10 +583,54 @@ internal object YouTubePlayerExtractor {
         val query = listOf(cleanTitle, cleanArtist).filter { it.isNotBlank() }.joinToString(" ")
         if (query.isBlank()) return null
 
+        val normTargetTitle = cleanTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val normTargetArtist = cleanArtist.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val wantFull = "${track.title} ${track.artist}".lowercase()
+        val badTerms = listOf(
+            "karaoke", "instrumental", "cover", "nightcore", "slowed", "reverb",
+            "8d audio", "sped up", "ringtone", "tribute", "chipmunk", "bass boosted", "reaction"
+        )
+        val titleTokens = normTargetTitle.split(' ').filter { it.length > 1 }
+
+        fun scoreCandidate(c: MusicTrack): Int {
+            val ct = c.title.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+            val ca = c.artist.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+            val full = "$ct $ca"
+            var score = 0
+            if (normTargetTitle.isNotBlank() && ct == normTargetTitle) score += 100
+            else if (normTargetTitle.isNotBlank() && ct.contains(normTargetTitle)) score += 70
+            else if (titleTokens.isNotEmpty()) {
+                val matched = titleTokens.count { full.contains(it) }
+                score += (matched * 60) / titleTokens.size
+            }
+            if (normTargetArtist.isNotBlank() && (ca.contains(normTargetArtist) || ct.contains(normTargetArtist))) {
+                score += 45
+            }
+            if (track.durationSec > 30 && c.durationSec > 30) {
+                val diff = kotlin.math.abs(track.durationSec - c.durationSec)
+                score += when {
+                    diff <= 4 -> 35
+                    diff <= 12 -> 20
+                    diff <= 25 -> 5
+                    diff > 60 -> -55
+                    else -> -20
+                }
+            }
+            if (!c.isVideo) score += 12
+            for (bad in badTerms) {
+                if (full.contains(bad) && !wantFull.contains(bad)) score -= 90
+            }
+            return score
+        }
+
         val candidateIds = LinkedHashSet<String>()
         runCatching { YouTubeMusicSearchClient.search(query) }.getOrNull()?.let { payload ->
-            val preferredList = if (track.isVideo) payload.videos + payload.songs else payload.songs + payload.videos
-            preferredList.forEach { candidate ->
+            val pool = (if (track.isVideo) payload.videos + payload.songs else payload.songs + payload.videos)
+                .distinctBy { it.id }
+            val ranked = pool.map { it to scoreCandidate(it) }
+                .filter { it.second >= 25 }
+                .sortedByDescending { it.second }
+            ranked.forEach { (candidate, _) ->
                 extractVideoId(candidate.id)?.let(candidateIds::add)
             }
         }
@@ -594,7 +638,7 @@ internal object YouTubePlayerExtractor {
             searchYouTubeHtmlVideoIds(query).forEach(candidateIds::add)
         }
 
-        for (candidateId in candidateIds.take(3)) {
+        for (candidateId in candidateIds.take(4)) {
             val stream = resolveDirectAudio(candidateId, audioQuality, track.isVideo, forceRefresh)
             if (stream != null) return stream
         }

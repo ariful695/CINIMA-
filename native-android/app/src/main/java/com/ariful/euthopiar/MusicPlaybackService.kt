@@ -74,6 +74,15 @@ class MusicPlaybackService : MediaSessionService() {
             .build()
 
         audioSessionId = exoPlayer.audioSessionId
+        com.ariful.euthopiar.audio.AudioFxManager.attach(this, audioSessionId)
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(newSessionId: Int) {
+                if (newSessionId > 0) {
+                    audioSessionId = newSessionId
+                    com.ariful.euthopiar.audio.AudioFxManager.attach(this@MusicPlaybackService, newSessionId)
+                }
+            }
+        })
 
         val forwardingPlayer = object : ForwardingPlayer(exoPlayer) {
             override fun isCommandAvailable(command: Int): Boolean {
@@ -143,6 +152,7 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        com.ariful.euthopiar.audio.AudioFxManager.detachIfSession(audioSessionId)
         mediaSession?.run {
             player.release()
             release()

@@ -1280,4 +1280,57 @@ class AppPreferences(context: Context) {
             prefs.edit().putLong("lyrics_offset_$trackId", clamped).apply()
         }
     }
+
+    // ==================== MATCH KICKOFF REMINDERS ====================
+
+    fun getRemindedMatchIds(): Set<String> =
+        prefs.getStringSet("reminded_match_ids", emptySet())?.toSet() ?: emptySet()
+
+    fun addRemindedMatchId(eventId: String): Set<String> {
+        if (eventId.isBlank()) return getRemindedMatchIds()
+        val next = getRemindedMatchIds() + eventId
+        prefs.edit().putStringSet("reminded_match_ids", next).apply()
+        return next
+    }
+
+    fun removeRemindedMatchId(eventId: String): Set<String> {
+        if (eventId.isBlank()) return getRemindedMatchIds()
+        val next = getRemindedMatchIds() - eventId
+        prefs.edit().putStringSet("reminded_match_ids", next).apply()
+        return next
+    }
+
+    // ==================== SHARED AUDIO BOOST & EQUALIZER ====================
+
+    fun getAudioBoostPercent(): Int =
+        prefs.getInt("setting_audio_boost_pct", 100).coerceIn(100, 200)
+
+    fun setAudioBoostPercent(percent: Int) {
+        prefs.edit().putInt("setting_audio_boost_pct", percent.coerceIn(100, 200)).apply()
+    }
+
+    fun getEqEnabled(): Boolean =
+        prefs.getBoolean("setting_eq_enabled", false)
+
+    fun setEqEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("setting_eq_enabled", enabled).apply()
+    }
+
+    fun getEqPreset(): String =
+        prefs.getString("setting_eq_preset", "Flat") ?: "Flat"
+
+    fun setEqPreset(preset: String) {
+        prefs.edit().putString("setting_eq_preset", preset).apply()
+    }
+
+    fun getEqBandLevels(): List<Int> {
+        val raw = prefs.getString("setting_eq_bands_csv", null) ?: return List(5) { 0 }
+        val parsed = raw.split(',').mapNotNull { it.trim().toIntOrNull() }
+        return if (parsed.size == 5) parsed else List(5) { 0 }
+    }
+
+    fun setEqBandLevels(levels: List<Int>) {
+        val csv = (0 until 5).joinToString(",") { levels.getOrElse(it) { 0 }.coerceIn(-1200, 1200).toString() }
+        prefs.edit().putString("setting_eq_bands_csv", csv).apply()
+    }
 }

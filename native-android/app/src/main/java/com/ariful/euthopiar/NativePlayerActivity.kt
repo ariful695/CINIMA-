@@ -2,6 +2,7 @@ package com.ariful.euthopiar
 
 import android.app.DownloadManager
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
@@ -39,7 +40,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,6 +95,7 @@ import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -100,6 +104,8 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
@@ -189,8 +195,13 @@ import com.ariful.euthopiar.data.LiveEventItem
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
+import com.ariful.euthopiar.audio.AudioFxManager
+import com.ariful.euthopiar.audio.SharedAudioFxPanel
 import com.ariful.euthopiar.data.LiveDrmConfig
 import com.ariful.euthopiar.data.MediaType
+import com.ariful.euthopiar.data.OnlineSubtitleOption
+import com.ariful.euthopiar.data.SkipSegment
+import com.ariful.euthopiar.data.SkipSegmentsResult
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.player.DisguisedHlsDataSource
 import com.ariful.euthopiar.player.MasqueradedMimeDataSource
@@ -380,7 +391,33 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiErrorMsg by mutableStateOf<String?>(null)
     private var uiFailoverMsg by mutableStateOf<String?>(null)
     private var uiShowSkipIntro by mutableStateOf(false)
+    private var uiSkipPillLabel by mutableStateOf("Skip Intro")
+    private var uiSkipPillSource by mutableStateOf("")
+    private var uiSkipTargetMs by mutableLongStateOf(0L)
     private var skipIntroDismissed = false
+    private var skipOutroDismissed = false
+    private var autoSkippedIntroOnce = false
+    private var skipSegments by mutableStateOf(SkipSegmentsResult())
+    private var activeSkipSegment: SkipSegment? = null
+
+    // In-player Next Episode 10-second Auto-Countdown state
+    private var uiShowNextEpCard by mutableStateOf(false)
+    private var uiNextEpCountdownSec by mutableIntStateOf(10)
+    private var nextEpCancelled = false
+    private var nextEpLaunched = false
+    private var nextEpCountdownAccumMs = 0L
+    private var lastTickerElapsedMs = 0L
+
+    // Subtitle Sync Delay & Online Subtitle Search state
+    private var uiSubtitleDelayMs by mutableLongStateOf(0L)
+    private var activeOnlineSubtitleText: String? = null
+    private var activeOnlineSubtitleLabel: String? = null
+    private var activeOnlineSubtitleLang: String = "en"
+    private var activeOnlineSubtitleFormat: String = "srt"
+    private var uiOnlineSubResults by mutableStateOf<List<OnlineSubtitleOption>>(emptyList())
+    private var uiOnlineSubSearching by mutableStateOf(false)
+    private var uiOnlineSubSearchedOnce by mutableStateOf(false)
+    private var uiOnlineSubLoadingId by mutableStateOf<String?>(null)
 
     private var uiP2pVisible by mutableStateOf(false)
     private var uiP2pProgress by mutableFloatStateOf(0.08f)
@@ -555,15 +592,86 @@ class NativePlayerActivity : AppCompatActivity() {
                     uiIsPlaying = active.isPlaying
                     uiThroughputKbps = StreamingPlaybackCacheManager.currentThroughputKbps
                     val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
-                    val introSec = prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240) * 1_000L
-                    val outroSec = prefs.getSettingInt("outro_duration_sec", 30).coerceIn(10, 120) * 1_000L
-                    val inIntroWindow = uiCurrentPosMs in 20_000L..(20_000L + introSec + 45_000L)
-                    val inOutroWindow = uiDurationMs > 300_000L && uiCurrentPosMs >= (uiDurationMs - outroSec - 15_000L)
-                    uiShowSkipIntro = prefs.getSettingBoolean("auto_skip_intro", false) &&
-                        isEpisode &&
-                        !skipIntroDismissed &&
+                    val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                    val deltaMs = if (lastTickerElapsedMs > 0L) (nowElapsed - lastTickerElapsedMs).coerceIn(0L, 1_500L) else 0L
+                    lastTickerElapsedMs = nowElapsed
+
+                    // Real AniSkip / IntroDB skip segment detection (with fallback to user offsets only if API returned nothing)
+                    val realIntro = skipSegments.intro
+                    val realOutro = skipSegments.outro
+                    val realRecap = skipSegments.recap
+                    val autoSkipOn = prefs.getSettingBoolean("auto_skip_intro", false)
+
+                    val matchedSeg: SkipSegment? = when {
+                        !isEpisode || uiPipMode -> null
+                        realIntro != null && !skipIntroDismissed && uiCurrentPosMs in realIntro.startMs..(realIntro.endMs - 1_500L) -> realIntro
+                        realRecap != null && !skipIntroDismissed && uiCurrentPosMs in realRecap.startMs..(realRecap.endMs - 1_500L) -> realRecap
+                        realOutro != null && !skipOutroDismissed && uiCurrentPosMs in realOutro.startMs..(realOutro.endMs - 1_500L) -> realOutro
+                        else -> null
+                    }
+                    if (matchedSeg != null) {
+                        activeSkipSegment = matchedSeg
+                        uiSkipTargetMs = matchedSeg.endMs
+                        uiSkipPillSource = matchedSeg.source
+                        uiSkipPillLabel = when (matchedSeg.type) {
+                            "outro" -> "Skip Outro"
+                            "recap" -> "Skip Recap"
+                            else -> "Skip Intro"
+                        }
+                        if (autoSkipOn && matchedSeg.type == "intro" && !autoSkippedIntroOnce) {
+                            autoSkippedIntroOnce = true
+                            skipIntroDismissed = true
+                            uiShowSkipIntro = false
+                            performSeekToPositionMs(matchedSeg.endMs)
+                        } else {
+                            uiShowSkipIntro = true
+                        }
+                    } else {
+                        val introSec = prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240) * 1_000L
+                        val inFallbackIntro = realIntro == null && isEpisode && !skipIntroDismissed && !uiPipMode &&
+                            uiCurrentPosMs in 20_000L..(20_000L + introSec + 25_000L)
+                        if (autoSkipOn && inFallbackIntro) {
+                            activeSkipSegment = null
+                            uiSkipPillLabel = "Skip Intro"
+                            uiSkipPillSource = ""
+                            uiSkipTargetMs = 20_000L + introSec
+                            uiShowSkipIntro = true
+                        } else {
+                            activeSkipSegment = null
+                            uiShowSkipIntro = false
+                        }
+                    }
+
+                    // In-player 10-second Next Episode Auto-Countdown card near end of TV/anime episode
+                    val remainingMs = if (uiDurationMs > 0L) (uiDurationMs - uiCurrentPosMs).coerceAtLeast(0L) else Long.MAX_VALUE
+                    val inNextWindow = isEpisode &&
                         !uiPipMode &&
-                        (inIntroWindow || inOutroWindow)
+                        !nextEpCancelled &&
+                        !nextEpLaunched &&
+                        uiDurationMs > 180_000L &&
+                        ((realOutro != null && uiCurrentPosMs >= realOutro.startMs) || remainingMs <= 16_000L)
+                    if (inNextWindow) {
+                        if (!uiShowNextEpCard) {
+                            uiShowNextEpCard = true
+                            uiNextEpCountdownSec = 10
+                            nextEpCountdownAccumMs = 0L
+                        } else if (active.isPlaying) {
+                            nextEpCountdownAccumMs += deltaMs
+                            if (nextEpCountdownAccumMs >= 1_000L) {
+                                val dec = (nextEpCountdownAccumMs / 1_000L).toInt()
+                                nextEpCountdownAccumMs -= dec * 1_000L
+                                val nextSec = (uiNextEpCountdownSec - dec).coerceAtLeast(0)
+                                uiNextEpCountdownSec = nextSec
+                                if (nextSec == 0) {
+                                    launchNextEpisode()
+                                }
+                            }
+                        }
+                    } else if (uiShowNextEpCard && remainingMs > 25_000L && (realOutro == null || uiCurrentPosMs < realOutro.startMs - 5_000L)) {
+                        uiShowNextEpCard = false
+                        uiNextEpCountdownSec = 10
+                        nextEpCountdownAccumMs = 0L
+                    }
                 }
                 uiHandler.postDelayed(this, 350L)
             }
@@ -768,6 +876,9 @@ class NativePlayerActivity : AppCompatActivity() {
             initPlayer()
             // Do NOT flood the network/Render with a full mirror rescan at t=0ms on manual selection or cached return!
             // Quiet backup discovery runs after STATE_READY if fewer than 3 backups exist, or immediately if playback fails.
+        }
+        if (!isLive && episodeNumber > 0 && seasonNumber > 0) {
+            loadSkipSegmentsAsync()
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -2821,9 +2932,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 )
             }
 
-            // Skip Intro Smoked Glass Orb/Pill
+            // Skip Intro / Outro Smoked Glass Pill (powered by AniSkip + IntroDB)
             AnimatedVisibility(
-                visible = uiShowSkipIntro && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
+                visible = uiShowSkipIntro && !uiShowNextEpCard && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
                 enter = fadeIn(tween(200)),
                 exit = fadeOut(tween(160)),
                 modifier = Modifier
@@ -2843,16 +2954,117 @@ class NativePlayerActivity : AppCompatActivity() {
                         .clickable {
                             if (player == null) return@clickable
                             val dur = effectiveSeekDurationMs()
-                            val skipSec = prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240)
-                            val req = currentPlaybackPositionMs() + skipSec * 1_000L
+                            val seg = activeSkipSegment
+                            val req = if (seg != null && seg.endMs > 0L) {
+                                seg.endMs
+                            } else if (uiSkipTargetMs > 0L) {
+                                uiSkipTargetMs
+                            } else {
+                                currentPlaybackPositionMs() + prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240) * 1_000L
+                            }
                             val target = if (dur > 0L) req.coerceAtMost(dur) else req
                             performSeekToPositionMs(target)
-                            skipIntroDismissed = true
+                            if (seg?.type == "outro") skipOutroDismissed = true else skipIntroDismissed = true
                             uiShowSkipIntro = false
                         }
                         .padding(horizontal = 16.dp, vertical = 9.dp)
                 ) {
-                    Text("Skip Intro", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (uiSkipPillSource.isNotBlank()) "$uiSkipPillLabel · $uiSkipPillSource" else uiSkipPillLabel,
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // Sleek 10-second Next Episode Auto-Countdown Card
+            AnimatedVisibility(
+                visible = uiShowNextEpCard && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
+                enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 2 },
+                exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 104.dp)
+            ) {
+                val nextEpNum = episodeNumber + 1
+                val progress = ((10 - uiNextEpCountdownSec).coerceIn(0, 10) / 10f)
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 246.dp, max = 290.dp)
+                        .frostedGlass(
+                            shape = RoundedCornerShape(18.dp),
+                            baseTint = PlayerGlassColors.GlassDrawer,
+                            sheenTopAlpha = 0.14f,
+                            borderAlpha = 0.30f,
+                            highlighted = true
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "NEXT EPISODE IN ${uiNextEpCountdownSec}s",
+                                color = Color(0xFF93C5FD),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp
+                            )
+                            Text(
+                                text = "S${seasonNumber}E$nextEpNum · $mediaTitle",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = Color(0xFF60A5FA),
+                        trackColor = Color.White.copy(alpha = 0.18f)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassPillButton(
+                            label = "Cancel",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                nextEpCancelled = true
+                                uiShowNextEpCard = false
+                            }
+                        )
+                        GlassPillButton(
+                            label = "Play Now",
+                            highlighted = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = { launchNextEpisode() }
+                        )
+                    }
                 }
             }
 
@@ -3383,7 +3595,8 @@ class NativePlayerActivity : AppCompatActivity() {
             "servers" -> "Servers"
             "speed" -> "Playback Speed"
             "quality" -> "Video Quality"
-            "audio" -> "Audio"
+            "audio" -> "Audio & Equalizer"
+            "audioFx" -> "Boost & Equalizer"
             "subtitles" -> "Subtitles"
             "subtitleStyle" -> "Caption Style"
             else -> "Options"
@@ -3637,6 +3850,16 @@ class NativePlayerActivity : AppCompatActivity() {
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            item {
+                                val boostNow = AudioFxManager.boostPercent
+                                val eqNow = AudioFxManager.eqEnabled
+                                GlassOptionRow(
+                                    title = "Audio Boost & Equalizer",
+                                    subtitle = "Boost: ${boostNow}% · EQ: ${if (eqNow) AudioFxManager.eqPreset else "Off"}",
+                                    selected = boostNow > 100 || eqNow,
+                                    onClick = { uiActiveSheet = "audioFx" }
+                                )
+                            }
                             itemsIndexed(unifiedLanguages) { _, langOpt ->
                                 val isSelected = if (langOpt.code.isBlank()) {
                                     prefLang.isBlank() && tracks.none { it.selected }
@@ -3656,14 +3879,133 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     }
 
+                    "audioFx" -> {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SharedAudioFxPanel(
+                                context = this@NativePlayerActivity,
+                                accentColor = Color(0xFF60A5FA)
+                            )
+                        }
+                    }
+
                     "subtitles" -> {
                         val tracks = extractTrackOptions(C.TRACK_TYPE_TEXT)
                         val isOff = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true ||
                             tracks.none { it.selected }
+                        val delayLabel = if (uiSubtitleDelayMs == 0L) "0.0s" else "%+.1fs".format(uiSubtitleDelayMs / 1000f)
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            // Subtitle Sync Controls (-0.5s / +0.5s / Reset)
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Subtitle Sync", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = delayLabel,
+                                            color = if (uiSubtitleDelayMs != 0L) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.72f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        GlassPillButton(
+                                            label = "-0.5s",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { adjustSubtitleDelay(-500L) }
+                                        )
+                                        GlassPillButton(
+                                            label = "Reset",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { adjustSubtitleDelay(0L, reset = true) }
+                                        )
+                                        GlassPillButton(
+                                            label = "+0.5s",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { adjustSubtitleDelay(500L) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Online Subtitle Search (OpenSubtitles REST — zero key)
+                            item {
+                                GlassPillButton(
+                                    label = if (uiOnlineSubSearching) "Searching OpenSubtitles..." else "Search Online Subtitles",
+                                    highlighted = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        if (!uiOnlineSubSearching) searchOnlineSubtitlesNow()
+                                    }
+                                )
+                            }
+
+                            if (uiOnlineSubResults.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "ONLINE RESULTS (${uiOnlineSubResults.size})",
+                                        color = Color(0xFF93C5FD),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.8.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                itemsIndexed(uiOnlineSubResults) { _, opt ->
+                                    val isLoadingThis = uiOnlineSubLoadingId == opt.id
+                                    GlassOptionRow(
+                                        title = if (isLoadingThis) "Loading ${opt.language}..." else opt.fileName,
+                                        subtitle = "${opt.language} · ${opt.format.uppercase()} · ${opt.downloads} DL",
+                                        selected = activeOnlineSubtitleLabel == opt.fileName,
+                                        onClick = {
+                                            if (uiOnlineSubLoadingId == null) {
+                                                loadOnlineSubtitleOption(opt)
+                                            }
+                                        }
+                                    )
+                                }
+                            } else if (uiOnlineSubSearchedOnce && !uiOnlineSubSearching) {
+                                item {
+                                    Text(
+                                        text = "No matching online subtitles found.",
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
+
+                            item {
+                                Text(
+                                    text = "PLAYER TRACKS",
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
                             item {
                                 GlassOptionRow(
                                     title = "Off",
@@ -5095,10 +5437,17 @@ class NativePlayerActivity : AppCompatActivity() {
 
         player = exo
         playerView.player = exo
+        AudioFxManager.attach(this, exo.audioSessionId)
         uiHandler.removeCallbacks(telemetryTicker)
         uiHandler.post(telemetryTicker)
 
         exo.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId > 0) {
+                    AudioFxManager.attach(this@NativePlayerActivity, audioSessionId)
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 uiIsPlaying = isPlaying
             }
@@ -6636,6 +6985,165 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadSkipSegmentsAsync() {
+        lifecycleScope.launch {
+            val isAnime = mediaTitle.contains("anime", ignoreCase = true) ||
+                primaryProviderName.contains("ani", ignoreCase = true) ||
+                primaryProviderName.contains("crunchy", ignoreCase = true) ||
+                primaryProviderName.contains("hianime", ignoreCase = true) ||
+                primaryProviderName.contains("gogo", ignoreCase = true) ||
+                primaryProviderName.contains("zoro", ignoreCase = true)
+            val durSec = (knownStreamDurationMs / 1000L).toInt().takeIf { it > 60 } ?: 0
+            val result = runCatching {
+                AvoRepository(prefs).fetchSkipSegments(
+                    title = mediaTitle,
+                    isAnime = isAnime,
+                    season = seasonNumber.coerceAtLeast(1),
+                    episode = episodeNumber,
+                    durationSec = durSec,
+                    imdbId = mediaImdbId
+                )
+            }.getOrDefault(SkipSegmentsResult())
+            skipSegments = result
+        }
+    }
+
+    private fun launchNextEpisode() {
+        if (nextEpLaunched || episodeNumber <= 0 || seasonNumber <= 0) return
+        nextEpLaunched = true
+        uiShowNextEpCard = false
+        saveCurrentProgress()
+        val nextEp = episodeNumber + 1
+        val nextIntent = Intent(this, NativePlayerActivity::class.java).apply {
+            putExtra("EXTRA_MEDIA_ID", mediaId)
+            putExtra("EXTRA_MEDIA_TYPE", mediaTypeRaw)
+            putExtra("EXTRA_MEDIA_TITLE", mediaTitle)
+            putExtra("EXTRA_TITLE", "$mediaTitle · S${seasonNumber}E$nextEp")
+            putExtra("EXTRA_IMDB_ID", mediaImdbId)
+            putExtra("EXTRA_RELEASE_DATE", mediaReleaseDate)
+            putExtra("EXTRA_POSTER_PATH", posterPath)
+            putExtra("EXTRA_BACKDROP_PATH", backdropPath)
+            putExtra("EXTRA_SEASON_NUM", seasonNumber)
+            putExtra("EXTRA_EPISODE_NUM", nextEp)
+            putExtra("EXTRA_PROVIDER_DISCOVERY", true)
+            putExtra("EXTRA_PREFERRED_QUALITY", uiPreferredQualityPref)
+        }
+        startActivity(nextIntent)
+        finish()
+    }
+
+    private fun searchOnlineSubtitlesNow() {
+        uiOnlineSubSearching = true
+        uiOnlineSubSearchedOnce = true
+        lifecycleScope.launch {
+            val langIso = when (prefs.getPreferredAudioLanguages().firstOrNull()?.lowercase(Locale.ROOT)) {
+                "hi", "hindi" -> "hin"
+                "bn", "bengali", "bangla" -> "ben"
+                "es", "spanish" -> "spa"
+                "fr", "french" -> "fre"
+                "ar", "arabic" -> "ara"
+                else -> "eng"
+            }
+            val found = runCatching {
+                AvoRepository(prefs).searchOnlineSubtitles(
+                    imdbId = mediaImdbId,
+                    mediaType = MediaType.from(mediaTypeRaw),
+                    season = seasonNumber,
+                    episode = episodeNumber,
+                    title = mediaTitle,
+                    languageIso = langIso
+                )
+            }.getOrDefault(emptyList())
+            uiOnlineSubResults = found
+            uiOnlineSubSearching = false
+        }
+    }
+
+    private fun loadOnlineSubtitleOption(opt: OnlineSubtitleOption) {
+        uiOnlineSubLoadingId = opt.id
+        lifecycleScope.launch {
+            val text = AvoRepository(prefs).downloadSubtitleText(opt.downloadUrl, opt.isGzip)
+            uiOnlineSubLoadingId = null
+            if (text.isNullOrBlank()) {
+                Toast.makeText(this@NativePlayerActivity, "Could not download subtitle", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            activeOnlineSubtitleText = text
+            activeOnlineSubtitleLabel = opt.fileName
+            activeOnlineSubtitleLang = opt.languageCode.ifBlank { "en" }
+            activeOnlineSubtitleFormat = opt.format.ifBlank { "srt" }
+            applyActiveOnlineSubtitleWithOffset()
+            uiActiveSheet = null
+            Toast.makeText(this@NativePlayerActivity, "Loaded ${opt.language} subtitle", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun adjustSubtitleDelay(deltaMs: Long, reset: Boolean = false) {
+        uiSubtitleDelayMs = if (reset) 0L else (uiSubtitleDelayMs + deltaMs).coerceIn(-10_000L, 10_000L)
+        if (!activeOnlineSubtitleText.isNullOrBlank()) {
+            applyActiveOnlineSubtitleWithOffset()
+        } else {
+            // Try loading active external HTTP subtitle URL locally so delay shifting works on it too
+            val extHttpSub = subtitleConfigs.firstOrNull {
+                it.uri.scheme.equals("http", true) || it.uri.scheme.equals("https", true)
+            }
+            if (extHttpSub != null) {
+                lifecycleScope.launch {
+                    val fetched = AvoRepository(prefs).downloadSubtitleText(extHttpSub.uri.toString(), false)
+                    if (!fetched.isNullOrBlank()) {
+                        activeOnlineSubtitleText = fetched
+                        activeOnlineSubtitleLabel = extHttpSub.label ?: "External Subtitle"
+                        activeOnlineSubtitleLang = extHttpSub.language ?: "en"
+                        activeOnlineSubtitleFormat = if (extHttpSub.mimeType == MimeTypes.TEXT_VTT) "vtt" else "srt"
+                        applyActiveOnlineSubtitleWithOffset()
+                    } else {
+                        Toast.makeText(this@NativePlayerActivity, "Search an online subtitle to shift timing", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else {
+                Toast.makeText(
+                    this@NativePlayerActivity,
+                    "Sync set to ${"%+.1fs".format(uiSubtitleDelayMs / 1000f)} (applies to online/external subs)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private fun applyActiveOnlineSubtitleWithOffset() {
+        val rawText = activeOnlineSubtitleText ?: return
+        val exo = player ?: return
+        val shifted = AvoRepository(prefs).shiftSubtitleTimestamps(rawText, uiSubtitleDelayMs)
+        val ext = if (activeOnlineSubtitleFormat.equals("vtt", true)) "vtt" else "srt"
+        val mime = if (ext == "vtt") MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
+        val subDir = java.io.File(cacheDir, "subtitles").apply { mkdirs() }
+        val outFile = java.io.File(subDir, "active_sub_${System.currentTimeMillis()}.$ext")
+        runCatching {
+            outFile.writeText(shifted, Charsets.UTF_8)
+            val newSubConfig = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(outFile))
+                .setMimeType(mime)
+                .setLanguage(activeOnlineSubtitleLang)
+                .setLabel(activeOnlineSubtitleLabel ?: "Online Subtitle")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            subtitleConfigs = listOf(newSubConfig) + subtitleConfigs.filterNot {
+                it.label == newSubConfig.label && it.uri.scheme == "file"
+            }
+            uiHasSubtitles = true
+            val curPos = currentPlaybackPositionMs()
+            val wasPlaying = exo.isPlaying
+            val activeUrl = currentActiveUrl()
+            textTrackDisabled = false
+            val item = buildMediaItem(activeUrl, mimeOverride = null)
+            exo.setMediaItem(item, curPos)
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+            exo.prepare()
+            if (wasPlaying) exo.play()
+        }
+    }
+
     override fun onDestroy() {
         providerDiscoveryJob?.cancel()
         liveMirrorDiscoveryJob?.cancel()
@@ -6651,6 +7159,7 @@ class NativePlayerActivity : AppCompatActivity() {
         if (prefs.getSettingBoolean("auto_clear_p2p_exit", true)) {
             StreamingPlaybackCacheManager.clearP2pTempCache(this)
         }
+        player?.audioSessionId?.let { AudioFxManager.detachIfSession(it) }
         super.onDestroy()
         player?.release()
         player = null

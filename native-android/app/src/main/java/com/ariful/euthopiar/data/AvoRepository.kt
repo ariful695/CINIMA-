@@ -7519,6 +7519,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
+            // If YT Music + server returned very few tracks (missing songs issue), supplement from JioSaavn direct catalog
+            if (songById.size < 6) {
+                runCatching { searchJioSaavnCatalogTracks(clean) }.getOrDefault(emptyList()).forEach { jTrack ->
+                    val dupKey = "${jTrack.title.lowercase(Locale.ROOT).trim()}|${jTrack.artist.lowercase(Locale.ROOT).trim()}"
+                    val alreadyHasSimilar = songById.values.any {
+                        "${it.title.lowercase(Locale.ROOT).trim()}|${it.artist.lowercase(Locale.ROOT).trim()}" == dupKey
+                    }
+                    if (!alreadyHasSimilar) songById.putIfAbsent(jTrack.id, jTrack)
+                }
+            }
+
             MusicSearchPayload(
                 songs = songById.values.toList(),
                 videos = yt.videos.distinctBy { it.id },
@@ -7527,6 +7538,57 @@ class AvoRepository(private val prefs: AppPreferences) {
                 playlists = (yt.playlists + srv.playlists).distinctBy { it.id },
             )
         }
+    }
+
+    private suspend fun searchJioSaavnCatalogTracks(query: String): List<MusicTrack> = withContext(Dispatchers.IO) {
+        val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=12&q=${encode(query)}"
+        val raw = getText(url, 5) ?: return@withContext emptyList()
+        runCatching {
+            val arr = JSONObject(raw).optJSONArray("results") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val id = item.optString("id").trim()
+                    if (id.isBlank()) continue
+                    val more = item.optJSONObject("more_info")
+                    val title = item.optString("title")
+                        .replace("&quot;", "\"")
+                        .replace("&#039;", "'")
+                        .replace("&amp;", "&")
+                        .trim()
+                    if (title.isBlank()) continue
+                    val artist = more?.optJSONObject("artistMap")?.optJSONArray("primary_artists")
+                        ?.let { pa ->
+                            (0 until pa.length()).mapNotNull { pa.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                                .joinToString(", ")
+                        }
+                        .orEmpty()
+                        .ifBlank { item.optString("subtitle").substringBefore(" - ").trim() }
+                    val durSec = more?.optString("duration")?.toIntOrNull() ?: 0
+                    val img = item.optString("image")
+                        .replace("150x150", "500x500")
+                        .replace("50x50", "500x500")
+                    val enc = more?.optString("encrypted_media_url").orEmpty().trim()
+                    val directUrl = if (enc.isNotBlank()) {
+                        decryptJioSaavnMediaUrl(enc)?.replace(Regex("_(96|160|320)\\.mp4", RegexOption.IGNORE_CASE), "_320.mp4").orEmpty()
+                    } else ""
+                    add(
+                        MusicTrack(
+                            id = "js_$id",
+                            title = title,
+                            artist = artist.ifBlank { "Unknown Artist" },
+                            album = more?.optString("album").orEmpty(),
+                            durationSec = durSec,
+                            durationFormatted = if (durSec > 0) "%d:%02d".format(durSec / 60, durSec % 60) else "",
+                            coverUrl = img,
+                            audioUrl = directUrl,
+                            releaseYear = item.optString("year"),
+                            language = item.optString("language").replaceFirstChar { it.uppercase() }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun getMusicAlbumDetails(album: MusicAlbum): MusicAlbumDetails {
@@ -8312,16 +8374,105 @@ class AvoRepository(private val prefs: AppPreferences) {
             return base + bonus
         }
 
+        fun isDurationCompatible(d: MusicLyricsData?): Boolean {
+            if (d == null || d.lines.isEmpty()) return false
+            if (track.durationSec <= 45) return true
+            val lastMs = d.lines.maxOfOrNull { it.endTimeMs ?: it.timeMs } ?: return false
+            val lastSec = lastMs / 1000.0
+            // Reject wildly wrong lyrics whose timeline ends far past the song or under 35% of the song length
+            if (lastSec > track.durationSec + 35.0) return false
+            if (track.durationSec >= 120 && lastSec < track.durationSec * 0.35) return false
+            return true
+        }
+
         val lrclibDeferred = async {
-            val lrcUrl = "https://lrclib.net/api/get?track_name=${encode(cleanTitle)}&artist_name=${encode(primaryArtist)}$durParam$albumParam"
-            val raw = getText(lrcUrl, 5)
-                ?: getText("https://lrclib.net/api/search?track_name=${encode(cleanTitle)}&artist_name=${encode(primaryArtist)}", 5)
-                    ?.let { searchRaw ->
-                        runCatching { JSONArray(searchRaw).optJSONObject(0)?.toString() }.getOrNull()
+            fun norm(raw: String): String = raw.lowercase(Locale.ROOT)
+                .replace(Regex("""\s*[\(\[].*?[\)\]]"""), " ")
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+            val targetTitleNorm = norm(cleanTitle)
+            val targetArtistNorm = norm(primaryArtist)
+            val targetTitleTokens = targetTitleNorm.split(' ').filter { it.length > 1 }
+            val wantInstrumental = "${track.title} ${track.artist}".contains("instrumental", ignoreCase = true)
+            val badVariantTerms = listOf("karaoke", "cover", "slowed", "reverb", "nightcore", "8d", "remix", "live", "tribute", "sped up")
+            val wantFull = "${track.title} ${track.artist}".lowercase(Locale.ROOT)
+
+            fun pickBestLrcObj(searchRaw: String): JSONObject? {
+                val arr = runCatching { JSONArray(searchRaw) }.getOrNull() ?: return null
+                var bestObj: JSONObject? = null
+                var bestScore = Int.MIN_VALUE
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optBoolean("instrumental", false) && !wantInstrumental) continue
+                    val tRaw = o.optString("trackName").ifBlank { o.optString("name") }
+                    val aRaw = o.optString("artistName")
+                    val candDur = o.optDouble("duration", 0.0).toInt()
+                    val tNorm = norm(tRaw)
+                    val aNorm = norm(aRaw)
+                    val fullLow = "$tRaw $aRaw".lowercase(Locale.ROOT)
+
+                    // Strip common "Artist - Title" format returned by some LRCLIB entries
+                    val strippedTitle = if (tRaw.contains(" - ")) norm(tRaw.substringAfter(" - ")) else tNorm
+
+                    var score = 0
+                    when {
+                        targetTitleNorm.isNotBlank() && (tNorm == targetTitleNorm || strippedTitle == targetTitleNorm) -> score += 100
+                        targetTitleNorm.isNotBlank() && (tNorm.contains(targetTitleNorm) || strippedTitle.contains(targetTitleNorm)) -> score += 70
+                        targetTitleTokens.isNotEmpty() -> {
+                            val matched = targetTitleTokens.count { tNorm.contains(it) }
+                            if (matched == 0) continue
+                            score += (matched * 55) / targetTitleTokens.size
+                        }
+                        else -> continue
                     }
+
+                    if (targetArtistNorm.isNotBlank()) {
+                        val aTokens = targetArtistNorm.split(' ').filter { it.length > 1 }
+                        val artistMatches = aNorm.contains(targetArtistNorm) ||
+                            tNorm.contains(targetArtistNorm) ||
+                            (aTokens.isNotEmpty() && aTokens.any { aNorm.contains(it) })
+                        if (artistMatches) score += 50 else score -= 25
+                    }
+
+                    // Strict duration check prevents loading lyrics from a completely different song/edit!
+                    if (track.durationSec > 30 && candDur > 30) {
+                        val diff = kotlin.math.abs(track.durationSec - candDur)
+                        score += when {
+                            diff <= 3 -> 55
+                            diff <= 8 -> 30
+                            diff <= 15 -> 5
+                            else -> -90
+                        }
+                    }
+
+                    for (bad in badVariantTerms) {
+                        if (fullLow.contains(bad) && !wantFull.contains(bad)) score -= 85
+                    }
+                    if (!o.optString("syncedLyrics").isNullOrBlank() && o.optString("syncedLyrics") != "null") score += 20
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestObj = o
+                    }
+                }
+                return if (bestScore >= 55) bestObj else null
+            }
+
+            // Try exact /api/get first ONLY if we have track duration, otherwise score /api/search candidates
+            val exactRaw = if (track.durationSec > 30) {
+                getText("https://lrclib.net/api/get?track_name=${encode(cleanTitle)}&artist_name=${encode(primaryArtist)}$durParam$albumParam", 5)
+            } else null
+            val chosenObj = exactRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.takeIf { !(it.optBoolean("instrumental", false) && !wantInstrumental) }
+                ?: getText("https://lrclib.net/api/search?track_name=${encode(cleanTitle)}&artist_name=${encode(primaryArtist)}", 5)
+                    ?.let(::pickBestLrcObj)
+                ?: getText("https://lrclib.net/api/search?q=${encode("$cleanTitle $primaryArtist".trim())}", 5)
+                    ?.let(::pickBestLrcObj)
                 ?: return@async null
+
             runCatching {
-                val obj = JSONObject(raw)
+                val obj = chosenObj
                 val syncedStr = obj.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
                 val plainStr = obj.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" }
                 if (!syncedStr.isNullOrBlank()) {
@@ -8375,9 +8526,14 @@ class AvoRepository(private val prefs: AppPreferences) {
             backendDeferred.await()
         )
         val bestSynced = results
-            .filter { it.lines.isNotEmpty() }
+            .filter { isDurationCompatible(it) }
             .maxByOrNull { rankScore(it) }
         if (bestSynced != null) return@coroutineScope bestSynced
+
+        val fallbackSynced = results
+            .filter { it.lines.isNotEmpty() }
+            .maxByOrNull { rankScore(it) }
+        if (fallbackSynced != null) return@coroutineScope fallbackSynced
 
         results.firstOrNull { !it.plainLyrics.isNullOrBlank() } ?: MusicLyricsData()
     }
@@ -8392,65 +8548,308 @@ class AvoRepository(private val prefs: AppPreferences) {
         }.getOrNull()
     }
 
-    private suspend fun resolveJioSaavnDirectAudio(track: MusicTrack, audioQuality: String): ResolvedMusicStream? = withContext(Dispatchers.IO) {
-        val cleanTitle = track.title.replace(Regex("""\s*[\(\[].*?[\)\]]"""), "").trim().ifBlank { track.title }
-        val primaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty().trim()
-        val query = "$cleanTitle $primaryArtist".trim()
-        if (query.isBlank()) return@withContext null
-        val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=8&q=${encode(query)}"
-        val body = getText(url, 5) ?: return@withContext null
-        runCatching<ResolvedMusicStream?> {
-            val results = JSONObject(body).optJSONArray("results") ?: return@runCatching null
-            val targetLow = cleanTitle.lowercase()
-            val qUpper = audioQuality.uppercase(Locale.US)
-            val suffix = when (qUpper) {
-                "LOW" -> "_96.mp4"
-                "MED", "MEDIUM" -> "_160.mp4"
-                else -> "_320.mp4"
-            }
-            for (i in 0 until results.length()) {
-                val item = results.optJSONObject(i) ?: continue
-                val enc = item.optJSONObject("more_info")?.optString("encrypted_media_url").orEmpty().trim()
-                if (enc.isBlank()) continue
-                val candTitle = item.optString("title").lowercase()
-                if (!candTitle.contains(targetLow.take(minOf(targetLow.length, 6))) && !targetLow.contains(candTitle.take(minOf(candTitle.length, 6)))) {
-                    if (i > 0) continue
-                }
-                val baseDecrypted = decryptJioSaavnMediaUrl(enc) ?: continue
-                val preferredUrl = baseDecrypted.replace(Regex("_(96|160|320)\\.mp4", RegexOption.IGNORE_CASE), suffix)
-                val dur = item.optJSONObject("more_info")?.optString("duration")?.toIntOrNull() ?: track.durationSec
-                return@runCatching ResolvedMusicStream(
-                    url = preferredUrl,
-                    mimeType = "audio/mp4",
-                    durationSec = dur,
-                    sourceType = "jiosaavn",
-                    headers = mapOf("User-Agent" to PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
-                )
-            }
-            null
-        }.getOrNull()
-    }
+    private suspend fun resolveJioSaavnDirectAudio(track: MusicTrack, audioQuality: String): ResolvedMusicStream? =
+        resolveJioSaavnOnDevice(track, audioQuality)
 
     private suspend fun resolveAudiusDirectAudio(track: MusicTrack): ResolvedMusicStream? = withContext(Dispatchers.IO) {
         val cleanTitle = track.title.replace(Regex("""\s*[\(\[].*?[\)\]]"""), "").trim().ifBlank { track.title }
         val primaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty().trim()
         val query = "$cleanTitle $primaryArtist".trim()
         if (query.isBlank()) return@withContext null
+        val targetTitleNorm = cleanTitle.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val targetArtistNorm = primaryArtist.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val wantFull = "${track.title} ${track.artist}".lowercase(Locale.ROOT)
+        val badTerms = listOf("remix", "cover", "karaoke", "slowed", "reverb", "nightcore", "8d", "flip", "edit", "bootleg")
+
         val raw = getText("https://discoveryprovider.audius.co/v1/tracks/search?query=${encode(query)}&app_name=AVOPLAY", 5) ?: return@withContext null
         runCatching<ResolvedMusicStream?> {
             val arr = JSONObject(raw).optJSONArray("data") ?: return@runCatching null
-            val first = arr.optJSONObject(0) ?: return@runCatching null
-            val id = first.optString("id").trim()
-            if (id.isBlank()) return@runCatching null
-            val dur = first.optInt("duration", track.durationSec)
+            var bestId = ""
+            var bestDur = 0
+            var bestScore = Int.MIN_VALUE
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val id = item.optString("id").trim()
+                if (id.isBlank()) continue
+                val cTitle = item.optString("title").trim()
+                val cArtist = item.optJSONObject("user")?.optString("name").orEmpty().trim()
+                val cDur = item.optInt("duration", 0)
+                val ct = cTitle.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+                val ca = cArtist.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+                val full = "$ct $ca"
+                var score = 0
+                if (targetTitleNorm.isNotBlank() && ct == targetTitleNorm) score += 100
+                else if (targetTitleNorm.isNotBlank() && ct.contains(targetTitleNorm)) score += 65
+                else continue
+                if (targetArtistNorm.isNotBlank() && (ca.contains(targetArtistNorm) || ct.contains(targetArtistNorm))) score += 45
+                if (track.durationSec > 30 && cDur > 30) {
+                    val diff = kotlin.math.abs(track.durationSec - cDur)
+                    score += when {
+                        diff <= 4 -> 35
+                        diff <= 12 -> 20
+                        diff > 45 -> -60
+                        else -> -15
+                    }
+                }
+                for (bad in badTerms) {
+                    if (full.contains(bad) && !wantFull.contains(bad)) score -= 85
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestId = id
+                    bestDur = cDur
+                }
+            }
+            if (bestId.isBlank() || bestScore < 70) return@runCatching null
             ResolvedMusicStream(
-                url = "https://discoveryprovider.audius.co/v1/tracks/$id/stream?app_name=AVOPLAY",
+                url = "https://discoveryprovider.audius.co/v1/tracks/$bestId/stream?app_name=AVOPLAY",
                 mimeType = "audio/mpeg",
-                durationSec = dur,
+                durationSec = bestDur.coerceAtLeast(track.durationSec),
                 sourceType = "audius",
                 headers = mapOf("User-Agent" to PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
             )
         }.getOrNull()
+    }
+
+    // ==================== SKIP INTRO / OUTRO (ANISKIP + INTRODB) ====================
+
+    private val skipCache = java.util.concurrent.ConcurrentHashMap<String, SkipSegmentsResult>()
+
+    suspend fun fetchSkipSegments(
+        title: String,
+        isAnime: Boolean,
+        season: Int,
+        episode: Int,
+        durationSec: Int,
+        imdbId: String?
+    ): SkipSegmentsResult = withContext(Dispatchers.IO) {
+        if (episode <= 0) return@withContext SkipSegmentsResult()
+        val cacheKey = "${imdbId.orEmpty()}|${title.lowercase(Locale.ROOT)}|$isAnime|s$season|e$episode"
+        skipCache[cacheKey]?.let { return@withContext it }
+
+        var introSeg: SkipSegment? = null
+        var outroSeg: SkipSegment? = null
+        var recapSeg: SkipSegment? = null
+
+        // 1. Anime: AniSkip API (crowd-sourced OP/ED timestamps via MAL ID from Jikan)
+        if (isAnime && title.isNotBlank()) {
+            runCatching {
+                val cleanTitle = title.replace(Regex("""\s*\(\d{4}\)\s*$"""), "").trim()
+                val jikanRaw = getText("https://api.jikan.moe/v4/anime?q=${encode(cleanTitle)}&limit=3", 6)
+                val malId = if (!jikanRaw.isNullOrBlank()) {
+                    val data = JSONObject(jikanRaw).optJSONArray("data")
+                    var picked = 0
+                    if (data != null) {
+                        for (i in 0 until data.length()) {
+                            val obj = data.optJSONObject(i) ?: continue
+                            val id = obj.optInt("mal_id", 0)
+                            if (id <= 0) continue
+                            val tEn = obj.optString("title_english").lowercase(Locale.ROOT)
+                            val tDef = obj.optString("title").lowercase(Locale.ROOT)
+                            val want = cleanTitle.lowercase(Locale.ROOT)
+                            if (tEn == want || tDef == want) {
+                                picked = id
+                                break
+                            }
+                            if (picked == 0) picked = id
+                        }
+                    }
+                    picked
+                } else 0
+
+                if (malId > 0) {
+                    val lenParam = if (durationSec in 60..18000) "&episodeLength=$durationSec" else ""
+                    val aniskipUrl = "https://api.aniskip.com/v2/skip-times/$malId/$episode?types[]=op&types[]=ed&types[]=recap$lenParam"
+                    val raw = getText(aniskipUrl, 6)
+                    if (!raw.isNullOrBlank()) {
+                        val root = JSONObject(raw)
+                        if (root.optBoolean("found", false)) {
+                            val arr = root.optJSONArray("results")
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val entry = arr.optJSONObject(i) ?: continue
+                                    val type = entry.optString("skipType").lowercase(Locale.ROOT)
+                                    val interval = entry.optJSONObject("interval") ?: continue
+                                    val sMs = (interval.optDouble("startTime", -1.0) * 1000.0).toLong()
+                                    val eMs = (interval.optDouble("endTime", -1.0) * 1000.0).toLong()
+                                    if (sMs >= 0L && eMs > sMs + 3_000L) {
+                                        when (type) {
+                                            "op" -> if (introSeg == null) introSeg = SkipSegment(sMs, eMs, "intro", "AniSkip")
+                                            "ed" -> if (outroSeg == null) outroSeg = SkipSegment(sMs, eMs, "outro", "AniSkip")
+                                            "recap" -> if (recapSeg == null) recapSeg = SkipSegment(sMs, eMs, "recap", "AniSkip")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. TV Shows (and Anime fallback): IntroDB crowd-sourced segments API
+        if ((introSeg == null || outroSeg == null) && !imdbId.isNullOrBlank() && imdbId.startsWith("tt", true)) {
+            runCatching {
+                val url = "https://api.introdb.app/segments?imdb_id=${encode(imdbId.trim())}&season=${season.coerceAtLeast(1)}&episode=$episode"
+                val raw = getText(url, 6)
+                if (!raw.isNullOrBlank()) {
+                    val root = JSONObject(raw)
+                    fun parseObj(obj: JSONObject?, kind: String): SkipSegment? {
+                        if (obj == null) return null
+                        val sMs = obj.optLong("start_ms", (obj.optDouble("start_sec", -1.0) * 1000.0).toLong())
+                        val eMs = obj.optLong("end_ms", (obj.optDouble("end_sec", -1.0) * 1000.0).toLong())
+                        return if (sMs >= 0L && eMs > sMs + 3_000L) SkipSegment(sMs, eMs, kind, "IntroDB") else null
+                    }
+                    if (introSeg == null) introSeg = parseObj(root.optJSONObject("intro"), "intro")
+                    if (outroSeg == null) outroSeg = parseObj(root.optJSONObject("outro"), "outro")
+                    if (recapSeg == null) recapSeg = parseObj(root.optJSONObject("recap"), "recap")
+                }
+            }
+        }
+
+        val result = SkipSegmentsResult(intro = introSeg, outro = outroSeg, recap = recapSeg)
+        if (result.intro != null || result.outro != null || result.recap != null) {
+            skipCache[cacheKey] = result
+        }
+        result
+    }
+
+    // ==================== ONLINE SUBTITLE SEARCH (OPENSUBTITLES REST) ====================
+
+    suspend fun searchOnlineSubtitles(
+        imdbId: String?,
+        mediaType: MediaType,
+        season: Int,
+        episode: Int,
+        title: String,
+        languageIso: String = "eng"
+    ): List<OnlineSubtitleOption> = withContext(Dispatchers.IO) {
+        val cleanImdb = imdbId?.trim()?.lowercase(Locale.ROOT)?.removePrefix("tt")?.filter { it.isDigit() }.orEmpty()
+        val langPart = if (languageIso.isNotBlank() && !languageIso.equals("all", true)) "sublanguageid-$languageIso/" else ""
+        val urls = buildList {
+            if (cleanImdb.isNotBlank()) {
+                val padded = cleanImdb.padStart(7, '0')
+                if (mediaType == MediaType.TV && season > 0 && episode > 0) {
+                    add("https://rest.opensubtitles.org/search/${langPart}imdbid-$padded/season-$season/episode-$episode")
+                    if (langPart.isNotEmpty()) {
+                        add("https://rest.opensubtitles.org/search/imdbid-$padded/season-$season/episode-$episode")
+                    }
+                } else {
+                    add("https://rest.opensubtitles.org/search/${langPart}imdbid-$padded")
+                    if (langPart.isNotEmpty()) {
+                        add("https://rest.opensubtitles.org/search/imdbid-$padded")
+                    }
+                }
+            }
+            val cleanQuery = title.replace(Regex("""\s*\(\d{4}\)\s*$"""), "").trim()
+            if (cleanQuery.isNotBlank()) {
+                val qEnc = encode(cleanQuery)
+                if (mediaType == MediaType.TV && season > 0 && episode > 0) {
+                    add("https://rest.opensubtitles.org/search/episode-$episode/query-$qEnc/season-$season/${langPart.trimEnd('/')}")
+                } else {
+                    add("https://rest.opensubtitles.org/search/query-$qEnc/${langPart.trimEnd('/')}")
+                }
+            }
+        }
+
+        val collected = LinkedHashMap<String, OnlineSubtitleOption>()
+        for (url in urls) {
+            val cleanUrl = url.trimEnd('/')
+            val raw = runCatching {
+                val req = Request.Builder()
+                    .url(cleanUrl)
+                    .header("User-Agent", "TemporaryUserAgent")
+                    .header("X-User-Agent", "TemporaryUserAgent")
+                    .header("Accept", "application/json")
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) null else res.body?.string()
+                }
+            }.getOrNull() ?: continue
+
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("IDSubtitleFile").ifBlank { o.optString("IDSubtitle") }.trim()
+                    val dl = o.optString("SubDownloadLink").trim()
+                    if (id.isBlank() || dl.isBlank()) continue
+                    val fileName = o.optString("SubFileName").ifBlank { "Subtitle $id.srt" }.trim()
+                    val fmt = o.optString("SubFormat", "srt").lowercase(Locale.ROOT).ifBlank { "srt" }
+                    val langName = o.optString("LanguageName", "English").ifBlank { "Unknown" }
+                    val iso = o.optString("ISO639", "en").ifBlank { "en" }
+                    val downloads = o.optString("SubDownloadsCnt").toIntOrNull() ?: 0
+                    val rating = o.optString("SubRating", "")
+                    collected.putIfAbsent(
+                        id,
+                        OnlineSubtitleOption(
+                            id = id,
+                            fileName = fileName,
+                            language = langName,
+                            languageCode = iso,
+                            format = fmt,
+                            downloadUrl = dl,
+                            isGzip = dl.endsWith(".gz", true),
+                            downloads = downloads,
+                            rating = rating
+                        )
+                    )
+                }
+            }
+            if (collected.size >= 10) break
+        }
+        collected.values
+            .sortedWith(
+                compareByDescending<OnlineSubtitleOption> { it.languageCode.equals("en", true) }
+                    .thenByDescending { it.downloads }
+            )
+            .take(25)
+    }
+
+    suspend fun downloadSubtitleText(url: String, isGzip: Boolean): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "TemporaryUserAgent")
+                .header("X-User-Agent", "TemporaryUserAgent")
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val body = res.body ?: return@use null
+                val bytes = if (isGzip || url.endsWith(".gz", true)) {
+                    java.util.zip.GZIPInputStream(body.byteStream()).use { it.readBytes() }
+                } else {
+                    body.bytes()
+                }
+                String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    fun shiftSubtitleTimestamps(rawText: String, offsetMs: Long): String {
+        if (offsetMs == 0L) return rawText
+        val srtLine = Regex("""(\d{2}):(\d{2}):(\d{2})([,.])(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})([,.])(\d{3})""")
+        fun formatTs(totalMs: Long, sep: String): String {
+            val clamped = totalMs.coerceAtLeast(0L)
+            val hh = clamped / 3_600_000L
+            val mm = (clamped % 3_600_000L) / 60_000L
+            val ss = (clamped % 60_000L) / 1_000L
+            val ms = clamped % 1_000L
+            return "%02d:%02d:%02d%s%03d".format(hh, mm, ss, sep, ms)
+        }
+        return srtLine.replace(rawText) { m ->
+            val sMs = m.groupValues[1].toLong() * 3_600_000L +
+                m.groupValues[2].toLong() * 60_000L +
+                m.groupValues[3].toLong() * 1_000L +
+                m.groupValues[5].toLong() + offsetMs
+            val eMs = m.groupValues[6].toLong() * 3_600_000L +
+                m.groupValues[7].toLong() * 60_000L +
+                m.groupValues[8].toLong() * 1_000L +
+                m.groupValues[10].toLong() + offsetMs
+            val sSep = m.groupValues[4]
+            val eSep = m.groupValues[9]
+            "${formatTs(sMs, sSep)} --> ${formatTs(eMs, eSep)}"
+        }
     }
 
     // ==================== PROVIDER HEALTH & SERVER STATUS ====================

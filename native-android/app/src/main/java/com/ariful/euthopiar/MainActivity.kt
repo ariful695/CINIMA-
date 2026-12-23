@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
 
     private var resumeTick by mutableIntStateOf(0)
     private var openDownloadsSignal by mutableIntStateOf(0)
+    private var openLiveTabSignal by mutableIntStateOf(0)
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -263,6 +264,7 @@ class MainActivity : ComponentActivity() {
                     updateManager = updateManager,
                     downloadEngine = downloadEngine,
                     openDownloadsSignal = openDownloadsSignal,
+                    openLiveTabSignal = openLiveTabSignal,
                     resumeTick = resumeTick,
                     currentThemeStyle = currentThemeStyle,
                     onThemeStyleChange = { next ->
@@ -288,6 +290,9 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         if (intent.action == DownloadForegroundService.ACTION_OPEN_DOWNLOADS) {
             openDownloadsSignal++
+        }
+        if (intent.getBooleanExtra(com.ariful.euthopiar.notifications.MatchReminderReceiver.EXTRA_OPEN_LIVE_TAB, false)) {
+            openLiveTabSignal++
         }
     }
 
@@ -319,6 +324,7 @@ private fun AvoPlayNativeApp(
     updateManager: UpdateManager,
     downloadEngine: UniversalDownloadEngine,
     openDownloadsSignal: Int,
+    openLiveTabSignal: Int,
     resumeTick: Int,
     currentThemeStyle: ThemeStyle,
     onThemeStyleChange: (ThemeStyle) -> Unit,
@@ -335,6 +341,11 @@ private fun AvoPlayNativeApp(
     LaunchedEffect(openDownloadsSignal) {
         if (openDownloadsSignal > 0) {
             activeTab = NavTab.DOWNLOADS
+        }
+    }
+    LaunchedEffect(openLiveTabSignal) {
+        if (openLiveTabSignal > 0) {
+            activeTab = NavTab.LIVE
         }
     }
     var showLaunchSplash by remember { mutableStateOf(true) }
