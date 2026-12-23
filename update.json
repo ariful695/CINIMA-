@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.379",
-  "latestVersionCode": 379,
+  "latestVersion": "1.2.380",
+  "latestVersionCode": 380,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.379-379/AVOPLAY.apk",
-  "sha256": "3657f5245c4623a5d2031ec301abc35221aa4e341ce186797aa0a8150b8812d3",
-  "fileSizeBytes": 21738207,
-  "releaseNotes": "• feat(streaming): optimize stream prebuffering and playback resolution\n• fix(player): resolve AnimatedVisibility ambiguity in NativePlayerActivity\n• feat(android): import LiveEventItem in MainActivity\n• fix(player): improve fallback stream handling and server naming",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.380-380/AVOPLAY.apk",
+  "sha256": "2e10a841ce00e2a8d1332b35ad8f9847af56431f55a7a8e420e2cd1713936ffd",
+  "fileSizeBytes": 21770975,
+  "releaseNotes": "• feat(player): introduce zero-backend mode and enhance caching\n• feat(streaming): optimize stream prebuffering and playback resolution\n• fix(player): resolve AnimatedVisibility ambiguity in NativePlayerActivity",
   "forceUpdate": false,
-  "updatedAt": "2026-12-22T17:20:53.470Z"
+  "updatedAt": "2026-12-23T05:32:27.648Z"
 }
