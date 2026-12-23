@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1503,850 +1504,499 @@ class NativePlayerActivity : AppCompatActivity() {
                 )
         }
 
-        // Animated luminous liquid ambient glow behind frosted glass panels
-        val ambientTransition = rememberInfiniteTransition(label = "liquidAmbient")
-        val orbDriftA by ambientTransition.animateFloat(
-            initialValue = 0f,
+        val pulseTransition = rememberInfiniteTransition(label = "livePulseAnim")
+        val livePulse by pulseTransition.animateFloat(
+            initialValue = 0.45f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12_000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "orbDriftA"
-        )
-        val orbDriftB by ambientTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 15_500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "orbDriftB"
-        )
-        val livePulse by ambientTransition.animateFloat(
-            initialValue = 0.55f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_150, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 1_000, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "livePulse"
         )
 
-        Box(
+        val isVersusMatch = uiLiveTeamA.isNotBlank() &&
+            uiLiveTeamB.isNotBlank() &&
+            !uiLiveTeamA.equals(uiLiveTeamB, ignoreCase = true)
+        val isUpcomingMatch = uiLiveStartMs > nowTickMs + 1_000L
+        val timerDiffSec = when {
+            uiLiveStartMs <= 0L -> 0L
+            isUpcomingMatch -> ((uiLiveStartMs - nowTickMs) / 1000L).coerceAtLeast(0L)
+            else -> ((nowTickMs - uiLiveStartMs) / 1000L).coerceAtLeast(0L)
+        }
+        val timerFormatted = remember(timerDiffSec) {
+            val hrs = timerDiffSec / 3600L
+            val mins = (timerDiffSec % 3600L) / 60L
+            val secs = timerDiffSec % 60L
+            if (hrs > 0L) String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+            else String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0xFF030712),
-                        0.32f to Color(0xFF071226),
-                        0.68f to Color(0xFF050B1A),
-                        1f to Color(0xFF02050D)
-                    )
-                )
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            // Drifting liquid-glass caustic glow layer
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x4038BDF8), Color(0x180EA5E9), Color.Transparent),
-                        center = Offset(w * (0.12f + 0.24f * orbDriftA), h * (0.28f + 0.08f * orbDriftB)),
-                        radius = w * 0.68f
-                    ),
-                    radius = w * 0.68f,
-                    center = Offset(w * (0.12f + 0.24f * orbDriftA), h * (0.28f + 0.08f * orbDriftB))
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x336366F1), Color(0x144F46E5), Color.Transparent),
-                        center = Offset(w * (0.88f - 0.18f * orbDriftB), h * (0.48f - 0.07f * orbDriftA)),
-                        radius = w * 0.62f
-                    ),
-                    radius = w * 0.62f,
-                    center = Offset(w * (0.88f - 0.18f * orbDriftB), h * (0.48f - 0.07f * orbDriftA))
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x2B14B8A6), Color(0x0D0D9488), Color.Transparent),
-                        center = Offset(w * (0.28f + 0.30f * orbDriftB), h * (0.82f - 0.06f * orbDriftA)),
-                        radius = w * 0.58f
-                    ),
-                    radius = w * 0.58f,
-                    center = Offset(w * (0.28f + 0.30f * orbDriftB), h * (0.82f - 0.06f * orbDriftA))
-                )
-            }
-
-            Column(
+            // 1. Edge-to-edge Theatre Video Viewport (full width, generous height, zero wasted bezel)
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                // 1. 16:9 Top Live Video Viewport with liquid refractive bottom rim
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .background(Color.Black)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            uiControlsVisible = !uiControlsVisible
-                        }
-                ) {
-                    AndroidView(
-                        factory = {
-                            (playerView.parent as? ViewGroup)?.removeView(playerView)
-                            playerView
-                        },
-                        update = { pv ->
-                            if (pv.player !== player) pv.player = player
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    if (uiIsBuffering && uiErrorMsg == null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .liquidGlassSurface(
-                                    shape = CircleShape,
-                                    tintTop = Color(0x52142642),
-                                    tintBottom = Color(0x38081120),
-                                    borderTop = Color(0x99BAE6FD),
-                                    borderBottom = Color(0x2238BDF8),
-                                    strokeWidth = 1.dp
-                                )
-                                .padding(10.dp)
-                        ) {
-                            Material3ExpressiveLoader(
-                                size = 38.dp,
-                                color = Color(0xFFBAE6FD),
-                                containerColor = Color.Transparent
-                            )
-                        }
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = uiControlsVisible && uiErrorMsg == null,
-                        enter = fadeIn(tween(170)),
-                        exit = fadeOut(tween(170)),
-                        modifier = Modifier.fillMaxSize()
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp)
+                    .aspectRatio(16f / 9.6f)
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to Color(0xB3030712),
-                                        0.34f to Color.Transparent,
-                                        0.66f to Color.Transparent,
-                                        1f to Color(0xC2030712)
-                                    )
-                                )
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                GlassIconOrb(
-                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                    onClick = { finish() }
-                                )
-                                LivePulsingBadge()
-                                Text(
-                                    text = streamTitle,
-                                    color = Color.White,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 4f)),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            if (!uiIsBuffering) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(54.dp)
-                                        .liquidGlassSurface(
-                                            shape = CircleShape,
-                                            tintTop = Color(0x5A38BDF8),
-                                            tintBottom = Color(0x420B182E),
-                                            borderTop = Color(0xCCFFFFFF),
-                                            borderBottom = Color(0x4438BDF8),
-                                            strokeWidth = 1.15.dp
-                                        )
-                                        .clickable {
-                                            val exo = player ?: return@clickable
-                                            if (exo.isPlaying) exo.pause() else exo.play()
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = if (uiIsPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (uiIsPlaying) "Pause" else "Play",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                GlassIconOrb(
-                                    icon = Icons.Rounded.AspectRatio,
-                                    contentDescription = "Aspect Ratio",
-                                    size = 36.dp,
-                                    iconSize = 17.dp,
-                                    onClick = {
-                                        uiResizeIdx = (uiResizeIdx + 1) % resizeModes.size
-                                        playerView.resizeMode = resizeModes[uiResizeIdx].first
-                                    }
-                                )
-                                GlassIconOrb(
-                                    icon = Icons.Rounded.Fullscreen,
-                                    contentDescription = "Fullscreen",
-                                    size = 36.dp,
-                                    iconSize = 20.dp,
-                                    onClick = { setLiveFullscreenMode(true) }
-                                )
-                            }
-                        }
+                        uiControlsVisible = !uiControlsVisible
                     }
+            ) {
+                AndroidView(
+                    factory = {
+                        (playerView.parent as? ViewGroup)?.removeView(playerView)
+                        playerView
+                    },
+                    update = { pv ->
+                        if (pv.player !== player) pv.player = player
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
 
-                    // Liquid-glass in-frame error overlay
-                    if (!uiErrorMsg.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(Color(0xE011192B), Color(0xEE040812))
-                                    )
-                                )
-                                .padding(horizontal = 18.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(9.dp),
-                                modifier = Modifier
-                                    .liquidGlassSurface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        tintTop = Color(0x382A1420),
-                                        tintBottom = Color(0x380D1526),
-                                        borderTop = Color(0x66FCA5A5),
-                                        borderBottom = Color(0x22FFFFFF),
-                                        strokeWidth = 0.9.dp
-                                    )
-                                    .padding(horizontal = 18.dp, vertical = 12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFCA5A5),
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Text(
-                                    text = uiErrorMsg.orEmpty(),
-                                    color = Color(0xFFFEE2E2),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    GlassPillButton(
-                                        label = "Retry Stream",
-                                        icon = Icons.Rounded.Refresh,
-                                        highlighted = true,
-                                        onClick = {
-                                            uiErrorMsg = null
-                                            uiIsBuffering = true
-                                            triedUrls.clear()
-                                            switchToMirror(-1)
-                                        }
-                                    )
-                                    if (serverOptions.size > 1) {
-                                        val nextIdx = if (uiCurrentFallbackIdx + 1 in fallbackUrls.indices) uiCurrentFallbackIdx + 1 else -1
-                                        GlassPillButton(
-                                            label = "Next Server",
-                                            icon = Icons.Rounded.Dns,
-                                            highlighted = false,
-                                            onClick = { switchToMirror(nextIdx) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Refractive glowing liquid hairline under the video viewport
+                if (uiIsBuffering && uiErrorMsg == null) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(1.5.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to Color.Transparent,
-                                    0.22f to Color(0x8038BDF8),
-                                    0.5f to Color(0xCCBAE6FD),
-                                    0.78f to Color(0x806366F1),
-                                    1f to Color.Transparent
-                                )
-                            )
-                    )
-                }
-
-                // 2. Liquid-Glass PlayFy Server / Provider Buttons Row
-                if (serverOptions.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .align(Alignment.Center)
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(12.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color(0xFF7DD3FC), Color(0xFF6366F1))
-                                            )
-                                        )
-                                )
-                                Text(
-                                    text = "BROADCAST SERVERS",
-                                    color = Color(0xFFB8CCE4),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.1.sp
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .liquidGlassSurface(
-                                        shape = CircleShape,
-                                        tintTop = Color(0x2838BDF8),
-                                        tintBottom = Color(0x140E1F38),
-                                        borderTop = Color(0x667DD3FC),
-                                        borderBottom = Color(0x22FFFFFF),
-                                        strokeWidth = 0.75.dp
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 2.5.dp)
-                            ) {
-                                Text(
-                                    text = if (serverOptions.size == 1) "1 FEED" else "${serverOptions.size} FEEDS",
-                                    color = Color(0xFFBAE6FD),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.6.sp
-                                )
-                            }
-                        }
-
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
-                            itemsIndexed(serverOptions, key = { idx, s -> "${s.mirrorIndex}-${s.url}-$idx" }) { _, srv ->
-                                val active = srv.isActive
-                                val scale by animateFloatAsState(
-                                    targetValue = if (active) 1.03f else 1f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    label = "srvScale"
-                                )
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            scaleX = scale
-                                            scaleY = scale
-                                        }
-                                        .liquidGlassSurface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            tintTop = if (active) Color(0x5238BDF8) else Color(0x241B2F4F),
-                                            tintBottom = if (active) Color(0x3D1D4ED8) else Color(0x260A1529),
-                                            borderTop = if (active) Color(0xE6BAE6FD) else Color(0x47FFFFFF),
-                                            borderBottom = if (active) Color(0x7038BDF8) else Color(0x1438BDF8),
-                                            strokeWidth = if (active) 1.2.dp else 0.85.dp
-                                        )
-                                        .clickable { switchToMirror(srv.mirrorIndex) }
-                                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                    ) {
-                                        if (active) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.5.dp)
-                                                    .alpha(livePulse)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF7DD3FC))
-                                            )
-                                        }
-                                        Text(
-                                            text = srv.title.uppercase(Locale.US),
-                                            color = if (active) Color.White else Color(0xFFDCE8F8),
-                                            fontSize = 13.sp,
-                                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold,
-                                            letterSpacing = 0.45.sp,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Material3ExpressiveLoader(
+                            size = 36.dp,
+                            color = Color.White,
+                            containerColor = Color.Transparent
+                        )
                     }
                 }
 
-                // 3. Liquid-Glass Active Match Versus & Timer Hero Card
-                val isVersusMatch = uiLiveTeamA.isNotBlank() &&
-                    uiLiveTeamB.isNotBlank() &&
-                    !uiLiveTeamA.equals(uiLiveTeamB, ignoreCase = true)
-                val isUpcomingMatch = uiLiveStartMs > nowTickMs + 1_000L
-                val timerHeading = if (isUpcomingMatch) "Starts In" else "Match Started"
-                val timerDiffSec = when {
-                    uiLiveStartMs <= 0L -> 0L
-                    isUpcomingMatch -> ((uiLiveStartMs - nowTickMs) / 1000L).coerceAtLeast(0L)
-                    else -> ((nowTickMs - uiLiveStartMs) / 1000L).coerceAtLeast(0L)
-                }
-                val timerFormatted = remember(timerDiffSec) {
-                    val hrs = timerDiffSec / 3600L
-                    val mins = (timerDiffSec % 3600L) / 60L
-                    val secs = timerDiffSec % 60L
-                    if (hrs > 0L) String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
-                    else String.format(Locale.US, "%02d:%02d", mins, secs)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(22.dp),
-                            tintTop = Color(0x2E1E3A5F),
-                            tintBottom = Color(0x2A091428),
-                            borderTop = Color(0x66E0F2FE),
-                            borderBottom = Color(0x1F38BDF8),
-                            strokeWidth = 1.dp
-                        )
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = uiControlsVisible && uiErrorMsg == null,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(150)),
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    if (isVersusMatch) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.72f),
+                                    0.32f to Color.Transparent,
+                                    0.65f to Color.Transparent,
+                                    1f to Color.Black.copy(alpha = 0.78f)
+                                )
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
                         Row(
-                            modifier = Modifier.weight(1.38f),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = uiLiveTeamA, size = 42.dp, glowRing = true)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .liquidGlassSurface(
-                                        shape = CircleShape,
-                                        tintTop = Color(0x3838BDF8),
-                                        tintBottom = Color(0x240F213E),
-                                        borderTop = Color(0x88BAE6FD),
-                                        borderBottom = Color(0x22FFFFFF),
-                                        strokeWidth = 0.8.dp
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable { finish() }
                             ) {
-                                Text(
-                                    text = "VS",
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.8.sp
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
-                            PlayFyTeamAvatar(flagUrl = uiLiveFlagB, label = uiLiveTeamB, size = 42.dp, glowRing = true)
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.weight(1.38f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = streamTitle, size = 40.dp, glowRing = true)
+                            LivePulsingBadge()
                             Text(
                                 text = streamTitle,
                                 color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                    }
 
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp)
-                            .width(1.dp)
-                            .height(38.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.5f to Color(0x887DD3FC),
-                                    1f to Color.Transparent
+                        if (!uiIsBuffering) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                    .clickable {
+                                        val exo = player ?: return@clickable
+                                        if (exo.isPlaying) exo.pause() else exo.play()
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = if (uiIsPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (uiIsPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
                                 )
-                            )
-                    )
+                            }
+                        }
 
-                    Column(
-                        modifier = Modifier.weight(0.95f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = timerHeading,
-                            color = Color(0xFFDBEAFE),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
                         Row(
+                            modifier = Modifier.align(Alignment.BottomEnd),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(6.dp)
-                                    .alpha(livePulse)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(if (isUpcomingMatch) Color(0xFF38BDF8) else Color(0xFF34D399))
-                            )
-                            Text(
-                                text = if (uiLiveStartMs > 0L) timerFormatted else "LIVE",
-                                color = Color(0xFF7DD3FC),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace
-                            )
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable {
+                                        uiResizeIdx = (uiResizeIdx + 1) % resizeModes.size
+                                        playerView.resizeMode = resizeModes[uiResizeIdx].first
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AspectRatio,
+                                    contentDescription = "Aspect Ratio",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                                    .clickable { setLiveFullscreenMode(true) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Fullscreen,
+                                    contentDescription = "Fullscreen",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                // 4. Liquid-Glass Announcement Ribbon
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(14.dp),
-                            tintTop = Color(0x261E3A5F),
-                            tintBottom = Color(0x20091427),
-                            borderTop = Color(0x4D7DD3FC),
-                            borderBottom = Color(0x14FFFFFF),
-                            strokeWidth = 0.8.dp
-                        )
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                // Clean in-frame error overlay
+                if (!uiErrorMsg.isNullOrBlank()) {
+                    Column(
                         modifier = Modifier
-                            .size(28.dp)
-                            .liquidGlassSurface(
-                                shape = CircleShape,
-                                tintTop = Color(0x4438BDF8),
-                                tintBottom = Color(0x1F0EA5E9),
-                                borderTop = Color(0x88BAE6FD),
-                                borderBottom = Color(0x22FFFFFF),
-                                strokeWidth = 0.75.dp
-                            )
+                            .fillMaxSize()
+                            .background(Color(0xF008080A))
+                            .padding(horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Campaign,
+                            imageVector = Icons.Rounded.ErrorOutline,
                             contentDescription = null,
-                            tint = Color(0xFFBAE6FD),
-                            modifier = Modifier.size(16.dp)
+                            tint = Color(0xFFFF6B6B),
+                            modifier = Modifier.size(26.dp)
                         )
-                    }
-                    Text(
-                        text = "Thank you for watching AVOPLAY Live TV",
-                        color = Color(0xFFEBF4FF),
-                        fontSize = 12.8.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                // 5. Scrollable Liquid-Glass Matches Feed Below Player
-                if (navMatches.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = uiErrorMsg.orEmpty(),
+                            color = Color(0xFFF3F4F6),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .height(12.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color(0xFF38BDF8), Color(0xFF14B8A6))
-                                        )
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White)
+                                    .clickable {
+                                        uiErrorMsg = null
+                                        uiIsBuffering = true
+                                        triedUrls.clear()
+                                        switchToMirror(-1)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "Retry",
+                                    color = Color.Black,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (serverOptions.size > 1) {
+                                val nextIdx = if (uiCurrentFallbackIdx + 1 in fallbackUrls.indices) uiCurrentFallbackIdx + 1 else -1
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF1E1E24))
+                                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                                        .clickable { switchToMirror(nextIdx) }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = "Next Server",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
-                            )
-                            Text(
-                                text = "LIVE & UPCOMING MATCHES",
-                                color = Color(0xFFB8CCE4),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.1.sp
-                            )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Compact AMOLED Match Header Strip + Fullscreen Action
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0A0A0D))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isVersusMatch) {
+                    PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = uiLiveTeamA, size = 30.dp)
+                    PlayFyTeamAvatar(flagUrl = uiLiveFlagB, label = uiLiveTeamB, size = 30.dp)
+                } else {
+                    PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = streamTitle, size = 30.dp)
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (isVersusMatch) "$uiLiveTeamA vs $uiLiveTeamB" else streamTitle,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .alpha(livePulse)
+                                .clip(CircleShape)
+                                .background(if (isUpcomingMatch) Color(0xFF38BDF8) else Color(0xFFEF4444))
+                        )
+                        val metaSub = buildString {
+                            append(if (isUpcomingMatch) "Starts in $timerFormatted" else if (uiLiveStartMs > 0L) "LIVE · $timerFormatted" else "LIVE")
+                            if (uiLiveLeague.isNotBlank()) append(" · $uiLiveLeague")
                         }
                         Text(
-                            text = "${navMatches.size} events",
-                            color = Color(0xFF7FA0C4),
-                            fontSize = 10.5.sp,
+                            text = metaSub,
+                            color = Color(0xFFA1A1AA),
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF18181D))
+                        .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(9.dp))
+                        .clickable { setLiveFullscreenMode(true) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = "Fullscreen",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Full",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
+            }
 
-                LazyColumn(
+            // 3. Compact Server Switcher Row
+            if (serverOptions.isNotEmpty()) {
+                LazyRow(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxWidth()
+                        .background(Color(0xFF0A0A0D))
+                        .padding(bottom = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(navMatches, key = { it.id }) { ev ->
-                        val isCurrent = ev.id == uiLiveEventId
-                        val isEvSingle = ev.teamA.isBlank() ||
-                            ev.teamB.isBlank() ||
-                            ev.teamA.equals(ev.teamB, ignoreCase = true)
-                        val timeStr = remember(ev.startTimeMs) {
-                            if (ev.startTimeMs > 0L) {
-                                SimpleDateFormat("hh:mm a", Locale.US).format(Date(ev.startTimeMs)).lowercase(Locale.US)
-                            } else {
-                                "live"
-                            }
-                        }
-                        val dateStr = remember(ev.startTimeMs) {
-                            if (ev.startTimeMs > 0L) {
-                                SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date(ev.startTimeMs))
-                            } else {
-                                ""
-                            }
-                        }
-                        val leagueHeader = listOf(ev.category.trim(), ev.league.trim())
-                            .filter { it.isNotBlank() }
-                            .distinct()
-                            .joinToString(" | ")
-                            .ifBlank { "Live Sports" }
-
-                        Column(
+                    itemsIndexed(serverOptions, key = { idx, s -> "${s.mirrorIndex}-${s.url}-$idx" }) { _, srv ->
+                        val active = srv.isActive
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    tintTop = if (isCurrent) Color(0x3D38BDF8) else Color(0x211A2E4D),
-                                    tintBottom = if (isCurrent) Color(0x331E3A8A) else Color(0x24081223),
-                                    borderTop = if (isCurrent) Color(0xCCBAE6FD) else Color(0x3FFFFFFF),
-                                    borderBottom = if (isCurrent) Color(0x5538BDF8) else Color(0x1238BDF8),
-                                    strokeWidth = if (isCurrent) 1.2.dp else 0.85.dp
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) Color.White else Color(0xFF16161B))
+                                .border(
+                                    width = if (active) 0.dp else 0.75.dp,
+                                    color = if (active) Color.Transparent else Color(0x22FFFFFF),
+                                    shape = RoundedCornerShape(10.dp)
                                 )
-                                .clickable { switchToLiveEvent(ev) }
-                                .padding(horizontal = 13.dp, vertical = 11.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                                .clickable { switchToMirror(srv.mirrorIndex) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                if (!ev.imageUrl.isNullOrBlank()) {
-                                    PlayFyTeamAvatar(flagUrl = ev.imageUrl, label = ev.league, size = 20.dp)
-                                }
-                                Text(
-                                    text = leagueHeader,
-                                    color = Color(0xFFD6E4F7),
-                                    fontSize = 11.8.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isCurrent) {
-                                    Box(
-                                        modifier = Modifier
-                                            .liquidGlassSurface(
-                                                shape = CircleShape,
-                                                tintTop = Color(0x4D38BDF8),
-                                                tintBottom = Color(0x2E0284C7),
-                                                borderTop = Color(0xB3BAE6FD),
-                                                borderBottom = Color(0x3338BDF8),
-                                                strokeWidth = 0.7.dp
-                                            )
-                                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .alpha(livePulse)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF7DD3FC))
-                                            )
-                                            Text(
-                                                text = "NOW",
-                                                color = Color.White,
-                                                fontSize = 8.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                letterSpacing = 0.6.sp
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = timeStr,
-                                    color = Color(0xFF7DD3FC),
-                                    fontSize = 11.8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                                if (dateStr.isNotBlank()) {
-                                    Text(
-                                        text = dateStr,
-                                        color = Color(0xFFB6C9E0),
-                                        fontSize = 11.2.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                            Text(
+                                text = srv.title,
+                                color = if (active) Color.Black else Color(0xFFE4E4E7),
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
 
-                            if (isEvSingle) {
-                                val singleTitle = ev.teamA.ifBlank { ev.title }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    PlayFyTeamAvatar(flagUrl = ev.teamAFlag ?: ev.imageUrl, label = singleTitle, size = 36.dp, glowRing = isCurrent)
-                                    Text(
-                                        text = singleTitle,
-                                        color = Color.White,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(horizontal = 10.dp)
-                                    )
-                                    PlayFyTeamAvatar(flagUrl = ev.teamBFlag ?: ev.teamAFlag ?: ev.imageUrl, label = ev.teamB.ifBlank { singleTitle }, size = 36.dp, glowRing = isCurrent)
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    PlayFyTeamAvatar(flagUrl = ev.teamAFlag ?: ev.imageUrl, label = ev.teamA, size = 36.dp, glowRing = isCurrent)
-                                    Text(
-                                        text = ev.teamA,
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .liquidGlassSurface(
-                                                shape = CircleShape,
-                                                tintTop = Color(0x28FFFFFF),
-                                                tintBottom = Color(0x101E293B),
-                                                borderTop = Color(0x55FFFFFF),
-                                                borderBottom = Color(0x14FFFFFF),
-                                                strokeWidth = 0.65.dp
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                    ) {
-                                        Text(
-                                            text = "VS",
-                                            color = Color(0xFFE0F2FE),
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 0.6.sp
-                                        )
-                                    }
-                                    Text(
-                                        text = ev.teamB,
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    PlayFyTeamAvatar(flagUrl = ev.teamBFlag ?: ev.imageUrl, label = ev.teamB, size = 36.dp, glowRing = isCurrent)
-                                }
-                            }
+            // Hairline divider separating theatre deck from feed
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFF18181B))
+            )
+
+            // 4. Flat Smooth-Scrolling Matches List
+            if (navMatches.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Matches",
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${navMatches.size} live & upcoming",
+                        color = Color(0xFF71717A),
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color.Black),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(navMatches, key = { it.id }) { ev ->
+                    val isCurrent = ev.id == uiLiveEventId
+                    val isEvSingle = ev.teamA.isBlank() ||
+                        ev.teamB.isBlank() ||
+                        ev.teamA.equals(ev.teamB, ignoreCase = true)
+                    val timeStr = remember(ev.startTimeMs) {
+                        if (ev.startTimeMs > 0L) {
+                            SimpleDateFormat("hh:mm a", Locale.US).format(Date(ev.startTimeMs))
+                        } else {
+                            "LIVE"
+                        }
+                    }
+                    val leagueHeader = listOf(ev.category.trim(), ev.league.trim())
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" · ")
+                        .ifBlank { "Live Sports" }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isCurrent) Color(0xFF17171D) else Color(0xFF0D0D11))
+                            .border(
+                                width = if (isCurrent) 1.dp else 0.7.dp,
+                                color = if (isCurrent) Color(0x88FFFFFF) else Color(0x18FFFFFF),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable { switchToLiveEvent(ev) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PlayFyTeamAvatar(
+                            flagUrl = ev.teamAFlag ?: ev.imageUrl,
+                            label = if (isEvSingle) ev.title else ev.teamA,
+                            size = 34.dp,
+                            glowRing = isCurrent
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isEvSingle) ev.title else "${ev.teamA} vs ${ev.teamB}",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$leagueHeader · $timeStr",
+                                color = Color(0xFF8E8E93),
+                                fontSize = 11.2.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!isEvSingle) {
+                            PlayFyTeamAvatar(
+                                flagUrl = ev.teamBFlag ?: ev.imageUrl,
+                                label = ev.teamB,
+                                size = 34.dp,
+                                glowRing = isCurrent
+                            )
+                        }
+                        if (isCurrent) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .alpha(livePulse)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444))
+                            )
                         }
                     }
                 }

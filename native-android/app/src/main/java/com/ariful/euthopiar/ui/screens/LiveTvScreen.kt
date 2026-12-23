@@ -629,24 +629,42 @@ fun LiveTvScreen(
                 if (channels.isEmpty()) channelsLoading = true
             }
             try {
-                // Fetch PlayFy events + all Live TV channels once in parallel
-                val channelsDeferred = async { repository.getLiveChannels(forceRefresh = isManualRefresh) }
+                // Fetch PlayFy events + all Live TV channels in parallel, rendering each as soon as it arrives
                 val eventsDeferred = async { repository.getLiveEvents(emptyList(), forceRefresh = isManualRefresh) }
+                val channelsDeferred = async { repository.getLiveChannels(forceRefresh = isManualRefresh) }
 
-                val baseEvents = eventsDeferred.await()
-                val chList = channelsDeferred.await()
+                val baseEventsJob = launch {
+                    val baseEvents = runCatching { eventsDeferred.await() }.getOrDefault(emptyList())
+                    if (baseEvents.isNotEmpty()) {
+                        val quickMerged = if (channels.isNotEmpty()) {
+                            withContext(Dispatchers.Default) {
+                                repository.mergeLiveEventsWithChannels(baseEvents, channels)
+                            }
+                        } else {
+                            baseEvents
+                        }
+                        events = if (quickMerged.isNotEmpty()) quickMerged else baseEvents
+                        loading = false
+                    }
+                }
 
+                val chList = runCatching { channelsDeferred.await() }.getOrDefault(emptyList())
                 if (chList.isNotEmpty()) {
                     channels = chList
+                    channelsLoading = false
                 }
+                baseEventsJob.join()
+                val baseEvents = runCatching { eventsDeferred.await() }.getOrDefault(emptyList())
                 val currentChannels = if (chList.isNotEmpty()) chList else channels
-                val merged = withContext(Dispatchers.Default) {
-                    repository.mergeLiveEventsWithChannels(baseEvents, currentChannels)
-                }
-                if (merged.isNotEmpty()) {
-                    events = merged
-                } else if (baseEvents.isNotEmpty()) {
-                    events = baseEvents
+                if (baseEvents.isNotEmpty() || currentChannels.isNotEmpty()) {
+                    val merged = withContext(Dispatchers.Default) {
+                        repository.mergeLiveEventsWithChannels(baseEvents, currentChannels)
+                    }
+                    if (merged.isNotEmpty()) {
+                        events = merged
+                    } else if (baseEvents.isNotEmpty()) {
+                        events = baseEvents
+                    }
                 }
                 val logosNow = repository.getPlayFyCategoryLogos()
                 if (logosNow.isNotEmpty()) categoryLogos = logosNow
@@ -1123,10 +1141,10 @@ fun LiveTvScreen(
         return null
     }
 
-    // Build dynamic Categories matching PlayFy order & logos + webapp LiveTvScreen.tsx
-    val categoryTiles = remember(channels, categoryLogos, playfyCategoriesOrdered, favoriteChannelIds, serverBase) {
-        if (channels.isEmpty()) {
-            return@remember CURATED_CATEGORIES_SPEC.map { spec ->
+    // Build dynamic Categories off the main thread to eliminate frame drops when opening Live TV
+    var categoryTiles by remember {
+        mutableStateOf(
+            CURATED_CATEGORIES_SPEC.map { spec ->
                 LiveHubTile(
                     id = spec.id,
                     label = spec.label,
@@ -1137,196 +1155,260 @@ fun LiveTvScreen(
                     customLogoUrl = resolveTileLogoUrl(spec.id, spec.label)
                 )
             }
-        }
-
-        val buckets = linkedMapOf<String, CatBucket>()
-        for (ch in channels) {
-            val rawLabel = ch.group.ifBlank { ch.playlistName }.ifBlank { "General" }.trim()
-            val key = normalizeCatKey(rawLabel).ifBlank { "general" }
-            val validLogo = ch.logo?.takeIf { buildLogoCandidates(it, serverBase).isNotEmpty() }
-            val existing = buckets[key]
-            if (existing == null) {
-                buckets[key] = CatBucket(rawLabel, 1, validLogo)
-            } else {
-                existing.count += 1
-                if (existing.sampleLogo == null && validLogo != null) {
-                    existing.sampleLogo = validLogo
-                }
-            }
-        }
-
-        val playfyOrder = hashMapOf<String, Int>()
-        val playfyMetaMap = hashMapOf<String, AvoRepository.PlayFyCategoryMeta>()
-        playfyCategoriesOrdered.forEachIndexed { idx, meta ->
-            val mk = normalizeCatKey(meta.title)
-            if (mk.isNotBlank()) {
-                playfyOrder[mk] = idx
-                playfyMetaMap[mk] = meta
-            }
-        }
-
-        val dynamicTiles = buckets.entries
-            .filterNot { entry ->
-                val k = entry.key.lowercase()
-                val lbl = entry.value.label.trim().lowercase()
-                k == "all" || k == "all live" || k == "favorites" || k == "favorite" ||
-                    lbl == "all" || lbl == "all live" || lbl == "favorites" || lbl == "favorite"
-            }
-            .sortedWith(
-                compareBy<Map.Entry<String, CatBucket>>(
-                    { playfyOrder[it.key] ?: 500 },
-                    { -it.value.count },
-                    { it.value.label.lowercase() }
-                )
-            )
-            .distinctBy { it.value.label.trim().lowercase() }
-            .map { (key, info) ->
-                val directMeta: AvoRepository.PlayFyCategoryMeta? =
-                    playfyMetaMap[key] ?: playfyCategoriesOrdered.firstOrNull { m ->
-                        val mk = normalizeCatKey(m.title)
-                        mk.isNotBlank() && (mk.contains(key) || key.contains(mk))
-                    }
-                val directLogo = directMeta?.imageUrl?.takeIf { candidate ->
-                    buildLogoCandidates(candidate, serverBase).isNotEmpty()
-                }
-                val logoUrl = directLogo
-                    ?: resolveTileLogoUrl(info.label, info.label)
-                    ?: info.sampleLogo
-                val (orb, glow) = resolveNetworkOrbStyle(info.label)
-                LiveHubTile(
-                    id = info.label,
-                    label = info.label,
-                    icon = Icons.Rounded.Tv,
-                    orbStyle = orb,
-                    glowColor = glow,
-                    count = info.count,
-                    customLogoUrl = logoUrl
-                )
-            }
-
-        val favCount = channels.count { favoriteChannelIds.contains(it.id) }
-        val allTile = LiveHubTile(
-            id = "All",
-            label = "All Live",
-            icon = Icons.Rounded.Tv,
-            orbStyle = OrbStyle.ALL,
-            glowColor = Color(0xFF3B82F6),
-            count = channels.size,
-            customLogoUrl = null
         )
-        val favTile = if (favCount > 0) {
-            LiveHubTile(
-                id = "Favorites",
-                label = "Favorites",
-                icon = Icons.Rounded.Favorite,
-                orbStyle = OrbStyle.FAVORITES,
-                glowColor = Color(0xFFEF4444),
-                count = favCount,
+    }
+    LaunchedEffect(channels, categoryLogos, playfyCategoriesOrdered, favoriteChannelIds, serverBase) {
+        if (channels.isEmpty()) {
+            categoryTiles = CURATED_CATEGORIES_SPEC.map { spec ->
+                LiveHubTile(
+                    id = spec.id,
+                    label = spec.label,
+                    icon = spec.icon,
+                    orbStyle = spec.orbStyle,
+                    glowColor = spec.glowColor,
+                    count = 0,
+                    customLogoUrl = resolveTileLogoUrl(spec.id, spec.label)
+                )
+            }
+            return@LaunchedEffect
+        }
+        val chSnapshot = channels
+        val favSnapshot = favoriteChannelIds
+        val orderedSnapshot = playfyCategoriesOrdered
+        val computed = withContext(Dispatchers.Default) {
+            val logoCheckCache = hashMapOf<String, Boolean>()
+            fun hasValidLogo(url: String?): Boolean {
+                val u = url?.trim().orEmpty()
+                if (u.isEmpty()) return false
+                return logoCheckCache.getOrPut(u) { buildLogoCandidates(u, serverBase).isNotEmpty() }
+            }
+
+            val buckets = linkedMapOf<String, CatBucket>()
+            var favCount = 0
+            for (ch in chSnapshot) {
+                if (favSnapshot.contains(ch.id)) favCount++
+                val rawLabel = ch.group.ifBlank { ch.playlistName }.ifBlank { "General" }.trim()
+                val key = normalizeCatKey(rawLabel).ifBlank { "general" }
+                val existing = buckets[key]
+                if (existing == null) {
+                    val validLogo = ch.logo?.takeIf { hasValidLogo(it) }
+                    buckets[key] = CatBucket(rawLabel, 1, validLogo)
+                } else {
+                    existing.count += 1
+                    if (existing.sampleLogo == null && hasValidLogo(ch.logo)) {
+                        existing.sampleLogo = ch.logo
+                    }
+                }
+            }
+
+            val playfyOrder = hashMapOf<String, Int>()
+            val playfyMetaMap = hashMapOf<String, AvoRepository.PlayFyCategoryMeta>()
+            orderedSnapshot.forEachIndexed { idx, meta ->
+                val mk = normalizeCatKey(meta.title)
+                if (mk.isNotBlank()) {
+                    playfyOrder[mk] = idx
+                    playfyMetaMap[mk] = meta
+                }
+            }
+
+            val dynamicTiles = buckets.entries
+                .filterNot { entry ->
+                    val k = entry.key.lowercase()
+                    val lbl = entry.value.label.trim().lowercase()
+                    k == "all" || k == "all live" || k == "favorites" || k == "favorite" ||
+                        lbl == "all" || lbl == "all live" || lbl == "favorites" || lbl == "favorite"
+                }
+                .sortedWith(
+                    compareBy<Map.Entry<String, CatBucket>>(
+                        { playfyOrder[it.key] ?: 500 },
+                        { -it.value.count },
+                        { it.value.label.lowercase() }
+                    )
+                )
+                .distinctBy { it.value.label.trim().lowercase() }
+                .map { (key, info) ->
+                    val directMeta: AvoRepository.PlayFyCategoryMeta? =
+                        playfyMetaMap[key] ?: orderedSnapshot.firstOrNull { m ->
+                            val mk = normalizeCatKey(m.title)
+                            mk.isNotBlank() && (mk.contains(key) || key.contains(mk))
+                        }
+                    val directLogo = directMeta?.imageUrl?.takeIf { hasValidLogo(it) }
+                    val logoUrl = directLogo
+                        ?: resolveTileLogoUrl(info.label, info.label)
+                        ?: info.sampleLogo
+                    val (orb, glow) = resolveNetworkOrbStyle(info.label)
+                    LiveHubTile(
+                        id = info.label,
+                        label = info.label,
+                        icon = Icons.Rounded.Tv,
+                        orbStyle = orb,
+                        glowColor = glow,
+                        count = info.count,
+                        customLogoUrl = logoUrl
+                    )
+                }
+
+            val allTile = LiveHubTile(
+                id = "All",
+                label = "All Live",
+                icon = Icons.Rounded.Tv,
+                orbStyle = OrbStyle.ALL,
+                glowColor = Color(0xFF3B82F6),
+                count = chSnapshot.size,
                 customLogoUrl = null
             )
-        } else null
-
-        (listOfNotNull(allTile, favTile) + dynamicTiles).distinctBy { it.id.trim().lowercase() }
-    }
-
-    // Build Broadcast Networks dynamically from loaded PlayFy/CricFy channels using authentic PlayFy & CricFy logos
-    val networkTiles = remember(channels, categoryLogos) {
-        val map = linkedMapOf<String, Pair<String, Int>>()
-        for (ch in channels) {
-            val key = getNormalizedSourceKey(ch)
-            val display = sanitizeSourceDisplayName(ch.playlistName)
-            val existing = map[key]
-            if (existing == null) {
-                map[key] = display to 1
-            } else {
-                map[key] = existing.first to (existing.second + 1)
-            }
-        }
-        map.entries
-            .sortedByDescending { scoreLiveSourceName(it.value.first) }
-            .map { (key, info) ->
-                val (display, count) = info
-                val (orb, glow) = resolveNetworkOrbStyle(display)
+            val favTile = if (favCount > 0) {
                 LiveHubTile(
-                    id = key,
-                    label = display,
-                    icon = Icons.Rounded.Tv,
-                    orbStyle = orb,
-                    glowColor = glow,
-                    count = count,
-                    customLogoUrl = resolveTileLogoUrl(key, display, networkKey = key)
+                    id = "Favorites",
+                    label = "Favorites",
+                    icon = Icons.Rounded.Favorite,
+                    orbStyle = OrbStyle.FAVORITES,
+                    glowColor = Color(0xFFEF4444),
+                    count = favCount,
+                    customLogoUrl = null
                 )
-            }
+            } else null
+
+            (listOfNotNull(allTile, favTile) + dynamicTiles).distinctBy { it.id.trim().lowercase() }
+        }
+        categoryTiles = computed
     }
 
-    // Grouped channels for TV Channels drilldown / search
-    val groupedChannels = remember(channels, selectedCategoryId, selectedNetworkId, searchQuery, favoritesOnly, favoriteChannelIds) {
+    // Build Broadcast Networks off the main thread
+    var networkTiles by remember { mutableStateOf<List<LiveHubTile>>(emptyList()) }
+    LaunchedEffect(channels, categoryLogos) {
+        val chSnapshot = channels
+        if (chSnapshot.isEmpty()) {
+            networkTiles = emptyList()
+            return@LaunchedEffect
+        }
+        val computed = withContext(Dispatchers.Default) {
+            val map = linkedMapOf<String, Pair<String, Int>>()
+            for (ch in chSnapshot) {
+                val key = getNormalizedSourceKey(ch)
+                val display = sanitizeSourceDisplayName(ch.playlistName)
+                val existing = map[key]
+                if (existing == null) {
+                    map[key] = display to 1
+                } else {
+                    map[key] = existing.first to (existing.second + 1)
+                }
+            }
+            map.entries
+                .sortedByDescending { scoreLiveSourceName(it.value.first) }
+                .map { (key, info) ->
+                    val (display, count) = info
+                    val (orb, glow) = resolveNetworkOrbStyle(display)
+                    LiveHubTile(
+                        id = key,
+                        label = display,
+                        icon = Icons.Rounded.Tv,
+                        orbStyle = orb,
+                        glowColor = glow,
+                        count = count,
+                        customLogoUrl = resolveTileLogoUrl(key, display, networkKey = key)
+                    )
+                }
+        }
+        networkTiles = computed
+    }
+
+    // Grouped channels computed off the main thread with O(1) HashSet dedup & cached base names
+    var groupedChannels by remember { mutableStateOf<List<GroupedChannelEntry>>(emptyList()) }
+    LaunchedEffect(channels, selectedCategoryId, selectedNetworkId, searchQuery, favoritesOnly, favoriteChannelIds) {
+        val chSnapshot = channels
+        if (chSnapshot.isEmpty()) {
+            groupedChannels = emptyList()
+            return@LaunchedEffect
+        }
         val q = searchQuery.trim().lowercase()
-        val terms = if (q.isNotBlank()) q.split(Regex("\\s+")).filter { it.isNotBlank() } else emptyList()
+        val activeCatId = selectedCategoryId
+        val activeNetId = selectedNetworkId
+        val favOnly = favoritesOnly
+        val favSnapshot = favoriteChannelIds
+        val computed = withContext(Dispatchers.Default) {
+            val terms = if (q.isNotBlank()) q.split(Regex("\\s+")).filter { it.isNotBlank() } else emptyList()
+            val cleanNameCache = hashMapOf<String, String>()
+            fun cachedCleanName(raw: String): String {
+                val trimmed = raw.trim()
+                return cleanNameCache.getOrPut(trimmed) { cleanChannelBaseName(trimmed).ifBlank { trimmed } }
+            }
 
-        // 1. Build a global dictionary of mirrors across ALL channels in the library
-        val globalMirrorsMap = mutableMapOf<String, MutableList<LiveChannel>>()
-        for (ch in channels) {
-            val cleanName = cleanChannelBaseName(ch.name).ifBlank { ch.name.trim() }
-            val key = cleanName.lowercase()
-            if (key.isNotBlank()) {
-                val list = globalMirrorsMap.getOrPut(key) { mutableListOf() }
-                if (list.none { it.streamUrl.trim().equals(ch.streamUrl.trim(), ignoreCase = true) }) {
-                    list.add(ch)
+            // 1. O(N) global mirrors index with HashSet URL dedup
+            val globalMirrorsMap = hashMapOf<String, MutableList<LiveChannel>>()
+            val globalSeenUrls = hashMapOf<String, HashSet<String>>()
+            for (ch in chSnapshot) {
+                val key = cachedCleanName(ch.name).lowercase()
+                if (key.isNotBlank()) {
+                    val normUrl = ch.streamUrl.trim().lowercase()
+                    val seenSet = globalSeenUrls.getOrPut(key) { HashSet() }
+                    if (seenSet.add(normUrl)) {
+                        globalMirrorsMap.getOrPut(key) { mutableListOf() }.add(ch)
+                    }
                 }
             }
-        }
 
-        // 2. Filter channels matching active category / network / search terms
-        val filtered = channels.filter { ch ->
-            if (selectedNetworkId != null && getNormalizedSourceKey(ch) != selectedNetworkId) return@filter false
-            val activeCatId = selectedCategoryId
-            val matchesCat = if (terms.isNotEmpty() || activeCatId == null) {
-                true
-            } else {
-                channelMatchesCategory(ch, activeCatId, favoriteChannelIds)
+            // 2. Single-pass filter + group with O(1) URL dedup
+            val groupMap = linkedMapOf<String, MutableList<LiveChannel>>()
+            val groupSeenUrls = hashMapOf<String, HashSet<String>>()
+            for (ch in chSnapshot) {
+                if (activeNetId != null && getNormalizedSourceKey(ch) != activeNetId) continue
+                val matchesCat = if (terms.isNotEmpty() || activeCatId == null) {
+                    true
+                } else {
+                    channelMatchesCategory(ch, activeCatId, favSnapshot)
+                }
+                if (!matchesCat) continue
+                if (terms.isNotEmpty()) {
+                    val searchable = "${ch.name} ${ch.group} ${ch.playlistName}".lowercase()
+                    if (!terms.all { searchable.contains(it) }) continue
+                }
+                val key = cachedCleanName(ch.name).lowercase()
+                val normUrl = ch.streamUrl.trim().lowercase()
+                val seenSet = groupSeenUrls.getOrPut(key) { HashSet() }
+                if (seenSet.add(normUrl)) {
+                    groupMap.getOrPut(key) { mutableListOf() }.add(ch)
+                }
             }
-            if (!matchesCat) return@filter false
-            if (terms.isEmpty()) return@filter true
-            val searchable = "${ch.name} ${ch.group} ${ch.playlistName}".lowercase()
-            terms.all { searchable.contains(it) }
-        }
 
-        val groupMap = linkedMapOf<String, MutableList<LiveChannel>>()
-        for (ch in filtered) {
-            val cleanName = cleanChannelBaseName(ch.name).ifBlank { ch.name.trim() }
-            val key = cleanName.lowercase()
-            val list = groupMap.getOrPut(key) { mutableListOf() }
-            if (list.none { it.streamUrl.trim() == ch.streamUrl.trim() }) {
-                list.add(ch)
-            }
-        }
+            groupMap.entries.mapNotNull { (key, localFeeds) ->
+                if (favOnly && localFeeds.none { favSnapshot.contains(it.id) }) return@mapNotNull null
+                val globalFeeds = globalMirrorsMap[key].orEmpty()
+                val combinedSeen = HashSet<String>(localFeeds.size + globalFeeds.size)
+                val combinedFeeds = ArrayList<LiveChannel>(localFeeds.size + globalFeeds.size)
+                for (f in localFeeds) {
+                    if (combinedSeen.add(f.streamUrl.trim().lowercase())) combinedFeeds.add(f)
+                }
+                for (f in globalFeeds) {
+                    if (combinedSeen.add(f.streamUrl.trim().lowercase())) combinedFeeds.add(f)
+                }
+                val sorted = combinedFeeds.sortedByDescending { scoreLiveFeedPriority(it) }
+                val primary = localFeeds.maxByOrNull { scoreLiveFeedPriority(it) } ?: sorted.first()
+                val primaryUrlLow = primary.streamUrl.trim().lowercase()
+                val reorderedFeeds = ArrayList<LiveChannel>(sorted.size)
+                reorderedFeeds.add(primary)
+                for (f in sorted) {
+                    if (f.streamUrl.trim().lowercase() != primaryUrlLow) reorderedFeeds.add(f)
+                }
 
-        groupMap.entries.mapNotNull { (key, localFeeds) ->
-            if (favoritesOnly && localFeeds.none { favoriteChannelIds.contains(it.id) }) return@mapNotNull null
-            // Enrich with global mirrors of this channel from other playlists/categories
-            val globalFeeds = globalMirrorsMap[key].orEmpty()
-            val combinedFeeds = (localFeeds + globalFeeds).distinctBy { it.streamUrl.trim() }
-            val sorted = combinedFeeds.sortedByDescending { scoreLiveFeedPriority(it) }
-            val primary = localFeeds.maxByOrNull { scoreLiveFeedPriority(it) } ?: sorted.first()
-            val reorderedFeeds = listOf(primary) + sorted.filter { it.streamUrl.trim() != primary.streamUrl.trim() }
-
-            GroupedChannelEntry(
-                key = key,
-                displayName = cleanChannelBaseName(primary.name).ifBlank { primary.name.trim() },
-                primary = primary,
-                feeds = reorderedFeeds
+                GroupedChannelEntry(
+                    key = key,
+                    displayName = cachedCleanName(primary.name),
+                    primary = primary,
+                    feeds = reorderedFeeds
+                )
+            }.sortedWith(
+                compareByDescending<GroupedChannelEntry> { entry ->
+                    val nameLow = entry.primary.name.lowercase()
+                    when {
+                        nameLow.contains("geo-blocked") || nameLow.contains("[geo") -> -1
+                        scoreLiveSourceName(entry.primary.playlistName) >= 90 -> 2
+                        else -> 1
+                    }
+                }.thenByDescending { scoreLiveFeedPriority(it.primary) }
             )
-        }.sortedWith(
-            compareByDescending<GroupedChannelEntry> { entry ->
-                val nameLow = entry.primary.name.lowercase()
-                when {
-                    nameLow.contains("geo-blocked") || nameLow.contains("[geo") -> -1
-                    scoreLiveSourceName(entry.primary.playlistName) >= 90 -> 2
-                    else -> 1
-                }
-            }.thenByDescending { scoreLiveFeedPriority(it.primary) }
-        )
+        }
+        groupedChannels = computed
     }
 
     val pagedGroups = remember(groupedChannels, visibleCount) {

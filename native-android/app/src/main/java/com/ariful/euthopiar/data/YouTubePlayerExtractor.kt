@@ -1,7 +1,10 @@
 package com.ariful.euthopiar.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -65,10 +68,22 @@ internal object YouTubePlayerExtractor {
     private val HTML_VIDEO_ID_REGEX = Regex("\"videoId\":\"([A-Za-z0-9_-]{11})\"")
     private val EXPIRE_PARAM_REGEX = Regex("[?&]expire=(\\d+)")
 
+    data class YouTubeVideoHit(
+        val videoId: String,
+        val title: String,
+        val durationSec: Int,
+        val channel: String,
+    )
+
+    private val CLIP_TITLE_REGEX = Regex(
+        "\\b(?:trailer|teaser|promo|preview|short|shorts|clip|clips|best\\s*scene|funny\\s*scene|comedy\\s*scene|highlight|highlights|recap|precap|reaction|review|explained|interview|behind\\s*the\\s*scenes|bts|making|whatsapp|status|reels?|jukebox|full\\s*song|audio\\s*song|lyrical|mashup)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(16, TimeUnit.SECONDS)
-        .callTimeout(22, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -328,9 +343,24 @@ internal object YouTubePlayerExtractor {
             }
         }
 
-        val visitorData = getVisitorData()
+        val tokenlessFast = orderedClients.filterNot { it.requiresVisitorData }.take(3)
+        val winnerFast = raceAudioClients(tokenlessFast, cleanId, quality, cachedVisitorData)
+        if (winnerFast != null) {
+            val expiresAt = computeExpiryMs(winnerFast.first.url, now)
+            streamCache[cacheKey] = CachedStreamEntry(winnerFast.first, winnerFast.second, expiresAt)
+            return@withContext winnerFast.first
+        }
 
-        for (spec in orderedClients) {
+        val visitorData = getVisitorData()
+        val remaining = orderedClients.filterNot { it in tokenlessFast }
+        val winnerRem = raceAudioClients(remaining.take(3), cleanId, quality, visitorData)
+        if (winnerRem != null) {
+            val expiresAt = computeExpiryMs(winnerRem.first.url, now)
+            streamCache[cacheKey] = CachedStreamEntry(winnerRem.first, winnerRem.second, expiresAt)
+            return@withContext winnerRem.first
+        }
+
+        for (spec in remaining.drop(3)) {
             if (spec.requiresVisitorData && visitorData.isNullOrBlank()) continue
             val resolved = tryClient(spec, cleanId, quality, visitorData) ?: continue
             val expiresAt = computeExpiryMs(resolved.url, now)
@@ -341,6 +371,151 @@ internal object YouTubePlayerExtractor {
         // Reset failed client history after full sweep fails so a later retry starts clean.
         failedClientIdsByVideo.remove(cleanId)
         null
+    }
+
+    private suspend fun raceAudioClients(
+        specs: List<ClientSpec>,
+        videoId: String,
+        quality: String,
+        visitorData: String?,
+    ): Pair<ResolvedMusicStream, String>? {
+        val runnable = specs.filter { !it.requiresVisitorData || !visitorData.isNullOrBlank() }
+        if (runnable.isEmpty()) return null
+        if (runnable.size == 1) {
+            val s = runnable.first()
+            return tryClient(s, videoId, quality, visitorData)?.let { it to s.id }
+        }
+        return coroutineScope {
+            val winner = CompletableDeferred<Pair<ResolvedMusicStream, String>?>()
+            val remaining = java.util.concurrent.atomic.AtomicInteger(runnable.size)
+            val jobs = runnable.map { spec ->
+                launch(Dispatchers.IO) {
+                    val res = tryClient(spec, videoId, quality, visitorData)
+                    if (res != null) {
+                        winner.complete(res to spec.id)
+                    } else if (remaining.decrementAndGet() == 0) {
+                        winner.complete(null)
+                    }
+                }
+            }
+            val result = winner.await()
+            jobs.forEach { it.cancel() }
+            result
+        }
+    }
+
+    private suspend fun raceVideoClients(
+        specs: List<ClientSpec>,
+        videoId: String,
+        quality: String,
+        visitorData: String?,
+    ): Pair<ResolvedMusicStream, String>? {
+        val runnable = specs.filter { !it.requiresVisitorData || !visitorData.isNullOrBlank() }
+        if (runnable.isEmpty()) return null
+        if (runnable.size == 1) {
+            val s = runnable.first()
+            return tryVideoClient(s, videoId, quality, visitorData)?.let { it to s.id }
+        }
+        return coroutineScope {
+            val winner = CompletableDeferred<Pair<ResolvedMusicStream, String>?>()
+            val remaining = java.util.concurrent.atomic.AtomicInteger(runnable.size)
+            val jobs = runnable.map { spec ->
+                launch(Dispatchers.IO) {
+                    val res = tryVideoClient(spec, videoId, quality, visitorData)
+                    if (res != null) {
+                        winner.complete(res to spec.id)
+                    } else if (remaining.decrementAndGet() == 0) {
+                        winner.complete(null)
+                    }
+                }
+            }
+            val result = winner.await()
+            jobs.forEach { it.cancel() }
+            result
+        }
+    }
+
+    suspend fun searchFullVideos(
+        query: String,
+        minDurationSec: Int,
+        maxResults: Int = 5,
+    ): List<YouTubeVideoHit> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@withContext emptyList()
+        try {
+            val clientObj = JSONObject()
+                .put("clientName", "WEB")
+                .put("clientVersion", "2.20250219.01.00")
+                .put("hl", "en")
+                .put("gl", "IN")
+            val body = JSONObject()
+                .put("context", JSONObject().put("client", clientObj))
+                .put("query", cleanQuery)
+                .put("params", "EgIYAg==") // YouTube filter: Videos > 20 minutes
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .build()
+            val root = httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.string()?.let(::JSONObject)
+            } ?: return@withContext emptyList()
+
+            val hits = ArrayList<YouTubeVideoHit>()
+            val seen = HashSet<String>()
+            fun parseDurationText(raw: String): Int {
+                val parts = raw.trim().split(':').mapNotNull { it.trim().toIntOrNull() }
+                return when (parts.size) {
+                    3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                    2 -> parts[0] * 60 + parts[1]
+                    else -> 0
+                }
+            }
+            fun walk(node: Any?) {
+                if (hits.size >= maxResults || node == null) return
+                when (node) {
+                    is JSONObject -> {
+                        val vr = node.optJSONObject("videoRenderer")
+                        if (vr != null) {
+                            val vid = vr.optString("videoId").trim()
+                            val title = vr.optJSONObject("title")?.optJSONArray("runs")
+                                ?.optJSONObject(0)?.optString("text")?.trim().orEmpty()
+                            val lengthRaw = vr.optJSONObject("lengthText")?.optString("simpleText")?.trim().orEmpty()
+                            val durationSec = parseDurationText(lengthRaw)
+                            val channel = vr.optJSONObject("ownerText")?.optJSONArray("runs")
+                                ?.optJSONObject(0)?.optString("text")?.trim().orEmpty()
+                            if (vid.length == 11 && title.isNotBlank() && durationSec >= minDurationSec &&
+                                !CLIP_TITLE_REGEX.containsMatchIn(title) && seen.add(vid)
+                            ) {
+                                hits.add(YouTubeVideoHit(vid, title, durationSec, channel))
+                            }
+                            return
+                        }
+                        val keys = node.keys()
+                        while (keys.hasNext() && hits.size < maxResults) {
+                            walk(node.opt(keys.next()))
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) {
+                            if (hits.size >= maxResults) break
+                            walk(node.opt(i))
+                        }
+                    }
+                }
+            }
+            walk(root.optJSONObject("contents"))
+            hits
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     suspend fun resolveDirectVideo(
@@ -370,13 +545,21 @@ internal object YouTubePlayerExtractor {
             val priorityIds = listOf("IOS_21_26", "ANDROID_20_10", "ANDROID_VR_1_61", "ANDROID_VR_1_65", "IOS_PRODUCER_0_10")
             priorityIds.forEach { pid -> CLIENTS.firstOrNull { it.id == pid }?.let(::add) }
         }
-        val visitorData = getVisitorData()
 
-        for (spec in videoClients) {
-            val resolved = tryVideoClient(spec, cleanId, quality, visitorData) ?: continue
-            val expiresAt = computeExpiryMs(resolved.url, now)
-            streamCache[cacheKey] = CachedStreamEntry(resolved, spec.id, expiresAt)
-            return@withContext resolved
+        // Race top 3 tokenless clients immediately without waiting on visitorData
+        val winnerFast = raceVideoClients(videoClients.take(3), cleanId, quality, cachedVisitorData)
+        if (winnerFast != null) {
+            val expiresAt = computeExpiryMs(winnerFast.first.url, now)
+            streamCache[cacheKey] = CachedStreamEntry(winnerFast.first, winnerFast.second, expiresAt)
+            return@withContext winnerFast.first
+        }
+
+        val visitorData = getVisitorData()
+        val winnerRest = raceVideoClients(videoClients.drop(3), cleanId, quality, visitorData)
+        if (winnerRest != null) {
+            val expiresAt = computeExpiryMs(winnerRest.first.url, now)
+            streamCache[cacheKey] = CachedStreamEntry(winnerRest.first, winnerRest.second, expiresAt)
+            return@withContext winnerRest.first
         }
         null
     }
