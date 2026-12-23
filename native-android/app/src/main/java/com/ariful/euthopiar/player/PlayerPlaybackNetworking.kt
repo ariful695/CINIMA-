@@ -258,23 +258,33 @@ object PlayerPlaybackNetworking {
             h.contains("inmoviebox.com")
     }
 
-    private fun nextFallbackRequest(request: Request, response: Response): Request? {
-        val isUaBlocked = response.code == 428 || response.code == 403
-        val hasBrowserUa = (request.header("User-Agent") ?: "").startsWith("Mozilla/5.0")
-        if (isUaBlocked && hasBrowserUa && !isLiveOrHeaderSensitiveRequest(request)) {
-            nativeUaPreferredHosts.add(request.url.host.lowercase())
-            return request.newBuilder()
-                .header("User-Agent", NATIVE_PLAYER_USER_AGENT)
-                .removeHeader("Referer")
-                .removeHeader("Origin")
-                .build()
-        }
-        if (response.code == 403 && isPreSignedStorageUrl(request.url)) {
-            val hasSensitive = !request.header("Referer").isNullOrBlank() ||
-                !request.header("Origin").isNullOrBlank() ||
-                !request.header("Authorization").isNullOrBlank() ||
-                !request.header("Cookie").isNullOrBlank()
-            if (hasSensitive) {
+    private const val PLAYFY_STREAM_UA = "PLAYFy/1.7 (Android)"
+
+    private fun deriveOriginFromReferer(referer: String?): String? {
+        if (referer.isNullOrBlank()) return null
+        return runCatching {
+            val uri = Uri.parse(referer.trim())
+            val scheme = uri.scheme?.takeIf { it.equals("http", true) || it.equals("https", true) } ?: return null
+            val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+            val port = if (uri.port > 0 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
+            "$scheme://$host$port"
+        }.getOrNull()
+    }
+
+    private fun nextFallbackRequest(request: Request, response: Response, attempt: Int = 0): Request? {
+        val code = response.code
+        val isBlocked = code == 403 || code == 406 || code == 428 || code == 451
+        if (!isBlocked) return null
+
+        val ua = request.header("User-Agent").orEmpty()
+        val referer = request.header("Referer")
+        val origin = request.header("Origin")
+
+        // Pre-signed storage URLs reject extra Referer/Origin/Cookie/Authorization headers
+        if (code == 403 && isPreSignedStorageUrl(request.url)) {
+            if (!referer.isNullOrBlank() || !origin.isNullOrBlank() ||
+                !request.header("Authorization").isNullOrBlank() || !request.header("Cookie").isNullOrBlank()
+            ) {
                 return request.newBuilder()
                     .removeHeader("Referer")
                     .removeHeader("Origin")
@@ -282,6 +292,34 @@ object PlayerPlaybackNetworking {
                     .removeHeader("Cookie")
                     .build()
             }
+        }
+
+        // First retry: if Referer is present without Origin, synthesize matching Origin (many HLS/Live CDNs enforce both)
+        if (attempt == 0 && !referer.isNullOrBlank() && origin.isNullOrBlank()) {
+            deriveOriginFromReferer(referer)?.let { derivedOrigin ->
+                return request.newBuilder()
+                    .header("Origin", derivedOrigin)
+                    .build()
+            }
+        }
+
+        // Switch browser UA -> libmpv (or PLAYFy UA for live hosts) and drop stale mismatched hotlink headers
+        val isBrowserUa = ua.startsWith("Mozilla/5.0", ignoreCase = true) || ua.isBlank()
+        val isStrictLive = isLiveOrHeaderSensitiveRequest(request)
+        if (isStrictLive && attempt == 0 && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true)) {
+            return request.newBuilder()
+                .header("User-Agent", PLAYFY_STREAM_UA)
+                .build()
+        }
+        if (isBrowserUa || attempt >= 1) {
+            if (!isStrictLive) {
+                nativeUaPreferredHosts.add(request.url.host.lowercase())
+            }
+            return request.newBuilder()
+                .header("User-Agent", if (isStrictLive) DEFAULT_MOBILE_USER_AGENT else NATIVE_PLAYER_USER_AGENT)
+                .removeHeader("Referer")
+                .removeHeader("Origin")
+                .build()
         }
         return null
     }
@@ -353,8 +391,8 @@ object PlayerPlaybackNetworking {
 
                 var response = reqChain.proceed(current)
                 var attempts = 0
-                while (!response.isSuccessful && attempts < 2) {
-                    val retryReq = nextFallbackRequest(current, response) ?: break
+                while (!response.isSuccessful && attempts < 3) {
+                    val retryReq = nextFallbackRequest(current, response, attempts) ?: break
                     response.close()
                     current = retryReq
                     attempts++

@@ -208,6 +208,17 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("server_base_url", clean).apply()
     }
 
+    /**
+     * When enabled (default: true), Native Android runs 100% directly on-device
+     * without making any network requests to Render/server.ts proxy routes.
+     */
+    fun isZeroBackendMode(): Boolean =
+        prefs.getBoolean("zero_backend_mode", true)
+
+    fun setZeroBackendMode(enabled: Boolean) {
+        prefs.edit().putBoolean("zero_backend_mode", enabled).apply()
+    }
+
     fun getDisabledProviderIds(): Set<String> =
         prefs.getStringSet("disabled_provider_ids", emptySet())?.toSet() ?: emptySet()
 

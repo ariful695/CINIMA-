@@ -35,6 +35,7 @@ import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.CuratedCatalog
 import com.ariful.euthopiar.data.MediaItem
+import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.ui.components.CarouselRowHeader
 import com.ariful.euthopiar.ui.components.GenreChipsRow
@@ -46,6 +47,7 @@ import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -67,16 +69,23 @@ fun HomeScreen(
     onClearHistory: () -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit
 ) {
-    var trendingToday by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var trendingMovies by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var popularSeries by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var topRated by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var hindiMovies by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var bengaliMovies by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var trendingToday by remember { mutableStateOf(repository.getCachedCatalogList("trending_today")) }
+    var trendingMovies by remember { mutableStateOf(repository.getCachedCatalogList("trending_movies")) }
+    var popularSeries by remember { mutableStateOf(repository.getCachedCatalogList("popular_series")) }
+    var topRated by remember { mutableStateOf(repository.getCachedCatalogList("top_rated")) }
+    var netflixCatalog by remember { mutableStateOf(repository.getCachedCatalogList("provider_8_tv")) }
+    var primeCatalog by remember { mutableStateOf(repository.getCachedCatalogList("provider_119_movie")) }
+    var disneyCatalog by remember { mutableStateOf(repository.getCachedCatalogList("provider_337_tv")) }
+    var hindiMovies by remember { mutableStateOf(repository.getCachedCatalogList("lang_hi")) }
+    var bengaliMovies by remember { mutableStateOf(repository.getCachedCatalogList("lang_bn")) }
 
     var selectedGenreId by remember { mutableIntStateOf(878) }
-    var genreItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var genreItems by remember { mutableStateOf(repository.getCachedCatalogList("genre_878")) }
+    var isLoading by remember {
+        mutableStateOf(
+            trendingToday.isEmpty() && popularSeries.isEmpty() && netflixCatalog.isEmpty()
+        )
+    }
     var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendationReason by remember { mutableStateOf("Based on your recent watch activity") }
 
@@ -100,59 +109,140 @@ fun HomeScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
-        isLoading = true
         coroutineScope {
-            val todayDef = async { repository.getTrendingToday() }
-            val moviesDef = async { repository.getTrendingMovies() }
-            val tvDef = async { repository.getPopularTvSeries() }
-            val topDef = async { repository.getTopRatedMovies() }
-            trendingToday = todayDef.await()
-            trendingMovies = moviesDef.await()
-            popularSeries = tvDef.await()
-            topRated = topDef.await()
-            isLoading = false
-
-            // Silently pre-warm top trending logos so tapping any movie/series banner renders its logo immediately
+            // Fire every Home catalog and streaming provider row independently in parallel
+            // so the Hero Banner and each row paint immediately as soon as its response arrives.
             launch {
-                trendingToday.take(8).forEach { item ->
-                    val urls = repository.getMediaLogoUrls(
-                        id = item.id,
-                        mediaType = item.mediaType,
-                        imdbId = item.imdbId,
-                        originalLanguage = item.originalLanguage
-                    )
-                    urls.firstOrNull()?.let { primary ->
-                        context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                val data = repository.getTrendingToday()
+                if (data.isNotEmpty()) {
+                    trendingToday = data
+                    isLoading = false
+                    // Pre-warm top hero logos in parallel for instant title logo reveal
+                    launch {
+                        data.take(6).map { item ->
+                            async {
+                                val urls = repository.getMediaLogoUrls(
+                                    id = item.id,
+                                    mediaType = item.mediaType,
+                                    imdbId = item.imdbId,
+                                    originalLanguage = item.originalLanguage
+                                )
+                                urls.firstOrNull()?.let { primary ->
+                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                                }
+                            }
+                        }.awaitAll()
                     }
                 }
             }
-
-            val hiDef = async { repository.getMoviesByLanguage("hi") }
-            val bnDef = async { repository.getMoviesByLanguage("bn") }
-            hindiMovies = hiDef.await()
-            bengaliMovies = bnDef.await()
+            launch {
+                val data = repository.getTrendingMovies()
+                if (data.isNotEmpty()) {
+                    trendingMovies = data
+                    isLoading = false
+                }
+            }
+            launch {
+                val data = repository.getPopularTvSeries()
+                if (data.isNotEmpty()) {
+                    popularSeries = data
+                    isLoading = false
+                }
+            }
+            launch {
+                val data = repository.getTopRatedMovies()
+                if (data.isNotEmpty()) {
+                    topRated = data
+                    isLoading = false
+                }
+            }
+            launch {
+                val data = repository.getStreamingProviderCatalog(
+                    providerId = 8,
+                    mediaType = MediaType.TV,
+                    region = "IN",
+                    cacheKey = "provider_8_tv"
+                )
+                if (data.isNotEmpty()) {
+                    netflixCatalog = data
+                    isLoading = false
+                    launch {
+                        data.take(4).map { item ->
+                            async {
+                                val urls = repository.getMediaLogoUrls(
+                                    id = item.id,
+                                    mediaType = item.mediaType,
+                                    imdbId = item.imdbId,
+                                    originalLanguage = item.originalLanguage
+                                )
+                                urls.firstOrNull()?.let { primary ->
+                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+            launch {
+                val data = repository.getStreamingProviderCatalog(
+                    providerId = 119,
+                    mediaType = MediaType.MOVIE,
+                    region = "IN",
+                    cacheKey = "provider_119_movie"
+                )
+                if (data.isNotEmpty()) primeCatalog = data
+            }
+            launch {
+                val data = repository.getStreamingProviderCatalog(
+                    providerId = 337,
+                    mediaType = MediaType.TV,
+                    region = "IN",
+                    cacheKey = "provider_337_tv"
+                )
+                if (data.isNotEmpty()) disneyCatalog = data
+            }
+            launch {
+                val data = repository.getMoviesByLanguage("hi")
+                if (data.isNotEmpty()) hindiMovies = data
+            }
+            launch {
+                val data = repository.getMoviesByLanguage("bn")
+                if (data.isNotEmpty()) bengaliMovies = data
+            }
         }
+        isLoading = false
     }
 
     LaunchedEffect(selectedGenreId) {
-        genreItems = repository.getByGenre(selectedGenreId)
+        val cached = repository.getCachedCatalogList("genre_$selectedGenreId")
+        if (cached.isNotEmpty()) genreItems = cached
+        val fresh = repository.getByGenre(selectedGenreId)
+        if (fresh.isNotEmpty()) genreItems = fresh
     }
 
-    val heroSlides = remember(trendingToday, trendingMovies, popularSeries, topRated) {
+    val heroSlides = remember(trendingToday, netflixCatalog, popularSeries, trendingMovies, primeCatalog, topRated) {
         buildList {
             val interleaved = buildList {
-                val max = maxOf(trendingToday.size, trendingMovies.size, popularSeries.size)
+                val max = maxOf(
+                    trendingToday.size,
+                    netflixCatalog.size,
+                    popularSeries.size,
+                    trendingMovies.size,
+                    primeCatalog.size
+                )
                 for (i in 0 until max) {
                     trendingToday.getOrNull(i)?.let { add(it) }
+                    netflixCatalog.getOrNull(i)?.let { add(it) }
                     popularSeries.getOrNull(i)?.let { add(it) }
                     trendingMovies.getOrNull(i)?.let { add(it) }
+                    primeCatalog.getOrNull(i)?.let { add(it) }
                 }
                 addAll(topRated)
             }
             interleaved
                 .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
                 .distinctBy { "${it.mediaType.value}:${it.id}" }
-                .take(6)
+                .take(8)
                 .forEach { add(it) }
         }
     }
@@ -231,7 +321,7 @@ fun HomeScreen(
                 title = "Trending Today",
                 subtitle = "Top 10 trending movies & series today",
                 items = trendingToday.take(10),
-                isLoading = isLoading,
+                isLoading = isLoading && trendingToday.isEmpty(),
                 ranked = true,
                 isInWatchlist = isInWatchlist,
                 onOpenDetails = onOpenDetails,
@@ -240,12 +330,57 @@ fun HomeScreen(
             )
         }
 
+        if (netflixCatalog.isNotEmpty()) {
+            item(key = "netflixCatalog") {
+                MediaCarouselSection(
+                    title = "Netflix Originals & Hits",
+                    subtitle = "Popular series catalog from Netflix",
+                    items = netflixCatalog,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
+        if (primeCatalog.isNotEmpty()) {
+            item(key = "primeCatalog") {
+                MediaCarouselSection(
+                    title = "Prime Video",
+                    subtitle = "Trending movies streaming on Prime",
+                    items = primeCatalog,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
+        if (disneyCatalog.isNotEmpty()) {
+            item(key = "disneyCatalog") {
+                MediaCarouselSection(
+                    title = "Disney+",
+                    subtitle = "Top series & originals on Disney+",
+                    items = disneyCatalog,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
         item(key = "popularSeries") {
             MediaCarouselSection(
                 title = "Popular Series",
                 subtitle = "Trending shows with full season support",
                 items = popularSeries,
-                isLoading = isLoading,
+                isLoading = isLoading && popularSeries.isEmpty(),
                 isInWatchlist = isInWatchlist,
                 onOpenDetails = onOpenDetails,
                 onQuickPlay = onQuickPlay,
@@ -257,7 +392,7 @@ fun HomeScreen(
             MediaCarouselSection(
                 title = "Top Rated Cinema",
                 items = topRated,
-                isLoading = isLoading,
+                isLoading = isLoading && topRated.isEmpty(),
                 isInWatchlist = isInWatchlist,
                 onOpenDetails = onOpenDetails,
                 onQuickPlay = onQuickPlay,
@@ -330,13 +465,13 @@ fun AnimeScreen(
     onQuickPlay: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit
 ) {
-    var trendingAnime by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var topRatedAnime by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var animeMovies by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var airingAnime by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var trendingAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_trending")) }
+    var topRatedAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_top")) }
+    var animeMovies by remember { mutableStateOf(repository.getCachedCatalogList("anime_movies")) }
+    var airingAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_airing")) }
     var selectedGenreId by remember { mutableIntStateOf(10759) }
     var genreItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var isLoading by remember { mutableStateOf(trendingAnime.isEmpty() && topRatedAnime.isEmpty()) }
     var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendationReason by remember { mutableStateOf("Based on your anime watch activity") }
 
@@ -351,18 +486,31 @@ fun AnimeScreen(
     }
 
     LaunchedEffect(Unit) {
-        isLoading = true
         coroutineScope {
-            val tDef = async { repository.getTrendingAnimeToday() }
-            val topDef = async { repository.getTopRatedAnime() }
-            val movDef = async { repository.getPopularAnimeMovies() }
-            val airDef = async { repository.getAiringAnime() }
-            trendingAnime = tDef.await()
-            topRatedAnime = topDef.await()
-            animeMovies = movDef.await()
-            airingAnime = airDef.await()
-            isLoading = false
+            launch {
+                val data = repository.getTrendingAnimeToday()
+                if (data.isNotEmpty()) {
+                    trendingAnime = data
+                    isLoading = false
+                }
+            }
+            launch {
+                val data = repository.getTopRatedAnime()
+                if (data.isNotEmpty()) {
+                    topRatedAnime = data
+                    isLoading = false
+                }
+            }
+            launch {
+                val data = repository.getPopularAnimeMovies()
+                if (data.isNotEmpty()) animeMovies = data
+            }
+            launch {
+                val data = repository.getAiringAnime()
+                if (data.isNotEmpty()) airingAnime = data
+            }
         }
+        isLoading = false
     }
 
     LaunchedEffect(selectedGenreId) {

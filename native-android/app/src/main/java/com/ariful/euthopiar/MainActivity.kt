@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
             maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 500)
         )
         com.ariful.euthopiar.player.StreamingPlaybackCacheManager.warmCacheAsync(applicationContext)
+        AvoRepository.initHttpCache(applicationContext)
         repository = AvoRepository(prefs)
         musicController = MusicPlayerController(this, repository, prefs)
         updateManager = UpdateManager(this)

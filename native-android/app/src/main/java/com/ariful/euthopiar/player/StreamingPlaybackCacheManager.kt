@@ -3,6 +3,7 @@ package com.ariful.euthopiar.player
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -320,26 +321,28 @@ object StreamingPlaybackCacheManager {
         val memInfo = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(memInfo)
         val memClassMb = am?.memoryClass ?: 256
-        val isLowRam = (am?.isLowRamDevice == true) || memClassMb <= 192 || memInfo.lowMemory
+        val is32BitDevice = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+        val isLowRam = is32BitDevice || (am?.isLowRamDevice == true) || memClassMb <= 192 || memInfo.lowMemory
 
+        // Safe memory cap (25–40 MB) prevents OutOfMemoryError crashes on 32-bit Android 10 devices
         val targetRamMb = if (isLowRam) {
-            bufferMbPref.coerceIn(24, 64)
+            bufferMbPref.coerceIn(24, 25)
         } else {
-            bufferMbPref.coerceIn(32, 128)
+            bufferMbPref.coerceIn(25, 40)
         }
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
             isLive -> 5_000
-            isLowRam -> 8_000
-            else -> 10_000
+            isLowRam -> 12_000
+            else -> 15_000
         }
         val maxBufferMs = when {
             isLive -> 18_000
-            else -> (bufferMbPref * 1_000).coerceIn(28_000, 90_000)
+            else -> (bufferMbPref * 1_000).coerceIn(30_000, 60_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 150 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val startupMs = if (startupPrebufferSeconds <= 1) 450 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
         val playStartMs = if (isLive) 300 else startupMs
-        val rebufferMs = if (isLive) 950 else (playStartMs + 450).coerceAtMost(1_500)
+        val rebufferMs = if (isLive) 950 else (playStartMs + 1_000).coerceIn(1_500, 3_000)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)

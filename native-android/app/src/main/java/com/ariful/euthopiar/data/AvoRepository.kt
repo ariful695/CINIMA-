@@ -1,5 +1,6 @@
 package com.ariful.euthopiar.data
 
+import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import com.ariful.euthopiar.BuildConfig
@@ -19,6 +20,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
+import okhttp3.Cache
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -29,6 +31,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -116,6 +119,12 @@ class AvoRepository(private val prefs: AppPreferences) {
         @Volatile
         var tmdbApiDirectBlocked: Boolean = false
 
+        @Volatile
+        private var tmdbDirectFailCount: Int = 0
+
+        @Volatile
+        private var tmdbDirectBlockedUntilMs: Long = 0L
+
         private val sharedDispatcher: okhttp3.Dispatcher by lazy {
             okhttp3.Dispatcher().apply {
                 maxRequests = 96
@@ -123,7 +132,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        private val sharedHttpClient: OkHttpClient by lazy {
+        private val defaultSharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .dispatcher(sharedDispatcher)
                 .connectionPool(PlayerPlaybackNetworking.sharedConnectionPool)
@@ -131,18 +140,45 @@ class AvoRepository(private val prefs: AppPreferences) {
                 .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(22, TimeUnit.SECONDS)
                 .writeTimeout(12, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                 .build()
         }
 
-        private val clientTimeout3s by lazy { sharedHttpClient.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build() }
-        private val clientTimeout5s by lazy { sharedHttpClient.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build() }
-        private val clientTimeout7s by lazy { sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).build() }
-        private val clientTimeout10s by lazy { sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
-        private val clientTimeout12s by lazy { sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build() }
-        private val clientTimeout15s by lazy { sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
+        @Volatile
+        private var cachedSharedHttpClient: OkHttpClient? = null
+
+        private val sharedHttpClient: OkHttpClient
+            get() = cachedSharedHttpClient ?: defaultSharedHttpClient
+
+        private val httpCacheLock = Any()
+
+        /**
+         * Initializes a 25 MB persistent OkHttp disk cache so repeat TMDB/Stremio/addon calls
+         * return instantaneously even across app restarts without touching Render.
+         */
+        fun initHttpCache(context: Context) {
+            if (cachedSharedHttpClient != null) return
+            synchronized(httpCacheLock) {
+                if (cachedSharedHttpClient != null) return
+                runCatching {
+                    val cacheDir = File(context.applicationContext.cacheDir, "http_cache")
+                    val httpCache = Cache(cacheDir, 25L * 1024L * 1024L)
+                    cachedSharedHttpClient = defaultSharedHttpClient.newBuilder()
+                        .cache(httpCache)
+                        .build()
+                }
+            }
+        }
+
+        private val clientTimeout3s get() = sharedHttpClient.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build()
+        private val clientTimeout5s get() = sharedHttpClient.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+        private val clientTimeout7s get() = sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).build()
+        private val clientTimeout10s get() = sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
+        private val clientTimeout12s get() = sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+        private val clientTimeout15s get() = sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
 
         private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
@@ -164,6 +200,11 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         @Volatile
         private var sharedLiveChannelsCache: Pair<Long, List<LiveChannel>>? = null
+
+        private val sharedCatalogMemCache = ConcurrentHashMap<String, List<MediaItem>>()
+
+        @Volatile
+        private var backendCircuitDownUntilMs: Long = 0L
 
         @Volatile
         private var sharedPlayFyEventsCache: Pair<Long, List<LiveEventItem>>? = null
@@ -315,14 +356,10 @@ class AvoRepository(private val prefs: AppPreferences) {
             primaryUrls.forEach { raw ->
                 val clean = raw.trim()
                 if (clean.isBlank()) return@forEach
+                out.add(clean)
                 val isTmdb = clean.contains("image.tmdb.org", ignoreCase = true)
-                val proxied = if (isTmdb && base.isNotBlank()) tmdbImageProxyUrl(base, clean) else null
-                if (preferTmdbImageProxy && proxied != null) {
-                    out.add(proxied)
-                    out.add(clean)
-                } else {
-                    out.add(clean)
-                    if (proxied != null) out.add(proxied)
+                if (isTmdb && base.isNotBlank() && preferTmdbImageProxy) {
+                    tmdbImageProxyUrl(base, clean)?.let { out.add(it) }
                 }
             }
             imdbId?.trim()?.takeIf { it.startsWith("tt") }?.let { tt ->
@@ -341,13 +378,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             val candidates = linkedSetOf<String>()
             fun addForPath(rawPath: String?, reqSize: String) {
                 val direct = tmdbImageUrl(rawPath, reqSize) ?: return
-                val proxied = serverBaseUrl?.let { tmdbImageProxyUrl(it, direct) }
-                if (preferTmdbImageProxy && proxied != null) {
-                    candidates.add(proxied)
-                    candidates.add(direct)
-                } else {
-                    candidates.add(direct)
-                    if (proxied != null) candidates.add(proxied)
+                candidates.add(direct)
+                if (preferTmdbImageProxy && !serverBaseUrl.isNullOrBlank()) {
+                    tmdbImageProxyUrl(serverBaseUrl, direct)?.let { candidates.add(it) }
                 }
             }
             addForPath(path, size)
@@ -400,11 +433,26 @@ class AvoRepository(private val prefs: AppPreferences) {
         val retryAfterSec: Int = 0
     )
 
+    private fun isBackendUrl(url: String): Boolean {
+        val base = baseUrl().trimEnd('/')
+        return base.isNotBlank() && url.startsWith(base, ignoreCase = true)
+    }
+
+    private fun shouldSkipBackendUrl(url: String): Boolean {
+        if (!isBackendUrl(url)) return false
+        if (prefs.isZeroBackendMode()) return true
+        return System.currentTimeMillis() < backendCircuitDownUntilMs
+    }
+
     private suspend fun getTextWithStatus(
         url: String,
         timeoutReadSec: Long = 22,
         extraHeaders: Map<String, String> = emptyMap()
     ): HttpTextResult = suspendCancellableCoroutine { continuation ->
+        if (shouldSkipBackendUrl(url)) {
+            if (continuation.isActive) continuation.resume(HttpTextResult(null, 0, 0))
+            return@suspendCancellableCoroutine
+        }
         try {
             val isStremioTarget = url.contains("plavio", true) ||
                 url.contains("cncverse", true) ||
@@ -459,6 +507,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
+                    if (isBackend) {
+                        backendCircuitDownUntilMs = System.currentTimeMillis() + 180_000L
+                    }
                     if (continuation.isActive) {
                         continuation.resume(HttpTextResult(null, 0, 0))
                     }
@@ -494,6 +545,10 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private suspend fun postJson(url: String, jsonBody: String, timeoutReadSec: Long = 24): String? =
         suspendCancellableCoroutine { continuation ->
+            if (shouldSkipBackendUrl(url)) {
+                if (continuation.isActive) continuation.resume(null)
+                return@suspendCancellableCoroutine
+            }
             try {
                 val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
                 val req = Request.Builder()
@@ -547,31 +602,52 @@ class AvoRepository(private val prefs: AppPreferences) {
         val directUrl = "https://api.themoviedb.org/3$cleanEndpoint?api_key=${BuildConfig.TMDB_API_KEY}&language=en-US$suffix"
         val proxyUrl = "${baseUrl()}/api/tmdb$cleanEndpoint?language=en-US$suffix"
 
-        if (!tmdbApiDirectBlocked) {
-            // 1. Direct TMDB API first with short 3s timeout so ISP blocks fail fast
-            getText(directUrl, 3)?.let { body ->
+        val nowMs = System.currentTimeMillis()
+        val zeroBackend = prefs.isZeroBackendMode()
+        val directTemporarilyBlocked = !zeroBackend && tmdbApiDirectBlocked && nowMs < tmdbDirectBlockedUntilMs
+        if (!directTemporarilyBlocked) {
+            // 1. Direct TMDB API on-device (0ms server wake-up, backed by 25 MB OkHttp cache)
+            getText(directUrl, 6)?.let { body ->
+                try {
+                    val parsed = JSONObject(body)
+                    tmdbDirectFailCount = 0
+                    tmdbApiDirectBlocked = false
+                    tmdbDirectBlockedUntilMs = 0L
+                    preferTmdbImageProxy = false
+                    return parsed
+                } catch (_: Exception) {
+                }
+            }
+            if (!zeroBackend) {
+                val fails = ++tmdbDirectFailCount
+                if (fails >= 3) {
+                    // Cooldown 2 minutes instead of permanently locking the session to Render
+                    tmdbApiDirectBlocked = true
+                    tmdbDirectBlockedUntilMs = nowMs + 120_000L
+                    preferTmdbImageProxy = true
+                }
+            }
+        }
+
+        // 2. Fallback via server /api/tmdb proxy ONLY when zero-backend mode is disabled
+        if (!prefs.isZeroBackendMode()) {
+            getText(proxyUrl, 10)?.let { body ->
                 try {
                     return JSONObject(body)
                 } catch (_: Exception) {
                 }
-            }
-            tmdbApiDirectBlocked = true
-            preferTmdbImageProxy = true
-        }
-
-        // 2. Fallback via server /api/tmdb proxy (if ISP blocks api.themoviedb.org)
-        getText(proxyUrl, 16)?.let { body ->
-            try {
-                return JSONObject(body)
-            } catch (_: Exception) {
             }
         }
 
         // 3. Final direct retry in case server backend is sleeping
         getText(directUrl, 8)?.let { body ->
             try {
+                val parsed = JSONObject(body)
+                tmdbDirectFailCount = 0
                 tmdbApiDirectBlocked = false
-                return JSONObject(body)
+                tmdbDirectBlockedUntilMs = 0L
+                preferTmdbImageProxy = false
+                return parsed
             } catch (_: Exception) {
             }
         }
@@ -614,47 +690,176 @@ class AvoRepository(private val prefs: AppPreferences) {
         }.distinctBy { "${it.mediaType.value}:${it.id}" }
     }
 
-    // ==================== HOME & ANIME CATALOG ====================
+    // ==================== HOME & ANIME CATALOG (INSTANT CACHE + PROVIDER ROWS) ====================
+
+    fun getCachedCatalogList(cacheKey: String): List<MediaItem> {
+        sharedCatalogMemCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return it }
+        val diskRaw = prefs.readCacheFile("catalog_$cacheKey.json") ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(diskRaw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optInt("id")
+                    if (id <= 0) continue
+                    val genres = mutableListOf<Int>()
+                    o.optJSONArray("genreIds")?.let { gArr ->
+                        for (g in 0 until gArr.length()) {
+                            val gid = gArr.optInt(g)
+                            if (gid > 0) genres.add(gid)
+                        }
+                    }
+                    add(
+                        MediaItem(
+                            id = id,
+                            mediaType = MediaType.from(o.optString("mediaType", "movie")),
+                            title = o.optString("title", "Untitled"),
+                            overview = o.optString("overview"),
+                            posterPath = o.optString("posterPath").takeIf { it.isNotBlank() && it != "null" },
+                            backdropPath = o.optString("backdropPath").takeIf { it.isNotBlank() && it != "null" },
+                            releaseDate = o.optString("releaseDate"),
+                            voteAverage = o.optDouble("voteAverage", 0.0),
+                            genreIds = genres,
+                            originalLanguage = o.optString("originalLanguage", "en")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList()).also { list ->
+            if (list.isNotEmpty()) sharedCatalogMemCache[cacheKey] = list
+        }
+    }
+
+    fun saveCatalogList(cacheKey: String, items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        sharedCatalogMemCache[cacheKey] = items
+        runCatching {
+            val arr = JSONArray()
+            items.take(24).forEach { m ->
+                arr.put(JSONObject().apply {
+                    put("id", m.id)
+                    put("mediaType", m.mediaType.value)
+                    put("title", m.title)
+                    put("overview", m.overview)
+                    put("posterPath", m.posterPath ?: "")
+                    put("backdropPath", m.backdropPath ?: "")
+                    put("releaseDate", m.releaseDate)
+                    put("voteAverage", m.voteAverage)
+                    put("genreIds", JSONArray(m.genreIds))
+                    put("originalLanguage", m.originalLanguage)
+                })
+            }
+            prefs.writeCacheFile("catalog_$cacheKey.json", arr.toString())
+        }
+    }
+
+    /**
+     * Loads streaming provider catalogs directly from TMDB watch providers (Netflix=8, Prime=119/9,
+     * Disney+=337, Apple TV+=350, Max=1899) with zero backend calls and instant cache persistence.
+     */
+    suspend fun getStreamingProviderCatalog(
+        providerId: Int,
+        mediaType: MediaType = MediaType.TV,
+        region: String = "IN",
+        cacheKey: String = "provider_${providerId}_${mediaType.value}"
+    ): List<MediaItem> {
+        val path = if (mediaType == MediaType.TV) "/discover/tv" else "/discover/movie"
+        val regionalJson = getTmdbJson(
+            path,
+            mapOf(
+                "with_watch_providers" to providerId.toString(),
+                "watch_region" to region,
+                "sort_by" to "popularity.desc"
+            )
+        )
+        val regional = parseMediaArray(regionalJson?.optJSONArray("results"), mediaType)
+        val result = if (regional.size >= 8) {
+            regional
+        } else {
+            val globalJson = getTmdbJson(
+                path,
+                mapOf(
+                    "with_watch_providers" to providerId.toString(),
+                    "watch_region" to "US",
+                    "sort_by" to "popularity.desc"
+                )
+            )
+            (regional + parseMediaArray(globalJson?.optJSONArray("results"), mediaType))
+                .distinctBy { "${it.mediaType.value}:${it.id}" }
+        }
+        if (result.isNotEmpty()) {
+            saveCatalogList(cacheKey, result)
+            return result
+        }
+        return getCachedCatalogList(cacheKey)
+    }
 
     suspend fun getTrendingMovies(): List<MediaItem> {
         val json = getTmdbJson("/trending/movie/week")
         val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.MOVIE)
-        return parsed.ifEmpty { CuratedCatalog.FALLBACK_MOVIES }
+        if (parsed.isNotEmpty()) {
+            saveCatalogList("trending_movies", parsed)
+            return parsed
+        }
+        return getCachedCatalogList("trending_movies").ifEmpty { CuratedCatalog.FALLBACK_MOVIES }
     }
 
     suspend fun getTrendingToday(): List<MediaItem> {
         val json = getTmdbJson("/trending/all/day")
         val parsed = parseMediaArray(json?.optJSONArray("results"))
-        return parsed.ifEmpty { CuratedCatalog.FALLBACK_MOVIES + CuratedCatalog.FALLBACK_SERIES }
+        if (parsed.isNotEmpty()) {
+            saveCatalogList("trending_today", parsed)
+            return parsed
+        }
+        return getCachedCatalogList("trending_today").ifEmpty { CuratedCatalog.FALLBACK_MOVIES + CuratedCatalog.FALLBACK_SERIES }
     }
 
     suspend fun getPopularTvSeries(): List<MediaItem> {
         val json = getTmdbJson("/tv/popular")
         val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.TV)
-        return parsed.ifEmpty { CuratedCatalog.FALLBACK_SERIES }
+        if (parsed.isNotEmpty()) {
+            saveCatalogList("popular_series", parsed)
+            return parsed
+        }
+        return getCachedCatalogList("popular_series").ifEmpty { CuratedCatalog.FALLBACK_SERIES }
     }
 
     suspend fun getTopRatedMovies(): List<MediaItem> {
         val json = getTmdbJson("/movie/top_rated")
         val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.MOVIE)
-        return parsed.ifEmpty { CuratedCatalog.FALLBACK_MOVIES }
+        if (parsed.isNotEmpty()) {
+            saveCatalogList("top_rated", parsed)
+            return parsed
+        }
+        return getCachedCatalogList("top_rated").ifEmpty { CuratedCatalog.FALLBACK_MOVIES }
     }
 
     suspend fun getByGenre(genreId: Int): List<MediaItem> {
+        val cacheKey = "genre_$genreId"
         val json = getTmdbJson(
             "/discover/movie",
             mapOf("with_genres" to genreId.toString(), "sort_by" to "popularity.desc")
         )
         val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.MOVIE)
-        return parsed.ifEmpty { CuratedCatalog.FALLBACK_MOVIES }
+        if (parsed.isNotEmpty()) {
+            saveCatalogList(cacheKey, parsed)
+            return parsed
+        }
+        return getCachedCatalogList(cacheKey).ifEmpty { CuratedCatalog.FALLBACK_MOVIES }
     }
 
     suspend fun getMoviesByLanguage(langCode: String): List<MediaItem> {
+        val cacheKey = "lang_$langCode"
         val json = getTmdbJson(
             "/discover/movie",
             mapOf("with_original_language" to langCode, "sort_by" to "popularity.desc")
         )
-        return parseMediaArray(json?.optJSONArray("results"), MediaType.MOVIE)
+        val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.MOVIE)
+        if (parsed.isNotEmpty()) {
+            saveCatalogList(cacheKey, parsed)
+            return parsed
+        }
+        return getCachedCatalogList(cacheKey)
     }
 
     suspend fun getTrendingAnimeToday(): List<MediaItem> {
@@ -666,7 +871,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 "sort_by" to "popularity.desc"
             )
         )
-        return parseMediaArray(json?.optJSONArray("results"), MediaType.TV).ifEmpty { CuratedCatalog.FALLBACK_ANIME }
+        val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.TV)
+        if (parsed.isNotEmpty()) {
+            saveCatalogList("anime_trending", parsed)
+            return parsed
+        }
+        return getCachedCatalogList("anime_trending").ifEmpty { CuratedCatalog.FALLBACK_ANIME }
     }
 
     suspend fun getTopRatedAnime(): List<MediaItem> {
@@ -679,7 +889,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 "vote_count.gte" to "250"
             )
         )
-        return parseMediaArray(json?.optJSONArray("results"), MediaType.TV).ifEmpty { CuratedCatalog.FALLBACK_ANIME }
+        val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.TV)
+        if (parsed.isNotEmpty()) {
+            saveCatalogList("anime_top", parsed)
+            return parsed
+        }
+        return getCachedCatalogList("anime_top").ifEmpty { CuratedCatalog.FALLBACK_ANIME }
     }
 
     suspend fun getPopularAnimeMovies(): List<MediaItem> {
@@ -691,13 +906,23 @@ class AvoRepository(private val prefs: AppPreferences) {
                 "sort_by" to "popularity.desc"
             )
         )
-        return parseMediaArray(json?.optJSONArray("results"), MediaType.MOVIE)
+        val parsed = parseMediaArray(json?.optJSONArray("results"), MediaType.MOVIE)
+        if (parsed.isNotEmpty()) {
+            saveCatalogList("anime_movies", parsed)
+            return parsed
+        }
+        return getCachedCatalogList("anime_movies")
     }
 
     suspend fun getAiringAnime(): List<MediaItem> {
         val json = getTmdbJson("/tv/on_the_air")
         val all = parseMediaArray(json?.optJSONArray("results"), MediaType.TV)
-        return all.filter { it.genreIds.contains(16) || it.originalLanguage == "ja" }.ifEmpty {
+        val filtered = all.filter { it.genreIds.contains(16) || it.originalLanguage == "ja" }
+        if (filtered.isNotEmpty()) {
+            saveCatalogList("anime_airing", filtered)
+            return filtered
+        }
+        return getCachedCatalogList("anime_airing").ifEmpty {
             CuratedCatalog.FALLBACK_ANIME
         }
     }
@@ -999,8 +1224,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             cleanPath.endsWith(".wmv") ||
             cleanPath.endsWith(".flv")
         // Native ExoPlayer/OkHttp plays MP4, MKV, WebM, HLS, DASH, and Pixeldrain directly with custom headers.
-        // Only force server-side remuxing for legacy formats ExoPlayer cannot decode; NativePlayerActivity falls back to relay if direct fails.
-        if (!needsRemux) {
+        // Zero-backend mode never routes video bytes through Render /api/stream-proxy.
+        if (!needsRemux || prefs.isZeroBackendMode()) {
             return clean
         }
         return buildString {
@@ -1118,12 +1343,40 @@ class AvoRepository(private val prefs: AppPreferences) {
         imdbId: String?,
         season: Int,
         episode: Int
-    ): EpisodeMappingInfo {
-        if (item.mediaType != MediaType.TV) return EpisodeMappingInfo(imdbId = imdbId)
+    ): EpisodeMappingInfo = coroutineScope {
+        if (item.mediaType != MediaType.TV) return@coroutineScope EpisodeMappingInfo(imdbId = imdbId)
+
+        // Zero-backend direct TMDB mapping first (cached by 25 MB OkHttp cache)
+        val directResult = runCatching {
+            val showDeferred = async { getTmdbJson("/tv/${item.id}", mapOf("append_to_response" to "external_ids")) }
+            val showJson = showDeferred.await()
+            if (showJson != null) {
+                val resolvedImdb = imdbId?.takeIf { it.startsWith("tt") }
+                    ?: showJson.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
+                var absEp = episode
+                val seasonsArr = showJson.optJSONArray("seasons")
+                if (seasonsArr != null) {
+                    var priorCount = 0
+                    for (i in 0 until seasonsArr.length()) {
+                        val sObj = seasonsArr.optJSONObject(i) ?: continue
+                        val sNum = sObj.optInt("season_number", 0)
+                        if (sNum in 1 until season) {
+                            priorCount += sObj.optInt("episode_count", 0).coerceAtLeast(0)
+                        }
+                    }
+                    if (priorCount > 0) absEp = priorCount + episode
+                }
+                EpisodeMappingInfo(resolvedImdb, absEp.takeIf { it > 0 }, null, null)
+            } else null
+        }.getOrNull()
+
+        if (directResult != null) return@coroutineScope directResult
+
+        // Fallback via server /api/episode-mapping only when direct TMDB didn't respond
         val imdbPart = imdbId?.takeIf { it.startsWith("tt") }?.let { "&imdbId=${encode(it)}" }.orEmpty()
         val url = "${baseUrl()}/api/episode-mapping?tmdbId=${item.id}&season=$season&episode=$episode$imdbPart"
-        val body = getText(url, 8) ?: return EpisodeMappingInfo(imdbId = imdbId)
-        return try {
+        val body = getText(url, 6) ?: return@coroutineScope EpisodeMappingInfo(imdbId = imdbId)
+        try {
             val json = JSONObject(body)
             val resolvedImdb = json.optString("imdbId").takeIf { it.startsWith("tt") } ?: imdbId
             val absEp = json.optInt("absoluteEpisode", 0).takeIf { it > 0 }
@@ -1152,40 +1405,33 @@ class AvoRepository(private val prefs: AppPreferences) {
             return@coroutineScope it
         }
 
-        val winner = CompletableDeferred<String?>()
-        val pendingCount = java.util.concurrent.atomic.AtomicInteger(2)
-        val tmdbJob = launch {
-            val res = runCatching {
+        // Zero-backend direct resolution first: TMDB external_ids (cached) — no unnecessary Render wake-up!
+        val directImdb = withTimeoutOrNull(2_500L) {
+            runCatching {
                 val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
                 extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
             }.getOrNull()
-            if (res != null) {
-                winner.complete(res)
-            } else if (pendingCount.decrementAndGet() == 0) {
-                winner.complete(null)
-            }
         }
-        val srvJob = launch {
-            val res = runCatching {
+        if (directImdb != null) {
+            imdbCache[cacheKey] = directImdb
+            sharedImdbCache[cacheKey] = directImdb
+            return@coroutineScope directImdb
+        }
+
+        // Fallback: server /api/resolve-imdb only when direct TMDB didn't return an IMDb ID
+        val srvImdb = withTimeoutOrNull(2_500L) {
+            runCatching {
                 val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
                 val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
                 getText(srvUrl, 5)?.let { body ->
                     JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
                 }
             }.getOrNull()
-            if (res != null) {
-                winner.complete(res)
-            } else if (pendingCount.decrementAndGet() == 0) {
-                winner.complete(null)
-            }
         }
-        val fastHit = withTimeoutOrNull(2_500L) { winner.await() }
-        tmdbJob.cancel()
-        srvJob.cancel()
-        if (fastHit != null) {
-            imdbCache[cacheKey] = fastHit
-            sharedImdbCache[cacheKey] = fastHit
-            return@coroutineScope fastHit
+        if (srvImdb != null) {
+            imdbCache[cacheKey] = srvImdb
+            sharedImdbCache[cacheKey] = srvImdb
+            return@coroutineScope srvImdb
         }
 
         val cineType = if (item.mediaType == MediaType.TV) "series" else "movie"
@@ -1809,7 +2055,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     cncVerseCooldownUntilMs = System.currentTimeMillis() + waitSec * 1000L
                                 }
                             }
-                            if (!hasValidStreams(winner)) {
+                            if (!hasValidStreams(winner) && !prefs.isZeroBackendMode()) {
                                 // Check Render proxy (benefits from server-side single-flight cache if another client fetched it)
                                 val pxRes = getTextWithStatus(proxyEndpoint, proxyTimeoutSec)
                                 if (hasValidStreams(pxRes.body)) {
@@ -1821,6 +2067,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                             }
                             winner
                         }
+                    } else if (prefs.isZeroBackendMode()) {
+                        // Zero-backend direct mode: hit addon directly with zero proxy race/hedge overhead
+                        val directRes = getTextWithStatus(endpointUrl, directTimeoutSec)
+                        val body = directRes.body
+                        if (hasValidStreams(body)) {
+                            sharedStremioBodyCache[endpointUrl] = now to body!!
+                        }
+                        body
                     } else if (hostLower.isNotBlank() && hostLower in proxyPreferredStremioHosts) {
                         val race = CompletableDeferred<String?>()
                         val remaining = java.util.concurrent.atomic.AtomicInteger(2)
@@ -1900,11 +2154,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val directRes = getTextWithStatus(endpointUrl, directTimeoutSec)
                     val fetched = if (hasValidStreams(directRes.body)) {
                         directRes.body
-                    } else {
+                    } else if (!prefs.isZeroBackendMode()) {
                         if (directRes.statusCode == 429 && hostLower.isNotBlank()) {
                             proxyPreferredStremioHosts.add(hostLower)
                         }
                         getText("${baseUrl()}/api/proxy?url=${encode(endpointUrl)}", proxyTimeoutSec)
+                    } else {
+                        null
                     }
                     if (hasValidStreams(fetched)) {
                         sharedStremioBodyCache[endpointUrl] = now to fetched!!
@@ -2841,8 +3097,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Stagger backend calls so Render Free (512 MB RAM / 0.1 CPU) never OOM-crashes into 502 restarts!
             val instantDone = CompletableDeferred<Unit>()
 
-            // Wave 0B: Instant-Lane Nuvio (runs top 2 core manifests, server returns fastest playable mirror regardless of language)
-            if (hindiPriorityUrls.isNotEmpty()) {
+            // Wave 0B: Instant-Lane Nuvio (skipped immediately in Zero-Backend mode to prevent stalls)
+            if (!prefs.isZeroBackendMode() && hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
                         val instantRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=instant"), 4), target)
@@ -2857,8 +3113,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 0C: YouTube Cinema & Anime (skip completely for unreleased/future movies so fake fan-edits never play!)
-            if (!disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
+            // Wave 0C: YouTube Cinema & Anime (skipped in Zero-Backend mode; direct addons run at t=0ms)
+            if (!prefs.isZeroBackendMode() && !disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
                 launch {
                     withTimeoutOrNull(400L) { instantDone.await() }
                     val ytUrl = buildString {
@@ -2946,7 +3202,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                         if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
                         append("&repos=${encode(reposJson)}")
                     }
-                    val backendCs = parseNuvioResponse(getText(csUrl, 7), target)
+                    val backendCs = if (prefs.isZeroBackendMode()) {
+                        StreamResolutionResult(emptyList(), emptyList())
+                    } else {
+                        parseNuvioResponse(getText(csUrl, 7), target)
+                    }
                     if (backendCs.sources.isNotEmpty()) {
                         emitBatch(backendCs.sources, backendCs.subtitles)
                     } else {
@@ -3029,10 +3289,78 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // PDF Provider #38 (PeerTube decentralized SepiaSearch direct HLS/MP4)
+            // PDF Provider #38 (PeerTube decentralized SepiaSearch direct on-device HLS/MP4; Render fallback only if direct fails)
             if (item.title.trim().length >= 2) {
                 launch {
-                    val raw = getText("${baseUrl()}/api/providers/peertube?query=${encode(item.title.trim())}", 7)
+                    val query = item.title.trim()
+                    val directList = runCatching {
+                        val searchUrl = "https://search.joinpeertube.org/api/v1/search/videos?search=${encode(query)}&count=8&nsfw=false"
+                        val searchBody = getText(searchUrl, 5) ?: return@runCatching emptyList<StreamSource>()
+                        val hits = JSONObject(searchBody).optJSONArray("data") ?: return@runCatching emptyList<StreamSource>()
+                        val maxHits = minOf(hits.length(), 5)
+                        (0 until maxHits).map { idx ->
+                            async {
+                                val hit = hits.optJSONObject(idx) ?: return@async null
+                                val uuid = hit.optString("uuid").trim()
+                                val hitUrl = hit.optString("url").trim()
+                                val host = hit.optJSONObject("account")?.optString("host").orEmpty().trim()
+                                    .ifBlank { runCatching { Uri.parse(hitUrl).host.orEmpty() }.getOrDefault("") }
+                                if (host.isBlank() || uuid.isBlank()) return@async null
+                                val detailBody = getText("https://$host/api/v1/videos/${encode(uuid)}", 4) ?: return@async null
+                                val detail = JSONObject(detailBody)
+                                val hlsUrl = detail.optJSONArray("streamingPlaylists")
+                                    ?.optJSONObject(0)
+                                    ?.optString("playlistUrl")
+                                    ?.trim()
+                                    ?.takeIf { it.startsWith("http", true) }
+                                var bestMp4Url: String? = null
+                                var bestMp4Res = -1
+                                var bestMp4Label = "HD"
+                                detail.optJSONArray("files")?.let { filesArr ->
+                                    for (fIdx in 0 until filesArr.length()) {
+                                        val fObj = filesArr.optJSONObject(fIdx) ?: continue
+                                        val fUrl = fObj.optString("fileUrl").trim()
+                                        if (!fUrl.startsWith("http", true)) continue
+                                        val resObj = fObj.optJSONObject("resolution")
+                                        val resId = resObj?.optInt("id", 0) ?: 0
+                                        if (resId > bestMp4Res) {
+                                            bestMp4Res = resId
+                                            bestMp4Url = fUrl
+                                            bestMp4Label = resObj?.optString("label").orEmpty().ifBlank { "HD" }
+                                        }
+                                    }
+                                }
+                                val playUrl = hlsUrl ?: bestMp4Url ?: return@async null
+                                val hitTitle = hit.optString("name", item.title)
+                                val durationSec = hit.optInt("duration", 0)
+                                val minDur = if (item.mediaType == MediaType.MOVIE) 600 else 180
+                                if (durationSec in 1 until minDur) return@async null
+                                if (!isStreamMetadataMatchingTarget(target, filename = "", title = hitTitle, name = "PeerTube", rawUrl = playUrl)) {
+                                    return@async null
+                                }
+                                val lang = hit.optJSONObject("language")?.optString("label").orEmpty().ifBlank { "Original" }
+                                StreamSource(
+                                    id = "peertube-$idx-${playUrl.hashCode()}",
+                                    providerName = "PeerTube",
+                                    label = hitTitle,
+                                    quality = if (hlsUrl != null) "Auto HLS" else bestMp4Label,
+                                    url = playUrl,
+                                    format = if (hlsUrl != null) "hls" else "mp4",
+                                    audioLanguage = lang,
+                                    isDirectPlayable = true,
+                                    isVerified = false,
+                                    note = "PeerTube · $host"
+                                )
+                            }
+                        }.awaitAll().filterNotNull()
+                    }.getOrDefault(emptyList())
+
+                    if (directList.isNotEmpty()) {
+                        emitBatch(directList, emptyList())
+                        return@launch
+                    }
+
+                    val raw = getText("${baseUrl()}/api/providers/peertube?query=${encode(query)}", 6)
                     if (!raw.isNullOrBlank()) {
                         val list = runCatching {
                             val arr = JSONObject(raw).optJSONArray("items") ?: JSONArray()
@@ -3071,19 +3399,55 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // PDF Providers #14 (Zilean DMM Index) & #20 (Popcorn Time API)
+            // PDF Providers #14 (Zilean DMM Index) & #20 (Popcorn Time / fusme.link) — fetched directly on-device first!
             if (allowTorrentSources) {
                 launch {
                     val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: withTimeoutOrNull(2_000L) { imdbJob.await() }
                     if (resolvedImdb.isNullOrBlank() || !resolvedImdb.startsWith("tt", true)) return@launch
 
-                    val seasonQ = if (season != null && season > 0) "&season=$season" else ""
-                    val episodeQ = if (episode != null && episode > 0) "&episode=$episode" else ""
+                    val seasonQ = if (item.mediaType == MediaType.TV && season > 0) "&season=$season" else ""
+                    val episodeQ = if (item.mediaType == MediaType.TV && episode > 0) "&episode=$episode" else ""
                     val mediaTypeStr = if (item.mediaType == MediaType.MOVIE) "movie" else "tv"
 
                     val zileanJob = async {
-                        val raw = getText("${baseUrl()}/api/providers/zilean?imdbId=${encode(resolvedImdb)}$seasonQ$episodeQ", 7)
+                        val directRaw = getText("https://zileanfortheweebs.midnightignite.me/dmm/filtered?imdbId=${encode(resolvedImdb)}$seasonQ$episodeQ", 6)
+                        val directParsed = if (!directRaw.isNullOrBlank()) {
+                            runCatching {
+                                val arr = JSONArray(directRaw)
+                                buildList {
+                                    for (i in 0 until minOf(arr.length(), 40)) {
+                                        val o = arr.optJSONObject(i) ?: continue
+                                        val hash = o.optString("info_hash").trim().lowercase()
+                                        if (!Regex("^[a-f0-9]{40}$").matches(hash)) continue
+                                        val titleStr = o.optString("raw_title", o.optString("parsed_title", item.title))
+                                        val magnet = "magnet:?xt=urn:btih:$hash&dn=${encode(titleStr)}"
+                                        val langsArr = o.optJSONArray("languages")
+                                        val lang = if (langsArr != null && langsArr.length() > 0) langsArr.optString(0, "Original") else "Original"
+                                        val sizeBytes = o.optString("size").toLongOrNull() ?: o.optLong("size", 0L)
+                                        add(
+                                            StreamSource(
+                                                id = "zilean-$hash-$i",
+                                                providerName = "Zilean DMM",
+                                                label = titleStr,
+                                                quality = o.optString("resolution").ifBlank { "HD" },
+                                                url = magnet,
+                                                format = "torrent",
+                                                audioLanguage = lang,
+                                                sizeLabel = formatScraperBytesLabel(sizeBytes),
+                                                isDirectPlayable = false,
+                                                isVerified = false,
+                                                note = "Zilean · DMM Cached Index",
+                                                isP2P = true
+                                            )
+                                        )
+                                    }
+                                }
+                            }.getOrDefault(emptyList())
+                        } else emptyList()
+                        if (directParsed.isNotEmpty()) return@async directParsed
+
+                        val raw = getText("${baseUrl()}/api/providers/zilean?imdbId=${encode(resolvedImdb)}$seasonQ$episodeQ", 6)
                         if (raw.isNullOrBlank()) return@async emptyList<StreamSource>()
                         runCatching {
                             val arr = JSONObject(raw).optJSONArray("items") ?: JSONArray()
@@ -3119,7 +3483,89 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
 
                     val popcornJob = async {
-                        val raw = getText("${baseUrl()}/api/providers/popcorntime?imdbId=${encode(resolvedImdb)}&mediaType=$mediaTypeStr$seasonQ$episodeQ", 7)
+                        val fusmeType = if (item.mediaType == MediaType.TV) "show" else "movie"
+                        val directRaw = getText("https://fusme.link/$fusmeType/${encode(resolvedImdb)}", 6)
+                        val directParsed = if (!directRaw.isNullOrBlank()) {
+                            runCatching {
+                                val data = JSONObject(directRaw)
+                                val baseTitle = data.optString("title", resolvedImdb)
+                                buildList {
+                                    if (fusmeType == "movie") {
+                                        val torrentsObj = data.optJSONObject("torrents")
+                                        val langKeys = torrentsObj?.keys()
+                                        while (langKeys != null && langKeys.hasNext()) {
+                                            val langCode = langKeys.next()
+                                            val qObj = torrentsObj.optJSONObject(langCode) ?: continue
+                                            val qKeys = qObj.keys()
+                                            while (qKeys.hasNext()) {
+                                                val qKey = qKeys.next()
+                                                val tObj = qObj.optJSONObject(qKey) ?: continue
+                                                val magnet = tObj.optString("url").trim()
+                                                if (!magnet.startsWith("magnet:", true)) continue
+                                                val seeds = tObj.optInt("seed", 0)
+                                                add(
+                                                    StreamSource(
+                                                        id = "popcorntime-$langCode-$qKey-${magnet.hashCode()}",
+                                                        providerName = "Popcorn Time",
+                                                        label = "$baseTitle ($qKey)",
+                                                        quality = qKey,
+                                                        url = magnet,
+                                                        format = "torrent",
+                                                        audioLanguage = langCode.uppercase(Locale.US),
+                                                        sizeLabel = tObj.optString("filesize").ifBlank { null },
+                                                        isDirectPlayable = false,
+                                                        isVerified = false,
+                                                        note = "Popcorn Time · $seeds seeds",
+                                                        seeders = seeds,
+                                                        isP2P = true
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        val eps = data.optJSONArray("episodes") ?: JSONArray()
+                                        for (eIdx in 0 until eps.length()) {
+                                            val ep = eps.optJSONObject(eIdx) ?: continue
+                                            val epS = ep.optInt("season", 0)
+                                            val epE = ep.optInt("episode", 0)
+                                            if (season > 0 && epS != season) continue
+                                            if (episode > 0 && epE != episode) continue
+                                            val tMap = ep.optJSONObject("torrents") ?: continue
+                                            val qKeys = tMap.keys()
+                                            while (qKeys.hasNext()) {
+                                                val qKey = qKeys.next()
+                                                val tObj = tMap.optJSONObject(qKey) ?: continue
+                                                val magnet = tObj.optString("url").trim()
+                                                if (!magnet.startsWith("magnet:", true)) continue
+                                                val seeds = tObj.optInt("seeds", 0)
+                                                val sTag = epS.toString().padStart(2, '0')
+                                                val eTag = epE.toString().padStart(2, '0')
+                                                add(
+                                                    StreamSource(
+                                                        id = "popcorntime-s${sTag}e${eTag}-$qKey-${magnet.hashCode()}",
+                                                        providerName = "Popcorn Time",
+                                                        label = "$baseTitle S${sTag}E${eTag} ($qKey)",
+                                                        quality = qKey,
+                                                        url = magnet,
+                                                        format = "torrent",
+                                                        audioLanguage = "EN",
+                                                        sizeLabel = tObj.optString("filesize").ifBlank { tObj.optString("provider").ifBlank { null } },
+                                                        isDirectPlayable = false,
+                                                        isVerified = false,
+                                                        note = "Popcorn Time · $seeds seeds",
+                                                        seeders = seeds,
+                                                        isP2P = true
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }.sortedByDescending { it.seeders ?: 0 }
+                            }.getOrDefault(emptyList())
+                        } else emptyList()
+                        if (directParsed.isNotEmpty()) return@async directParsed
+
+                        val raw = getText("${baseUrl()}/api/providers/popcorntime?imdbId=${encode(resolvedImdb)}&mediaType=$mediaTypeStr$seasonQ$episodeQ", 6)
                         if (raw.isNullOrBlank()) return@async emptyList<StreamSource>()
                         runCatching {
                             val arr = JSONObject(raw).optJSONArray("items") ?: JSONArray()
@@ -3906,6 +4352,7 @@ class AvoRepository(private val prefs: AppPreferences) {
     ): String {
         val clean = resolveServerUrl(stripPipeHeaders(rawUrl))
         if (clean.isBlank() || clean.startsWith("stremio-lazy://", true)) return clean
+        if (prefs.isZeroBackendMode()) return clean
         if (clean.contains("/api/stream-proxy", ignoreCase = true)) {
             var out = clean
             if (forceRemux && !out.contains("remux=1", ignoreCase = true)) {
@@ -4435,9 +4882,45 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val allChannels = mutableListOf<LiveChannel>()
 
-        // 1. Fetch ALL PlayFy categories + exact PlayFy logos concurrently (bounded Semaphore avoids 8-category truncation)
+        // 1. Fetch ALL PlayFy categories + encrypted M3U playlists DIRECTLY on-device (0 backend dependency).
+        // Server /api/playfy/* is used strictly as fallback if direct PlayFy CDN is unreachable.
         val playfyJob = async {
-            val catsBody = getText("${baseUrl()}/api/playfy/categories", 24)
+            val directCategories = fetchPlayFyDirectCategories()
+            if (directCategories.isNotEmpty()) {
+                val parsedMetas = directCategories.map { PlayFyCategoryMeta(it.id, it.title, it.imageUrl) }
+                synchronized(sharedPlayFyCategoriesOrdered) {
+                    sharedPlayFyCategoriesOrdered.clear()
+                    sharedPlayFyCategoriesOrdered.addAll(parsedMetas)
+                }
+                directCategories.forEach { cat ->
+                    val logoUrl = cat.imageUrl.orEmpty()
+                    if (logoUrl.isNotBlank()) {
+                        sharedPlayFyCategoryLogos[cat.title] = logoUrl
+                        sharedPlayFyCategoryLogos[cat.title.lowercase()] = logoUrl
+                        val alnumKey = cat.title.lowercase().replace(Regex("[^a-z0-9]+"), "")
+                        if (alnumKey.isNotBlank()) {
+                            sharedPlayFyCategoryLogos[alnumKey] = logoUrl
+                        }
+                    }
+                }
+                val priorityRegex = Regex("sport|cricket|football|soccer|fancode|sony|zee|jio|bangla|india|news|uk|usa|united states|spain|pak|tapmad|toffee|vzy|voot|tataplay|akash|pishow|world|icc|tubi|sun nxt", RegexOption.IGNORE_CASE)
+                val prioritizedCats = (directCategories.filter { priorityRegex.containsMatchIn(it.title) } + directCategories)
+                    .distinctBy { it.id + ":" + it.title }
+                val sem = Semaphore(8)
+                val directChannels = prioritizedCats.map { cat ->
+                    async {
+                        sem.withPermit {
+                            fetchPlayFyDirectCategoryChannels(cat)
+                        }
+                    }
+                }.awaitAll().flatten()
+                if (directChannels.isNotEmpty()) {
+                    return@async directChannels
+                }
+            }
+
+            // Fallback: Render /api/playfy/* (only when direct PlayFy CDN returned nothing)
+            val catsBody = getText("${baseUrl()}/api/playfy/categories", 12)
             val catTitles = mutableListOf<String>()
             val parsedMetas = mutableListOf<PlayFyCategoryMeta>()
             if (!catsBody.isNullOrBlank()) {
@@ -4474,11 +4957,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Always fetch the full playfy_channels.json catalog in parallel with per-genre catalogs:
-            // several genre endpoints (News, SONYLIV, SONY (IND), VZY, Spain) return {"metas":[]},
-            // while playfy_channels.json returns 787 real live channels (Sports, News, Movies, Kids, Music, etc.).
             val fullCatalogJob = async {
-                val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 28)
+                val body = getText("${baseUrl()}/api/playfy/catalog/tv/playfy_channels.json", 14)
                 if (!body.isNullOrBlank()) {
                     try {
                         val metas = JSONObject(body).optJSONArray("metas")
@@ -4515,7 +4995,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     sem.withPermit {
                         val encodedTitle = encode(catTitle).replace("+", "%20")
                         val catUrl = "${baseUrl()}/api/playfy/catalog/tv/playfy_channels/genre=$encodedTitle.json"
-                        val body = getText(catUrl, 9) ?: return@withPermit emptyList<LiveChannel>()
+                        val body = getText(catUrl, 8) ?: return@withPermit emptyList<LiveChannel>()
                         try {
                             val metas = JSONObject(body).optJSONArray("metas")
                             parseStremioLiveMetas(metas, "${baseUrl()}/api/playfy", catTitle)
@@ -4527,7 +5007,6 @@ class AvoRepository(private val prefs: AppPreferences) {
             }.awaitAll().flatten()
 
             val fullChannels = fullCatalogJob.await()
-            // Put genre-tagged entries first (keeps authentic network playlistName), then fill every missing channel from fullCatalog
             genreChannels + fullChannels
         }
 
@@ -4699,7 +5178,11 @@ class AvoRepository(private val prefs: AppPreferences) {
             fetchFanCodeBundle(System.currentTimeMillis()).first
         }
         val curatedLiveTvJob = async {
-            val raw = getText("${baseUrl()}/api/live-tv/curated", 12) ?: return@async emptyList<LiveChannel>()
+            val directCurated = fetchCuratedLiveTvDirect()
+            if (directCurated.isNotEmpty()) {
+                return@async directCurated
+            }
+            val raw = getText("${baseUrl()}/api/live-tv/curated", 10) ?: return@async emptyList<LiveChannel>()
             runCatching {
                 val arr = JSONObject(raw).optJSONArray("channels") ?: JSONArray()
                 buildList {
@@ -5035,7 +5518,15 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     private suspend fun fetchPlayFyBaseEvents(nowMs: Long): List<LiveEventItem> {
-        val body = getText("${baseUrl()}/api/playfy/events", 28)
+        // Zero-backend direct PlayFy events fetch & AES-128-CBC decryption first
+        val directEvents = fetchPlayFyDirectEvents(nowMs)
+        if (directEvents.isNotEmpty()) {
+            sharedPlayFyEventsCache = System.currentTimeMillis() to directEvents
+            return directEvents
+        }
+
+        // Fallback: server /api/playfy/events (only when direct CDN is unreachable)
+        val body = getText("${baseUrl()}/api/playfy/events", 12)
         if (!body.isNullOrBlank()) {
             val parsed = parsePlayFyEventsJson(body, nowMs)
             if (parsed.isNotEmpty()) {
@@ -5647,6 +6138,522 @@ class AvoRepository(private val prefs: AppPreferences) {
         return null
     }
 
+    private data class DirectPlayFyCategory(
+        val id: String,
+        val title: String,
+        val imageUrl: String?,
+        val catLink: String,
+        val position: Int
+    )
+
+    private fun decryptPlayFyJsonPayload(rawText: String, lora: String): String? {
+        val trimmed = rawText.trimStart('\uFEFF').trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("[") || (trimmed.startsWith("{") && !runCatching {
+                val o = JSONObject(trimmed)
+                o.length() <= 2 && o.has("data")
+            }.getOrDefault(false))
+        ) {
+            return trimmed
+        }
+        val dataB64 = if (trimmed.startsWith("{")) {
+            val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+            obj.optString("data").trim().takeIf { it.isNotBlank() } ?: return trimmed
+        } else {
+            trimmed
+        }
+        val cipherBytes = runCatching { Base64.decode(dataB64, Base64.DEFAULT) }.getOrNull() ?: return null
+        if (cipherBytes.isEmpty() || cipherBytes.size % 16 != 0) return null
+        val candidates = buildList {
+            derivePlayFyAesKeyIv(lora)?.let { add(it) }
+            add(PLAYFY_FALLBACK_KEY to PLAYFY_FALLBACK_IV)
+        }
+        for ((keyBytes, ivBytes) in candidates) {
+            try {
+                val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
+                val plain = String(unpadPlayFyBytes(cipher.doFinal(cipherBytes)), Charsets.UTF_8)
+                    .trimStart('\uFEFF')
+                    .trim()
+                if (plain.startsWith("[") || plain.startsWith("{")) {
+                    return plain
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private suspend fun fetchPlayFyDecryptedText(relPath: String, timeoutSec: Long = 7L): String? = withContext(Dispatchers.IO) {
+        val cleanPath = if (relPath.startsWith("/")) relPath else "/$relPath"
+        for (attempt in 0..1) {
+            val cfg = getPlayFyDirectConfig(forceRefresh = attempt > 0)
+            val bases = listOf(cfg.baseUrl, PLAYFY_DEFAULT_BASE_URL, PLAYFY_FALLBACK_BASE_URL)
+                .map { it.trimEnd('/') }
+                .filter { it.isNotBlank() }
+                .distinct()
+            for (base in bases) {
+                try {
+                    val req = Request.Builder()
+                        .url("$base$cleanPath")
+                        .header("User-Agent", PLAYFY_API_UA)
+                        .header("Accept", "application/json")
+                        .build()
+                    val decoded = clientTimeout7s.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use null
+                        val body = res.body?.string().orEmpty()
+                        decryptPlayFyJsonPayload(body, cfg.lora)
+                    }
+                    if (!decoded.isNullOrBlank()) return@withContext decoded
+                } catch (_: Exception) {
+                }
+            }
+            sharedPlayFyDirectConfig = null
+        }
+        null
+    }
+
+    private fun decryptPlayFyM3uContent(rawText: String): String {
+        val trimmed = rawText.trimStart('\uFEFF').trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("#EXTM3U") || trimmed.startsWith("#EXTINF") || trimmed.startsWith("#KODIPROP")) {
+            return trimmed
+        }
+        if (trimmed.startsWith("<") || trimmed.startsWith("{") || Regex("^\\d{3}:").containsMatchIn(trimmed)) {
+            return ""
+        }
+        if (trimmed.length >= 79) {
+            val first3 = trimmed.take(3)
+            val last3 = trimmed.takeLast(3)
+            if (first3.reversed() == last3) {
+                val shift = trimmed[3].digitToIntOrNull(16)
+                if (shift != null) {
+                    val mid = trimmed.substring(4, trimmed.length - 3)
+                    val totalBytes = mid.length / 2
+                    if (mid.length >= 64 && totalBytes > 32) {
+                        fun getByte(bi: Int): Byte {
+                            val c1 = mid[(bi * 2 + shift) % mid.length]
+                            val c2 = mid[(bi * 2 + 1 + shift) % mid.length]
+                            val v = ((c1.digitToIntOrNull(16) ?: 0) shl 4) or (c2.digitToIntOrNull(16) ?: 0)
+                            return v.toByte()
+                        }
+                        val key = ByteArray(16) { getByte(it) }
+                        val iv = ByteArray(16) { getByte(16 + it) }
+                        val ctLen = totalBytes - 32
+                        val ct = ByteArray(ctLen) { getByte(32 + it) }
+                        if (ctLen > 0 && ctLen % 16 == 0) {
+                            for (transform in listOf("AES/CBC/PKCS5Padding", "AES/CBC/NoPadding")) {
+                                try {
+                                    val cipher = Cipher.getInstance(transform)
+                                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+                                    val rawOut = cipher.doFinal(ct)
+                                    val plainBytes = if (transform.endsWith("NoPadding")) unpadPlayFyBytes(rawOut) else rawOut
+                                    val plain = String(plainBytes, Charsets.UTF_8).trimStart('\uFEFF').trim()
+                                    if (plain.contains("#EXTINF") || plain.contains("#EXTM3U") || plain.contains("#KODIPROP")) {
+                                        return plain
+                                    }
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return if (trimmed.contains("#EXTINF")) trimmed else ""
+    }
+
+    private fun parsePlayFyM3uPlaylist(
+        m3uText: String,
+        categoryTitle: String,
+        categorySlug: String,
+        playlistName: String = categoryTitle,
+        defaultLanguage: String = "",
+        limit: Int = Int.MAX_VALUE
+    ): List<LiveChannel> {
+        val lines = m3uText.split(Regex("\\r?\\n"))
+        val out = mutableListOf<LiveChannel>()
+        val seen = HashSet<String>()
+        val nowSec = System.currentTimeMillis() / 1000L
+
+        var curName = ""
+        var curGroup = categoryTitle
+        var curLogo: String? = null
+        var curLanguage = defaultLanguage
+        val curHeaders = linkedMapOf<String, String>()
+        val curClearKeys = linkedMapOf<String, String>()
+        var curLicenseType = ""
+        var curLicenseUrl: String? = null
+        var hasExtInf = false
+
+        fun resetCurrent() {
+            curName = ""
+            curGroup = categoryTitle
+            curLogo = null
+            curLanguage = defaultLanguage
+            curHeaders.clear()
+            curClearKeys.clear()
+            curLicenseType = ""
+            curLicenseUrl = null
+            hasExtInf = false
+        }
+
+        fun readAttr(attrSection: String, attrName: String): String? {
+            val match = Regex("$attrName\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(attrSection)
+            return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        }
+
+        val placeholderRegex = Regex("video\\.twimg\\.com/amplify_video/2068980653379764224|/test/segment_", RegexOption.IGNORE_CASE)
+        val expRegex = Regex("[?&](?:e|exp|expires)=(\\d{9,11})(?:&|~|$)", RegexOption.IGNORE_CASE)
+
+        for (rawLine in lines) {
+            if (out.size >= limit) break
+            val line = rawLine.trim()
+            if (line.isEmpty() || line == "#EXTM3U") continue
+
+            if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                if (hasExtInf) resetCurrent()
+                hasExtInf = true
+                var inQuotes = false
+                var commaIdx = -1
+                for (i in line.lastIndex downTo 0) {
+                    val ch = line[i]
+                    if (ch == '"') inQuotes = !inQuotes
+                    else if (ch == ',' && !inQuotes) {
+                        commaIdx = i
+                        break
+                    }
+                }
+                if (commaIdx < 0) commaIdx = line.lastIndexOf(',')
+                val attrSection = if (commaIdx >= 0) line.substring(0, commaIdx) else line
+                val tailTitle = if (commaIdx >= 0 && commaIdx + 1 < line.length) line.substring(commaIdx + 1).trim() else ""
+                curLogo = cleanLiveLogoUrl(readAttr(attrSection, "tvg-logo") ?: readAttr(attrSection, "group-logo"))
+                readAttr(attrSection, "group-title")?.let { curGroup = it }
+                readAttr(attrSection, "tvg-language")?.let { curLanguage = it }
+                curName = tailTitle.ifBlank { readAttr(attrSection, "tvg-name").orEmpty() }.trim()
+                val kId = readAttr(attrSection, "keyid") ?: readAttr(attrSection, "drm-keyid")
+                val kVal = readAttr(attrSection, "key") ?: readAttr(attrSection, "drm-key")
+                if (!kId.isNullOrBlank() && !kVal.isNullOrBlank()) curClearKeys[kId] = kVal
+                continue
+            }
+
+            if (line.startsWith("#EXTHTTP:", ignoreCase = true)) {
+                runCatching {
+                    val obj = JSONObject(line.substring("#EXTHTTP:".length).trim())
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = obj.optString(k).trim()
+                        if (k.isNotBlank() && v.isNotBlank()) curHeaders[normalizeLiveHeaderName(k)] = v
+                    }
+                }
+                continue
+            }
+
+            if (line.startsWith("#EXTVLCOPT:", ignoreCase = true)) {
+                val opt = line.substring("#EXTVLCOPT:".length).trim()
+                val eq = opt.indexOf('=')
+                if (eq > 0) {
+                    val k = opt.substring(0, eq).trim().lowercase()
+                    val v = opt.substring(eq + 1).trim()
+                    if (v.isNotBlank()) {
+                        when (k) {
+                            "http-user-agent" -> curHeaders["User-Agent"] = v
+                            "http-referrer", "http-referer" -> curHeaders["Referer"] = v
+                            "http-origin" -> curHeaders["Origin"] = v
+                            "http-cookie" -> curHeaders["Cookie"] = v
+                        }
+                    }
+                }
+                continue
+            }
+
+            if (line.startsWith("#KODIPROP:", ignoreCase = true)) {
+                val prop = line.substring("#KODIPROP:".length).trim()
+                val eq = prop.indexOf('=')
+                if (eq > 0) {
+                    val k = prop.substring(0, eq).trim().lowercase()
+                    val v = prop.substring(eq + 1).trim()
+                    if (k == "inputstream.adaptive.license_type") {
+                        curLicenseType = v.lowercase()
+                    } else if (k == "inputstream.adaptive.license_key" && v.isNotBlank()) {
+                        parsePlayFyApiClearKeys(v, curLicenseType)?.let { cfg ->
+                            curClearKeys.putAll(cfg.clearKeys)
+                            if (!cfg.licenseUrl.isNullOrBlank()) curLicenseUrl = cfg.licenseUrl
+                        }
+                    }
+                }
+                continue
+            }
+
+            if (line.startsWith("#")) continue
+
+            if (line.startsWith("http://", true) || line.startsWith("https://", true)) {
+                val cleanUrl = stripPipeHeaders(line).removeSuffix("?").trim()
+                if (cleanUrl.startsWith("http://", true) || cleanUrl.startsWith("https://", true)) {
+                    val pipeHeaders = parseBehaviorHeaders(null, line)
+                    val mergedHeaders = LinkedHashMap<String, String>(curHeaders.size + pipeHeaders.size)
+                    mergedHeaders.putAll(curHeaders)
+                    mergedHeaders.putAll(pipeHeaders)
+
+                    val hasCk = curClearKeys.isNotEmpty()
+                    val unsupportedDrm = Regex("\\b(widevine|playready|fairplay)\\b", RegexOption.IGNORE_CASE).containsMatchIn(curLicenseType) && !hasCk
+                    val isClearKey = !unsupportedDrm && (curLicenseType.contains("clearkey") || hasCk)
+                    val drmCfg = if (isClearKey && (hasCk || !curLicenseUrl.isNullOrBlank())) {
+                        LiveDrmConfig(type = "clearKey", clearKeys = curClearKeys.toMap(), licenseUrl = curLicenseUrl)
+                    } else null
+
+                    val cleanLower = cleanUrl.substringBefore("?").lowercase()
+                    val fullLower = cleanUrl.lowercase()
+                    val displayName = curName.ifBlank { "$categoryTitle Channel ${out.size + 1}" }
+                    val isDead = placeholderRegex.containsMatchIn(cleanUrl) ||
+                        fullLower.contains("tiger-hub.vercel.app") ||
+                        cleanLower.endsWith("/no-link") ||
+                        fullLower.contains("no-link.m3u8") ||
+                        cleanLower.endsWith("/configure") ||
+                        fullLower.contains("/configure?") ||
+                        isHighlightOrPromo("$displayName $curGroup") ||
+                        Regex("\\[(?:offline|dead)\\]", RegexOption.IGNORE_CASE).containsMatchIn(displayName)
+                    val expVal = expRegex.find(cleanUrl)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    val isExpired = expVal != null && expVal > 1_000_000_000L && expVal < nowSec - 60L
+
+                    if (!unsupportedDrm && !isDead && !isExpired) {
+                        val dedupKey = "$cleanUrl::${displayName.lowercase()}"
+                        if (seen.add(dedupKey)) {
+                            val format = if (Regex("\\.m3u8|player=m3u8|format=m3u8|playlist\\.m3u|\\.smil", RegexOption.IGNORE_CASE).containsMatchIn(cleanUrl)) {
+                                "hls"
+                            } else if (cleanUrl.contains(".mpd", true)) {
+                                "dash"
+                            } else ""
+                            out.add(
+                                LiveChannel(
+                                    id = "pf-m3u-$categorySlug-${out.size}",
+                                    name = displayName,
+                                    group = curGroup.ifBlank { categoryTitle },
+                                    logo = curLogo,
+                                    streamUrl = cleanUrl,
+                                    headers = mergedHeaders,
+                                    playlistName = playlistName,
+                                    format = format,
+                                    drm = drmCfg,
+                                    language = curLanguage.ifBlank { detectLiveFeedLanguage(displayName, curGroup) }
+                                )
+                            )
+                        }
+                    }
+                }
+                resetCurrent()
+            }
+        }
+        return out
+    }
+
+    private suspend fun fetchPlayFyDirectCategories(): List<DirectPlayFyCategory> {
+        val decoded = fetchPlayFyDecryptedText("/cc.json", 7L) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(decoded)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optString("publish") != "1") continue
+                    val title = o.optString("title").trim()
+                    val catLink = o.optString("catLink").replace(Regex("\\s+"), "").trim()
+                    if (title.isBlank() || catLink.isBlank() || catLink.equals("null", true) || !catLink.startsWith("http", true)) continue
+                    add(
+                        DirectPlayFyCategory(
+                            id = o.optString("id").trim().ifBlank { "pf-$i" },
+                            title = title,
+                            imageUrl = cleanLiveLogoUrl(o.optString("image")),
+                            catLink = catLink,
+                            position = o.optString("position").toIntOrNull() ?: 999
+                        )
+                    )
+                }
+            }.sortedBy { it.position }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun fetchPlayFyDirectCategoryChannels(cat: DirectPlayFyCategory): List<LiveChannel> = withContext(Dispatchers.IO) {
+        val slug = cat.title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { cat.id }
+        try {
+            val req = Request.Builder()
+                .url(cat.catLink)
+                .header("User-Agent", PLAYFY_API_UA)
+                .header("Accept", "*/*")
+                .build()
+            val raw = clientTimeout7s.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.string()
+            } ?: return@withContext emptyList()
+            val decrypted = decryptPlayFyM3uContent(raw)
+            if (decrypted.isBlank()) emptyList()
+            else parsePlayFyM3uPlaylist(decrypted, cat.title, slug, playlistName = cat.title)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun fetchPlayFyDirectEvents(nowMs: Long): List<LiveEventItem> = coroutineScope {
+        val decoded = fetchPlayFyDecryptedText("/cats/live-events.json", 7L) ?: return@coroutineScope emptyList()
+        data class RawEventHolder(
+            val id: String,
+            val title: String,
+            val cat: String,
+            val league: String,
+            val imageUrl: String?,
+            val teamA: String,
+            val teamB: String,
+            val flagA: String?,
+            val flagB: String?,
+            val startMs: Long,
+            val endMs: Long?,
+            val rawStartMs: Long?
+        )
+        val rawEvents = runCatching {
+            val arr = JSONObject(decoded).optJSONArray("channels") ?: return@runCatching emptyList<RawEventHolder>()
+            buildList<RawEventHolder> {
+                for (i in 0 until arr.length()) {
+                    val e = arr.optJSONObject(i) ?: continue
+                    if (e.optString("publish", "1") != "1") continue
+                    val id = e.optString("id").trim()
+                    if (id.isBlank()) continue
+                    val info = e.optJSONObject("eventInfo")
+                    val rawTitle = e.optString("title").ifBlank { info?.optString("eventName").orEmpty() }.ifBlank { "Live Match" }.trim()
+                    val cat = e.optString("cat").ifBlank { e.optString("category") }.ifBlank { info?.optString("eventName").orEmpty() }.ifBlank { detectSportCategory(rawTitle) }
+                    if (isHighlightOrPromo("$rawTitle $cat ${info?.optString("eventName").orEmpty()}")) continue
+
+                    var teamA = info?.optString("teamA")?.trim().orEmpty()
+                    var teamB = info?.optString("teamB")?.trim().orEmpty()
+                    if (teamA.isBlank() || teamB.isBlank()) {
+                        extractTeamPair(rawTitle)?.let { (a, b) ->
+                            if (teamA.isBlank()) teamA = a
+                            if (teamB.isBlank()) teamB = b
+                        }
+                    }
+                    if (teamA.isNotBlank() && teamA.equals(teamB, ignoreCase = true)) {
+                        teamA = ""
+                        teamB = ""
+                    }
+                    val rawStartMs = parseIsoUtcMs(info?.optString("startTime")) ?: parseIsoUtcMs(e.optString("startTime"))
+                    val rawEndMs = parseIsoUtcMs(info?.optString("endTime")) ?: parseIsoUtcMs(e.optString("endTime"))
+                    val endMs = if (rawEndMs != null && (rawStartMs == null || rawEndMs > rawStartMs)) rawEndMs else null
+                    add(
+                        RawEventHolder(
+                            id = id,
+                            title = rawTitle,
+                            cat = cat,
+                            league = info?.optString("eventName").orEmpty().ifBlank { cat },
+                            imageUrl = cleanLiveLogoUrl(info?.optString("eventBanner")?.ifBlank { e.optString("image") } ?: e.optString("image")),
+                            teamA = teamA,
+                            teamB = teamB,
+                            flagA = cleanLiveLogoUrl(info?.optString("teamAFlag")) ?: resolveCountryFlagUrl(teamA),
+                            flagB = cleanLiveLogoUrl(info?.optString("teamBFlag")) ?: resolveCountryFlagUrl(teamB),
+                            startMs = rawStartMs ?: 0L,
+                            endMs = endMs,
+                            rawStartMs = rawStartMs
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        if (rawEvents.isEmpty()) return@coroutineScope emptyList()
+
+        val sem = Semaphore(10)
+        rawEvents.map { ev ->
+            async {
+                sem.withPermit {
+                    val streams = runCatching { fetchPlayFyDirectEventStreams(ev.id) }.getOrDefault(emptyList())
+                    val isFuture = ev.rawStartMs != null && ev.rawStartMs > nowMs + 60_000L
+                    if (streams.isEmpty() && !isFuture) return@withPermit null
+                    val derivedStatus = when {
+                        ev.endMs != null && ev.endMs > 0L && nowMs > ev.endMs -> "recent"
+                        isFuture -> "upcoming"
+                        streams.isNotEmpty() || ev.startMs in 1L..nowMs -> "live"
+                        else -> "upcoming"
+                    }
+                    LiveEventItem(
+                        id = "playfy-${ev.id}",
+                        title = ev.title,
+                        category = detectSportCategory("${ev.title} ${ev.cat}"),
+                        imageUrl = ev.imageUrl,
+                        teamA = ev.teamA,
+                        teamB = ev.teamB,
+                        teamAFlag = ev.flagA,
+                        teamBFlag = ev.flagB,
+                        statusText = when (derivedStatus) {
+                            "live" -> "LIVE"
+                            "recent" -> "ENDED"
+                            else -> "UPCOMING"
+                        },
+                        status = derivedStatus,
+                        matchType = ev.cat.uppercase().takeIf { it.length <= 20 } ?: ev.cat,
+                        startTimeMs = ev.startMs,
+                        endTimeMs = ev.endMs,
+                        channelId = if (streams.isNotEmpty()) "event:${ev.id}" else null,
+                        streamUrl = streams.firstOrNull()?.streamUrl,
+                        league = ev.league,
+                        isLive = derivedStatus == "live",
+                        channels = streams.mapIndexed { sIdx, ch ->
+                            ch.copy(
+                                id = "ev-${ev.id}-$sIdx",
+                                group = ev.cat,
+                                logo = ev.imageUrl ?: ev.flagA,
+                                playlistName = ch.playlistName.ifBlank { "PlayFy Live" }
+                            )
+                        },
+                        hasDedicatedStream = streams.isNotEmpty()
+                    )
+                }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun fetchCuratedLiveTvDirect(): List<LiveChannel> = coroutineScope {
+        data class CuratedFeed(
+            val id: String,
+            val name: String,
+            val url: String,
+            val defaultGroup: String,
+            val language: String,
+            val limit: Int
+        )
+        val feeds = listOf(
+            CuratedFeed("freetv", "Free-TV Global", "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8", "Entertainment", "", 150),
+            CuratedFeed("iptv-in", "IPTV-Org India", "https://iptv-org.github.io/iptv/countries/in.m3u", "India", "", 140),
+            CuratedFeed("iptv-bd", "IPTV-Org Bangladesh", "https://iptv-org.github.io/iptv/countries/bd.m3u", "Bangla", "bn", 70),
+            CuratedFeed("iptv-hin", "IPTV-Org Hindi", "https://iptv-org.github.io/iptv/languages/hin.m3u", "Hindi", "hi", 120),
+            CuratedFeed("iptv-ben", "IPTV-Org Bengali", "https://iptv-org.github.io/iptv/languages/ben.m3u", "Bangla", "bn", 70),
+            CuratedFeed("iptv-sports", "IPTV-Org Sports", "https://iptv-org.github.io/iptv/categories/sports.m3u", "Sports", "", 110),
+            CuratedFeed("iptv-news", "IPTV-Org News", "https://iptv-org.github.io/iptv/categories/news.m3u", "News", "", 100),
+            CuratedFeed("iptv-movies", "IPTV-Org Movies", "https://iptv-org.github.io/iptv/categories/movies.m3u", "Movies", "", 100),
+            CuratedFeed("iptv-kids", "IPTV-Org Kids", "https://iptv-org.github.io/iptv/categories/kids.m3u", "Kids", "", 60),
+            CuratedFeed("iptv-music", "IPTV-Org Music", "https://iptv-org.github.io/iptv/categories/music.m3u", "Music", "", 60),
+            CuratedFeed("iptv-eng", "IPTV-Org English", "https://iptv-org.github.io/iptv/languages/eng.m3u", "English", "en", 100),
+            CuratedFeed("distro", "DistroTV", "https://www.apsattv.com/distro.m3u", "Entertainment", "", 90),
+            CuratedFeed("xumo", "Xumo TV", "https://www.apsattv.com/xumo.m3u", "Entertainment", "", 80),
+            CuratedFeed("lg", "LG Channels", "https://www.apsattv.com/lg.m3u", "Entertainment", "", 80),
+            CuratedFeed("firetv", "FireTV Channels", "https://www.apsattv.com/firetv.m3u", "Entertainment", "", 70)
+        )
+        val sem = Semaphore(6)
+        feeds.map { feed ->
+            async {
+                sem.withPermit {
+                    val body = getText(feed.url, 6) ?: return@withPermit emptyList<LiveChannel>()
+                    if (!body.contains("#EXTINF", ignoreCase = true)) return@withPermit emptyList<LiveChannel>()
+                    parsePlayFyM3uPlaylist(
+                        m3uText = body,
+                        categoryTitle = feed.defaultGroup,
+                        categorySlug = feed.id,
+                        playlistName = feed.name,
+                        defaultLanguage = feed.language,
+                        limit = feed.limit
+                    )
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
     private suspend fun getPlayFyDirectConfig(forceRefresh: Boolean = false): PlayFyDirectConfig = withContext(Dispatchers.IO) {
         val nowMs = System.currentTimeMillis()
         val ttlMs = 30L * 60_000L
@@ -5927,54 +6934,140 @@ class AvoRepository(private val prefs: AppPreferences) {
         }.distinctBy { it.id }
     }
 
-    suspend fun getMusicTrending(): MusicTrendingPayload {
-        val body = getText("${baseUrl()}/api/music/trending", 16)
-            ?: return MusicTrendingPayload(emptyList(), emptyList(), emptyList(), emptyList())
-        return try {
-            val json = JSONObject(body)
-            val songs = parseMusicTracks(json.optJSONArray("trendingSongs"))
-            val recent = parseMusicTracks(json.optJSONArray("recentlyPlayed"))
-            val albums = buildList {
-                json.optJSONArray("featuredAlbums")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val a = arr.optJSONObject(i) ?: continue
+    suspend fun getMusicTrending(): MusicTrendingPayload = coroutineScope {
+        // Zero-backend direct trending first: iTunes Top Songs RSS + YouTube Music search in parallel
+        val directDeferred = async {
+            val ytResult = runCatching { YouTubeMusicSearchClient.search("top hits 2026") }.getOrDefault(MusicSearchPayload())
+            val itunesTracks = runCatching<List<MusicTrack>> {
+                val rss = getText("https://itunes.apple.com/us/rss/topsongs/limit=25/json", 6) ?: return@runCatching emptyList()
+                val entries = JSONObject(rss).optJSONObject("feed")?.optJSONArray("entry") ?: return@runCatching emptyList()
+                buildList {
+                    for (i in 0 until entries.length()) {
+                        val e = entries.optJSONObject(i) ?: continue
+                        val title = e.optJSONObject("im:name")?.optString("label").orEmpty().trim()
+                        val artist = e.optJSONObject("im:artist")?.optString("label").orEmpty().trim()
+                        if (title.isBlank()) continue
+                        val imgArr = e.optJSONArray("im:image")
+                        val rawImg = if (imgArr != null && imgArr.length() > 0) {
+                            imgArr.optJSONObject(imgArr.length() - 1)?.optString("label").orEmpty()
+                        } else ""
+                        val coverUrl = rawImg.replace(Regex("\\d+x\\d+bb"), "600x600bb")
+                        val albumName = e.optJSONObject("im:collection")?.optJSONObject("im:name")?.optString("label").orEmpty()
+                        val idVal = e.optJSONObject("id")?.optJSONObject("attributes")?.optString("im:id").orEmpty().ifBlank { "itunes-$i" }
                         add(
-                            MusicAlbum(
-                                id = a.optString("id"),
-                                title = a.optString("title").ifBlank { a.optString("name") },
-                                artist = a.optString("artist"),
-                                coverUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(a.optString("coverUrl")),
-                                year = a.optString("year"),
-                                artistId = a.optString("artistId"),
-                                albumType = a.optString("albumType").ifBlank { "Album" }
+                            MusicTrack(
+                                id = "itunes-$idVal",
+                                title = title,
+                                artist = artist,
+                                album = albumName,
+                                coverUrl = coverUrl,
+                                genre = e.optJSONObject("category")?.optJSONObject("attributes")?.optString("label").orEmpty()
                             )
                         )
                     }
                 }
-            }
-            val artists = buildList {
-                json.optJSONArray("popularArtists")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val ar = arr.optJSONObject(i) ?: continue
-                        add(
-                            MusicArtist(
-                                id = ar.optString("id"),
-                                name = ar.optString("name"),
-                                imageUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(ar.optString("imageUrl").ifBlank { ar.optString("image") })
-                            )
-                        )
-                    }
-                }
-            }
-            MusicTrendingPayload(songs, albums, artists, recent)
-        } catch (_: Exception) {
-            MusicTrendingPayload(emptyList(), emptyList(), emptyList(), emptyList())
+            }.getOrDefault(emptyList())
+            val mergedSongs = (ytResult.songs + itunesTracks).distinctBy { "${it.title.lowercase()}::${it.artist.lowercase()}" }
+            MusicTrendingPayload(mergedSongs, ytResult.albums, ytResult.artists, emptyList())
         }
+
+        val serverDeferred = async {
+            val body = getText("${baseUrl()}/api/music/trending", 7) ?: return@async null
+            try {
+                val json = JSONObject(body)
+                val songs = parseMusicTracks(json.optJSONArray("trendingSongs"))
+                val recent = parseMusicTracks(json.optJSONArray("recentlyPlayed"))
+                val albums = buildList {
+                    json.optJSONArray("featuredAlbums")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val a = arr.optJSONObject(i) ?: continue
+                            add(
+                                MusicAlbum(
+                                    id = a.optString("id"),
+                                    title = a.optString("title").ifBlank { a.optString("name") },
+                                    artist = a.optString("artist"),
+                                    coverUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(a.optString("coverUrl")),
+                                    year = a.optString("year"),
+                                    artistId = a.optString("artistId"),
+                                    albumType = a.optString("albumType").ifBlank { "Album" }
+                                )
+                            )
+                        }
+                    }
+                }
+                val artists = buildList {
+                    json.optJSONArray("popularArtists")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val ar = arr.optJSONObject(i) ?: continue
+                            add(
+                                MusicArtist(
+                                    id = ar.optString("id"),
+                                    name = ar.optString("name"),
+                                    imageUrl = ArtworkUrlUtils.upgradeYtmArtworkUrl(ar.optString("imageUrl").ifBlank { ar.optString("image") })
+                                )
+                            )
+                        }
+                    }
+                }
+                if (songs.isNotEmpty() || albums.isNotEmpty()) MusicTrendingPayload(songs, albums, artists, recent) else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val direct = directDeferred.await()
+        if (direct.songs.isNotEmpty()) return@coroutineScope direct
+        serverDeferred.await() ?: direct
     }
 
-    suspend fun getMusicFlixDiscover(): FlixMusicDiscover {
-        val body = getText("${baseUrl()}/api/music/flix-music/discover", 16) ?: return FlixMusicDiscover()
-        return try {
+    suspend fun getMusicFlixDiscover(): FlixMusicDiscover = coroutineScope {
+        // Zero-backend direct Audius trending + YouTube Music discover first
+        val audiusJob = async {
+            runCatching<List<MusicTrack>> {
+                val raw = getText("https://discoveryprovider.audius.co/v1/tracks/trending?app_name=AVOPLAY", 6) ?: return@runCatching emptyList()
+                val arr = JSONObject(raw).optJSONArray("data") ?: return@runCatching emptyList()
+                buildList {
+                    for (i in 0 until minOf(arr.length(), 24)) {
+                        val t = arr.optJSONObject(i) ?: continue
+                        val id = t.optString("id").trim()
+                        val title = t.optString("title").trim()
+                        if (id.isBlank() || title.isBlank()) continue
+                        val dur = t.optInt("duration", 0)
+                        val artwork = t.optJSONObject("artwork")?.optString("480x480")
+                            ?.ifBlank { t.optJSONObject("artwork")?.optString("150x150") }.orEmpty()
+                        add(
+                            MusicTrack(
+                                id = "audius-$id",
+                                title = title,
+                                artist = t.optJSONObject("user")?.optString("name").orEmpty().ifBlank { "Audius Artist" },
+                                durationSec = dur,
+                                durationFormatted = if (dur > 0) "%d:%02d".format(dur / 60, dur % 60) else "",
+                                coverUrl = artwork,
+                                audioUrl = "https://discoveryprovider.audius.co/v1/tracks/$id/stream?app_name=AVOPLAY",
+                                genre = t.optString("genre"),
+                                mood = t.optString("mood")
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+        val ytmJob = async {
+            runCatching { YouTubeMusicSearchClient.search("trending music") }.getOrDefault(MusicSearchPayload())
+        }
+        val audiusDirect = audiusJob.await()
+        val ytmDirect = ytmJob.await()
+        if (audiusDirect.isNotEmpty() || ytmDirect.songs.isNotEmpty()) {
+            return@coroutineScope FlixMusicDiscover(
+                topTracks = ytmDirect.songs.take(15),
+                trendingTracks = ytmDirect.songs.drop(15).ifEmpty { audiusDirect.take(12) },
+                audiusTracks = audiusDirect,
+                playlists = ytmDirect.playlists
+            )
+        }
+
+        val body = getText("${baseUrl()}/api/music/flix-music/discover", 10) ?: return@coroutineScope FlixMusicDiscover()
+        try {
             val json = JSONObject(body)
             val top = parseMusicTracks(json.optJSONArray("topTracks"))
             val trending = parseMusicTracks(json.optJSONArray("trendingTracks"))
@@ -6339,7 +7432,11 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        // 2. Backend resolve-stream (YouTube InnerTube -> JioSaavn 320kbps AAC -> Audius)
+        // 1b. Zero-backend direct JioSaavn (DES-ECB 320/160/96 kbps AAC MP4) & Audius direct streams
+        resolveJioSaavnDirectAudio(track, audioQuality)?.let { return it }
+        resolveAudiusDirectAudio(track)?.let { return it }
+
+        // 2. Backend resolve-stream fallback (only when all direct on-device extractors returned null)
         val ytHintId = YouTubePlayerExtractor.extractVideoId(track.id)
             ?: YouTubePlayerExtractor.extractVideoId(exactAudioUrl)
             ?: ""
@@ -6353,7 +7450,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (forceRefresh) append("&forceRefresh=1")
             if (skipYoutube) append("&skipYoutube=1")
         }
-        val body = getText(url, 16)
+        val body = getText(url, 10)
         if (!body.isNullOrBlank()) {
             try {
                 val json = JSONObject(body)
@@ -6929,11 +8026,67 @@ class AvoRepository(private val prefs: AppPreferences) {
             return base + bonus
         }
 
+        val lrclibDeferred = async {
+            val lrcUrl = "https://lrclib.net/api/get?track_name=${encode(cleanTitle)}&artist_name=${encode(primaryArtist)}$durParam$albumParam"
+            val raw = getText(lrcUrl, 5)
+                ?: getText("https://lrclib.net/api/search?track_name=${encode(cleanTitle)}&artist_name=${encode(primaryArtist)}", 5)
+                    ?.let { searchRaw ->
+                        runCatching { JSONArray(searchRaw).optJSONObject(0)?.toString() }.getOrNull()
+                    }
+                ?: return@async null
+            runCatching {
+                val obj = JSONObject(raw)
+                val syncedStr = obj.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
+                val plainStr = obj.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" }
+                if (!syncedStr.isNullOrBlank()) {
+                    val lrcRegex = Regex("^\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]\\s*(.*)$")
+                    val linesOut = buildList {
+                        syncedStr.lines().forEach { line ->
+                            val m = lrcRegex.find(line.trim()) ?: return@forEach
+                            val mm = m.groupValues[1].toLongOrNull() ?: 0L
+                            val ss = m.groupValues[2].toLongOrNull() ?: 0L
+                            val fracRaw = m.groupValues[3]
+                            val fracMs = when (fracRaw.length) {
+                                1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                                2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                                3 -> fracRaw.toLongOrNull() ?: 0L
+                                else -> 0L
+                            }
+                            val txt = m.groupValues[4].trim()
+                            if (txt.isNotBlank()) {
+                                add(SyncedLyricLine(timeMs = mm * 60_000L + ss * 1_000L + fracMs, text = txt))
+                            }
+                        }
+                    }.sortedBy { it.timeMs }
+                    if (linesOut.isNotEmpty()) {
+                        MusicLyricsData(
+                            synced = true,
+                            lines = linesOut,
+                            plainLyrics = plainStr ?: linesOut.joinToString("\n") { it.text },
+                            hasWordSync = false,
+                            provider = "LRCLIB",
+                            granularity = "line"
+                        )
+                    } else null
+                } else if (!plainStr.isNullOrBlank()) {
+                    MusicLyricsData(
+                        synced = false,
+                        lines = emptyList(),
+                        plainLyrics = plainStr,
+                        hasWordSync = false,
+                        provider = "LRCLIB",
+                        granularity = "plain"
+                    )
+                } else null
+            }.getOrNull()
+        }
+
         val results = listOfNotNull(
-            backendDeferred.await(),
             boiduDeferred.await(),
             unisonDeferred.await(),
-            lyricsPlusDeferred.await()
+            lyricsPlusDeferred.await(),
+            lrclibDeferred.await(),
+            backendDeferred.await()
         )
         val bestSynced = results
             .filter { it.lines.isNotEmpty() }
@@ -6943,53 +8096,124 @@ class AvoRepository(private val prefs: AppPreferences) {
         results.firstOrNull { !it.plainLyrics.isNullOrBlank() } ?: MusicLyricsData()
     }
 
+    private fun decryptJioSaavnMediaUrl(encryptedBase64: String): String? {
+        return runCatching {
+            val keyBytes = "38346591".toByteArray(Charsets.UTF_8)
+            val cipher = Cipher.getInstance("DES/ECB/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "DES"))
+            val decoded = String(cipher.doFinal(Base64.decode(encryptedBase64, Base64.DEFAULT)), Charsets.UTF_8).trim()
+            if (decoded.startsWith("http://", true) || decoded.startsWith("https://", true)) decoded else null
+        }.getOrNull()
+    }
+
+    private suspend fun resolveJioSaavnDirectAudio(track: MusicTrack, audioQuality: String): ResolvedMusicStream? = withContext(Dispatchers.IO) {
+        val cleanTitle = track.title.replace(Regex("""\s*[\(\[].*?[\)\]]"""), "").trim().ifBlank { track.title }
+        val primaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty().trim()
+        val query = "$cleanTitle $primaryArtist".trim()
+        if (query.isBlank()) return@withContext null
+        val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=8&q=${encode(query)}"
+        val body = getText(url, 5) ?: return@withContext null
+        runCatching<ResolvedMusicStream?> {
+            val results = JSONObject(body).optJSONArray("results") ?: return@runCatching null
+            val targetLow = cleanTitle.lowercase()
+            val qUpper = audioQuality.uppercase(Locale.US)
+            val suffix = when (qUpper) {
+                "LOW" -> "_96.mp4"
+                "MED", "MEDIUM" -> "_160.mp4"
+                else -> "_320.mp4"
+            }
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val enc = item.optJSONObject("more_info")?.optString("encrypted_media_url").orEmpty().trim()
+                if (enc.isBlank()) continue
+                val candTitle = item.optString("title").lowercase()
+                if (!candTitle.contains(targetLow.take(minOf(targetLow.length, 6))) && !targetLow.contains(candTitle.take(minOf(candTitle.length, 6)))) {
+                    if (i > 0) continue
+                }
+                val baseDecrypted = decryptJioSaavnMediaUrl(enc) ?: continue
+                val preferredUrl = baseDecrypted.replace(Regex("_(96|160|320)\\.mp4", RegexOption.IGNORE_CASE), suffix)
+                val dur = item.optJSONObject("more_info")?.optString("duration")?.toIntOrNull() ?: track.durationSec
+                return@runCatching ResolvedMusicStream(
+                    url = preferredUrl,
+                    mimeType = "audio/mp4",
+                    durationSec = dur,
+                    sourceType = "jiosaavn",
+                    headers = mapOf("User-Agent" to PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+                )
+            }
+            null
+        }.getOrNull()
+    }
+
+    private suspend fun resolveAudiusDirectAudio(track: MusicTrack): ResolvedMusicStream? = withContext(Dispatchers.IO) {
+        val cleanTitle = track.title.replace(Regex("""\s*[\(\[].*?[\)\]]"""), "").trim().ifBlank { track.title }
+        val primaryArtist = track.artist.split(Regex("""\s*(?:,|&)\s*""")).firstOrNull().orEmpty().trim()
+        val query = "$cleanTitle $primaryArtist".trim()
+        if (query.isBlank()) return@withContext null
+        val raw = getText("https://discoveryprovider.audius.co/v1/tracks/search?query=${encode(query)}&app_name=AVOPLAY", 5) ?: return@withContext null
+        runCatching<ResolvedMusicStream?> {
+            val arr = JSONObject(raw).optJSONArray("data") ?: return@runCatching null
+            val first = arr.optJSONObject(0) ?: return@runCatching null
+            val id = first.optString("id").trim()
+            if (id.isBlank()) return@runCatching null
+            val dur = first.optInt("duration", track.durationSec)
+            ResolvedMusicStream(
+                url = "https://discoveryprovider.audius.co/v1/tracks/$id/stream?app_name=AVOPLAY",
+                mimeType = "audio/mpeg",
+                durationSec = dur,
+                sourceType = "audius",
+                headers = mapOf("User-Agent" to PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+            )
+        }.getOrNull()
+    }
+
     // ==================== PROVIDER HEALTH & SERVER STATUS ====================
 
     suspend fun checkProvidersHealth(providers: List<ProviderConfig>): Map<String, ProviderHealthEntry> = coroutineScope {
         if (providers.isEmpty()) return@coroutineScope emptyMap()
-        val combined = mutableMapOf<String, ProviderHealthEntry>()
-        providers.chunked(55).map { chunk ->
-            async {
-                val arr = JSONArray()
-                chunk.forEach { p ->
-                    arr.put(JSONObject().apply {
-                        put("key", p.id)
-                        put("kind", when (p.kind) {
-                            ProviderKind.NUVIO -> "nuvio"
-                            ProviderKind.CLOUDSTREAM -> "cloudstream"
-                            ProviderKind.STREMIO, ProviderKind.LIVE -> "stremio"
-                        })
-                        put("url", resolveServerUrl(p.manifestUrl))
-                        put("name", p.name)
-                    })
-                }
-                val payload = JSONObject().put("targets", arr).toString()
-                val resBody = postJson("${baseUrl()}/api/providers/health", payload, 30) ?: return@async emptyMap()
-                try {
-                    val root = JSONObject(resBody)
-                    val resultsObj = root.optJSONObject("results") ?: return@async emptyMap()
-                    buildMap {
-                        val keys = resultsObj.keys()
-                        while (keys.hasNext()) {
-                            val k = keys.next()
-                            val entry = resultsObj.optJSONObject(k) ?: continue
-                            put(
-                                k,
-                                ProviderHealthEntry(
-                                    key = k,
-                                    status = entry.optString("status", "offline"),
-                                    latencyMs = entry.optLong("latency", 0L),
-                                    detail = entry.optString("detail")
-                                )
+        // Zero-backend direct on-device parallel health probe (no Render POST required)
+        val sem = Semaphore(8)
+        providers.map { p ->
+            async(Dispatchers.IO) {
+                sem.withPermit {
+                    val rawManifest = p.manifestUrl.trim()
+                    val isRelative = rawManifest.startsWith("/")
+                    val targetUrl = if (isRelative) resolveServerUrl(rawManifest) else rawManifest
+                    val startMs = System.currentTimeMillis()
+                    val probeResult = runCatching {
+                        val req = Request.Builder()
+                            .url(targetUrl)
+                            .header("Accept", "application/json,text/plain,*/*")
+                            .header("User-Agent", PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+                            .build()
+                        clientTimeout5s.newCall(req).execute().use { res ->
+                            val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                            val bodyPrefix = runCatching { res.peekBody(2048L).string() }.getOrDefault("")
+                            val status = when {
+                                res.isSuccessful && (bodyPrefix.contains("{") || bodyPrefix.contains("[") || bodyPrefix.contains("#EXT", true)) -> "online"
+                                res.code in 200..399 -> "degraded"
+                                res.code == 403 || res.code == 429 -> "degraded"
+                                else -> "offline"
+                            }
+                            ProviderHealthEntry(
+                                key = p.id,
+                                status = status,
+                                latencyMs = latency,
+                                detail = "HTTP ${res.code}"
                             )
                         }
+                    }.getOrElse { err ->
+                        ProviderHealthEntry(
+                            key = p.id,
+                            status = "offline",
+                            latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+                            detail = err.javaClass.simpleName
+                        )
                     }
-                } catch (_: Exception) {
-                    emptyMap()
+                    p.id to probeResult
                 }
             }
-        }.awaitAll().forEach { part -> combined.putAll(part) }
-        combined
+        }.awaitAll().toMap()
     }
 
     suspend fun testServerHealth(candidateUrl: String): Pair<Boolean, Long> = withContext(Dispatchers.IO) {

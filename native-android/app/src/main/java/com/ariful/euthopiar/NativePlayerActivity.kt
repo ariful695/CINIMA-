@@ -4809,6 +4809,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun buildProxyRemuxUrlWithSeek(rawUrl: String, seekSec: Long): String? {
+        if (prefs.isZeroBackendMode()) return null
         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
         val serverBase = prefs.getServerBaseUrl().trimEnd('/')
         if (!cleanUrl.startsWith("http", true) || serverBase.isBlank()) return null
@@ -5894,7 +5895,7 @@ class NativePlayerActivity : AppCompatActivity() {
             return false
         }
 
-        if (serverBase.isBlank()) return false
+        if (prefs.isZeroBackendMode() || serverBase.isBlank()) return false
         if (cleanUrl.contains("/api/torrent/stream", true) ||
             PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
             cleanUrl.startsWith(serverBase, true)
