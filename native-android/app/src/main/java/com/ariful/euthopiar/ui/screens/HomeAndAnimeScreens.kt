@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
@@ -93,33 +94,33 @@ val STREAMING_PLATFORMS = listOf(
         name = "Netflix",
         brandColor = Color(0xFFE50914),
         gradient = listOf(Color(0xFFE50914), Color(0xFF4A0000)),
-        badgeText = "NETFLIX",
-        tmdbLogoPath = "/pbpMk2JmcoNnQwx5JGpXngfoWtp.jpg"
+        badgeText = "N",
+        tmdbLogoPath = "/rK1KljqmbvO9HQa1PBFLILWah72.png"
     ),
     StreamingPlatform(
         id = 119,
         name = "Prime Video",
         brandColor = Color(0xFF00A8E1),
         gradient = listOf(Color(0xFF00A8E1), Color(0xFF021B33)),
-        badgeText = "prime",
+        badgeText = "P",
         badgeSubText = "video",
-        tmdbLogoPath = "/emthp39XA2GUNqUwRWhZ2ZcH9DC.jpg"
+        tmdbLogoPath = "/gMZdpavHmxFNnLpMHwVxfqeux2g.png"
     ),
     StreamingPlatform(
         id = 337,
         name = "Disney+",
         brandColor = Color(0xFF113CCF),
         gradient = listOf(Color(0xFF113CCF), Color(0xFF040E3D)),
-        badgeText = "Disney+",
-        tmdbLogoPath = "/7rwgQI5a5BPco4YPRbSaRqHbsQm.jpg"
+        badgeText = "D+",
+        tmdbLogoPath = "/5eZ872CghnHFLB1j8grszbrx0dx.png"
     ),
     StreamingPlatform(
         id = 283,
         name = "Crunchyroll",
         brandColor = Color(0xFFF47521),
         gradient = listOf(Color(0xFFF47521), Color(0xFF6B2200)),
-        badgeText = "crunchyroll",
-        tmdbLogoPath = "/8z7rC8uIDaTM91X0Z7fkdl0E6dp.jpg",
+        badgeText = "CR",
+        tmdbLogoPath = "/uFL3c4Cq8M6WoLymlC5Y8bmGytV.png",
         defaultRegion = "US"
     ),
     StreamingPlatform(
@@ -129,7 +130,7 @@ val STREAMING_PLATFORMS = listOf(
         gradient = listOf(Color(0xFF3A3A3C), Color(0xFF1C1C1E)),
         badgeText = "tv+",
         badgeSubText = "Apple",
-        tmdbLogoPath = "/6uhKBfmtzFqOcLoulZZZeuflE58.jpg"
+        tmdbLogoPath = "/v9SnyvYt0U3KGgBH3Sbh3z4yODe.png"
     ),
     StreamingPlatform(
         id = 1899,
@@ -137,15 +138,15 @@ val STREAMING_PLATFORMS = listOf(
         brandColor = Color(0xFF002BE7),
         gradient = listOf(Color(0xFF002BE7), Color(0xFF38008F)),
         badgeText = "max",
-        tmdbLogoPath = "/fksCUZ9QDWZMUwL2LgfqdlY02hd.jpg"
+        tmdbLogoPath = "/skypuy7SXuugIQeYg0IglmzoKaS.png"
     ),
     StreamingPlatform(
         id = 531,
         name = "Paramount+",
         brandColor = Color(0xFF0064FF),
         gradient = listOf(Color(0xFF0064FF), Color(0xFF001B52)),
-        badgeText = "Paramount+",
-        tmdbLogoPath = "/xbhHla124s41i4m3Yf7Wn8kPsm3.jpg",
+        badgeText = "P+",
+        tmdbLogoPath = "/pkx3klJlwW5JdtaulvDx6hDNtch.png",
         defaultRegion = "US"
     ),
     StreamingPlatform(
@@ -153,16 +154,16 @@ val STREAMING_PLATFORMS = listOf(
         name = "Sony LIV",
         brandColor = Color(0xFFFF7700),
         gradient = listOf(Color(0xFFFF7700), Color(0xFF3D1300)),
-        badgeText = "Sony LIV",
-        tmdbLogoPath = "/oRRmupq1Z71iL7J4Q5m9rR8xX8.jpg"
+        badgeText = "LIV",
+        tmdbLogoPath = "/coM4QWbmIOa0xJ5cGR9BRmoV25B.png"
     ),
     StreamingPlatform(
         id = 232,
         name = "ZEE5",
         brandColor = Color(0xFF8230C6),
         gradient = listOf(Color(0xFF8230C6), Color(0xFF280045)),
-        badgeText = "ZEE5",
-        tmdbLogoPath = "/5v2t15q4bSg02s7m281V2q0m2.jpg"
+        badgeText = "Z5",
+        tmdbLogoPath = "/uQvhdtB8skccsGHmvKi3y5bqBsX.png"
     )
 )
 
@@ -596,6 +597,7 @@ fun StreamingPlatformsSection(
     platforms: List<StreamingPlatform>,
     onSelectPlatform: (StreamingPlatform) -> Unit
 ) {
+    val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CarouselRowHeader(
             title = "Streaming Networks"
@@ -607,43 +609,69 @@ fun StreamingPlatformsSection(
             items(platforms, key = { it.id }) { platform ->
                 Box(
                     modifier = Modifier
-                        .size(width = 72.dp, height = 72.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF121216))
+                        .size(66.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(platform.gradient))
                         .border(
-                            1.dp,
-                            platform.brandColor.copy(alpha = 0.50f),
-                            RoundedCornerShape(18.dp)
+                            1.5.dp,
+                            platform.brandColor.copy(alpha = 0.65f),
+                            CircleShape
                         )
                         .clickable { onSelectPlatform(platform) },
                     contentAlignment = Alignment.Center
                 ) {
                     if (platform.tmdbLogoPath.isNotBlank()) {
-                        AsyncImage(
-                            model = "https://image.tmdb.org/t/p/w300${platform.tmdbLogoPath}",
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data("https://image.tmdb.org/t/p/w300${platform.tmdbLogoPath}")
+                                .crossfade(true)
+                                .build(),
                             contentDescription = platform.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(CircleShape),
+                            error = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Brush.linearGradient(platform.gradient)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = platform.badgeText,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            },
+                            loading = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Brush.linearGradient(platform.gradient)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = platform.badgeText,
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         )
                     } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.linearGradient(platform.gradient)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = platform.badgeText,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = platform.badgeText,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -740,12 +768,13 @@ fun StreamingPlatformCatalogView(
             }
             if (platform.tmdbLogoPath.isNotBlank()) {
                 AsyncImage(
-                    model = "https://image.tmdb.org/t/p/w154${platform.tmdbLogoPath}",
+                    model = "https://image.tmdb.org/t/p/w300${platform.tmdbLogoPath}",
                     contentDescription = platform.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, platform.brandColor.copy(alpha = 0.6f), CircleShape)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -1004,18 +1033,34 @@ fun AnimeScreen(
         genreItems = repository.getAnimeByGenre(selectedGenreId)
     }
 
-    val animeHeroSlides = remember(trendingAnime, crunchyrollAnime, topRatedAnime, airingAnime, animeMovies) {
-        buildList {
-            val max = maxOf(trendingAnime.size, crunchyrollAnime.size, topRatedAnime.size, airingAnime.size)
+    val animeHeroSlides = remember(crunchyrollAnime, airingAnime, trendingAnime, crunchyrollMovies, animeMovies, topRatedAnime) {
+        val hasArt: (MediaItem) -> Boolean = { !it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank() }
+        val latestCrunchyroll = (crunchyrollAnime + crunchyrollMovies)
+            .filter { hasArt(it) && it.releaseDate.length >= 4 }
+            .sortedWith(
+                compareByDescending<MediaItem> { !it.backdropPath.isNullOrBlank() }
+                    .thenByDescending { it.releaseDate }
+                    .thenByDescending { it.voteAverage }
+            )
+        val latestOther = (airingAnime + trendingAnime + animeMovies)
+            .filter { hasArt(it) && it.releaseDate.length >= 4 }
+            .sortedWith(
+                compareByDescending<MediaItem> { !it.backdropPath.isNullOrBlank() }
+                    .thenByDescending { it.releaseDate }
+                    .thenByDescending { it.voteAverage }
+            )
+        val combined = buildList {
+            val max = maxOf(latestCrunchyroll.size, latestOther.size)
             for (i in 0 until max) {
-                trendingAnime.getOrNull(i)?.let { add(it) }
-                crunchyrollAnime.getOrNull(i)?.let { add(it) }
-                airingAnime.getOrNull(i)?.let { add(it) }
-                topRatedAnime.getOrNull(i)?.let { add(it) }
+                latestCrunchyroll.getOrNull(i)?.let { add(it) }
+                latestOther.getOrNull(i)?.let { add(it) }
             }
-            addAll(animeMovies)
+            addAll(crunchyrollAnime.filter(hasArt))
+            addAll(airingAnime.filter(hasArt))
+            addAll(trendingAnime.filter(hasArt))
+            addAll(topRatedAnime.filter(hasArt))
         }
-            .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+        combined
             .distinctBy { "${it.mediaType.value}:${it.id}" }
             .take(8)
     }
@@ -1038,64 +1083,6 @@ fun AnimeScreen(
                 onDetailsClick = onOpenDetails,
                 onToggleWatchlist = onToggleWatchlist
             )
-        }
-
-        // Crunchyroll Brand Pill Section
-        item(key = "crunchyrollBrandBadge") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFFF47521).copy(alpha = 0.25f),
-                                Color(0xFF16161C)
-                            )
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Color(0xFFF47521).copy(alpha = 0.4f),
-                        RoundedCornerShape(16.dp)
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AsyncImage(
-                            model = "https://image.tmdb.org/t/p/w154/8z7rC8uIDaTM91X0Z7fkdl0E6dp.jpg",
-                            contentDescription = "Crunchyroll",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                        )
-                        Column {
-                            Text(
-                                text = "Crunchyroll Anime Hub",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Simulcasts & originals streaming in English and Japanese",
-                                color = Color(0xFFF47521),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         if (pickedForYou.isNotEmpty()) {

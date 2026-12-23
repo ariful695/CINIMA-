@@ -905,6 +905,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val target = explicitTarget ?: buildCurrentDiscoveryTarget() ?: return
         liveMirrorDiscoveryJob?.cancel()
         val allowP2p = prefs.isAllowP2pEnabled()
+        val isAnimeDiscoveryTarget = target.item.genreIds.contains(16) || target.item.originalLanguage.equals("ja", ignoreCase = true)
         liveMirrorDiscoveryJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 withTimeoutOrNull(16_000L) {
@@ -912,7 +913,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         val candidates = batch.sources.filter { src ->
                             src.url.isNotBlank() &&
                                 (allowP2p || (!src.isP2P && !src.url.contains("/api/torrent/stream", true) && !src.url.contains("infoHash=", true))) &&
-                                AvoRepository.isAllowedStreamLanguage(src)
+                                AvoRepository.isAllowedStreamLanguage(src, isAnimeDiscoveryTarget, target.item.originalLanguage)
                         }
                         if (candidates.isEmpty() && batch.subtitles.isEmpty()) return@collect
                         runOnUiThread {

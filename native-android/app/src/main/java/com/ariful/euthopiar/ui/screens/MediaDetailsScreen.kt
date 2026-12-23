@@ -1,11 +1,14 @@
 package com.ariful.euthopiar.ui.screens
 
 import android.content.Intent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.EaseInOutCubic
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,17 +57,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AppPreferences
@@ -112,8 +123,12 @@ fun MediaDetailsScreen(
         mutableStateOf(repository.getCachedMediaLogoUrls(seedItem.id, seedItem.mediaType, seedItem.imdbId))
     }
     var isLoadingDetails by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
-    var showSplash by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(true) }
+    var splashPhase by remember(seedItem.id, seedItem.mediaType) { mutableStateOf("HOLD") } // "HOLD" | "CLOSING" | "GONE"
     var splashLogoRendered by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(false) }
+    var detailLogoBoundsInRoot by remember(seedItem.id, seedItem.mediaType) { mutableStateOf<Rect?>(null) }
+    var overlayLogoAnchorBounds by remember(seedItem.id, seedItem.mediaType) { mutableStateOf<Rect?>(null) }
+    val splashOpenProgress = remember(seedItem.id, seedItem.mediaType) { Animatable(0f) }
+    val splashCloseProgress = remember(seedItem.id, seedItem.mediaType) { Animatable(0f) }
     val serverBase = remember(repository) { repository.baseUrl() }
 
     var selectedTab by remember(seedItem.id, seedItem.mediaType) {
@@ -127,8 +142,10 @@ fun MediaDetailsScreen(
 
     // Fetch details and logo candidates in parallel so banners/cards never block on credits/similar
     LaunchedEffect(seedItem.id, seedItem.mediaType) {
-        showSplash = true
+        splashPhase = "HOLD"
         splashLogoRendered = false
+        splashOpenProgress.snapTo(0f)
+        splashCloseProgress.snapTo(0f)
         isLoadingDetails = true
         try {
             coroutineScope {
@@ -179,15 +196,40 @@ fun MediaDetailsScreen(
         }
     }
 
-    // Dismiss cinematic logo splash once the logo image has rendered cleanly (or after a short safety timeout)
-    LaunchedEffect(seedItem.id, seedItem.mediaType, splashLogoRendered, isLoadingDetails) {
-        if (!showSplash) return@LaunchedEffect
+    // Opening animation for the pure dark logo loading screen
+    LaunchedEffect(seedItem.id, seedItem.mediaType) {
+        splashOpenProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 420,
+                easing = EuthopiarMotionTokens.EaseOutQuint
+            )
+        )
+    }
+
+    // Trigger smooth flight-to-detail-logo close animation once ready (or on safety timeout)
+    LaunchedEffect(seedItem.id, seedItem.mediaType, splashLogoRendered, isLoadingDetails, splashPhase) {
+        if (splashPhase != "HOLD") return@LaunchedEffect
         if (splashLogoRendered) {
-            delay(460L)
-            showSplash = false
+            delay(480L)
+            splashPhase = "CLOSING"
         } else if (!isLoadingDetails) {
-            delay(if (resolvedLogoUrls.isNotEmpty()) 950L else 420L)
-            showSplash = false
+            delay(if (resolvedLogoUrls.isNotEmpty()) 850L else 420L)
+            splashPhase = "CLOSING"
+        }
+    }
+
+    // Animate logo flying smoothly from screen center into the exact detail page logo position
+    LaunchedEffect(splashPhase, seedItem.id, seedItem.mediaType) {
+        if (splashPhase == "CLOSING") {
+            splashCloseProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 540,
+                    easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+                )
+            )
+            splashPhase = "GONE"
         }
     }
 
@@ -405,7 +447,7 @@ fun MediaDetailsScreen(
                         }
                     }
 
-                    // Bottom Hero Title / Logo
+                    // Bottom Hero Title / Logo (hidden while flying overlay logo lands cleanly into this exact spot)
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -413,6 +455,11 @@ fun MediaDetailsScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         val detailLogoRubber = Modifier.elasticLogoRubber("${activeItem.mediaType.value}:${activeItem.id}")
+                        val detailLogoAlpha = when (splashPhase) {
+                            "GONE" -> 1f
+                            "CLOSING" -> ((splashCloseProgress.value - 0.86f) / 0.14f).coerceIn(0f, 1f)
+                            else -> 0f
+                        }
                         if (logoCandidates.isNotEmpty()) {
                             ResilientUrlImage(
                                 urls = logoCandidates,
@@ -420,9 +467,16 @@ fun MediaDetailsScreen(
                                 contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart,
                                 modifier = detailLogoRubber
-                                    .height(76.dp)
-                                    .widthIn(max = 264.dp)
-                                    .padding(bottom = 10.dp),
+                                    .padding(bottom = 10.dp)
+                                    .onGloballyPositioned { coords ->
+                                        val b = coords.boundsInRoot()
+                                        if (b.width > 1f && b.height > 1f) {
+                                            detailLogoBoundsInRoot = b
+                                        }
+                                    }
+                                    .graphicsLayer { alpha = detailLogoAlpha }
+                                    .height(66.dp)
+                                    .widthIn(max = 264.dp),
                                 loadingContent = {
                                     Text(
                                         text = activeItem.title,
@@ -455,7 +509,15 @@ fun MediaDetailsScreen(
                                 lineHeight = 32.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = detailLogoRubber.padding(bottom = 8.dp)
+                                modifier = detailLogoRubber
+                                    .onGloballyPositioned { coords ->
+                                        val b = coords.boundsInRoot()
+                                        if (b.width > 1f && b.height > 1f) {
+                                            detailLogoBoundsInRoot = b
+                                        }
+                                    }
+                                    .graphicsLayer { alpha = detailLogoAlpha }
+                                    .padding(bottom = 8.dp)
                             )
                         }
 
@@ -859,42 +921,139 @@ fun MediaDetailsScreen(
             }
         }
 
-        // Euthopiar Cinematic Logo Reveal Overlay (tappable to dismiss immediately)
-        AnimatedVisibility(
-            visible = showSplash,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(280))
-        ) {
-            val splashScale = remember(seedItem.id, seedItem.mediaType) { Animatable(0.90f) }
-            LaunchedEffect(showSplash, seedItem.id) {
-                if (showSplash) {
-                    splashScale.animateTo(
-                        targetValue = 1.0f,
-                        animationSpec = tween(durationMillis = 420, easing = EuthopiarMotionTokens.EaseOutQuint)
-                    )
-                }
+        // Euthopiar-exact dark atmospheric logo loading overlay with smooth flight into detail page logo
+        if (splashPhase != "GONE") {
+            val openP = splashOpenProgress.value
+            val closeP = splashCloseProgress.value
+            val bgAlpha = (openP * (1f - closeP)).coerceIn(0f, 1f)
+            val screenBg = Color(0xFF000000)
+
+            val breatheTransition = rememberInfiniteTransition(label = "EuthopiarLogoBreathe")
+            val breatheAlpha by breatheTransition.animateFloat(
+                initialValue = 0.82f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1400, easing = EaseInOutCubic),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "EuthopiarBreatheAlpha"
+            )
+            val breatheScale by breatheTransition.animateFloat(
+                initialValue = 0.985f,
+                targetValue = 1.015f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1400, easing = EaseInOutCubic),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "EuthopiarBreatheScale"
+            )
+
+            val startRect = overlayLogoAnchorBounds
+            val endRect = detailLogoBoundsInRoot
+            val hasValidFlightBounds = startRect != null && endRect != null &&
+                startRect.width > 1f && startRect.height > 1f &&
+                endRect.width > 1f && endRect.height > 1f
+
+            // Compute exact center-to-center flight & uniform scale from centered overlay into detail hero logo slot
+            val flightTx = if (hasValidFlightBounds) {
+                (endRect!!.left + endRect.width / 2f) - (startRect!!.left + startRect.width / 2f)
+            } else 0f
+            val flightTy = if (hasValidFlightBounds) {
+                (endRect!!.top + endRect.height / 2f) - (startRect!!.top + startRect.height / 2f)
+            } else 120f
+            val endScale = if (hasValidFlightBounds) {
+                minOf(endRect!!.width / startRect!!.width, endRect.height / startRect.height).coerceIn(0.4f, 1.2f)
+            } else 0.82f
+
+            val openScale = 0.84f + 0.16f * openP
+            val openRisePx = (1f - openP) * 40f
+            val activeBreatheScale = 1f + (breatheScale - 1f) * (1f - closeP)
+            val activeBreatheAlpha = 1f - (1f - breatheAlpha) * (1f - closeP)
+            val flyingLogoAlpha = if (hasValidFlightBounds) {
+                (openP * activeBreatheAlpha * (1f - ((closeP - 0.88f) / 0.12f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+            } else {
+                (openP * activeBreatheAlpha * (1f - closeP)).coerceIn(0f, 1f)
             }
+            val currentScale = openScale * activeBreatheScale * (1f + (endScale - 1f) * closeP)
+            val currentTx = flightTx * closeP
+            val currentTy = openRisePx + flightTy * closeP
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFA040508))
-                    .clickable { showSplash = false },
+                    .zIndex(20f)
+                    .clickable(enabled = splashPhase == "HOLD") {
+                        splashPhase = "CLOSING"
+                    },
                 contentAlignment = Alignment.Center
             ) {
+                // Layer 1: Pure dark AMOLED background + dimmed atmospheric poster + scrims (fades out on close)
                 Box(
                     modifier = Modifier
-                        .size(320.dp)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(accent.copy(alpha = 0.14f), Color.Transparent)
-                            )
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = bgAlpha }
+                        .background(screenBg)
+                ) {
+                    val ambientPath = activeItem.posterPath ?: activeItem.backdropPath
+                    if (!ambientPath.isNullOrBlank()) {
+                        ResilientTmdbImage(
+                            primaryPath = ambientPath,
+                            size = "w780",
+                            serverBaseUrl = serverBase,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            showShimmerWhileLoading = false,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = 0.14f }
                         )
-                )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to screenBg.copy(alpha = 0.84f),
+                                        0.55f to screenBg.copy(alpha = 0.94f),
+                                        1.0f to screenBg
+                                    )
+                                )
+                        )
+                    }
+                    // Subtle optical white radial glow behind center logo
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(width = 320.dp, height = 148.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.05f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                }
+
+                // Layer 2: Fixed non-transformed anchor measuring exact centered logo box in root coordinates
                 Box(
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = splashScale.value
-                        scaleY = splashScale.value
-                    },
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            if (splashPhase == "HOLD") {
+                                val b = coords.boundsInRoot()
+                                if (b.width > 1f && b.height > 1f) {
+                                    overlayLogoAnchorBounds = b
+                                }
+                            }
+                        }
+                        .graphicsLayer {
+                            alpha = flyingLogoAlpha
+                            scaleX = currentScale
+                            scaleY = currentScale
+                            translationX = currentTx
+                            translationY = currentTy
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     if (logoCandidates.isNotEmpty()) {
@@ -902,44 +1061,94 @@ fun MediaDetailsScreen(
                             urls = logoCandidates,
                             contentDescription = activeItem.title,
                             contentScale = ContentScale.Fit,
+                            alignment = BiasAlignment(horizontalBias = -closeP, verticalBias = 0f),
                             onImageLoaded = { splashLogoRendered = true },
                             modifier = Modifier
-                                .height(104.dp)
-                                .widthIn(max = 280.dp),
+                                .height(66.dp)
+                                .widthIn(max = 264.dp),
                             loadingContent = {
-                                Text(
-                                    text = activeItem.title,
-                                    color = Color.White.copy(alpha = 0.42f),
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 28.dp)
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Text(
+                                        text = activeItem.title,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 24.dp)
+                                    )
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        trackColor = Color.White.copy(alpha = 0.14f)
+                                    )
+                                }
                             },
                             fallbackContent = {
                                 Text(
                                     text = activeItem.title,
                                     color = Color.White,
-                                    fontSize = 26.sp,
+                                    fontSize = 28.sp,
                                     fontWeight = FontWeight.ExtraBold,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 28.dp)
+                                    modifier = Modifier.padding(horizontal = 24.dp)
                                 )
                             }
                         )
                     } else {
-                        Text(
-                            text = activeItem.title,
-                            color = Color.White.copy(alpha = if (isLoadingDetails) 0.55f else 1f),
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 28.dp)
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Text(
+                                text = activeItem.title,
+                                color = Color.White,
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 24.dp)
+                            )
+                            if (isLoadingDetails && splashPhase == "HOLD") {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    trackColor = Color.White.copy(alpha = 0.14f)
+                                )
+                            }
+                        }
                     }
+                }
+
+                // Layer 3: Persistent escapable Back button during slow metadata loads (fades out on close)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .graphicsLayer { alpha = bgAlpha }
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90A0D16))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .clickable { onBack() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

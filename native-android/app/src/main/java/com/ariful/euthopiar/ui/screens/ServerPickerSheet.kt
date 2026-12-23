@@ -755,9 +755,10 @@ private suspend fun resolveBestAutoplayStreamUncached(
     val discoveryDone = CompletableDeferred<Unit>()
     val probeJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
     val isMovie = target.item.mediaType == MediaType.MOVIE
+    val isAnimeTarget = target.item.genreIds.contains(16) || target.item.originalLanguage.equals("ja", ignoreCase = true)
 
     fun isRealDirectHttp(src: StreamSource): Boolean =
-        AvoRepository.isAllowedStreamLanguage(src) &&
+        AvoRepository.isAllowedStreamLanguage(src, isAnimeTarget, target.item.originalLanguage) &&
             !isP2pSource(src) &&
             src.isDirectPlayable &&
             src.url.startsWith("http", ignoreCase = true) &&
@@ -863,7 +864,11 @@ private suspend fun resolveBestAutoplayStreamUncached(
         realDirectAll
     } else {
         latest.sources
-            .filter { AvoRepository.isAllowedStreamLanguage(it) && !isP2pSource(it) && it.isDirectPlayable }
+            .filter {
+                AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
+                    !isP2pSource(it) &&
+                    it.isDirectPlayable
+            }
             .distinctBy { it.url.trim().lowercase() }
     }
     if (candidatePool.isEmpty()) return@coroutineScope null
@@ -913,10 +918,13 @@ fun ServerPickerSheet(
             sources = emptyList()
             subtitles = emptyList()
         }
+        val isAnimeSheetTarget = target.item.genreIds.contains(16) || target.item.originalLanguage.equals("ja", ignoreCase = true)
         var prewarmedTop = false
         try {
             repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->
-                val filteredBatch = batch.sources.filter { AvoRepository.isAllowedStreamLanguage(it) }
+                val filteredBatch = batch.sources.filter {
+                    AvoRepository.isAllowedStreamLanguage(it, isAnimeSheetTarget, target.item.originalLanguage)
+                }
                 if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
                     val sorted = sortSourcesLikeWebsite(filteredBatch, target.item.title, selectedLanguage, preferredQuality)
                     sources = sorted
