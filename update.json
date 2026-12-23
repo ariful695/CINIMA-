@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.382",
-  "latestVersionCode": 382,
+  "latestVersion": "1.2.384",
+  "latestVersionCode": 384,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.382-382/AVOPLAY.apk",
-  "sha256": "3374915f71169574d89e9355036e8d7aa7f9862fab79371ff915f7ea5a36f412",
-  "fileSizeBytes": 21803743,
-  "releaseNotes": "• fix(player,downloads): improve position capture and header parsing\n• feat(player): improve streaming stability and add Crunchyroll catalog support\n• feat(player): introduce zero-backend mode and enhance caching",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.384-384/AVOPLAY.apk",
+  "sha256": "39b8b7e8b7d6e42d3bbb3c7049edd1b2f74dcde701558d03528bce26972428a8",
+  "fileSizeBytes": 21836511,
+  "releaseNotes": "• refactor(player): optimize live stream and media extraction logic\n• feat: refine stream language filtering and update streaming platform UI\n• fix(player,downloads): improve position capture and header parsing",
   "forceUpdate": false,
-  "updatedAt": "2026-12-23T13:59:32.538Z"
+  "updatedAt": "2026-12-23T16:17:27.843Z"
 }
