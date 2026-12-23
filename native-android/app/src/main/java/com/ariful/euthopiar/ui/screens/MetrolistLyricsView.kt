@@ -139,8 +139,8 @@ fun MetrolistLyricsView(
     lineByLineOnly: Boolean = false,
     onCycleAnimationMode: (() -> Unit)? = null,
     onToggleLineByLine: (() -> Unit)? = null,
-    topEdgeColor: Color = Color(0xFF101014),
-    bottomEdgeColor: Color = Color(0xFF0A0A0D),
+    topEdgeColor: Color = Color.Black,
+    bottomEdgeColor: Color = Color.Black,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -195,13 +195,37 @@ fun MetrolistLyricsView(
             listState.scrollToItem(targetIdx)
             return
         }
+        val anchorY = viewportH * 0.36f
         val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
-        val itemHeight = visibleItem?.size ?: (viewportH * 0.10f).toInt()
-        val centerScrollOffset = -((viewportH / 2) - (itemHeight / 2))
-        listState.animateScrollToItem(
-            index = targetIdx,
-            scrollOffset = centerScrollOffset
-        )
+        if (visibleItem != null) {
+            val itemCenterY = visibleItem.offset + (visibleItem.size / 2f)
+            val deltaPx = itemCenterY - anchorY
+            if (abs(deltaPx) > 2f) {
+                listState.animateScrollBy(
+                    value = deltaPx,
+                    animationSpec = tween(durationMillis = 520, easing = SmoothScrollEasing)
+                )
+            }
+        } else {
+            val estimatedItemH = (viewportH * 0.09f).toInt()
+            val desiredOffset = -(anchorY - estimatedItemH / 2f).toInt()
+            listState.animateScrollToItem(
+                index = targetIdx,
+                scrollOffset = desiredOffset.coerceAtLeast(-(viewportH * 0.45f).toInt())
+            )
+            // Follow-up micro-settle once measured
+            val settledInfo = listState.layoutInfo
+            val settledItem = settledInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+            if (settledItem != null) {
+                val deltaPx = (settledItem.offset + settledItem.size / 2f) - (settledInfo.viewportSize.height * 0.36f)
+                if (abs(deltaPx) > 4f) {
+                    listState.animateScrollBy(
+                        value = deltaPx,
+                        animationSpec = tween(durationMillis = 280, easing = SmoothScrollEasing)
+                    )
+                }
+            }
+        }
     }
 
     // Re-center smoothly whenever the active line advances or manual hold expires
@@ -232,7 +256,7 @@ fun MetrolistLyricsView(
         label = "lyricHaloScale"
     )
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize().background(Color.Black)) {
         // Clean sync badge + animation style + line toggle + timing offset bar
         Row(
             modifier = Modifier
@@ -393,15 +417,17 @@ private fun LyricViewportSurface(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
             horizontalAlignment = Alignment.CenterHorizontally,
             contentPadding = PaddingValues(
-                top = maxHeight * 0.44f,
-                bottom = maxHeight * 0.44f,
-                start = 20.dp,
-                end = 20.dp
+                top = (maxHeight * 0.30f).coerceAtLeast(96.dp),
+                bottom = (maxHeight * 0.52f).coerceAtLeast(180.dp),
+                start = 24.dp,
+                end = 24.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             itemsIndexed(lyricsLines, key = { idx, ln -> "${ln.timeMs}-$idx" }) { idx, line ->
                 val isActive = idx == activeLineIdx
@@ -425,15 +451,16 @@ private fun LyricViewportSurface(
             }
         }
 
-        // Soft top & bottom edge scrims (also prevents Android 10 layer flashing)
+        // Soft AMOLED black top & bottom edge scrims so lines fade smoothly without cutting off
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(64.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to topEdgeColor.copy(alpha = 0.96f),
+                        0f to topEdgeColor,
+                        0.55f to topEdgeColor.copy(alpha = 0.72f),
                         1f to Color.Transparent
                     )
                 )
@@ -442,11 +469,12 @@ private fun LyricViewportSurface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(76.dp)
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        1f to bottomEdgeColor.copy(alpha = 0.96f)
+                        0.45f to bottomEdgeColor.copy(alpha = 0.72f),
+                        1f to bottomEdgeColor
                     )
                 )
         )
@@ -512,22 +540,23 @@ private fun SyncedLyricRow(
 
     val lineScale by animateFloatAsState(
         targetValue = when {
-            isActive && !isBg && animationMode == LyricsAnimationMode.APPLE -> 1.025f
-            isActive && !isBg -> 1.015f
+            isActive && !isBg && animationMode == LyricsAnimationMode.APPLE -> 1.035f
+            isActive && !isBg -> 1.02f
             isActive -> 1.01f
-            distanceFromActive == 1 -> 0.985f
-            else -> 0.965f
+            distanceFromActive == 1 -> 0.97f
+            distanceFromActive == 2 -> 0.94f
+            else -> 0.92f
         },
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 280f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 220f),
         label = "lyricLineScale"
     )
 
     val liftTargetPx = with(density) {
-        if (isActive && animationMode == LyricsAnimationMode.APPLE) (-1.5).dp.toPx() else 0f
+        if (isActive && animationMode == LyricsAnimationMode.APPLE) (-2).dp.toPx() else 0f
     }
     val lineLiftPx by animateFloatAsState(
         targetValue = liftTargetPx,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 280f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
         label = "lyricLineLift"
     )
 
@@ -586,14 +615,14 @@ private fun SyncedLyricRow(
                 scaleY = lineScale
                 translationY = lineLiftPx
                 translationX = lineSlideXPx
+                clip = false
             }
-            .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (useWordSync && animationMode != LyricsAnimationMode.NONE) {

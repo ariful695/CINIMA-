@@ -596,10 +596,9 @@ fun StreamingPlatformsSection(
     platforms: List<StreamingPlatform>,
     onSelectPlatform: (StreamingPlatform) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CarouselRowHeader(
-            title = "Streaming Networks & Hubs",
-            subtitle = "Tap a platform to browse full movies & series"
+            title = "Streaming Networks"
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -608,69 +607,41 @@ fun StreamingPlatformsSection(
             items(platforms, key = { it.id }) { platform ->
                 Box(
                     modifier = Modifier
-                        .width(124.dp)
-                        .height(68.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    platform.brandColor.copy(alpha = 0.28f),
-                                    Color(0xFF141418)
-                                )
-                            )
-                        )
+                        .size(width = 72.dp, height = 72.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF121216))
                         .border(
                             1.dp,
-                            platform.brandColor.copy(alpha = 0.45f),
-                            RoundedCornerShape(16.dp)
+                            platform.brandColor.copy(alpha = 0.50f),
+                            RoundedCornerShape(18.dp)
                         )
-                        .clickable { onSelectPlatform(platform) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .clickable { onSelectPlatform(platform) },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (platform.tmdbLogoPath.isNotBlank()) {
-                            AsyncImage(
-                                model = "https://image.tmdb.org/t/p/w154${platform.tmdbLogoPath}",
-                                contentDescription = platform.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(platform.brandColor),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = platform.name.take(1),
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                        }
-                        Column {
+                    if (platform.tmdbLogoPath.isNotBlank()) {
+                        AsyncImage(
+                            model = "https://image.tmdb.org/t/p/w300${platform.tmdbLogoPath}",
+                            contentDescription = platform.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(18.dp))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.linearGradient(platform.gradient)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
-                                text = platform.name,
+                                text = platform.badgeText,
                                 color = Color.White,
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1
-                            )
-                            Text(
-                                text = "Catalog",
-                                color = Color.White.copy(alpha = 0.6f),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Medium
                             )
                         }
                     }

@@ -2845,7 +2845,7 @@ fun MusicNowPlayingSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.gradientBottom,
+        containerColor = if (activeModalView == "lyrics") Color.Black else palette.gradientBottom,
         contentColor = Color.White,
         dragHandle = null
     ) {
@@ -2854,19 +2854,23 @@ fun MusicNowPlayingSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.96f)
                 .drawBehind {
-                    val shift = if (controller.isPlaying) gradientShiftState.value else 0f
-                    val topColor = if (shift > 0f) {
-                        palette.gradientTop.mixWith(palette.accentContainer, 0.08f * shift)
+                    if (activeModalView == "lyrics") {
+                        drawRect(color = Color.Black)
                     } else {
-                        palette.gradientTop
-                    }
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to topColor,
-                            0.50f to palette.gradientMid,
-                            1f to palette.gradientBottom
+                        val shift = if (controller.isPlaying) gradientShiftState.value else 0f
+                        val topColor = if (shift > 0f) {
+                            palette.gradientTop.mixWith(palette.accentContainer, 0.08f * shift)
+                        } else {
+                            palette.gradientTop
+                        }
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to topColor,
+                                0.50f to palette.gradientMid,
+                                1f to palette.gradientBottom
+                            )
                         )
-                    )
+                    }
                 }
         ) {
             Column(
@@ -3269,8 +3273,8 @@ fun MusicNowPlayingSheet(
                                                 lineByLineOnly = controller.lyricsLineByLineOnly,
                                                 onCycleAnimationMode = { controller.cycleLyricsAnimationMode() },
                                                 onToggleLineByLine = { controller.toggleLyricsLineByLine() },
-                                                topEdgeColor = palette.gradientTop.mixWith(palette.gradientMid, 0.28f),
-                                                bottomEdgeColor = palette.gradientMid.mixWith(palette.gradientBottom, 0.72f)
+                                                topEdgeColor = Color.Black,
+                                                bottomEdgeColor = Color.Black
                                             )
                                         }
 

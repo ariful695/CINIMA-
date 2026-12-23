@@ -104,6 +104,7 @@ fun isDownloadableHttpUrl(url: String, isP2P: Boolean = false): Boolean {
     if (clean.contains("/api/torrent/stream", true)) return false
     if (clean.contains("/embed", true)) return false
     if (clean.contains("youtube.com/watch", true)) return false
+    if (Regex("fyvio\\.[^/]+\\.qzz\\.io|songoku\\.qzz\\.io", RegexOption.IGNORE_CASE).containsMatchIn(clean)) return false
     return true
 }
 

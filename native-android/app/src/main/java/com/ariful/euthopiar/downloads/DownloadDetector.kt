@@ -149,8 +149,12 @@ object DownloadDetector {
         var hasIcyHeader = false
         var httpCode = 0
 
+        val (cleanInputUrl, mergedHeaders) = com.ariful.euthopiar.player.PlayerPlaybackNetworking.parseUrlAndInlineHeaders(trimmed, headers)
+        val safeHeaders = com.ariful.euthopiar.player.PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+        finalUrl = cleanInputUrl
+
         try {
-            val headReq = buildRequest(trimmed, headers, isHead = true)
+            val headReq = buildRequest(cleanInputUrl, safeHeaders, isHead = true)
             client.newCall(headReq).execute().use { res ->
                 httpCode = res.code
                 finalUrl = res.request.url.toString()
@@ -169,18 +173,19 @@ object DownloadDetector {
             // Fall through to GET Range: bytes=0-0 probe
         }
 
-        if (httpCode == 401 || httpCode == 403 || httpCode == 404) {
+        // Only abort immediately on HEAD 404; many CDNs reject HEAD with 401/403/405 while allowing GET Range
+        if (httpCode == 404) {
             return DetectionResult(
                 type = hintType,
                 finalUrl = finalUrl,
                 errorCode = DownloadErrorCode.HTTP_4XX,
-                errorMessage = "Server returned HTTP $httpCode."
+                errorMessage = "Server returned HTTP 404 (not found)."
             )
         }
 
         if (httpCode !in 200..299 || (mime.isBlank() && contentLength <= 0L)) {
             try {
-                val rangeReq = buildRequest(finalUrl, headers, isHead = false)
+                val rangeReq = buildRequest(finalUrl, safeHeaders, isHead = false)
                     .newBuilder()
                     .header("Range", "bytes=0-0")
                     .build()
@@ -444,7 +449,6 @@ object DownloadDetector {
         val builder = Request.Builder()
             .url(url)
             .header("Accept-Encoding", "identity")
-            .header("Icy-MetaData", "1")
         if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             builder.header("User-Agent", com.ariful.euthopiar.player.PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
         }

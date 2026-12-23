@@ -424,6 +424,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiScrubTargetMs by mutableLongStateOf(-1L)
     private var seekSettlingUntilMs: Long = 0L
     private var activeSeekPendingMs: Long = -1L
+    private var explicitSwitchResumePosMs: Long = -1L
     private var lastKnownPlaybackPosMs: Long = 0L
 
     // Brightness / Volume gesture HUD
@@ -455,8 +456,27 @@ class NativePlayerActivity : AppCompatActivity() {
         return maxOf(exoDur, knownStreamDurationMs)
     }
 
+    private fun captureExactSwitchPositionMs(): Long {
+        if (isLive) return 0L
+        val exo = player
+        val exoPos = currentPlaybackPositionMs()
+        if (activeSeekPendingMs >= 0L && System.currentTimeMillis() < seekSettlingUntilMs) {
+            return activeSeekPendingMs.coerceAtLeast(0L)
+        }
+        if (exo != null && (exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_ENDED) && exoPos >= 0L) {
+            return exoPos
+        }
+        if (explicitSwitchResumePosMs >= 0L) return explicitSwitchResumePosMs
+        if (uiCurrentPosMs > 0L) return uiCurrentPosMs
+        if (lastKnownPlaybackPosMs > 0L) return lastKnownPlaybackPosMs
+        return startPosMs.coerceAtLeast(0L)
+    }
+
     private fun capturePreservedPositionMs(): Long {
         if (isLive) return 0L
+        if (explicitSwitchResumePosMs >= 0L) {
+            return explicitSwitchResumePosMs
+        }
         val exoPos = currentPlaybackPositionMs()
         if (activeSeekPendingMs >= 0L) {
             return maxOf(activeSeekPendingMs, exoPos)
@@ -3871,19 +3891,25 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
 
                     "quality" -> {
-                        val tracks = extractTrackOptions(C.TRACK_TYPE_VIDEO)
-                        val directQualityMirrors = remember(
+                        val videoTracks = extractTrackOptions(C.TRACK_TYPE_VIDEO)
+                        val unifiedQualities = remember(
                             streamUrl,
                             primaryProviderName,
                             fallbackUrls,
                             fallbackProviderNames,
-                            uiCurrentFallbackIdx
+                            uiCurrentFallbackIdx,
+                            uiActiveQualityLabel,
+                            uiTranscodeQuality,
+                            uiPreferredQualityPref,
+                            videoTracks.size
                         ) {
-                            collectDirectQualityMirrors()
+                            collectUnifiedQualityOptions(videoTracks)
                         }
+                        val activeTier = uiTranscodeQuality
+                            ?: normalizeQualityTierLabel(uiActiveQualityLabel)
+                            ?: if (uiPreferredQualityPref.equals("Auto", true)) "Auto" else normalizeQualityTierLabel(uiPreferredQualityPref) ?: "Auto"
                         val currentSummaryTitle = buildString {
-                            append(uiTranscodeQuality?.let { "$it (Cloud Saver)" }
-                                ?: uiActiveQualityLabel.ifBlank { uiPreferredQualityPref })
+                            append(uiTranscodeQuality ?: uiActiveQualityLabel.ifBlank { uiPreferredQualityPref })
                             if (uiActiveBitrateLabel.isNotBlank() && uiTranscodeQuality == null) {
                                 append(" · ")
                                 append(uiActiveBitrateLabel)
@@ -3912,7 +3938,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Auto Cap: $uiPreferredQualityPref · ${uiActiveProvider.ifBlank { "Direct Stream" }}",
+                                        text = uiActiveProvider.ifBlank { "Direct Stream" },
                                         color = PlayerGlassColors.TextSecondary,
                                         fontSize = 11.sp,
                                         maxLines = 1,
@@ -3920,135 +3946,21 @@ class NativePlayerActivity : AppCompatActivity() {
                                     )
                                 }
                             }
-                            if (uiTranscodeQuality != null) {
-                                item {
-                                    GlassOptionRow(
-                                        title = "Back to Original Direct Stream",
-                                        subtitle = "Full native quality without relay compression",
-                                        selected = false,
-                                        onClick = {
-                                            revertFromTranscodeQuality()
-                                            onDismiss()
-                                        }
-                                    )
+                            itemsIndexed(unifiedQualities) { _, qOpt ->
+                                val isSelected = if (qOpt.tier == "Auto") {
+                                    uiTranscodeQuality == null && videoTracks.none { it.selected } && uiPreferredQualityPref.equals("Auto", true)
+                                } else {
+                                    activeTier.equals(qOpt.tier, ignoreCase = true) && qOpt.isCurrentActive
                                 }
-                            }
-                            item {
-                                Text(
-                                    text = "Stream Video Tracks",
-                                    color = PlayerGlassColors.TextSecondary,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            item {
                                 GlassOptionRow(
-                                    title = "Auto (Adaptive)",
-                                    subtitle = if (uiPreferredQualityPref.equals("Auto", true)) "Adapts to network speed" else "Adaptive up to $uiPreferredQualityPref",
-                                    selected = tracks.none { it.selected } && uiTranscodeQuality == null,
+                                    title = qOpt.tier,
+                                    subtitle = qOpt.subtitle,
+                                    selected = isSelected,
                                     onClick = {
-                                        if (uiTranscodeQuality != null) {
-                                            revertFromTranscodeQuality()
-                                        } else {
-                                            clearTrackOverride(C.TRACK_TYPE_VIDEO)
-                                        }
                                         onDismiss()
+                                        selectUnifiedQuality(qOpt.tier, videoTracks)
                                     }
                                 )
-                            }
-                            itemsIndexed(tracks) { _, opt ->
-                                GlassOptionRow(
-                                    title = opt.label,
-                                    subtitle = "Adaptive track in active stream",
-                                    selected = opt.selected && uiTranscodeQuality == null,
-                                    onClick = {
-                                        selectTrackOption(C.TRACK_TYPE_VIDEO, opt)
-                                        onDismiss()
-                                    }
-                                )
-                            }
-                            if (directQualityMirrors.isNotEmpty()) {
-                                item {
-                                    Text(
-                                        text = "Direct Server Resolutions",
-                                        color = PlayerGlassColors.TextSecondary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                }
-                                itemsIndexed(directQualityMirrors) { _, mirror ->
-                                    GlassOptionRow(
-                                        title = mirror.qualityLabel,
-                                        subtitle = mirror.providerSummary,
-                                        selected = mirror.isActive && uiTranscodeQuality == null,
-                                        onClick = {
-                                            onDismiss()
-                                            if (!mirror.isActive || uiTranscodeQuality != null) {
-                                                switchToMirror(mirror.mirrorIndex)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                            if (!isLive && !currentActiveUrl().startsWith("stremio-lazy://", true) &&
-                                !currentActiveUrl().contains("/api/torrent/stream", true)
-                            ) {
-                                item {
-                                    Text(
-                                        text = "Data Saver / Cloud Quality",
-                                        color = PlayerGlassColors.TextSecondary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                }
-                                itemsIndexed(listOf("1080p", "720p", "480p", "360p")) { _, qTier ->
-                                    GlassOptionRow(
-                                        title = "$qTier · Cloud Transcode",
-                                        subtitle = "Force $qTier bitrate stream at current position",
-                                        selected = uiTranscodeQuality == qTier,
-                                        onClick = {
-                                            onDismiss()
-                                            switchToServerTranscodeQuality(qTier)
-                                        }
-                                    )
-                                }
-                            }
-                            item {
-                                Text(
-                                    text = "Default Max Quality",
-                                    color = PlayerGlassColors.TextSecondary,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf(
-                                        listOf("Auto", "4K", "1080p"),
-                                        listOf("720p", "480p", "360p")
-                                    ).forEach { rowItems ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            rowItems.forEach { qOpt ->
-                                                GlassPillButton(
-                                                    label = qOpt,
-                                                    highlighted = uiPreferredQualityPref.equals(qOpt, true),
-                                                    modifier = Modifier.weight(1f),
-                                                    onClick = {
-                                                        uiPreferredQualityPref = qOpt
-                                                        prefs.setPreferredQuality(qOpt)
-                                                        applyPreferredQualityCap(qOpt)
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -4056,66 +3968,37 @@ class NativePlayerActivity : AppCompatActivity() {
                     "audio" -> {
                         val tracks = extractTrackOptions(C.TRACK_TYPE_AUDIO)
                         val prefLangRaw = prefs.getPreferredAudioLanguages().firstOrNull().orEmpty().lowercase()
-                        val prefLang = when (prefLangRaw) {
-                            "hi", "hin", "hindi" -> "hi"
-                            "bn", "ben", "bengali", "bangla" -> "bn"
-                            "en", "eng", "english" -> "en"
-                            else -> ""
+                        val prefLang = normalizeLanguageCode(prefLangRaw)
+                        val unifiedLanguages = remember(
+                            streamUrl,
+                            primaryProviderName,
+                            primaryProviderLanguage,
+                            fallbackUrls,
+                            fallbackProviderNames,
+                            fallbackProviderLanguages,
+                            uiCurrentFallbackIdx,
+                            tracks.size,
+                            prefLang
+                        ) {
+                            collectUnifiedAudioOptions(tracks)
                         }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState()),
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (tracks.isNotEmpty()) {
-                                Text(
-                                    text = "Stream Tracks",
-                                    color = PlayerGlassColors.TextSecondary,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                tracks.forEach { opt ->
-                                    GlassOptionRow(
-                                        title = opt.label,
-                                        subtitle = null,
-                                        selected = opt.selected,
-                                        onClick = {
-                                            selectTrackOption(C.TRACK_TYPE_AUDIO, opt)
-                                            showFailoverPill("Audio: ${opt.label}")
-                                            onDismiss()
-                                        }
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                            }
-                            Text(
-                                text = "Preferred Language",
-                                color = PlayerGlassColors.TextSecondary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            listOf(
-                                "hi" to "Hindi",
-                                "bn" to "Bengali",
-                                "en" to "English",
-                                "" to "Original / Auto"
-                            ).forEach { (code, name) ->
-                                val hasTrack = code.isNotBlank() && tracks.any { matchesAudioTrackLanguage(it, code) }
-                                val mirrorIdx = if (code.isNotBlank()) findMirrorIndexForAudioLanguage(code) else null
-                                val subtitle = when {
-                                    code.isBlank() -> "Use default audio track"
-                                    hasTrack -> "Embedded track available"
-                                    mirrorIdx != null -> if (mirrorIdx == uiCurrentFallbackIdx) "Active on current server" else "Switches to $name server"
-                                    else -> "Not available on loaded servers"
+                            itemsIndexed(unifiedLanguages) { _, langOpt ->
+                                val isSelected = if (langOpt.code.isBlank()) {
+                                    prefLang.isBlank() && tracks.none { it.selected }
+                                } else {
+                                    langOpt.isActive || (prefLang == langOpt.code && tracks.none { it.selected && !matchesAudioTrackLanguage(it, langOpt.code) })
                                 }
                                 GlassOptionRow(
-                                    title = name,
-                                    subtitle = subtitle,
-                                    selected = prefLang == code,
+                                    title = langOpt.displayName,
+                                    subtitle = langOpt.subtitle,
+                                    selected = isSelected,
                                     onClick = {
-                                        applyPreferredAudioLanguage(code, name, tracks)
                                         onDismiss()
+                                        applyPreferredAudioLanguage(langOpt.code, langOpt.displayName, tracks)
                                     }
                                 )
                             }
@@ -4475,6 +4358,26 @@ class NativePlayerActivity : AppCompatActivity() {
         val isActive: Boolean
     )
 
+    private data class UnifiedQualityOptionUi(
+        val tier: String,
+        val subtitle: String,
+        val isCurrentActive: Boolean,
+        val mirrorIndex: Int? = null
+    )
+
+    private data class UnifiedAudioOptionUi(
+        val code: String,
+        val displayName: String,
+        val subtitle: String,
+        val isActive: Boolean
+    )
+
+    private fun normalizeProviderFamilyKey(rawName: String): String {
+        val base = rawName.substringBefore("·").substringBefore("-").substringBefore("(").trim().lowercase()
+        return base.replace(Regex("\\s*(4k|2160p?|1080p?|720p?|480p?|360p?|hd|fhd|uhd|direct|server|mirror|\\d+)$"), "").trim()
+            .ifBlank { rawName.trim().lowercase() }
+    }
+
     private fun normalizeQualityTierLabel(rawText: String): String? {
         val lower = rawText.lowercase()
         return when {
@@ -4485,6 +4388,153 @@ class NativePlayerActivity : AppCompatActivity() {
             lower.contains("360") -> "360p"
             else -> null
         }
+    }
+
+    private fun tierMatchesVideoTrack(option: TrackOptionUi, tier: String): Boolean {
+        val h = runCatching { option.rawGroup.getTrackFormat(option.trackIndex).height }.getOrDefault(0)
+        val w = runCatching { option.rawGroup.getTrackFormat(option.trackIndex).width }.getOrDefault(0)
+        return when (tier) {
+            "4K" -> h >= 2000 || w >= 3600
+            "1080p" -> h in 900..1999 || w in 1600..3599
+            "720p" -> h in 600..899 || w in 1100..1599
+            "480p" -> h in 420..599
+            "360p" -> h in 1..419
+            else -> false
+        }
+    }
+
+    private fun collectUnifiedQualityOptions(videoTracks: List<TrackOptionUi>): List<UnifiedQualityOptionUi> {
+        val tierOrder = listOf("4K", "1080p", "720p", "480p", "360p")
+        val currentFamily = normalizeProviderFamilyKey(currentActiveProviderLabel())
+        val allMirrors = buildList {
+            if (streamUrl.isNotBlank()) {
+                add(Triple(-1, primaryProviderName.ifBlank { "Primary Server" }, streamUrl))
+            }
+            fallbackUrls.forEachIndexed { idx, url ->
+                add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
+            }
+        }.filterNot { (_, _, url) ->
+            url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+        }
+
+        val activeTier = uiTranscodeQuality ?: normalizeQualityTierLabel(uiActiveQualityLabel)
+        val out = mutableListOf(
+            UnifiedQualityOptionUi(
+                tier = "Auto",
+                subtitle = "Adapts automatically",
+                isCurrentActive = uiTranscodeQuality == null && videoTracks.none { it.selected }
+            )
+        )
+
+        tierOrder.forEach { tier ->
+            val embeddedTrack = videoTracks.firstOrNull { tierMatchesVideoTrack(it, tier) }
+            val candidates = allMirrors.filter { normalizeQualityTierLabel("${it.second} ${it.third}") == tier }
+            val sameProviderMirror = candidates.firstOrNull {
+                it.first != uiCurrentFallbackIdx && normalizeProviderFamilyKey(it.second) == currentFamily
+            }
+            val activeMirror = candidates.firstOrNull { it.first == uiCurrentFallbackIdx }
+            val otherProviderMirror = candidates.firstOrNull {
+                it.first != uiCurrentFallbackIdx && normalizeProviderFamilyKey(it.second) != currentFamily
+            }
+            val subtitle = when {
+                embeddedTrack != null -> if (embeddedTrack.selected && uiTranscodeQuality == null) "Playing on current server" else "Available on current server"
+                activeMirror != null && uiTranscodeQuality == null -> "Playing on current server"
+                sameProviderMirror != null -> "Same provider"
+                otherProviderMirror != null -> "Switches to ${otherProviderMirror.second.substringBefore(" ·").take(22)}"
+                !isLive && !prefs.isZeroBackendMode() && tier != "4K" -> "Cloud quality"
+                else -> "Adaptive cap"
+            }
+            val isThisTierActive = (embeddedTrack?.selected == true && uiTranscodeQuality == null) ||
+                (activeMirror != null && uiTranscodeQuality == null && activeTier == tier) ||
+                (uiTranscodeQuality == tier)
+            val chosenMirrorIdx = sameProviderMirror?.first ?: activeMirror?.first ?: otherProviderMirror?.first
+            out.add(
+                UnifiedQualityOptionUi(
+                    tier = tier,
+                    subtitle = subtitle,
+                    isCurrentActive = isThisTierActive,
+                    mirrorIndex = chosenMirrorIdx
+                )
+            )
+        }
+        return out
+    }
+
+    private fun selectUnifiedQuality(tier: String, videoTracks: List<TrackOptionUi>) {
+        if (tier.equals("Auto", ignoreCase = true)) {
+            uiPreferredQualityPref = "Auto"
+            prefs.setPreferredQuality("Auto")
+            if (uiTranscodeQuality != null) {
+                revertFromTranscodeQuality()
+            } else {
+                clearTrackOverride(C.TRACK_TYPE_VIDEO)
+            }
+            showFailoverPill("Quality: Auto")
+            return
+        }
+
+        uiPreferredQualityPref = tier
+        prefs.setPreferredQuality(tier)
+
+        // 1. Same active stream embedded video track (instant, zero reload)
+        val matchingTrack = videoTracks.firstOrNull { tierMatchesVideoTrack(it, tier) }
+        if (matchingTrack != null && uiTranscodeQuality == null) {
+            selectTrackOption(C.TRACK_TYPE_VIDEO, matchingTrack)
+            uiActiveQualityLabel = tier
+            showFailoverPill("Quality: $tier")
+            return
+        }
+
+        // 2. Same provider mirror with this quality (preserves exact position)
+        val currentFamily = normalizeProviderFamilyKey(currentActiveProviderLabel())
+        val allMirrors = buildList {
+            if (streamUrl.isNotBlank()) {
+                add(Triple(-1, primaryProviderName.ifBlank { "Primary Server" }, streamUrl))
+            }
+            fallbackUrls.forEachIndexed { idx, url ->
+                add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
+            }
+        }.filterNot { (_, _, url) ->
+            url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+        }
+        val candidates = allMirrors.filter { normalizeQualityTierLabel("${it.second} ${it.third}") == tier }
+        val activeMatch = candidates.firstOrNull { it.first == currentFallbackIdx }
+        if (activeMatch != null && uiTranscodeQuality == null) {
+            applyPreferredQualityCap(tier)
+            showFailoverPill("Already playing $tier")
+            return
+        }
+        val sameProviderMatch = candidates.firstOrNull {
+            it.first != currentFallbackIdx && normalizeProviderFamilyKey(it.second) == currentFamily
+        }
+        if (sameProviderMatch != null) {
+            switchToMirror(sameProviderMatch.first)
+            return
+        }
+
+        // 3. Alternative provider with this quality (preserves exact position)
+        val otherProviderMatch = candidates.firstOrNull { it.first != currentFallbackIdx }
+        if (otherProviderMatch != null) {
+            switchToMirror(otherProviderMatch.first)
+            return
+        }
+
+        // 4. Optional cloud transcode only when backend mode is active
+        if (!isLive && !prefs.isZeroBackendMode() && tier != "4K" &&
+            !currentActiveUrl().startsWith("stremio-lazy://", true) &&
+            !currentActiveUrl().contains("/api/torrent/stream", true)
+        ) {
+            switchToServerTranscodeQuality(tier)
+            return
+        }
+
+        // 5. Fallback adaptive cap on current provider
+        if (uiTranscodeQuality != null) {
+            revertFromTranscodeQuality()
+        } else {
+            applyPreferredQualityCap(tier)
+        }
+        showFailoverPill("Quality capped to $tier")
     }
 
     private fun collectDirectQualityMirrors(): List<DirectQualityMirrorUi> {
@@ -4515,7 +4565,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 ?: candidates.first()
             DirectQualityMirrorUi(
                 mirrorIndex = chosen.first,
-                qualityLabel = "$tier · Direct Server",
+                qualityLabel = tier,
                 providerSummary = if (candidates.size > 1) {
                     "${chosen.second} (+${candidates.size - 1} mirrors)"
                 } else {
@@ -4666,11 +4716,137 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun normalizeLanguageCode(raw: String): String {
+        val clean = raw.trim().lowercase().substringBefore("-").substringBefore("_")
+        return when (clean) {
+            "hi", "hin", "hindi" -> "hi"
+            "bn", "ben", "bengali", "bangla" -> "bn"
+            "en", "eng", "english" -> "en"
+            "ta", "tam", "tamil" -> "ta"
+            "te", "tel", "telugu" -> "te"
+            "ml", "mal", "malayalam" -> "ml"
+            "kn", "kan", "kannada" -> "kn"
+            "mr", "mar", "marathi" -> "mr"
+            "pa", "pan", "punjabi" -> "pa"
+            "ja", "jpn", "japanese" -> "ja"
+            "ko", "kor", "korean" -> "ko"
+            "es", "spa", "spanish" -> "es"
+            "fr", "fre", "fra", "french" -> "fr"
+            "de", "ger", "deu", "german" -> "de"
+            "it", "ita", "italian" -> "it"
+            "pt", "por", "portuguese" -> "pt"
+            "ru", "rus", "russian" -> "ru"
+            "ar", "ara", "arabic" -> "ar"
+            "zh", "chi", "zho", "chinese" -> "zh"
+            else -> ""
+        }
+    }
+
     private fun audioLanguageAliases(code: String): List<String> = when (code.lowercase()) {
         "hi", "hin", "hindi" -> listOf("hi", "hin", "hindi")
         "bn", "ben", "bengali", "bangla" -> listOf("bn", "ben", "bengali", "bangla")
         "en", "eng", "english" -> listOf("en", "eng", "english")
+        "ta", "tam", "tamil" -> listOf("ta", "tam", "tamil")
+        "te", "tel", "telugu" -> listOf("te", "tel", "telugu")
+        "ml", "mal", "malayalam" -> listOf("ml", "mal", "malayalam")
+        "kn", "kan", "kannada" -> listOf("kn", "kan", "kannada")
+        "mr", "mar", "marathi" -> listOf("mr", "mar", "marathi")
+        "pa", "pan", "punjabi" -> listOf("pa", "pan", "punjabi")
+        "ja", "jpn", "japanese" -> listOf("ja", "jpn", "japanese")
+        "ko", "kor", "korean" -> listOf("ko", "kor", "korean")
+        "es", "spa", "spanish" -> listOf("es", "spa", "spanish")
+        "fr", "fre", "fra", "french" -> listOf("fr", "fre", "fra", "french")
+        "de", "ger", "deu", "german" -> listOf("de", "ger", "deu", "german")
+        "it", "ita", "italian" -> listOf("it", "ita", "italian")
+        "pt", "por", "portuguese" -> listOf("pt", "por", "portuguese")
+        "ru", "rus", "russian" -> listOf("ru", "rus", "russian")
+        "ar", "ara", "arabic" -> listOf("ar", "ara", "arabic")
+        "zh", "chi", "zho", "chinese" -> listOf("zh", "chi", "zho", "chinese")
         else -> listOf(code.lowercase()).filter { it.isNotBlank() }
+    }
+
+    private fun extractLanguageCodesFromText(raw: String): List<String> {
+        val low = raw.lowercase()
+        val found = mutableListOf<String>()
+        listOf(
+            "hi" to "\\b(hindi|hin)\\b",
+            "bn" to "\\b(bengali|bangla|ben)\\b",
+            "en" to "\\b(english|eng)\\b",
+            "ta" to "\\b(tamil|tam)\\b",
+            "te" to "\\b(telugu|tel)\\b",
+            "ml" to "\\b(malayalam|mal)\\b",
+            "kn" to "\\b(kannada|kan)\\b",
+            "mr" to "\\b(marathi|mar)\\b",
+            "pa" to "\\b(punjabi|pan)\\b",
+            "ja" to "\\b(japanese|jpn)\\b",
+            "ko" to "\\b(korean|kor)\\b",
+            "es" to "\\b(spanish|spa)\\b",
+            "fr" to "\\b(french|fra|fre)\\b",
+            "de" to "\\b(german|deu|ger)\\b",
+            "it" to "\\b(italian|ita)\\b",
+            "pt" to "\\b(portuguese|por)\\b",
+            "ru" to "\\b(russian|rus)\\b",
+            "ar" to "\\b(arabic|ara)\\b",
+            "zh" to "\\b(chinese|zho|chi)\\b"
+        ).forEach { (code, pattern) ->
+            if (Regex(pattern).containsMatchIn(low)) found.add(code)
+        }
+        return found
+    }
+
+    private fun collectUnifiedAudioOptions(tracks: List<TrackOptionUi>): List<UnifiedAudioOptionUi> {
+        val currentFamily = normalizeProviderFamilyKey(currentActiveProviderLabel())
+        val discoveredCodes = linkedSetOf<String>()
+
+        tracks.forEach { opt ->
+            val fmt = runCatching { opt.rawGroup.getTrackFormat(opt.trackIndex) }.getOrNull()
+            val c = normalizeLanguageCode(fmt?.language.orEmpty())
+                .ifBlank { extractLanguageCodesFromText("${fmt?.label.orEmpty()} ${opt.label}").firstOrNull().orEmpty() }
+            if (c.isNotBlank()) discoveredCodes.add(c)
+        }
+        extractLanguageCodesFromText("$primaryProviderLanguage $primaryProviderName").forEach { discoveredCodes.add(it) }
+        fallbackUrls.indices.forEach { idx ->
+            val fLang = fallbackProviderLanguages.getOrNull(idx).orEmpty()
+            val fName = fallbackProviderNames.getOrNull(idx).orEmpty()
+            extractLanguageCodesFromText("$fLang $fName").forEach { discoveredCodes.add(it) }
+        }
+
+        val out = mutableListOf(
+            UnifiedAudioOptionUi(
+                code = "",
+                displayName = "Original / Auto",
+                subtitle = "Use default audio track",
+                isActive = tracks.none { it.selected } && prefs.getPreferredAudioLanguages().isEmpty()
+            )
+        )
+
+        discoveredCodes.forEach { code ->
+            val display = formatLanguageDisplayName(code) ?: return@forEach
+            val matchingTrack = tracks.firstOrNull { matchesAudioTrackLanguage(it, code) }
+            val mirrorIdx = findMirrorIndexForAudioLanguage(code)
+            val mirrorName = when {
+                mirrorIdx == null -> ""
+                mirrorIdx < 0 -> primaryProviderName
+                else -> fallbackProviderNames.getOrNull(mirrorIdx).orEmpty()
+            }
+            val sameProvider = mirrorIdx != null && (mirrorIdx == uiCurrentFallbackIdx || normalizeProviderFamilyKey(mirrorName) == currentFamily)
+            val subtitle = when {
+                matchingTrack != null -> if (matchingTrack.selected) "Playing on current server" else "Available on current server"
+                mirrorIdx == uiCurrentFallbackIdx -> "Playing on current server"
+                sameProvider -> "Same provider"
+                mirrorIdx != null -> "Switches to ${mirrorName.substringBefore(" ·").take(22)}"
+                else -> "Unavailable"
+            }
+            out.add(
+                UnifiedAudioOptionUi(
+                    code = code,
+                    displayName = display,
+                    subtitle = subtitle,
+                    isActive = matchingTrack?.selected == true || (matchingTrack == null && mirrorIdx == uiCurrentFallbackIdx)
+                )
+            )
+        }
+        return out
     }
 
     private fun matchesAudioTrackLanguage(option: TrackOptionUi, langCode: String): Boolean {
@@ -4699,6 +4875,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
         }
+        val currentFamily = normalizeProviderFamilyKey(currentActiveProviderLabel())
         val activeLang = if (currentFallbackIdx >= 0) {
             fallbackProviderLanguages.getOrNull(currentFallbackIdx).orEmpty()
         } else primaryProviderLanguage
@@ -4708,17 +4885,16 @@ class NativePlayerActivity : AppCompatActivity() {
         if (matchText(activeLang) || matchText(activeName)) {
             return currentFallbackIdx
         }
-        if (streamUrl.isNotBlank() && (matchText(primaryProviderLanguage) || matchText(primaryProviderName))) {
-            return -1
-        }
-        fallbackUrls.indices.forEach { idx ->
-            val fLang = fallbackProviderLanguages.getOrNull(idx).orEmpty()
-            val fName = fallbackProviderNames.getOrNull(idx).orEmpty()
-            if (matchText(fLang) || matchText(fName)) {
-                return idx
+        val allMirrors = buildList {
+            if (streamUrl.isNotBlank()) add(Triple(-1, primaryProviderName, primaryProviderLanguage))
+            fallbackUrls.indices.forEach { idx ->
+                add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty(), fallbackProviderLanguages.getOrNull(idx).orEmpty()))
             }
-        }
-        return null
+        }.filter { (_, name, lang) -> matchText(lang) || matchText(name) }
+
+        // Prefer same provider family before switching to a different provider
+        return allMirrors.firstOrNull { normalizeProviderFamilyKey(it.second) == currentFamily }?.first
+            ?: allMirrors.firstOrNull()?.first
     }
 
     private fun applyPreferredAudioLanguage(code: String, displayName: String, tracks: List<TrackOptionUi>) {
@@ -4726,7 +4902,6 @@ class NativePlayerActivity : AppCompatActivity() {
         prefs.setPreferredAudioLanguages(langs)
         val exo = player
         if (exo != null) {
-            // Clear any explicit manual audio override so preferred language takes effect immediately
             exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -4737,16 +4912,18 @@ class NativePlayerActivity : AppCompatActivity() {
             showFailoverPill("Audio set to Original / Auto")
             return
         }
+        // 1. Embedded track on current active stream (instant, zero reload)
         val matchingTrack = tracks.firstOrNull { matchesAudioTrackLanguage(it, code) }
         if (matchingTrack != null) {
             selectTrackOption(C.TRACK_TYPE_AUDIO, matchingTrack)
-            showFailoverPill("Audio switched to $displayName")
+            showFailoverPill("Audio: $displayName")
             return
         }
+        // 2. Same provider mirror first, then alternative provider (preserves exact position)
         val mirrorIdx = findMirrorIndexForAudioLanguage(code)
         if (mirrorIdx != null) {
             if (mirrorIdx == currentFallbackIdx) {
-                showFailoverPill("Already playing $displayName server")
+                showFailoverPill("Already playing $displayName")
             } else {
                 switchToMirror(mirrorIdx)
             }
@@ -5102,12 +5279,23 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun switchToMirror(mirrorIndex: Int) {
         prebufferCancelFlag?.set(true)
         uiP2pVisible = false
-        val preserved = capturePreservedPositionMs()
-        if (!isLive && preserved > 0L) {
+        val preserved = captureExactSwitchPositionMs()
+        runCatching { player?.stop() }
+        if (!isLive && preserved >= 1_000L) {
+            explicitSwitchResumePosMs = preserved
             startPosMs = preserved
+            lastKnownPlaybackPosMs = preserved
+            uiCurrentPosMs = preserved
+        } else {
+            explicitSwitchResumePosMs = -1L
         }
         currentFallbackIdx = if (mirrorIndex in fallbackUrls.indices) mirrorIndex else -1
         resetPerServerRecoveryFlags()
+        if (!isLive && preserved >= 1_000L) {
+            activeSeekPendingMs = preserved
+            pendingInitialResumeMs = preserved
+            seekSettlingUntilMs = System.currentTimeMillis() + 3_500L
+        }
         customHeaders.clear()
         if (currentFallbackIdx >= 0) {
             streamFormatHint = fallbackFormatHints.getOrNull(currentFallbackIdx).orEmpty()
@@ -5333,26 +5521,29 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                         val actualPos = currentPlaybackPositionMs()
                         val expectedResume = pendingInitialResumeMs
-                        if (expectedResume >= 4_000L) {
+                        if (expectedResume >= 1_000L) {
                             pendingInitialResumeMs = 0L
-                            if (!isLive && actualPos < 2_000L) {
+                            if (!isLive && abs(actualPos - expectedResume) > 2_500L) {
                                 if (!exo.isCurrentMediaItemSeekable) {
                                     if (performServerRemuxSeek(expectedResume)) return
                                 } else {
                                     activeSeekPendingMs = expectedResume
                                     lastSeekInvocationAtMs = System.currentTimeMillis()
-                                    seekSettlingUntilMs = System.currentTimeMillis() + 2_200L
+                                    seekSettlingUntilMs = System.currentTimeMillis() + 2_500L
                                     exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                     exo.seekTo(expectedResume)
                                 }
+                            } else {
+                                explicitSwitchResumePosMs = -1L
                             }
                         }
                         val pendingSeek = activeSeekPendingMs
-                        if (pendingSeek >= 4_000L && actualPos < 2_000L && !isLive && !exo.isCurrentMediaItemSeekable) {
+                        if (pendingSeek >= 1_000L && actualPos < 2_000L && !isLive && !exo.isCurrentMediaItemSeekable) {
                             if (performServerRemuxSeek(pendingSeek)) return
                         }
                         if (pendingSeek < 0L || abs(actualPos - pendingSeek) <= 4_500L) {
                             activeSeekPendingMs = -1L
+                            explicitSwitchResumePosMs = -1L
                         }
                         hasPlayedCurrentServer = true
                         inPlaceReconnectCount = 0
@@ -6181,12 +6372,15 @@ class NativePlayerActivity : AppCompatActivity() {
             safeStartPos = 0L
         } else {
             remuxBaseOffsetMs = 0L
-            safeStartPos = if (preservedPos >= 1_500L && !isLive) preservedPos else 0L
+            safeStartPos = if (preservedPos >= 1_000L && !isLive) preservedPos else 0L
             pendingInitialResumeMs = safeStartPos
             if (safeStartPos > 0L) {
                 activeSeekPendingMs = safeStartPos
                 lastSeekInvocationAtMs = System.currentTimeMillis()
-                seekSettlingUntilMs = System.currentTimeMillis() + 2_200L
+                seekSettlingUntilMs = System.currentTimeMillis() + 2_500L
+                uiCurrentPosMs = safeStartPos
+            } else {
+                explicitSwitchResumePosMs = -1L
             }
         }
 

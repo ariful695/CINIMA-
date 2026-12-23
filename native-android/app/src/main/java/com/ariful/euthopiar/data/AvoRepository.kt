@@ -4386,14 +4386,21 @@ class AvoRepository(private val prefs: AppPreferences) {
         notWebReady: Boolean = false,
         drm: LiveDrmConfig? = null
     ): List<LiveFeedVariant> {
-        val stripped = stripPipeHeaders(rawUrl)
-        val resolved = resolveServerUrl(stripped)
+        val (inlineClean, inlineHeaders) = com.ariful.euthopiar.player.PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
+        val stripped = stripPipeHeaders(inlineClean)
+        var resolved = resolveServerUrl(stripped)
         if (resolved.isBlank()) return emptyList()
         if (resolved.startsWith("stremio-lazy://", true)) {
-            return listOf(LiveFeedVariant(url = resolved, headers = headers, format = "", drm = drm))
+            return listOf(LiveFeedVariant(url = resolved, headers = inlineHeaders, format = "", drm = drm))
+        }
+        val safeHeaders = com.ariful.euthopiar.player.PlayerPlaybackNetworking.sanitizeOutboundHeaders(inlineHeaders)
+        if (prefs.isZeroBackendMode() && resolved.contains("/api/stream-proxy", true)) {
+            val inner = runCatching { Uri.parse(resolved).getQueryParameter("url")?.trim().orEmpty() }.getOrDefault("")
+            if (inner.startsWith("http", true)) {
+                resolved = inner
+            }
         }
         val formatHint = detectLiveStreamFormat(resolved, drm)
-        val hasDrm = drm != null
         val out = mutableListOf<LiveFeedVariant>()
         val seenUrls = hashSetOf<String>()
 
@@ -4403,7 +4410,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        addVariant(resolved, headers, formatHint, drm)
+        addVariant(resolved, safeHeaders, formatHint, drm)
         return out
     }
 
@@ -5021,7 +5028,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             val disabledIds = prefs.getDisabledProviderIds()
             if (disabledIds.contains("stremio-cricfy")) return@async emptyList<LiveChannel>()
             val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
-            val manifestBody = if (cricfyDirectBlocked) {
+            val manifestBody = if (prefs.isZeroBackendMode()) {
+                getText("$cricfyBase/manifest.json", 6)
+            } else if (cricfyDirectBlocked) {
                 getText("${baseUrl()}/api/proxy?url=${encode("$cricfyBase/manifest.json")}", 8)
             } else {
                 val directManifest = getText("$cricfyBase/manifest.json", 5)
@@ -5091,7 +5100,9 @@ class AvoRepository(private val prefs: AppPreferences) {
 
             val allTasks = catalogTasks.distinctBy { it.first }
             suspend fun fetchCricfyTask(catUrl: String, label: String): List<LiveChannel> {
-                val body = if (cricfyDirectBlocked) {
+                val body = if (prefs.isZeroBackendMode()) {
+                    getText(catUrl, 6)
+                } else if (cricfyDirectBlocked) {
                     getText("${baseUrl()}/api/proxy?url=${encode(catUrl)}", 7)
                 } else {
                     getText(catUrl, 5)
@@ -5910,6 +5921,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             val isOwnServer = addonBase.startsWith(baseUrl(), ignoreCase = true)
             val body = if (isOwnServer) {
                 getText(directEndpoint, 10)
+            } else if (prefs.isZeroBackendMode()) {
+                getText(directEndpoint, 8)
             } else if (cricfyDirectBlocked) {
                 getText("${baseUrl()}/api/proxy?url=${encode(directEndpoint)}", 10)
             } else {
@@ -5986,6 +5999,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
             return coroutineScope {
                 val serverDeferred = async {
+                    if (prefs.isZeroBackendMode()) return@async emptyList<LiveChannel>()
                     val body = getText(rawStreamsUrl, 12) ?: return@async emptyList<LiveChannel>()
                     try {
                         val json = JSONObject(body)

@@ -103,14 +103,14 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     private val stateFile = File(vaultRootDir, "_jobs_state.json")
     private val settingsFile = File(vaultRootDir, "_settings.json")
 
-    // Single shared high-throughput OkHttp client (HTTP/2 + large connection pool + DoH DNS)
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
+    // Reuse shared playback client interceptors (pre-signed redirect header stripping, cookies, DoH DNS, HTTP/2)
+    val httpClient: OkHttpClient = PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(64, 5, TimeUnit.MINUTES))
         .dns(PlayerPlaybackNetworking.playbackDns)
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(35, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
@@ -310,7 +310,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         selectedVariantId: String? = null,
         selectedVariantLabel: String = ""
     ): String {
-        val cleanUrl = url.trim()
+        val (parsedUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(url.trim(), headers)
+        val cleanUrl = if (parsedUrl.contains("/api/stream-proxy", true)) {
+            runCatching { Uri.parse(parsedUrl).getQueryParameter("url")?.takeIf { it.startsWith("http", true) } }.getOrNull() ?: parsedUrl
+        } else parsedUrl
         val id = "dl_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
         val jobDir = File(vaultRootDir, id).apply { mkdirs() }
         val guessedType = DownloadDetector.quickDetectHint(cleanUrl)
@@ -322,7 +325,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 .orEmpty()
                 .ifBlank { "Media Download" }
         }
-        val cleanHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers)
+        val cleanHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
         val resolvedVariantId = when {
             !selectedVariantId.isNullOrBlank() -> selectedVariantId
             autoPickBestQuality -> "__auto_best__"
