@@ -1,21 +1,39 @@
 package com.ariful.euthopiar.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,12 +42,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.ariful.euthopiar.data.AvoRepository
@@ -51,6 +76,96 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
+data class StreamingPlatform(
+    val id: Int,
+    val name: String,
+    val brandColor: Color,
+    val gradient: List<Color>,
+    val badgeText: String,
+    val badgeSubText: String = "",
+    val tmdbLogoPath: String = "",
+    val defaultRegion: String = "IN"
+)
+
+val STREAMING_PLATFORMS = listOf(
+    StreamingPlatform(
+        id = 8,
+        name = "Netflix",
+        brandColor = Color(0xFFE50914),
+        gradient = listOf(Color(0xFFE50914), Color(0xFF4A0000)),
+        badgeText = "NETFLIX",
+        tmdbLogoPath = "/pbpMk2JmcoNnQwx5JGpXngfoWtp.jpg"
+    ),
+    StreamingPlatform(
+        id = 119,
+        name = "Prime Video",
+        brandColor = Color(0xFF00A8E1),
+        gradient = listOf(Color(0xFF00A8E1), Color(0xFF021B33)),
+        badgeText = "prime",
+        badgeSubText = "video",
+        tmdbLogoPath = "/emthp39XA2GUNqUwRWhZ2ZcH9DC.jpg"
+    ),
+    StreamingPlatform(
+        id = 337,
+        name = "Disney+",
+        brandColor = Color(0xFF113CCF),
+        gradient = listOf(Color(0xFF113CCF), Color(0xFF040E3D)),
+        badgeText = "Disney+",
+        tmdbLogoPath = "/7rwgQI5a5BPco4YPRbSaRqHbsQm.jpg"
+    ),
+    StreamingPlatform(
+        id = 283,
+        name = "Crunchyroll",
+        brandColor = Color(0xFFF47521),
+        gradient = listOf(Color(0xFFF47521), Color(0xFF6B2200)),
+        badgeText = "crunchyroll",
+        tmdbLogoPath = "/8z7rC8uIDaTM91X0Z7fkdl0E6dp.jpg",
+        defaultRegion = "US"
+    ),
+    StreamingPlatform(
+        id = 350,
+        name = "Apple TV+",
+        brandColor = Color(0xFFE5E5EA),
+        gradient = listOf(Color(0xFF3A3A3C), Color(0xFF1C1C1E)),
+        badgeText = "tv+",
+        badgeSubText = "Apple",
+        tmdbLogoPath = "/6uhKBfmtzFqOcLoulZZZeuflE58.jpg"
+    ),
+    StreamingPlatform(
+        id = 1899,
+        name = "Max",
+        brandColor = Color(0xFF002BE7),
+        gradient = listOf(Color(0xFF002BE7), Color(0xFF38008F)),
+        badgeText = "max",
+        tmdbLogoPath = "/fksCUZ9QDWZMUwL2LgfqdlY02hd.jpg"
+    ),
+    StreamingPlatform(
+        id = 531,
+        name = "Paramount+",
+        brandColor = Color(0xFF0064FF),
+        gradient = listOf(Color(0xFF0064FF), Color(0xFF001B52)),
+        badgeText = "Paramount+",
+        tmdbLogoPath = "/xbhHla124s41i4m3Yf7Wn8kPsm3.jpg",
+        defaultRegion = "US"
+    ),
+    StreamingPlatform(
+        id = 237,
+        name = "Sony LIV",
+        brandColor = Color(0xFFFF7700),
+        gradient = listOf(Color(0xFFFF7700), Color(0xFF3D1300)),
+        badgeText = "Sony LIV",
+        tmdbLogoPath = "/oRRmupq1Z71iL7J4Q5m9rR8xX8.jpg"
+    ),
+    StreamingPlatform(
+        id = 232,
+        name = "ZEE5",
+        brandColor = Color(0xFF8230C6),
+        gradient = listOf(Color(0xFF8230C6), Color(0xFF280045)),
+        badgeText = "ZEE5",
+        tmdbLogoPath = "/5v2t15q4bSg02s7m281V2q0m2.jpg"
+    )
+)
+
 private fun continueProgressRatio(progress: WatchProgressItem): Float =
     if (progress.durationSec > 0L) {
         (progress.currentTimeSec.toFloat() / progress.durationSec.toFloat()).coerceIn(0f, 1f)
@@ -69,6 +184,8 @@ fun HomeScreen(
     onClearHistory: () -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit
 ) {
+    var activePlatformHub by remember { mutableStateOf<StreamingPlatform?>(null) }
+
     var trendingToday by remember { mutableStateOf(repository.getCachedCatalogList("trending_today")) }
     var trendingMovies by remember { mutableStateOf(repository.getCachedCatalogList("trending_movies")) }
     var popularSeries by remember { mutableStateOf(repository.getCachedCatalogList("popular_series")) }
@@ -110,14 +227,11 @@ fun HomeScreen(
 
     LaunchedEffect(Unit) {
         coroutineScope {
-            // Fire every Home catalog and streaming provider row independently in parallel
-            // so the Hero Banner and each row paint immediately as soon as its response arrives.
             launch {
                 val data = repository.getTrendingToday()
                 if (data.isNotEmpty()) {
                     trendingToday = data
                     isLoading = false
-                    // Pre-warm top hero logos in parallel for instant title logo reveal
                     launch {
                         data.take(6).map { item ->
                             async {
@@ -247,6 +361,21 @@ fun HomeScreen(
         }
     }
 
+    if (activePlatformHub != null) {
+        val platform = activePlatformHub!!
+        BackHandler { activePlatformHub = null }
+        StreamingPlatformCatalogView(
+            platform = platform,
+            repository = repository,
+            isInWatchlist = isInWatchlist,
+            onOpenDetails = onOpenDetails,
+            onQuickPlay = onQuickPlay,
+            onToggleWatchlist = onToggleWatchlist,
+            onBack = { activePlatformHub = null }
+        )
+        return
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -264,6 +393,13 @@ fun HomeScreen(
                 onPlayClick = onQuickPlay,
                 onDetailsClick = onOpenDetails,
                 onToggleWatchlist = onToggleWatchlist
+            )
+        }
+
+        item(key = "streamingPlatformsRow") {
+            StreamingPlatformsSection(
+                platforms = STREAMING_PLATFORMS,
+                onSelectPlatform = { activePlatformHub = it }
             )
         }
 
@@ -456,6 +592,352 @@ fun HomeScreen(
 }
 
 @Composable
+fun StreamingPlatformsSection(
+    platforms: List<StreamingPlatform>,
+    onSelectPlatform: (StreamingPlatform) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CarouselRowHeader(
+            title = "Streaming Networks & Hubs",
+            subtitle = "Tap a platform to browse full movies & series"
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(platforms, key = { it.id }) { platform ->
+                Box(
+                    modifier = Modifier
+                        .width(124.dp)
+                        .height(68.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    platform.brandColor.copy(alpha = 0.28f),
+                                    Color(0xFF141418)
+                                )
+                            )
+                        )
+                        .border(
+                            1.dp,
+                            platform.brandColor.copy(alpha = 0.45f),
+                            RoundedCornerShape(16.dp)
+                        )
+                        .clickable { onSelectPlatform(platform) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (platform.tmdbLogoPath.isNotBlank()) {
+                            AsyncImage(
+                                model = "https://image.tmdb.org/t/p/w154${platform.tmdbLogoPath}",
+                                contentDescription = platform.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(platform.brandColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = platform.name.take(1),
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = platform.name,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "Catalog",
+                                color = Color.White.copy(alpha = 0.6f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StreamingPlatformCatalogView(
+    platform: StreamingPlatform,
+    repository: AvoRepository,
+    isInWatchlist: (MediaItem) -> Boolean,
+    onOpenDetails: (MediaItem) -> Unit,
+    onQuickPlay: (MediaItem) -> Unit,
+    onToggleWatchlist: (MediaItem) -> Unit,
+    onBack: () -> Unit
+) {
+    var tvItems by remember(platform.id) {
+        mutableStateOf(repository.getCachedCatalogList("provider_${platform.id}_tv"))
+    }
+    var movieItems by remember(platform.id) {
+        mutableStateOf(repository.getCachedCatalogList("provider_${platform.id}_movie"))
+    }
+    var selectedTab by remember { mutableStateOf("All") } // "All", "Series", "Movies"
+    var searchQuery by remember { mutableStateOf("") }
+    var isLoading by remember(platform.id) {
+        mutableStateOf(tvItems.isEmpty() && movieItems.isEmpty())
+    }
+
+    LaunchedEffect(platform.id) {
+        coroutineScope {
+            launch {
+                val tv = repository.getStreamingProviderCatalog(
+                    providerId = platform.id,
+                    mediaType = MediaType.TV,
+                    region = platform.defaultRegion,
+                    cacheKey = "provider_${platform.id}_tv"
+                )
+                if (tv.isNotEmpty()) {
+                    tvItems = tv
+                    isLoading = false
+                }
+            }
+            launch {
+                val mov = repository.getStreamingProviderCatalog(
+                    providerId = platform.id,
+                    mediaType = MediaType.MOVIE,
+                    region = platform.defaultRegion,
+                    cacheKey = "provider_${platform.id}_movie"
+                )
+                if (mov.isNotEmpty()) {
+                    movieItems = mov
+                    isLoading = false
+                }
+            }
+        }
+        isLoading = false
+    }
+
+    val combinedItems = remember(tvItems, movieItems, selectedTab, searchQuery) {
+        val base = when (selectedTab) {
+            "Series" -> tvItems
+            "Movies" -> movieItems
+            else -> (tvItems + movieItems).distinctBy { "${it.mediaType.value}:${it.id}" }
+        }
+        if (searchQuery.isBlank()) {
+            base
+        } else {
+            val q = searchQuery.trim().lowercase()
+            base.filter { it.title.lowercase().contains(q) }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AvoColors.VoidBlack)
+            .statusBarsPadding()
+    ) {
+        // Platform Header Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White
+                )
+            }
+            if (platform.tmdbLogoPath.isNotBlank()) {
+                AsyncImage(
+                    model = "https://image.tmdb.org/t/p/w154${platform.tmdbLogoPath}",
+                    contentDescription = platform.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${platform.name} Catalog",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${combinedItems.size} titles found",
+                    color = platform.brandColor,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // Tab Selector & Search Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("All", "Series", "Movies").forEach { tab ->
+                val active = selectedTab == tab
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) platform.brandColor else Color(0xFF1E1E24))
+                        .clickable { selectedTab = tab }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = tab,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+
+            // Search Bar
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1C1C22))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = Color.Gray,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                        cursorBrush = SolidColor(platform.brandColor),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { innerTextField ->
+                            if (searchQuery.isBlank()) {
+                                Text(
+                                    text = "Filter titles...",
+                                    color = Color.Gray,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            innerTextField()
+                        }
+                    )
+                    if (searchQuery.isNotBlank()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear",
+                            tint = Color.Gray,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { searchQuery = "" }
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Catalog 3-Column Grid
+        if (isLoading && combinedItems.isEmpty()) {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(4) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        repeat(3) {
+                            ShimmerBox(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(168.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (combinedItems.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No titles found matching \"$searchQuery\"",
+                    color = Color.Gray,
+                    fontSize = 14.sp
+                )
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(combinedItems.chunked(3)) { rowChunk ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowChunk.forEach { item ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                PosterMediaCard(
+                                    item = item,
+                                    isInWatchlist = isInWatchlist(item),
+                                    onCardClick = { onOpenDetails(item) },
+                                    onQuickPlay = { onQuickPlay(item) },
+                                    onToggleWatchlist = { onToggleWatchlist(item) }
+                                )
+                            }
+                        }
+                        repeat(3 - rowChunk.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun AnimeScreen(
     repository: AvoRepository,
     listState: LazyListState,
@@ -465,15 +947,23 @@ fun AnimeScreen(
     onQuickPlay: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit
 ) {
+    var crunchyrollAnime by remember { mutableStateOf(repository.getCachedCatalogList("provider_283_tv")) }
+    var crunchyrollMovies by remember { mutableStateOf(repository.getCachedCatalogList("provider_283_movie")) }
     var trendingAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_trending")) }
     var topRatedAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_top")) }
     var animeMovies by remember { mutableStateOf(repository.getCachedCatalogList("anime_movies")) }
     var airingAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_airing")) }
     var selectedGenreId by remember { mutableIntStateOf(10759) }
     var genreItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(trendingAnime.isEmpty() && topRatedAnime.isEmpty()) }
+    var isLoading by remember {
+        mutableStateOf(
+            trendingAnime.isEmpty() && crunchyrollAnime.isEmpty() && topRatedAnime.isEmpty()
+        )
+    }
     var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendationReason by remember { mutableStateOf("Based on your anime watch activity") }
+
+    val context = LocalContext.current
 
     LaunchedEffect(continueWatching) {
         if (continueWatching.isNotEmpty()) {
@@ -487,6 +977,32 @@ fun AnimeScreen(
 
     LaunchedEffect(Unit) {
         coroutineScope {
+            launch {
+                val data = repository.getCrunchyrollAnimeSeries()
+                if (data.isNotEmpty()) {
+                    crunchyrollAnime = data
+                    isLoading = false
+                    launch {
+                        data.take(6).map { item ->
+                            async {
+                                val urls = repository.getMediaLogoUrls(
+                                    id = item.id,
+                                    mediaType = item.mediaType,
+                                    imdbId = item.imdbId,
+                                    originalLanguage = item.originalLanguage
+                                )
+                                urls.firstOrNull()?.let { primary ->
+                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+            launch {
+                val data = repository.getCrunchyrollAnimeMovies()
+                if (data.isNotEmpty()) crunchyrollMovies = data
+            }
             launch {
                 val data = repository.getTrendingAnimeToday()
                 if (data.isNotEmpty()) {
@@ -517,11 +1033,20 @@ fun AnimeScreen(
         genreItems = repository.getAnimeByGenre(selectedGenreId)
     }
 
-    val animeHeroSlides = remember(trendingAnime, topRatedAnime, airingAnime, animeMovies) {
-        (trendingAnime + topRatedAnime + airingAnime + animeMovies)
+    val animeHeroSlides = remember(trendingAnime, crunchyrollAnime, topRatedAnime, airingAnime, animeMovies) {
+        buildList {
+            val max = maxOf(trendingAnime.size, crunchyrollAnime.size, topRatedAnime.size, airingAnime.size)
+            for (i in 0 until max) {
+                trendingAnime.getOrNull(i)?.let { add(it) }
+                crunchyrollAnime.getOrNull(i)?.let { add(it) }
+                airingAnime.getOrNull(i)?.let { add(it) }
+                topRatedAnime.getOrNull(i)?.let { add(it) }
+            }
+            addAll(animeMovies)
+        }
             .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
             .distinctBy { "${it.mediaType.value}:${it.id}" }
-            .take(6)
+            .take(8)
     }
 
     LazyColumn(
@@ -544,6 +1069,64 @@ fun AnimeScreen(
             )
         }
 
+        // Crunchyroll Brand Pill Section
+        item(key = "crunchyrollBrandBadge") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFFF47521).copy(alpha = 0.25f),
+                                Color(0xFF16161C)
+                            )
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Color(0xFFF47521).copy(alpha = 0.4f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AsyncImage(
+                            model = "https://image.tmdb.org/t/p/w154/8z7rC8uIDaTM91X0Z7fkdl0E6dp.jpg",
+                            contentDescription = "Crunchyroll",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Column {
+                            Text(
+                                text = "Crunchyroll Anime Hub",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Simulcasts & originals streaming in English and Japanese",
+                                color = Color(0xFFF47521),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (pickedForYou.isNotEmpty()) {
             item(key = "animePickedForYou") {
                 MediaCarouselSection(
@@ -562,9 +1145,10 @@ fun AnimeScreen(
         item(key = "animeTrending") {
             MediaCarouselSection(
                 title = "Trending Anime",
-                subtitle = "Most popular Japanese animation series",
-                items = trendingAnime,
-                isLoading = isLoading,
+                subtitle = "Top 10 most popular Japanese animation series today",
+                items = trendingAnime.take(10),
+                isLoading = isLoading && trendingAnime.isEmpty(),
+                ranked = true,
                 isInWatchlist = isInWatchlist,
                 onOpenDetails = onOpenDetails,
                 onQuickPlay = onQuickPlay,
@@ -572,24 +1156,13 @@ fun AnimeScreen(
             )
         }
 
-        item(key = "animeTop") {
-            MediaCarouselSection(
-                title = "Top Rated Anime",
-                items = topRatedAnime,
-                isLoading = isLoading,
-                isInWatchlist = isInWatchlist,
-                onOpenDetails = onOpenDetails,
-                onQuickPlay = onQuickPlay,
-                onToggleWatchlist = onToggleWatchlist
-            )
-        }
-
-        if (airingAnime.isNotEmpty()) {
-            item(key = "animeAiring") {
+        if (crunchyrollAnime.isNotEmpty()) {
+            item(key = "crunchyrollSeries") {
                 MediaCarouselSection(
-                    title = "Currently Airing",
-                    items = airingAnime,
-                    isLoading = isLoading,
+                    title = "Crunchyroll Simulcasts",
+                    subtitle = "Popular seasonal series from Crunchyroll",
+                    items = crunchyrollAnime,
+                    isLoading = false,
                     isInWatchlist = isInWatchlist,
                     onOpenDetails = onOpenDetails,
                     onQuickPlay = onQuickPlay,
@@ -598,12 +1171,42 @@ fun AnimeScreen(
             }
         }
 
-        if (animeMovies.isNotEmpty()) {
-            item(key = "animeMovies") {
+        if (airingAnime.isNotEmpty()) {
+            item(key = "animeAiring") {
                 MediaCarouselSection(
-                    title = "Anime Feature Films",
-                    items = animeMovies,
-                    isLoading = isLoading,
+                    title = "Currently Airing Episodes",
+                    subtitle = "New episodes broadcasting this season",
+                    items = airingAnime,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
+        item(key = "animeTop") {
+            MediaCarouselSection(
+                title = "Top Rated Masterpieces",
+                subtitle = "Highest-rated anime series of all time",
+                items = topRatedAnime,
+                isLoading = isLoading && topRatedAnime.isEmpty(),
+                isInWatchlist = isInWatchlist,
+                onOpenDetails = onOpenDetails,
+                onQuickPlay = onQuickPlay,
+                onToggleWatchlist = onToggleWatchlist
+            )
+        }
+
+        if (crunchyrollMovies.isNotEmpty() || animeMovies.isNotEmpty()) {
+            item(key = "animeMovies") {
+                val combinedFilms = (crunchyrollMovies + animeMovies).distinctBy { it.id }
+                MediaCarouselSection(
+                    title = "Anime Theatrical Films",
+                    subtitle = "Feature films & cinematic releases",
+                    items = combinedFilms,
+                    isLoading = false,
                     isInWatchlist = isInWatchlist,
                     onOpenDetails = onOpenDetails,
                     onQuickPlay = onQuickPlay,
@@ -638,7 +1241,6 @@ fun AnimeScreen(
         }
     }
 }
-
 
 private suspend fun loadPersonalizedRecommendations(
     repository: AvoRepository,

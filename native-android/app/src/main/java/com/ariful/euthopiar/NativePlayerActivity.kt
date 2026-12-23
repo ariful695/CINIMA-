@@ -477,12 +477,13 @@ class NativePlayerActivity : AppCompatActivity() {
                 revertFromTranscodeQuality()
                 return@Runnable
             }
-            // Check whether ExoPlayer's buffer is still actively filling before tearing down the stream
+            // Check whether ExoPlayer's buffer is filling OR active network bytes are arriving (for MKV/MP4 headers where bufferedPosition stays 0ms)
             val currentBuffered = active.bufferedPosition.coerceAtLeast(0L)
-            if (currentBuffered > lastBufferedSnapshotMs + 400L && bufferingExtensionCount < 2) {
+            val isNetworkActive = StreamingPlaybackCacheManager.isActivelyReceivingBytes(3_500L)
+            if ((currentBuffered > lastBufferedSnapshotMs + 300L || isNetworkActive) && bufferingExtensionCount < 4) {
                 lastBufferedSnapshotMs = currentBuffered
                 bufferingExtensionCount++
-                uiHandler.postDelayed(bufferingTimeout, 7_000L)
+                uiHandler.postDelayed(bufferingTimeout, 8_000L)
                 return@Runnable
             }
             val preserved = capturePreservedPositionMs()
@@ -5296,11 +5297,11 @@ class NativePlayerActivity : AppCompatActivity() {
                             isLive && isProxyOrRemux -> 14_000L
                             isLive -> 8_500L
                             isCloudTranscode -> 26_000L
-                            !isLive && hasPlayedCurrentServer -> 18_000L
-                            isSeekingOrResuming -> 14_000L
-                            hasBackup && isProxyOrRemux -> 16_000L
-                            hasBackup -> 8_500L
-                            else -> 14_000L
+                            !isLive && hasPlayedCurrentServer -> 22_000L
+                            isSeekingOrResuming -> 18_000L
+                            hasBackup && isProxyOrRemux -> 20_000L
+                            hasBackup -> 18_000L
+                            else -> 22_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
@@ -5682,7 +5683,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         val shouldRemuxViaRelay = isFormatError && mimeSniffRetried && activeDrmConfig() == null && !isLive && !hasBackupMirror
-        val allowRelayBeforeFallback = isHttpBlocked || !hasBackupMirror || (isLive && isTransientIoOrHttp2)
+        val allowRelayBeforeFallback = (isHttpBlocked && (!hasBackupMirror || isLive)) || !hasBackupMirror || (isLive && isTransientIoOrHttp2)
         if (!isHardDeadHttp && !proxyRelayAttempted && allowRelayBeforeFallback && !(hasBackupMirror && isFormatError && !isLive) && tryProxyRelayForCurrentServer(
                 reason = httpCode?.let { "HTTP $it" } ?: error.errorCodeName,
                 forceRemux = shouldRemuxViaRelay
@@ -6192,10 +6193,7 @@ class NativePlayerActivity : AppCompatActivity() {
         try {
             val drm = activeDrmConfig()
             val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
-            val defaultSafeHeaders = buildMap<String, String> {
-                safeHeaders["User-Agent"]?.let { put("User-Agent", it) }
-                safeHeaders["Accept"]?.let { put("Accept", it) }
-            }
+            val defaultSafeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(safeHeaders)
             okHttpSourceFactory?.setDefaultRequestProperties(defaultSafeHeaders)
             disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids)
             activeServerStartedAt = System.currentTimeMillis()
@@ -6504,9 +6502,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 uiIsBuffering = true
                 showFailoverPill("Connecting to fastest live server...")
                 val failoverClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-                    .connectTimeout(850, TimeUnit.MILLISECONDS)
-                    .readTimeout(850, TimeUnit.MILLISECONDS)
-                    .callTimeout(1_050, TimeUnit.MILLISECONDS)
+                    .connectTimeout(2_500, TimeUnit.MILLISECONDS)
+                    .readTimeout(2_500, TimeUnit.MILLISECONDS)
+                    .callTimeout(3_500, TimeUnit.MILLISECONDS)
                     .build()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val reachableLatencies = java.util.concurrent.ConcurrentHashMap<Int, Long>()
@@ -6557,12 +6555,12 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     }
                     try {
-                        val gotFirst = firstOk.await(1_050, TimeUnit.MILLISECONDS)
+                        val gotFirst = firstOk.await(3_500, TimeUnit.MILLISECONDS)
                         if (gotFirst) {
                             // Brief grace window to pick the genuinely fastest reachable server among concurrent probes
-                            allDone.await(140, TimeUnit.MILLISECONDS)
+                            allDone.await(250, TimeUnit.MILLISECONDS)
                         } else {
-                            allDone.await(200, TimeUnit.MILLISECONDS)
+                            allDone.await(300, TimeUnit.MILLISECONDS)
                         }
                     } catch (_: InterruptedException) {
                     }

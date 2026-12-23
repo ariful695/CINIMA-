@@ -927,6 +927,12 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    suspend fun getCrunchyrollAnimeSeries(): List<MediaItem> =
+        getStreamingProviderCatalog(providerId = 283, mediaType = MediaType.TV, region = "US", cacheKey = "provider_283_tv")
+
+    suspend fun getCrunchyrollAnimeMovies(): List<MediaItem> =
+        getStreamingProviderCatalog(providerId = 283, mediaType = MediaType.MOVIE, region = "US", cacheKey = "provider_283_movie")
+
     suspend fun getAnimeByGenre(genreId: Int): List<MediaItem> {
         val genresParam = if (genreId == 16) "16" else "16,$genreId"
         val json = getTmdbJson(
@@ -2336,8 +2342,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
                     if (rawUrl.isBlank() || !rawUrl.startsWith("http", ignoreCase = true)) continue
 
-                    // Skip HTML donation/landing pages and unplayable file-locker landing pages
-                    if (Regex("/redirect\\?p=|donation\\.html|discord\\.gg|hubdrive\\.|gdflix\\.|vcloud\\.|filepress\\.|mixdrop\\.|streamtape\\.|doodstream\\.", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
+                    // Skip HTML donation/landing pages, unplayable file-locker landing pages, and known Cloudflare-403-blocked dead CDN workers
+                    if (Regex("/redirect\\?p=|donation\\.html|discord\\.gg|hubdrive\\.|gdflix\\.|vcloud\\.|filepress\\.|mixdrop\\.|streamtape\\.|doodstream\\.|fyvio\\.[^/]+\\.qzz\\.io|songoku\\.qzz\\.io", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) {
                         continue
                     }
                     if (Regex("hubcloud\\.mov", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl) &&

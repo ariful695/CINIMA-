@@ -128,53 +128,31 @@ class DisguisedHlsDataSource(
             return outBytes.size.toLong()
         }
 
-        return openedLen
-    }
+        // Pre-probe initial bytes for non-range requests so getResponseHeaders() has peekText immediately
+        val isRangeSeek = spec.position > 0L
+        val isExplicitManifest = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
+        val isM4sOrMp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
+        val isKeyOrKeyPath = uriStr.contains("key=") || path.endsWith(".key") || ct.contains("application/binary")
+        val isExplicitSegmentExt = path.endsWith(".ts") || path.endsWith(".aac") || path.endsWith(".mp3") || path.endsWith(".vtt") || path.endsWith(".srt")
+        val mightBeDisguised = !isRangeSeek && !isExplicitManifest && !isM4sOrMp4 && !isKeyOrKeyPath && !isExplicitSegmentExt && !ct.startsWith("video/") && (
+            ct.startsWith("image/") ||
+                ct.startsWith("text/") ||
+                ct.contains("application/octet-stream") ||
+                ct.isBlank() ||
+                path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+                path.endsWith(".txt") || path.endsWith(".js") || path.endsWith(".webp") ||
+                path.endsWith(".php")
+        )
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (bufferedOnlyMode) {
-            val pBuf = prefixBuffer ?: return C.RESULT_END_OF_INPUT
-            val available = prefixLimit - prefixOffset
-            if (available <= 0) return C.RESULT_END_OF_INPUT
-            val bytesToCopy = minOf(length, available)
-            System.arraycopy(pBuf, prefixOffset, buffer, offset, bytesToCopy)
-            prefixOffset += bytesToCopy
-            return bytesToCopy
-        }
-
-        if (prefixBuffer == null && prefixLimit == 0) {
-            val isRangeSeek = (currentDataSpec?.position ?: 0L) > 0L
-            val uriStr = (currentDataSpec?.uri ?: upstream.uri)?.toString()?.lowercase().orEmpty()
-            val path = (currentDataSpec?.uri ?: upstream.uri)?.path?.lowercase().orEmpty()
-            val isExplicitManifest = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
-            val isM4sOrMp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
-            val ct = upstream.responseHeaders.entries
-                .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
-                ?.value?.firstOrNull()?.lowercase().orEmpty()
-            val isKeyOrKeyPath = uriStr.contains("key=") ||
-                path.endsWith(".key") ||
-                ct.contains("application/binary")
-            val isExplicitSegmentExt = path.endsWith(".ts") || path.endsWith(".aac") ||
-                path.endsWith(".mp3") || path.endsWith(".vtt") || path.endsWith(".srt")
-            val mightBeDisguised = !isRangeSeek && !isExplicitManifest && !isM4sOrMp4 && !isKeyOrKeyPath && !isExplicitSegmentExt && !ct.startsWith("video/") && (
-                ct.startsWith("image/") ||
-                    ct.startsWith("text/") ||
-                    ct.contains("application/octet-stream") ||
-                    ct.isBlank() ||
-                    path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
-                    path.endsWith(".txt") || path.endsWith(".js") || path.endsWith(".webp") ||
-                    path.endsWith(".php")
-                )
-            if (mightBeDisguised) {
-                val probeBuf = ByteArray(2048)
-                var bytesRead = 0
-                while (bytesRead < probeBuf.size) {
-                    val n = upstream.read(probeBuf, bytesRead, probeBuf.size - bytesRead)
-                    if (n <= 0) break
-                    bytesRead += n
-                }
-                if (bytesRead <= 0) return -1
+        if (mightBeDisguised) {
+            val probeBuf = ByteArray(2048)
+            var bytesRead = 0
+            while (bytesRead < probeBuf.size) {
+                val n = upstream.read(probeBuf, bytesRead, probeBuf.size - bytesRead)
+                if (n <= 0) break
+                bytesRead += n
+            }
+            if (bytesRead > 0) {
                 val fourcc = if (bytesRead >= 8) String(probeBuf, 4, 4, Charsets.US_ASCII) else ""
                 val headStr = String(probeBuf, 0, minOf(bytesRead, 256), Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                 val isStandardTs = probeBuf[0] == 0x47.toByte() && (bytesRead < 189 || probeBuf[188] == 0x47.toByte())
@@ -188,9 +166,7 @@ class DisguisedHlsDataSource(
                         (probeBuf[0] == 0x47.toByte() && probeBuf[1] == 0x49.toByte() && probeBuf[2] == 0x46.toByte() && probeBuf[3] == 0x38.toByte()) ||
                         (probeBuf[0] == 0x52.toByte() && probeBuf[1] == 0x49.toByte() && probeBuf[2] == 0x46.toByte() && probeBuf[3] == 0x46.toByte()) ||
                         (probeBuf[0] == 0x42.toByte() && probeBuf[1] == 0x4D.toByte())
-                    )
-                // Only scan/strip fake wrapper preamble when real image wrapper magic or image/* Content-Type is present.
-                // Never strip arbitrary AES-128 ciphertext served with text/html (e.g. rolex.php?segment=...).
+                )
                 var syncOffset = 0
                 if (!isStandardTs && !isPlaylistOrFmp4 && (ct.startsWith("image/") || hasFakeWrapperMagic) && bytesRead >= 188 * 2) {
                     for (i in 1 until (bytesRead - 188)) {
@@ -206,6 +182,23 @@ class DisguisedHlsDataSource(
             } else {
                 prefixLimit = -1
             }
+        } else {
+            prefixLimit = -1
+        }
+
+        return openedLen
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (bufferedOnlyMode) {
+            val pBuf = prefixBuffer ?: return C.RESULT_END_OF_INPUT
+            val available = prefixLimit - prefixOffset
+            if (available <= 0) return C.RESULT_END_OF_INPUT
+            val bytesToCopy = minOf(length, available)
+            System.arraycopy(pBuf, prefixOffset, buffer, offset, bytesToCopy)
+            prefixOffset += bytesToCopy
+            return bytesToCopy
         }
 
         val pBuf = prefixBuffer

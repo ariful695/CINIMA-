@@ -81,6 +81,14 @@ object StreamingPlaybackCacheManager {
     var currentThroughputKbps: Long = 0L
         private set
 
+    @Volatile
+    private var lastByteReceivedAtMs: Long = 0L
+
+    fun isActivelyReceivingBytes(maxIdleMs: Long = 3_500L): Boolean {
+        val last = lastByteReceivedAtMs
+        return last > 0L && (System.currentTimeMillis() - last) <= maxIdleMs && currentThroughputKbps > 10L
+    }
+
     fun configureMaxSizeBytes(bytes: Long) {
         configuredMaxCacheSizeBytes = bytes.coerceIn(MIN_CACHE_SIZE_BYTES, MAX_CACHE_SIZE_BYTES)
     }
@@ -360,6 +368,7 @@ object StreamingPlaybackCacheManager {
                 if (!isNetwork || bytesTransferred <= 0) return
                 val total = lastTransferBytes.addAndGet(bytesTransferred.toLong())
                 val now = System.currentTimeMillis()
+                lastByteReceivedAtMs = now
                 val prev = lastTransferWindowMs.get()
                 val elapsed = now - prev
                 if (elapsed >= 600L && lastTransferWindowMs.compareAndSet(prev, now)) {

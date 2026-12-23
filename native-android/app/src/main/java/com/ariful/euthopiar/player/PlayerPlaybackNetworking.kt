@@ -294,29 +294,42 @@ object PlayerPlaybackNetworking {
             }
         }
 
-        // First retry: if Referer is present without Origin, synthesize matching Origin (many HLS/Live CDNs enforce both)
-        if (attempt == 0 && !referer.isNullOrBlank() && origin.isNullOrBlank()) {
-            deriveOriginFromReferer(referer)?.let { derivedOrigin ->
+        val isStrictLive = isLiveOrHeaderSensitiveRequest(request)
+
+        // Attempt 0: Ensure matching Origin is present and try PLAYFY_STREAM_UA on strict live hosts
+        if (attempt == 0) {
+            val derivedOrigin = if (origin.isNullOrBlank()) deriveOriginFromReferer(referer) else null
+            val nextUa = if (isStrictLive && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true)) PLAYFY_STREAM_UA else ua
+            val builder = request.newBuilder()
+            var modified = false
+            if (!derivedOrigin.isNullOrBlank()) {
+                builder.header("Origin", derivedOrigin)
+                modified = true
+            }
+            if (nextUa != ua) {
+                builder.header("User-Agent", nextUa)
+                modified = true
+            }
+            if (modified) return builder.build()
+        }
+
+        // Attempt 1: Try native player User-Agent while keeping valid Referer/Origin
+        if (attempt == 1) {
+            val nextUa = if (isStrictLive) PLAYFY_STREAM_UA else NATIVE_PLAYER_USER_AGENT
+            if (!ua.equals(nextUa, ignoreCase = true)) {
                 return request.newBuilder()
-                    .header("Origin", derivedOrigin)
+                    .header("User-Agent", nextUa)
                     .build()
             }
         }
 
-        // Switch browser UA -> libmpv (or PLAYFy UA for live hosts) and drop stale mismatched hotlink headers
-        val isBrowserUa = ua.startsWith("Mozilla/5.0", ignoreCase = true) || ua.isBlank()
-        val isStrictLive = isLiveOrHeaderSensitiveRequest(request)
-        if (isStrictLive && attempt == 0 && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true)) {
-            return request.newBuilder()
-                .header("User-Agent", PLAYFY_STREAM_UA)
-                .build()
-        }
-        if (isBrowserUa || attempt >= 1) {
+        // Attempt 2: Strip Referer/Origin as last resort against anti-hotlink filters
+        if (attempt >= 2 || !isStrictLive) {
             if (!isStrictLive) {
                 nativeUaPreferredHosts.add(request.url.host.lowercase())
             }
             return request.newBuilder()
-                .header("User-Agent", if (isStrictLive) DEFAULT_MOBILE_USER_AGENT else NATIVE_PLAYER_USER_AGENT)
+                .header("User-Agent", if (isStrictLive) PLAYFY_STREAM_UA else NATIVE_PLAYER_USER_AGENT)
                 .removeHeader("Referer")
                 .removeHeader("Origin")
                 .build()
@@ -490,6 +503,12 @@ object PlayerPlaybackNetworking {
                         merged[key] = value
                     }
                 }
+            }
+        }
+        val ref = merged["Referer"]
+        if (!ref.isNullOrBlank() && merged["Origin"].isNullOrBlank()) {
+            deriveOriginFromReferer(ref)?.let { derivedOrigin ->
+                merged["Origin"] = derivedOrigin
             }
         }
         return cleanUrl to merged

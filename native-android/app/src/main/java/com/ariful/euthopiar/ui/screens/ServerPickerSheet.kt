@@ -635,9 +635,9 @@ private suspend fun probeTopAutoplayCandidates(
     isMovieTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(850, TimeUnit.MILLISECONDS)
-        .readTimeout(900, TimeUnit.MILLISECONDS)
-        .callTimeout(1100, TimeUnit.MILLISECONDS)
+        .connectTimeout(2_500, TimeUnit.MILLISECONDS)
+        .readTimeout(2_500, TimeUnit.MILLISECONDS)
+        .callTimeout(3_500, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -732,7 +732,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(1_150L) {
+    withTimeoutOrNull(3_200L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
