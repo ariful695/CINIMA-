@@ -111,6 +111,7 @@ import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.ariful.euthopiar.R
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
@@ -684,7 +685,8 @@ fun ResilientUrlImage(
     showShimmerWhileLoading: Boolean = false,
     onImageLoaded: (() -> Unit)? = null,
     loadingContent: (@Composable () -> Unit)? = null,
-    fallbackContent: (@Composable () -> Unit)? = null
+    fallbackContent: (@Composable () -> Unit)? = null,
+    maxSizePx: Int? = null
 ) {
     val cleanUrls = remember(urls) { urls.map { it.trim() }.filter { it.isNotBlank() }.distinct() }
     if (cleanUrls.isEmpty()) {
@@ -705,10 +707,16 @@ fun ResilientUrlImage(
     }
 
     var state by remember(activeUrl) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
-    val request = remember(activeUrl, context) {
+    val request = remember(activeUrl, context, maxSizePx) {
         ImageRequest.Builder(context)
             .data(activeUrl)
-            .crossfade(220)
+            .precision(Precision.INEXACT)
+            .apply {
+                if (maxSizePx != null && maxSizePx > 0) {
+                    size(maxSizePx, maxSizePx)
+                }
+            }
+            .crossfade(180)
             .build()
     }
 

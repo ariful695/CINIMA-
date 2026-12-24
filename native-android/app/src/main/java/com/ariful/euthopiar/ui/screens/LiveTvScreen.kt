@@ -227,12 +227,32 @@ private val EVENT_SPORT_FILTERS = listOf(
     EventSportFilter("Sports", "More Sports", Icons.Rounded.Public)
 )
 
+private val SANITIZE_SOURCE_REGEX = Regex("\\b(stremio|addon|iptv|m3u8?)\\b", RegexOption.IGNORE_CASE)
+private val MULTI_SPACE_REGEX = Regex("\\s+")
+private val CLEAN_PREFIX_PIPE_REGEX = Regex("^\\S{1,120}(?:%7C|%2F)[^,]{0,200},", RegexOption.IGNORE_CASE)
+private val CLEAN_SYMBOLS_REGEX = Regex("[☰┃┆║★•]+")
+private val CLEAN_BRACKETS_REGEX = Regex("\\[[^\\]]*\\]")
+private val CLEAN_PAREN_TAG_REGEX = Regex(
+    "\\((?:[^)]*\\b(?:1080p|720p|480p|360p|4k|uhd|fhd|hd|sd|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live|not\\s*24/7|geo-?blocked|opt|hls|dash)\\b[^)]*)\\)",
+    RegexOption.IGNORE_CASE
+)
+private val CLEAN_REGION_PREFIX_REGEX = Regex(
+    "^(?:BD|IN|IND|PK|PAK|UK|US|USA|SL|NP|UAE|AU|SA|CA|SP|VIP|ENG|HIN|BNG|BEN|TAM|TEL)\\s*[:|\\-]\\s*",
+    RegexOption.IGNORE_CASE
+)
+private val CLEAN_TRAILING_NUM_REGEX = Regex("_\\d+$")
+private val CLEAN_QUALITY_WORDS_REGEX = Regex(
+    "\\b(4k|uhd|fhd|hd|sd|1080p|720p|480p|360p|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val CLEAN_NON_ALNUM_UNI_REGEX = Regex("[^\\p{L}\\p{N}\\s]+")
+
 private fun sanitizeSourceDisplayName(raw: String?, fallback: String = "Live Broadcast"): String {
     val clean = raw?.trim().orEmpty()
     if (clean.isBlank()) return fallback
     return clean
-        .replace(Regex("\\b(stremio|addon|iptv|m3u8?)\\b", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s+"), " ")
+        .replace(SANITIZE_SOURCE_REGEX, "")
+        .replace(MULTI_SPACE_REGEX, " ")
         .trim()
         .ifBlank { fallback }
 }
@@ -243,34 +263,16 @@ private fun cleanChannelBaseName(rawName: String): String {
     if (quoteComma >= 0 && quoteComma + 2 < base.length) {
         base = base.substring(quoteComma + 2).trim()
     }
-    base = base.replace(Regex("^\\S{1,120}(?:%7C|%2F)[^,]{0,200},", RegexOption.IGNORE_CASE), "").trim()
+    base = base.replace(CLEAN_PREFIX_PIPE_REGEX, "").trim()
     base = base
-        .replace(Regex("[☰┃┆║★•]+"), " ")
-        .replace(Regex("\\[[^\\]]*\\]"), " ")
-        .replace(
-            Regex(
-                "\\((?:[^)]*\\b(?:1080p|720p|480p|360p|4k|uhd|fhd|hd|sd|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live|not\\s*24/7|geo-?blocked|opt|hls|dash)\\b[^)]*)\\)",
-                RegexOption.IGNORE_CASE
-            ),
-            " "
-        )
-        .replace(
-            Regex(
-                "^(?:BD|IN|IND|PK|PAK|UK|US|USA|SL|NP|UAE|AU|SA|CA|SP|VIP|ENG|HIN|BNG|BEN|TAM|TEL)\\s*[:|\\-]\\s*",
-                RegexOption.IGNORE_CASE
-            ),
-            ""
-        )
-        .replace(Regex("_\\d+$"), "")
-        .replace(
-            Regex(
-                "\\b(4k|uhd|fhd|hd|sd|1080p|720p|480p|360p|hevc|h\\.?265|h\\.?264|backup|feed|alt|mirror|server|live)\\b",
-                RegexOption.IGNORE_CASE
-            ),
-            " "
-        )
-        .replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ")
-        .replace(Regex("\\s+"), " ")
+        .replace(CLEAN_SYMBOLS_REGEX, " ")
+        .replace(CLEAN_BRACKETS_REGEX, " ")
+        .replace(CLEAN_PAREN_TAG_REGEX, " ")
+        .replace(CLEAN_REGION_PREFIX_REGEX, "")
+        .replace(CLEAN_TRAILING_NUM_REGEX, "")
+        .replace(CLEAN_QUALITY_WORDS_REGEX, " ")
+        .replace(CLEAN_NON_ALNUM_UNI_REGEX, " ")
+        .replace(MULTI_SPACE_REGEX, " ")
         .trim()
     return base
 }
@@ -514,20 +516,27 @@ private fun resolveNetworkOrbStyle(name: String): Pair<OrbStyle, Color> {
     }
 }
 
+private val PREVIEW_CRICKET_REGEX = Regex("\\b(cricket|ipl|psl|willow|cric)\\b", RegexOption.IGNORE_CASE)
+private val PREVIEW_FOOTBALL_REGEX = Regex("\\b(football|soccer|epl|ucl|liga|serie|bundesliga)\\b", RegexOption.IGNORE_CASE)
+private val PREVIEW_SPORTS_REGEX = Regex("\\b(sport|racing|f1|ufc|nba|nfl|espn|ten)\\b", RegexOption.IGNORE_CASE)
+private val PREVIEW_NEWS_REGEX = Regex("\\b(news|cnn|bbc|bloomberg|cnbc|ndtv)\\b", RegexOption.IGNORE_CASE)
+private val PREVIEW_MOVIE_REGEX = Regex("\\b(movie|cinema|film|hbo)\\b", RegexOption.IGNORE_CASE)
+private val PREVIEW_KIDS_REGEX = Regex("\\b(kid|cartoon|disney|nick)\\b", RegexOption.IGNORE_CASE)
+
 private fun resolvePreviewAccent(group: String, name: String): Pair<Color, Color> {
     val hay = "$group $name".lowercase()
     return when {
-        Regex("\\b(cricket|ipl|psl|willow|cric)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+        PREVIEW_CRICKET_REGEX.containsMatchIn(hay) ->
             Color(0x3D10B981) to Color(0x29F59E0B)
-        Regex("\\b(football|soccer|epl|ucl|liga|serie|bundesliga)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+        PREVIEW_FOOTBALL_REGEX.containsMatchIn(hay) ->
             Color(0x423B82F6) to Color(0x2610B981)
-        Regex("\\b(sport|racing|f1|ufc|nba|nfl|espn|ten)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+        PREVIEW_SPORTS_REGEX.containsMatchIn(hay) ->
             Color(0x3DE50914) to Color(0x24F97316)
-        Regex("\\b(news|cnn|bbc|bloomberg|cnbc|ndtv)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+        PREVIEW_NEWS_REGEX.containsMatchIn(hay) ->
             Color(0x3806B6D4) to Color(0x243B82F6)
-        Regex("\\b(movie|cinema|film|hbo)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+        PREVIEW_MOVIE_REGEX.containsMatchIn(hay) ->
             Color(0x3D8B5CF6) to Color(0x24E50914)
-        Regex("\\b(kid|cartoon|disney|nick)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hay) ->
+        PREVIEW_KIDS_REGEX.containsMatchIn(hay) ->
             Color(0x3D14B8A6) to Color(0x24FACC15)
         else -> Color(0x333B82F6) to Color(0x1F94A3B8)
     }
@@ -688,12 +697,18 @@ fun LiveTvScreen(
                 val eventsDeferred = async { repository.getLiveEvents(emptyList(), forceRefresh = isManualRefresh) }
                 val channelsDeferred = async { repository.getLiveChannels(forceRefresh = isManualRefresh) }
 
+                var resolvedBaseEvents: List<LiveEventItem> = emptyList()
+                var mergedChannelSnapshot: List<LiveChannel>? = null
+
                 val baseEventsJob = launch {
                     val baseEvents = runCatching { eventsDeferred.await() }.getOrDefault(emptyList())
+                    resolvedBaseEvents = baseEvents
                     if (baseEvents.isNotEmpty()) {
-                        val quickMerged = if (channels.isNotEmpty()) {
+                        val chNow = channels
+                        val quickMerged = if (chNow.isNotEmpty()) {
+                            mergedChannelSnapshot = chNow
                             withContext(Dispatchers.Default) {
-                                repository.mergeLiveEventsWithChannels(baseEvents, channels)
+                                repository.mergeLiveEventsWithChannels(baseEvents, chNow)
                             }
                         } else {
                             baseEvents
@@ -709,16 +724,17 @@ fun LiveTvScreen(
                     channelsLoading = false
                 }
                 baseEventsJob.join()
-                val baseEvents = runCatching { eventsDeferred.await() }.getOrDefault(emptyList())
                 val currentChannels = if (chList.isNotEmpty()) chList else channels
-                if (baseEvents.isNotEmpty() || currentChannels.isNotEmpty()) {
+                val needsFinalMerge = (resolvedBaseEvents.isNotEmpty() || currentChannels.isNotEmpty()) &&
+                    (mergedChannelSnapshot !== currentChannels || events.isEmpty())
+                if (needsFinalMerge) {
                     val merged = withContext(Dispatchers.Default) {
-                        repository.mergeLiveEventsWithChannels(baseEvents, currentChannels)
+                        repository.mergeLiveEventsWithChannels(resolvedBaseEvents, currentChannels)
                     }
                     if (merged.isNotEmpty()) {
                         events = merged
-                    } else if (baseEvents.isNotEmpty()) {
-                        events = baseEvents
+                    } else if (resolvedBaseEvents.isNotEmpty()) {
+                        events = resolvedBaseEvents
                     }
                 }
                 val logosNow = repository.getPlayFyCategoryLogos()
@@ -964,8 +980,9 @@ fun LiveTvScreen(
 
     fun openEventPlayback(ev: LiveEventItem) {
         if (resolvingEventId != null || resolvingChannelId != null) return
+        val effStatus = AvoRepository.resolveEffectiveLiveStatus(ev, nowMs)
 
-        if (ev.status == "upcoming" && !ev.hasDedicatedStream && ev.channels.isEmpty()) {
+        if (effStatus == "upcoming" && !ev.hasDedicatedStream && ev.channels.isEmpty()) {
             Toast.makeText(
                 context,
                 "Match hasn't started yet · Broadcast streams open near kick-off.",
@@ -1033,9 +1050,12 @@ fun LiveTvScreen(
             } ?: rankedEvChannels.first()
             val siblings = rankedEvChannels.filter { it !== firstDirectOrAny }
             if (firstDirectOrAny.streamUrl.startsWith("stremio-lazy://", ignoreCase = true) || firstDirectOrAny.streamUrl.isBlank()) {
-                activeLaunchingEvent = ev
-                openChannelPlayback(firstDirectOrAny, overrideTitle = ev.title, siblingFeeds = siblings)
-                activeLaunchingEvent = null
+                openChannelPlayback(
+                    firstDirectOrAny,
+                    overrideTitle = ev.title,
+                    siblingFeeds = siblings,
+                    eventContext = ev
+                )
             } else {
                 launchChannelWithFailover(
                     primary = firstDirectOrAny,
@@ -1104,12 +1124,18 @@ fun LiveTvScreen(
         ).show()
     }
 
-    fun resolveTileLogoUrl(id: String, label: String, networkKey: String? = null): String? {
+    fun resolveTileLogoUrl(
+        id: String,
+        label: String,
+        networkKey: String? = null,
+        logosSnapshot: Map<String, String> = categoryLogos,
+        channelsSnapshot: List<LiveChannel> = channels
+    ): String? {
         val k = id.trim().lowercase()
         val l = label.trim().lowercase()
         if (k == "all" || k == "favorites") return null
-        val alnumId = k.replace(Regex("[^a-z0-9]+"), "")
-        val alnumLabel = l.replace(Regex("[^a-z0-9]+"), "")
+        val alnumId = k.replace(CAT_NON_ALNUM_REGEX, "")
+        val alnumLabel = l.replace(CAT_NON_ALNUM_REGEX, "")
         val aliasCandidates = buildList {
             add(id.trim())
             add(k)
@@ -1180,16 +1206,16 @@ fun LiveTvScreen(
             }
         }
         for (key in aliasCandidates) {
-            categoryLogos[key]?.takeIf { it.isNotBlank() }?.let { return it }
+            logosSnapshot[key]?.takeIf { it.isNotBlank() }?.let { return it }
         }
-        categoryLogos.entries.firstOrNull { (catKey, url) ->
-            val catAlnum = catKey.lowercase().replace(Regex("[^a-z0-9]+"), "")
+        logosSnapshot.entries.firstOrNull { (catKey, url) ->
+            val catAlnum = catKey.lowercase().replace(CAT_NON_ALNUM_REGEX, "")
             url.isNotBlank() && alnumLabel.isNotBlank() &&
                 (catAlnum == alnumLabel || (alnumId.length >= 3 && catAlnum.contains(alnumId)))
         }?.value?.let { return it }
 
         if (!networkKey.isNullOrBlank()) {
-            channels.firstOrNull { ch ->
+            channelsSnapshot.firstOrNull { ch ->
                 getNormalizedSourceKey(ch) == networkKey && buildLogoCandidates(ch.logo, serverBase).isNotEmpty()
             }?.logo?.let { return it }
         }
@@ -1228,6 +1254,7 @@ fun LiveTvScreen(
             return@LaunchedEffect
         }
         val chSnapshot = channels
+        val logosSnapshot = categoryLogos
         val favSnapshot = favoriteChannelIds
         val orderedSnapshot = playfyCategoriesOrdered
         val computed = withContext(Dispatchers.Default) {
@@ -1289,7 +1316,12 @@ fun LiveTvScreen(
                         }
                     val directLogo = directMeta?.imageUrl?.takeIf { hasValidLogo(it) }
                     val logoUrl = directLogo
-                        ?: resolveTileLogoUrl(info.label, info.label)
+                        ?: resolveTileLogoUrl(
+                            info.label,
+                            info.label,
+                            logosSnapshot = logosSnapshot,
+                            channelsSnapshot = chSnapshot
+                        )
                         ?: info.sampleLogo
                     val (orb, glow) = resolveNetworkOrbStyle(info.label)
                     LiveHubTile(
@@ -1333,6 +1365,7 @@ fun LiveTvScreen(
     var networkTiles by remember { mutableStateOf<List<LiveHubTile>>(emptyList()) }
     LaunchedEffect(channels, categoryLogos) {
         val chSnapshot = channels
+        val logosSnapshot = categoryLogos
         if (chSnapshot.isEmpty()) {
             networkTiles = emptyList()
             return@LaunchedEffect
@@ -1361,7 +1394,13 @@ fun LiveTvScreen(
                         orbStyle = orb,
                         glowColor = glow,
                         count = count,
-                        customLogoUrl = resolveTileLogoUrl(key, display, networkKey = key)
+                        customLogoUrl = resolveTileLogoUrl(
+                            key,
+                            display,
+                            networkKey = key,
+                            logosSnapshot = logosSnapshot,
+                            channelsSnapshot = chSnapshot
+                        )
                     )
                 }
         }
@@ -1382,7 +1421,7 @@ fun LiveTvScreen(
         val favOnly = favoritesOnly
         val favSnapshot = favoriteChannelIds
         val computed = withContext(Dispatchers.Default) {
-            val terms = if (q.isNotBlank()) q.split(Regex("\\s+")).filter { it.isNotBlank() } else emptyList()
+            val terms = if (q.isNotBlank()) q.split(WHITESPACE_SPLIT_REGEX).filter { it.isNotBlank() } else emptyList()
             val cleanNameCache = hashMapOf<String, String>()
             fun cachedCleanName(raw: String): String {
                 val trimmed = raw.trim()
@@ -1477,10 +1516,23 @@ fun LiveTvScreen(
         } ?: groupedChannels.firstOrNull()
     }
 
+    // Re-evaluate event status against current clock so ended matches leave LIVE automatically
+    val resolvedEvents = remember(events, nowMs) {
+        events.map { ev ->
+            val effective = AvoRepository.resolveEffectiveLiveStatus(ev, nowMs)
+            if (effective == ev.status && (effective == "live") == ev.isLive) ev
+            else ev.copy(
+                status = effective,
+                isLive = effective == "live",
+                statusText = if (effective == "recent" && ev.status == "live") "ENDED" else ev.statusText
+            )
+        }
+    }
+
     // PlayFy + CricFy Events filtered by sport, language & search
-    val sportFilteredEvents = remember(events, selectedSportFilter, searchQuery) {
+    val sportFilteredEvents = remember(resolvedEvents, selectedSportFilter, searchQuery) {
         val q = searchQuery.trim()
-        events.filter { ev ->
+        resolvedEvents.filter { ev ->
             val sportOk = when (selectedSportFilter) {
                 "All" -> true
                 "Sports" -> ev.category.equals("Sports", true) ||
@@ -2698,7 +2750,7 @@ private fun LiveTvServerPickerSheet(
     val logoCandidates = remember(firstLogo, serverBase) { buildLogoCandidates(firstLogo, serverBase) }
     val feedLanguages = remember(feeds, title) {
         feeds.map { resolveLiveLanguageLabel(it, title) }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !it.equals("All", true) }
             .distinct()
     }
     var sheetLanguageFilter by remember(feeds, initialLanguageFilter) {
@@ -2779,6 +2831,7 @@ private fun LiveTvServerPickerSheet(
                                 urls = logoCandidates,
                                 contentDescription = title,
                                 contentScale = ContentScale.Fit,
+                                maxSizePx = 160,
                                 modifier = Modifier.fillMaxSize().padding(6.dp),
                                 fallbackContent = {
                                     Icon(Icons.Rounded.Dns, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(22.dp))
@@ -3260,6 +3313,7 @@ private fun ChannelPreviewThumbnail(
                 urls = logoCandidates,
                 contentDescription = channel.name,
                 contentScale = ContentScale.Fit,
+                maxSizePx = if (compact) 256 else 420,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(if (compact) 8.dp else 14.dp),
@@ -3553,10 +3607,13 @@ private fun LiveEventMatchCard(
 ) {
     val (tapMod, pressed) = rememberLiveTapState(onClick = onWatch, pressedScale = 0.985f)
     val isTeamMatch = event.teamA.isNotBlank() && event.teamB.isNotBlank()
-    val isLive = event.status == "live"
+    val effectiveStatus = remember(event, nowMs) {
+        AvoRepository.resolveEffectiveLiveStatus(event, nowMs)
+    }
+    val isLive = effectiveStatus == "live"
 
-    val statusTimerText = remember(event.id, event.status, event.startTimeMs, event.endTimeMs, event.statusText, nowMs) {
-        when (event.status) {
+    val statusTimerText = remember(event.id, effectiveStatus, event.startTimeMs, event.endTimeMs, event.statusText, nowMs) {
+        when (effectiveStatus) {
             "live" -> {
                 val elapsedPart = if (event.startTimeMs in 1L..nowMs) {
                     formatHms(nowMs - event.startTimeMs)
@@ -3579,7 +3636,7 @@ private fun LiveEventMatchCard(
         }
     }
 
-    val cardBorderBrush = when (event.status) {
+    val cardBorderBrush = when (effectiveStatus) {
         "live" -> Brush.linearGradient(
             listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.08f))
         )
@@ -3617,7 +3674,7 @@ private fun LiveEventMatchCard(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                val dotColor = when (event.status) {
+                val dotColor = when (effectiveStatus) {
                     "live" -> Color(0xFFFF3B5C)
                     "upcoming" -> Color(0xFF94A3B8)
                     else -> Color(0xFF64748B)
@@ -3679,7 +3736,7 @@ private fun LiveEventMatchCard(
                         letterSpacing = 0.7.sp
                     )
                 }
-                if (event.status == "upcoming" && event.startTimeMs > nowMs && onToggleReminder != null) {
+                if (effectiveStatus == "upcoming" && event.startTimeMs > nowMs && onToggleReminder != null) {
                     Box(
                         modifier = Modifier
                             .size(28.dp)
@@ -3858,7 +3915,7 @@ private fun LiveEventMatchCard(
             }
         }
 
-        val isUpcomingNoStream = event.status == "upcoming" && !event.hasDedicatedStream && event.channels.isEmpty()
+        val isUpcomingNoStream = effectiveStatus == "upcoming" && !event.hasDedicatedStream && event.channels.isEmpty()
         val ctaBg = if (isUpcomingNoStream) {
             Color.White.copy(alpha = 0.08f)
         } else {
@@ -3949,6 +4006,7 @@ private fun TeamCircularEmblem(
                 urls = urls,
                 contentDescription = fallbackLabel,
                 contentScale = ContentScale.Crop,
+                maxSizePx = (sizeDp * 3).coerceIn(96, 256),
                 modifier = Modifier.fillMaxSize().clip(CircleShape),
                 fallbackContent = {
                     Text(
@@ -4202,7 +4260,7 @@ private fun LiveCategoryOrbFallback(tile: LiveHubTile, sizeDp: Int) {
             modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))),
             contentAlignment = Alignment.Center
         ) {
-            val init = tile.label.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
+            val init = tile.label.trim().split(WHITESPACE_SPLIT_REGEX).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
             Text(init, color = Color.White, fontSize = (sizeDp * 0.26f).sp, fontWeight = FontWeight.ExtraBold)
         }
     }
@@ -4228,7 +4286,8 @@ private fun LiveCategoryOrb(tile: LiveHubTile, sizeDp: Int, serverBase: String) 
                 contentDescription = tile.label,
                 contentScale = if (isFlagLogo) ContentScale.Crop else ContentScale.Fit,
                 shape = CircleShape,
-                showShimmerWhileLoading = true,
+                showShimmerWhileLoading = false,
+                maxSizePx = (sizeDp * 3).coerceIn(96, 256),
                 modifier = if (isFlagLogo) {
                     Modifier.fillMaxSize().clip(CircleShape)
                 } else {

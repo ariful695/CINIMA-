@@ -173,12 +173,45 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        private val clientTimeout3s get() = sharedHttpClient.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build()
-        private val clientTimeout5s get() = sharedHttpClient.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
-        private val clientTimeout7s get() = sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).build()
-        private val clientTimeout10s get() = sharedHttpClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
-        private val clientTimeout12s get() = sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
-        private val clientTimeout15s get() = sharedHttpClient.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+        @Volatile
+        private var cachedTimeoutClientsBase: OkHttpClient? = null
+        @Volatile
+        private var cachedTimeout3s: OkHttpClient? = null
+        @Volatile
+        private var cachedTimeout5s: OkHttpClient? = null
+        @Volatile
+        private var cachedTimeout7s: OkHttpClient? = null
+        @Volatile
+        private var cachedTimeout10s: OkHttpClient? = null
+        @Volatile
+        private var cachedTimeout12s: OkHttpClient? = null
+        @Volatile
+        private var cachedTimeout15s: OkHttpClient? = null
+
+        private fun resetTimeoutClientsIfNeeded(): OkHttpClient {
+            val base = sharedHttpClient
+            if (cachedTimeoutClientsBase !== base) {
+                synchronized(httpCacheLock) {
+                    if (cachedTimeoutClientsBase !== base) {
+                        cachedTimeout3s = base.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build()
+                        cachedTimeout5s = base.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+                        cachedTimeout7s = base.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).build()
+                        cachedTimeout10s = base.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
+                        cachedTimeout12s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+                        cachedTimeout15s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+                        cachedTimeoutClientsBase = base
+                    }
+                }
+            }
+            return base
+        }
+
+        private val clientTimeout3s get() = cachedTimeout3s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout3s!! }
+        private val clientTimeout5s get() = cachedTimeout5s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout5s!! }
+        private val clientTimeout7s get() = cachedTimeout7s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout7s!! }
+        private val clientTimeout10s get() = cachedTimeout10s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout10s!! }
+        private val clientTimeout12s get() = cachedTimeout12s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout12s!! }
+        private val clientTimeout15s get() = cachedTimeout15s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout15s!! }
 
         private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
@@ -237,6 +270,103 @@ class AvoRepository(private val prefs: AppPreferences) {
         @Volatile
         private var sharedPlayFyDirectConfig: PlayFyDirectConfig? = null
         private val sharedPlayFyDirectEventCache = ConcurrentHashMap<String, Pair<Long, List<LiveChannel>>>()
+
+        private val LIVE_ENDED_STATUS_REGEX = Regex(
+            "\\b(ended|finished|completed|complete|result|final|full\\s*time|ft|aet|pens|stumps|abandoned|cancelled|canceled|postponed|no\\s*result|match\\s*over|won\\s+by)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val M3U_LINE_SPLIT_REGEX = Regex("\\r?\\n")
+        private val M3U_PLACEHOLDER_REGEX = Regex("video\\.twimg\\.com/amplify_video/2068980653379764224|/test/segment_", RegexOption.IGNORE_CASE)
+        private val M3U_EXP_REGEX = Regex("[?&](?:e|exp|expires)=(\\d{9,11})(?:&|~|$)", RegexOption.IGNORE_CASE)
+        private val M3U_UNSUPPORTED_DRM_REGEX = Regex("\\b(widevine|playready|fairplay)\\b", RegexOption.IGNORE_CASE)
+        private val M3U_DEAD_TAG_REGEX = Regex("\\[(?:offline|dead)\\]", RegexOption.IGNORE_CASE)
+        private val M3U_HLS_HINT_REGEX = Regex("\\.m3u8|player=m3u8|format=m3u8|playlist\\.m3u|\\.smil", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_TVG_LOGO = Regex("tvg-logo\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_GROUP_LOGO = Regex("group-logo\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_GROUP_TITLE = Regex("group-title\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_TVG_LANG = Regex("tvg-language\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_TVG_NAME = Regex("tvg-name\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_KEYID = Regex("keyid\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_DRM_KEYID = Regex("drm-keyid\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_KEY = Regex("key\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        private val M3U_ATTR_DRM_KEY = Regex("drm-key\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+
+        fun maxLiveDurationMsForEvent(category: String, matchType: String, title: String): Long {
+            val hay = "$category $matchType $title".lowercase(Locale.ROOT)
+            return when {
+                hay.contains("test match") || Regex("\\b(test|first[- ]class|ranji|sheffield|county championship)\\b").containsMatchIn(hay) ->
+                    5L * 24L * 60L * 60_000L
+                Regex("\\b(odi|one day|50[- ]over|list a)\\b").containsMatchIn(hay) ->
+                    10L * 60L * 60_000L
+                Regex("\\b(t10|hundred)\\b").containsMatchIn(hay) ->
+                    3L * 60L * 60_000L
+                hay.contains("cricket") || Regex("\\b(t20|ipl|bbl|wbbl|psl|cpl|bpl|lpl|sa20|ilt20|mlc|wpl)\\b").containsMatchIn(hay) ->
+                    5L * 60L * 60_000L + 30L * 60_000L
+                hay.contains("football") || hay.contains("soccer") || Regex("\\b(epl|ucl|la liga|serie a|bundesliga|ligue 1|mls|fifa|uefa|copa)\\b").containsMatchIn(hay) ->
+                    3L * 60L * 60_000L
+                hay.contains("basketball") || hay.contains("nba") ->
+                    3L * 60L * 60_000L + 30L * 60_000L
+                hay.contains("combat") || Regex("\\b(wwe|ufc|mma|boxing|nxt|aew)\\b").containsMatchIn(hay) ->
+                    5L * 60L * 60_000L + 30L * 60_000L
+                hay.contains("motorsport") || Regex("\\b(f1|formula|motogp|nascar)\\b").containsMatchIn(hay) ->
+                    4L * 60L * 60_000L + 30L * 60_000L
+                else -> 4L * 60L * 60_000L + 30L * 60_000L
+            }
+        }
+
+        fun resolveEffectiveLiveStatus(
+            rawStatus: String,
+            statusText: String,
+            title: String,
+            category: String,
+            matchType: String,
+            startTimeMs: Long,
+            endTimeMs: Long?,
+            hasPlayableStreams: Boolean,
+            nowMs: Long = System.currentTimeMillis()
+        ): String {
+            val statusRaw = rawStatus.trim().lowercase(Locale.ROOT)
+            val statusHay = "$statusRaw $statusText".trim()
+            if (statusRaw == "recent" || statusRaw == "ended" || statusRaw == "completed" || statusRaw == "finished") {
+                return "recent"
+            }
+            if (LIVE_ENDED_STATUS_REGEX.containsMatchIn(statusHay) || LIVE_ENDED_STATUS_REGEX.containsMatchIn(title)) {
+                return "recent"
+            }
+            if (endTimeMs != null && endTimeMs > 0L && nowMs > endTimeMs) {
+                return "recent"
+            }
+            if (startTimeMs > nowMs + 60_000L) {
+                return "upcoming"
+            }
+            if (startTimeMs > 0L && endTimeMs == null) {
+                val maxDur = maxLiveDurationMsForEvent(category, matchType, title)
+                if (nowMs - startTimeMs > maxDur) {
+                    return "recent"
+                }
+            }
+            return if (statusRaw == "live" || (hasPlayableStreams && startTimeMs in 1L..nowMs)) {
+                "live"
+            } else if (hasPlayableStreams && startTimeMs <= 0L) {
+                "live"
+            } else {
+                "upcoming"
+            }
+        }
+
+        fun resolveEffectiveLiveStatus(event: LiveEventItem, nowMs: Long = System.currentTimeMillis()): String {
+            return resolveEffectiveLiveStatus(
+                rawStatus = event.status,
+                statusText = event.statusText,
+                title = event.title,
+                category = event.category,
+                matchType = event.matchType,
+                startTimeMs = event.startTimeMs,
+                endTimeMs = event.endTimeMs,
+                hasPlayableStreams = event.hasDedicatedStream || event.channels.isNotEmpty() || !event.streamUrl.isNullOrBlank(),
+                nowMs = nowMs
+            )
+        }
 
         fun detectLiveFeedLanguage(vararg hints: String?): String {
             val rawJoined = hints.filterNotNull()
@@ -4373,7 +4503,11 @@ class AvoRepository(private val prefs: AppPreferences) {
             Regex("\\.m3u8(\\b|\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(lower) ||
             lower.contains("chunklist") ||
             lower.contains("format=hls") ||
-            lower.contains("format=m3u8")
+            lower.contains("format=m3u8") ||
+            lower.contains("player=m3u8") ||
+            cleanPath.endsWith("/master.txt") ||
+            cleanPath.endsWith("/playlist.txt") ||
+            lower.contains("/playlist/")
         ) {
             return "hls"
         }
@@ -4992,13 +5126,31 @@ class AvoRepository(private val prefs: AppPreferences) {
                         }
                     }
 
+                    val fcStartMs = parseIsoUtcMs(m.optString("startTime"))
+                        ?: parseIsoUtcMs(m.optString("start_time"))
+                        ?: 0L
+                    val fcEndMs = parseIsoUtcMs(m.optString("endTime"))
+                        ?: parseIsoUtcMs(m.optString("end_time"))
+                    val isExplicitlyEnded = statusRaw in setOf("COMPLETED", "ENDED", "RESULT", "FINISHED", "FT", "FINAL", "CANCELLED", "CANCELED", "ABANDONED", "POSTPONED") ||
+                        LIVE_ENDED_STATUS_REGEX.containsMatchIn("$statusRaw $matchName")
                     val derivedStatus = when {
-                        matchChannels.isNotEmpty() || statusRaw == "LIVE" -> "live"
-                        statusRaw in setOf("COMPLETED", "ENDED", "RESULT") -> "recent"
+                        isExplicitlyEnded -> "recent"
+                        fcEndMs != null && fcEndMs > 0L && nowMs > fcEndMs -> "recent"
+                        fcStartMs > nowMs + 60_000L -> "upcoming"
+                        fcStartMs > 0L && fcEndMs == null && (nowMs - fcStartMs > maxLiveDurationMsForEvent(cat, cat, matchName)) -> "recent"
+                        statusRaw == "LIVE" -> "live"
+                        statusRaw == "UPCOMING" || statusRaw == "SCHEDULED" || statusRaw == "NOT STARTED" -> "upcoming"
+                        matchChannels.isNotEmpty() -> "live"
                         else -> "upcoming"
                     }
+                    val effectiveStartMs = when {
+                        fcStartMs > 0L -> fcStartMs
+                        derivedStatus == "live" -> nowMs - 30 * 60_000L
+                        derivedStatus == "upcoming" -> nowMs + 60 * 60_000L
+                        else -> 0L
+                    }
                     val dedupKey = matchName.lowercase().replace(Regex("\\s+"), " ")
-                    if (seenEventKeys.add(dedupKey) && (matchChannels.isNotEmpty() || derivedStatus == "upcoming")) {
+                    if (seenEventKeys.add(dedupKey) && (derivedStatus != "recent" || fcEndMs != null || isExplicitlyEnded)) {
                         eventsOut.add(
                             LiveEventItem(
                                 id = "fancode-$matchId",
@@ -5009,16 +5161,21 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 teamB = team2,
                                 teamAFlag = flag1,
                                 teamBFlag = flag2,
-                                statusText = if (derivedStatus == "live") "LIVE" else "UPCOMING",
+                                statusText = when (derivedStatus) {
+                                    "live" -> "LIVE"
+                                    "recent" -> if (statusRaw.isNotBlank() && statusRaw != "LIVE") statusRaw else "ENDED"
+                                    else -> "UPCOMING"
+                                },
                                 status = derivedStatus,
                                 matchType = cat.uppercase().takeIf { it.length <= 16 } ?: "CRICKET",
-                                startTimeMs = if (derivedStatus == "live") nowMs - 30 * 60_000L else nowMs + 60 * 60_000L,
-                                channelId = matchChannels.firstOrNull()?.id,
-                                streamUrl = matchChannels.firstOrNull()?.streamUrl,
+                                startTimeMs = effectiveStartMs,
+                                endTimeMs = fcEndMs,
+                                channelId = if (derivedStatus != "recent") matchChannels.firstOrNull()?.id else null,
+                                streamUrl = if (derivedStatus != "recent") matchChannels.firstOrNull()?.streamUrl else null,
                                 league = eventName.ifBlank { "FanCode" },
                                 isLive = derivedStatus == "live",
-                                channels = matchChannels,
-                                hasDedicatedStream = matchChannels.isNotEmpty()
+                                channels = if (derivedStatus != "recent") matchChannels else emptyList(),
+                                hasDedicatedStream = derivedStatus != "recent" && matchChannels.isNotEmpty()
                             )
                         )
                     }
@@ -5067,7 +5224,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val priorityRegex = Regex("sport|cricket|football|soccer|fancode|sony|zee|jio|bangla|india|news|uk|usa|united states|spain|pak|tapmad|toffee|vzy|voot|tataplay|akash|pishow|world|icc|tubi|sun nxt", RegexOption.IGNORE_CASE)
                 val prioritizedCats = (directCategories.filter { priorityRegex.containsMatchIn(it.title) } + directCategories)
                     .distinctBy { it.id + ":" + it.title }
-                val sem = Semaphore(8)
+                val sem = Semaphore(5)
                 val directChannels = prioritizedCats.map { cat ->
                     async {
                         sem.withPermit {
@@ -5909,12 +6066,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                         }
                     }
 
-                    val derivedStatus = when {
-                        endMs != null && endMs > 0L && nowMs > endMs -> "recent"
-                        startMs > nowMs + 60_000L -> "upcoming"
-                        hasActiveStreams && (inlineChannels.isNotEmpty() || id.isNotBlank() || (startMs in 1L..nowMs)) -> "live"
-                        else -> "upcoming"
-                    }
+                    val rawStatusHint = e.optString("status").ifBlank { info?.optString("status").orEmpty() }.trim()
+                    val resolvedCat = detectSportCategory("$rawTitle $cat")
+                    val derivedStatus = resolveEffectiveLiveStatus(
+                        rawStatus = rawStatusHint,
+                        statusText = rawStatusHint,
+                        title = rawTitle,
+                        category = resolvedCat,
+                        matchType = matchTypeRaw,
+                        startTimeMs = startMs,
+                        endTimeMs = endMs,
+                        hasPlayableStreams = hasActiveStreams && (inlineChannels.isNotEmpty() || id.isNotBlank()),
+                        nowMs = nowMs
+                    )
 
                     if (!hasActiveStreams && inlineChannels.isEmpty() && derivedStatus == "live") {
                         continue
@@ -5924,7 +6088,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         LiveEventItem(
                             id = if (id.isNotBlank()) "playfy-$id" else "playfy-ev-$i",
                             title = rawTitle,
-                            category = detectSportCategory("$rawTitle $cat"),
+                            category = resolvedCat,
                             imageUrl = bannerImg,
                             teamA = teamA,
                             teamB = teamB,
@@ -6090,11 +6254,30 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val bestLeague = if (cur.league.isBlank() || (cur.league.equals(cur.category, true) && ev.league.isNotBlank() && !ev.league.equals(ev.category, true))) {
                     ev.league
                 } else cur.league
+                val effectiveCurStatus = resolveEffectiveLiveStatus(cur, nowMs)
+                val effectiveEvStatus = resolveEffectiveLiveStatus(ev, nowMs)
+                // Never let a generic channel-catalog item resurrect an already-ended event as LIVE
+                val finalStatus = when {
+                    effectiveCurStatus == "recent" && ev.id.startsWith("ch-match-") -> "recent"
+                    effectiveEvStatus == "recent" && cur.id.startsWith("ch-match-") -> "recent"
+                    effectiveCurStatus == "recent" || effectiveEvStatus == "recent" ->
+                        if (effectiveCurStatus == "recent" && effectiveEvStatus == "recent") "recent"
+                        else if (cur.id.startsWith("ch-match-")) effectiveEvStatus
+                        else effectiveCurStatus
+                    else -> effectiveCurStatus
+                }
                 mergedEvents[existingIdx] = cur.copy(
                     title = bestTitle,
                     teamA = bestTeamA,
                     teamB = bestTeamB,
                     league = bestLeague,
+                    status = finalStatus,
+                    statusText = when (finalStatus) {
+                        "live" -> "LIVE"
+                        "recent" -> if (cur.statusText.isNotBlank() && !cur.statusText.equals("LIVE", true)) cur.statusText else "ENDED"
+                        else -> cur.statusText.ifBlank { "UPCOMING" }
+                    },
+                    isLive = finalStatus == "live",
                     channels = combinedCh,
                     channelId = cur.channelId ?: ev.channelId,
                     streamUrl = cur.streamUrl ?: ev.streamUrl,
@@ -6104,10 +6287,22 @@ class AvoRepository(private val prefs: AppPreferences) {
                     hasDedicatedStream = cur.hasDedicatedStream || ev.hasDedicatedStream
                 )
             } else {
+                val effStatus = resolveEffectiveLiveStatus(ev, nowMs)
+                val normalizedEv = if (effStatus != ev.status || (effStatus != "live" && ev.isLive)) {
+                    ev.copy(
+                        status = effStatus,
+                        statusText = when (effStatus) {
+                            "live" -> "LIVE"
+                            "recent" -> if (ev.statusText.isNotBlank() && !ev.statusText.equals("LIVE", true)) ev.statusText else "ENDED"
+                            else -> ev.statusText.ifBlank { "UPCOMING" }
+                        },
+                        isLive = effStatus == "live"
+                    )
+                } else ev
                 val newIdx = mergedEvents.size
-                mergedEvents.add(ev)
+                mergedEvents.add(normalizedEv)
                 mergedNormPairs.add(nA to nB)
-                idToIdx[ev.id] = newIdx
+                idToIdx[normalizedEv.id] = newIdx
                 if (pKey.isNotEmpty()) pairKeyToIdx.putIfAbsent(pKey, newIdx)
                 if (tKey.isNotEmpty()) titleKeyToIdx.putIfAbsent(tKey, newIdx)
             }
@@ -6549,7 +6744,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         defaultLanguage: String = "",
         limit: Int = Int.MAX_VALUE
     ): List<LiveChannel> {
-        val lines = m3uText.split(Regex("\\r?\\n"))
+        val lines = m3uText.split(M3U_LINE_SPLIT_REGEX)
         val out = mutableListOf<LiveChannel>()
         val seen = HashSet<String>()
         val nowSec = System.currentTimeMillis() / 1000L
@@ -6576,13 +6771,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             hasExtInf = false
         }
 
-        fun readAttr(attrSection: String, attrName: String): String? {
-            val match = Regex("$attrName\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(attrSection)
-            return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        fun readAttr(attrSection: String, pattern: Regex): String? {
+            return pattern.find(attrSection)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
         }
 
-        val placeholderRegex = Regex("video\\.twimg\\.com/amplify_video/2068980653379764224|/test/segment_", RegexOption.IGNORE_CASE)
-        val expRegex = Regex("[?&](?:e|exp|expires)=(\\d{9,11})(?:&|~|$)", RegexOption.IGNORE_CASE)
+        val placeholderRegex = M3U_PLACEHOLDER_REGEX
+        val expRegex = M3U_EXP_REGEX
 
         for (rawLine in lines) {
             if (out.size >= limit) break
@@ -6605,12 +6799,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (commaIdx < 0) commaIdx = line.lastIndexOf(',')
                 val attrSection = if (commaIdx >= 0) line.substring(0, commaIdx) else line
                 val tailTitle = if (commaIdx >= 0 && commaIdx + 1 < line.length) line.substring(commaIdx + 1).trim() else ""
-                curLogo = cleanLiveLogoUrl(readAttr(attrSection, "tvg-logo") ?: readAttr(attrSection, "group-logo"))
-                readAttr(attrSection, "group-title")?.let { curGroup = it }
-                readAttr(attrSection, "tvg-language")?.let { curLanguage = it }
-                curName = tailTitle.ifBlank { readAttr(attrSection, "tvg-name").orEmpty() }.trim()
-                val kId = readAttr(attrSection, "keyid") ?: readAttr(attrSection, "drm-keyid")
-                val kVal = readAttr(attrSection, "key") ?: readAttr(attrSection, "drm-key")
+                curLogo = cleanLiveLogoUrl(readAttr(attrSection, M3U_ATTR_TVG_LOGO) ?: readAttr(attrSection, M3U_ATTR_GROUP_LOGO))
+                readAttr(attrSection, M3U_ATTR_GROUP_TITLE)?.let { curGroup = it }
+                readAttr(attrSection, M3U_ATTR_TVG_LANG)?.let { curLanguage = it }
+                curName = tailTitle.ifBlank { readAttr(attrSection, M3U_ATTR_TVG_NAME).orEmpty() }.trim()
+                val kId = readAttr(attrSection, M3U_ATTR_KEYID) ?: readAttr(attrSection, M3U_ATTR_DRM_KEYID)
+                val kVal = readAttr(attrSection, M3U_ATTR_KEY) ?: readAttr(attrSection, M3U_ATTR_DRM_KEY)
                 if (!kId.isNullOrBlank() && !kVal.isNullOrBlank()) curClearKeys[kId] = kVal
                 continue
             }
@@ -6675,7 +6869,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     mergedHeaders.putAll(pipeHeaders)
 
                     val hasCk = curClearKeys.isNotEmpty()
-                    val unsupportedDrm = Regex("\\b(widevine|playready|fairplay)\\b", RegexOption.IGNORE_CASE).containsMatchIn(curLicenseType) && !hasCk
+                    val unsupportedDrm = M3U_UNSUPPORTED_DRM_REGEX.containsMatchIn(curLicenseType) && !hasCk
                     val isClearKey = !unsupportedDrm && (curLicenseType.contains("clearkey") || hasCk)
                     val drmCfg = if (isClearKey && (hasCk || !curLicenseUrl.isNullOrBlank())) {
                         LiveDrmConfig(type = "clearKey", clearKeys = curClearKeys.toMap(), licenseUrl = curLicenseUrl)
@@ -6691,14 +6885,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                         cleanLower.endsWith("/configure") ||
                         fullLower.contains("/configure?") ||
                         isHighlightOrPromo("$displayName $curGroup") ||
-                        Regex("\\[(?:offline|dead)\\]", RegexOption.IGNORE_CASE).containsMatchIn(displayName)
+                        M3U_DEAD_TAG_REGEX.containsMatchIn(displayName)
                     val expVal = expRegex.find(cleanUrl)?.groupValues?.getOrNull(1)?.toLongOrNull()
                     val isExpired = expVal != null && expVal > 1_000_000_000L && expVal < nowSec - 60L
 
                     if (!unsupportedDrm && !isDead && !isExpired) {
                         val dedupKey = "$cleanUrl::${displayName.lowercase()}"
                         if (seen.add(dedupKey)) {
-                            val format = if (Regex("\\.m3u8|player=m3u8|format=m3u8|playlist\\.m3u|\\.smil", RegexOption.IGNORE_CASE).containsMatchIn(cleanUrl)) {
+                            val format = if (M3U_HLS_HINT_REGEX.containsMatchIn(cleanUrl)) {
                                 "hls"
                             } else if (cleanUrl.contains(".mpd", true)) {
                                 "dash"
@@ -6838,23 +7032,29 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         if (rawEvents.isEmpty()) return@coroutineScope emptyList()
 
-        val sem = Semaphore(12)
+        val sem = Semaphore(6)
         rawEvents.map { ev ->
             async {
                 sem.withPermit {
                     val streams = runCatching { fetchPlayFyDirectEventStreams(ev.id) }.getOrDefault(emptyList())
                     val isFuture = ev.rawStartMs != null && ev.rawStartMs > nowMs + 60_000L
                     if (streams.isEmpty() && !isFuture) return@withPermit null
-                    val derivedStatus = when {
-                        ev.endMs != null && ev.endMs > 0L && nowMs > ev.endMs -> "recent"
-                        isFuture -> "upcoming"
-                        streams.isNotEmpty() || ev.startMs in 1L..nowMs -> "live"
-                        else -> "upcoming"
-                    }
+                    val resolvedCat = detectSportCategory("${ev.title} ${ev.cat}")
+                    val derivedStatus = resolveEffectiveLiveStatus(
+                        rawStatus = "",
+                        statusText = "",
+                        title = ev.title,
+                        category = resolvedCat,
+                        matchType = ev.cat,
+                        startTimeMs = ev.startMs,
+                        endTimeMs = ev.endMs,
+                        hasPlayableStreams = streams.isNotEmpty(),
+                        nowMs = nowMs
+                    )
                     LiveEventItem(
                         id = "playfy-${ev.id}",
                         title = ev.title,
-                        category = detectSportCategory("${ev.title} ${ev.cat}"),
+                        category = resolvedCat,
                         imageUrl = ev.imageUrl,
                         teamA = ev.teamA,
                         teamB = ev.teamB,
@@ -6910,7 +7110,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             CuratedFeed("iptv-music", "IPTV-Org Music", "https://iptv-org.github.io/iptv/categories/music.m3u", "Music", "", 50),
             CuratedFeed("iptv-eng", "IPTV-Org English", "https://iptv-org.github.io/iptv/languages/eng.m3u", "English", "en", 80)
         )
-        val sem = Semaphore(8)
+        val sem = Semaphore(5)
         feeds.map { feed ->
             async {
                 sem.withPermit {

@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -47,7 +48,7 @@ class MusicPlaybackService : MediaSessionService() {
                     builder.header(k, v)
                 }
             }
-            PlayerPlaybackNetworking.streamingHttpClient.newCall(builder.build())
+            PlayerPlaybackNetworking.playbackHttpClient.newCall(builder.build())
         }
         val dynamicHttpFactory = OkHttpDataSource.Factory(dynamicCallFactory)
 
@@ -60,8 +61,20 @@ class MusicPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                12_000, // minBufferMs
+                35_000, // maxBufferMs
+                450,    // bufferForPlaybackMs (fast start instead of 2500ms default)
+                1_200   // bufferForPlaybackAfterRebufferMs (instead of 5000ms default)
+            )
+            .setBackBuffer(10_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
         val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()

@@ -40,12 +40,12 @@ object PlayerPlaybackNetworking {
 
     val probeDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 10
-            maxRequestsPerHost = 3
+            maxRequests = 24
+            maxRequestsPerHost = 6
         }
     }
 
-    private val probeConnectionPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
+    private val probeConnectionPool = ConnectionPool(16, 2, TimeUnit.MINUTES)
 
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val timestampMs: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
@@ -249,14 +249,19 @@ object PlayerPlaybackNetworking {
     private fun isLiveOrHeaderSensitiveRequest(request: Request): Boolean {
         val urlStr = request.url.toString().lowercase()
         val host = request.url.host.lowercase()
-        val hasExplicitRefOrOrigin =
-            !request.header("Referer").isNullOrBlank() ||
-                !request.header("Origin").isNullOrBlank() ||
-                !request.header("Cookie").isNullOrBlank()
-        if (hasExplicitRefOrOrigin) return true
         return urlStr.contains("/api/stream-proxy") ||
             urlStr.contains("edge-cache-token") ||
             isStrictHeaderCdnHost(host)
+    }
+
+    private fun isPlayFyCdnHost(host: String): Boolean {
+        val h = host.lowercase()
+        return h.contains("easypdfmaker") ||
+            h.contains("playfy") ||
+            h.contains("spidy.online") ||
+            h.contains("alex4528") ||
+            h.contains("opplex") ||
+            h.contains("windows-devs")
     }
 
     private fun requiresNativePlayerUserAgent(host: String): Boolean {
@@ -304,11 +309,18 @@ object PlayerPlaybackNetworking {
         }
 
         val isStrictLive = isLiveOrHeaderSensitiveRequest(request)
+        val isPlayFyHost = isPlayFyCdnHost(request.url.host)
+        val hasCustomNonBrowserUa = ua.isNotBlank() && !ua.startsWith("Mozilla/5.0") && !ua.equals(DEFAULT_MOBILE_USER_AGENT, true)
 
-        // Attempt 0: Ensure matching Origin is present and try PLAYFY_STREAM_UA on strict live hosts
+        // Attempt 0: Fill missing Origin from Referer while preserving explicit custom headers.
+        // Only switch to PLAYFY_STREAM_UA on attempt 0 for known PlayFy hosts when no custom UA is already set.
         if (attempt == 0) {
             val derivedOrigin = if (origin.isNullOrBlank()) deriveOriginFromReferer(referer) else null
-            val nextUa = if (isStrictLive && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true)) PLAYFY_STREAM_UA else ua
+            val nextUa = if (isPlayFyHost && !hasCustomNonBrowserUa && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true)) {
+                PLAYFY_STREAM_UA
+            } else {
+                ua
+            }
             val builder = request.newBuilder()
             var modified = false
             if (!derivedOrigin.isNullOrBlank()) {
@@ -322,9 +334,14 @@ object PlayerPlaybackNetworking {
             if (modified) return builder.build()
         }
 
-        // Attempt 1: Try native player User-Agent while keeping valid Referer/Origin
+        // Attempt 1: Try alternate User-Agent while keeping valid Referer/Origin
         if (attempt == 1) {
-            val nextUa = if (isStrictLive) PLAYFY_STREAM_UA else NATIVE_PLAYER_USER_AGENT
+            val nextUa = when {
+                isPlayFyHost -> PLAYFY_STREAM_UA
+                isStrictLive && !ua.equals(DEFAULT_MOBILE_USER_AGENT, true) -> DEFAULT_MOBILE_USER_AGENT
+                isStrictLive -> PLAYFY_STREAM_UA
+                else -> NATIVE_PLAYER_USER_AGENT
+            }
             if (!ua.equals(nextUa, ignoreCase = true)) {
                 return request.newBuilder()
                     .header("User-Agent", nextUa)
@@ -337,8 +354,13 @@ object PlayerPlaybackNetworking {
             if (!isStrictLive) {
                 nativeUaPreferredHosts.add(request.url.host.lowercase())
             }
+            val fallbackUa = when {
+                isPlayFyHost -> PLAYFY_STREAM_UA
+                isStrictLive -> DEFAULT_MOBILE_USER_AGENT
+                else -> NATIVE_PLAYER_USER_AGENT
+            }
             return request.newBuilder()
-                .header("User-Agent", if (isStrictLive) PLAYFY_STREAM_UA else NATIVE_PLAYER_USER_AGENT)
+                .header("User-Agent", fallbackUa)
                 .removeHeader("Referer")
                 .removeHeader("Origin")
                 .build()
@@ -443,6 +465,16 @@ object PlayerPlaybackNetworking {
 
     val streamingHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    // Dedicated HTTP/1.1 fallback client used ONLY when a live stream hits transient HTTP/2 errors
+    val liveHttp1Client: OkHttpClient by lazy {
+        playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(18, TimeUnit.SECONDS)
@@ -450,15 +482,11 @@ object PlayerPlaybackNetworking {
             .build()
     }
 
-    val liveHttp1Client: OkHttpClient by lazy {
-        streamingHttpClient
-    }
-
     val probeHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .dispatcher(probeDispatcher)
             .connectionPool(probeConnectionPool)
-            .protocols(listOf(Protocol.HTTP_1_1))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
             .callTimeout(6, TimeUnit.SECONDS)

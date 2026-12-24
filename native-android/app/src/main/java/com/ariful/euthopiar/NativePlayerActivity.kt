@@ -5734,7 +5734,12 @@ class NativePlayerActivity : AppCompatActivity() {
         val throughputListener = StreamingPlaybackCacheManager.createThroughputListener()
         val bandwidthMeter = StreamingPlaybackCacheManager.getBandwidthMeter(this)
         val liveAwareCallFactory = okhttp3.Call.Factory { req ->
-            PlayerPlaybackNetworking.streamingHttpClient.newCall(req)
+            val targetClient = if (isLive && useLiveHttp1ForCurrent) {
+                PlayerPlaybackNetworking.liveHttp1Client
+            } else {
+                PlayerPlaybackNetworking.streamingHttpClient
+            }
+            targetClient.newCall(req)
         }
         val okHttpFactory = OkHttpDataSource.Factory(liveAwareCallFactory)
             .setTransferListener(throughputListener)
