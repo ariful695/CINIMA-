@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.389",
-  "latestVersionCode": 389,
+  "latestVersion": "1.2.391",
+  "latestVersionCode": 391,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.389-389/AVOPLAY.apk",
-  "sha256": "5c355de9cb77611b9ac00f7c08e6edbe840361824722f2fcdf7ce91478d2ead6",
-  "fileSizeBytes": 37827814,
-  "releaseNotes": "• feat(assets): add secret audio tracks to assets\n• fix(player): improve touch gesture handling and imports in NativePlayerActivity\n• refactor(player): assign lyrics coroutine job to a local variable",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.391-391/AVOPLAY.apk",
+  "sha256": "4e3d184880504c86b4d05658d1dac718b1ec64aadc74cad2ff517742329c28d1",
+  "fileSizeBytes": 37844194,
+  "releaseNotes": "• refactor(player): optimize network clients and streaming pools\n• feat(music): add edge-to-edge now playing overlay and improve mini-player track switching\n• feat(assets): add secret audio tracks to assets",
   "forceUpdate": false,
-  "updatedAt": "2026-12-24T09:45:16.831Z"
+  "updatedAt": "2026-12-24T13:11:29.438Z"
 }
