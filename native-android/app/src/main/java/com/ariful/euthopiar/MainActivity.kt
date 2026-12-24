@@ -206,12 +206,24 @@ class MainActivity : ComponentActivity() {
 
         Coil.setImageLoader(
             ImageLoaderFactory {
+                val coilDispatcher = okhttp3.Dispatcher().apply {
+                    maxRequests = 16
+                    maxRequestsPerHost = 4
+                }
                 ImageLoader.Builder(applicationContext)
                     .components {
                         add(SvgDecoder.Factory())
                     }
+                    .diskCache {
+                        coil.disk.DiskCache.Builder()
+                            .directory(java.io.File(applicationContext.cacheDir, "image_cache"))
+                            .maxSizeBytes(40L * 1024L * 1024L)
+                            .build()
+                    }
                     .okHttpClient {
                         OkHttpClient.Builder()
+                            .dispatcher(coilDispatcher)
+                            .connectionPool(com.ariful.euthopiar.player.PlayerPlaybackNetworking.sharedConnectionPool)
                             .dns(com.ariful.euthopiar.player.PlayerPlaybackNetworking.playbackDns)
                             .connectTimeout(10, TimeUnit.SECONDS)
                             .readTimeout(15, TimeUnit.SECONDS)
@@ -800,19 +812,6 @@ private fun AvoPlayNativeApp(
     ) {
         musicController.pauseForVideoPlayback()
         cacheSelectedAutoplaySelection(target, preferredQuality, selected, allSources, subtitles)
-        if (selected.url.startsWith("http", ignoreCase = true) && !selected.isP2P && !selected.url.contains("/api/torrent/stream", true)) {
-            if (target.effectiveInitialTimeMs >= 4_000L) {
-                StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
-                    context = context,
-                    rawUrl = selected.url,
-                    headers = selected.headers,
-                    resumeMs = target.effectiveInitialTimeMs,
-                    durationMs = 0L
-                )
-            } else {
-                StreamingPlaybackCacheManager.prebufferHeadAsync(selected.url, selected.headers)
-            }
-        }
         val fallbackSources = allSources.filter { it.url.isNotBlank() && it.url != selected.url }.distinctBy { it.url }
         val fallbacks = ArrayList(fallbackSources.map { it.url })
         val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
@@ -905,13 +904,6 @@ private fun AvoPlayNativeApp(
     fun launchCapturedProviderPlayer(target: ServerPickerTarget, captured: CapturedStreamProvider) {
         musicController.pauseForVideoPlayback()
         val effectiveResumeMs = maxOf(target.effectiveInitialTimeMs, captured.resumePosMs)
-        StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
-            context = context,
-            rawUrl = captured.url,
-            headers = captured.headers,
-            resumeMs = effectiveResumeMs,
-            durationMs = captured.durationMs
-        )
         val title = if (target.item.mediaType == MediaType.TV) {
             "${target.item.title} · S${target.seasonNumber ?: 1} E${target.episodeNumber ?: 1}"
         } else {

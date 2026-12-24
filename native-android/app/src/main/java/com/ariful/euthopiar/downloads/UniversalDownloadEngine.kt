@@ -103,9 +103,19 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     private val stateFile = File(vaultRootDir, "_jobs_state.json")
     private val settingsFile = File(vaultRootDir, "_settings.json")
 
-    // Reuse shared playback client interceptors (pre-signed redirect header stripping, cookies, DoH DNS, HTTP/2)
+    private val downloadDispatcher: okhttp3.Dispatcher by lazy {
+        okhttp3.Dispatcher().apply {
+            maxRequests = 48
+            maxRequestsPerHost = 16
+        }
+    }
+
+    // Reuse shared playback client interceptors (pre-signed redirect header stripping, cookies, DoH DNS)
+    // with HTTP/1.1 + dedicated dispatcher so multi-chunk Range downloads open true parallel TCP streams
+    // without blocking playback or multiplexing chunks over a single HTTP/2 flow.
     val httpClient: OkHttpClient = PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
-        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .dispatcher(downloadDispatcher)
+        .protocols(listOf(Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(64, 5, TimeUnit.MINUTES))
         .dns(PlayerPlaybackNetworking.playbackDns)
         .connectTimeout(15, TimeUnit.SECONDS)

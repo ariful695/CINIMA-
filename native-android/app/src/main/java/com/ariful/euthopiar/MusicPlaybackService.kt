@@ -10,11 +10,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 
 @OptIn(UnstableApi::class)
 class MusicPlaybackService : MediaSessionService() {
@@ -38,20 +39,17 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val dynamicHttpFactory = DataSource.Factory {
-            val headersCopy = HashMap(streamHeaders)
-            val customUa = headersCopy.remove("User-Agent") ?: headersCopy.remove("user-agent")
-            DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(12_000)
-                .setReadTimeoutMs(18_000)
-                .setUserAgent(
-                    customUa?.takeIf { it.isNotBlank() }
-                        ?: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
-                )
-                .setDefaultRequestProperties(headersCopy)
-                .createDataSource()
+        val dynamicCallFactory = okhttp3.Call.Factory { req ->
+            val headersCopy = PlayerPlaybackNetworking.sanitizeOutboundHeaders(HashMap(streamHeaders))
+            val builder = req.newBuilder()
+            headersCopy.forEach { (k, v) ->
+                if (req.header(k).isNullOrBlank()) {
+                    builder.header(k, v)
+                }
+            }
+            PlayerPlaybackNetworking.streamingHttpClient.newCall(builder.build())
         }
+        val dynamicHttpFactory = OkHttpDataSource.Factory(dynamicCallFactory)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(
             DefaultDataSource.Factory(this, dynamicHttpFactory)

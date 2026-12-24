@@ -33,10 +33,19 @@ object PlayerPlaybackNetworking {
 
     val sharedPlaybackDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 96
-            maxRequestsPerHost = 24
+            maxRequests = 32
+            maxRequestsPerHost = 8
         }
     }
+
+    val probeDispatcher: okhttp3.Dispatcher by lazy {
+        okhttp3.Dispatcher().apply {
+            maxRequests = 10
+            maxRequestsPerHost = 3
+        }
+    }
+
+    private val probeConnectionPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
 
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val timestampMs: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
@@ -432,17 +441,24 @@ object PlayerPlaybackNetworking {
             .build()
     }
 
-    val liveHttp1Client: OkHttpClient by lazy {
+    val streamingHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(16, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
+    val liveHttp1Client: OkHttpClient by lazy {
+        streamingHttpClient
+    }
+
     val probeHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
+            .dispatcher(probeDispatcher)
+            .connectionPool(probeConnectionPool)
+            .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
             .callTimeout(6, TimeUnit.SECONDS)

@@ -133,7 +133,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
         if (!isP2P && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
     }.take(8).toSet()
 
-    val gate = Semaphore(4)
+    val gate = Semaphore(3)
     sources.mapIndexed { idx, source ->
         async {
             if (!probeIndices.contains(idx)) {
@@ -933,7 +933,7 @@ fun ServerPickerSheet(
                     if (!prewarmedTop && sorted.isNotEmpty()) {
                         prewarmedTop = true
                         sorted.filter { !it.isP2P && !it.url.contains("/api/torrent/stream", true) }
-                            .take(2)
+                            .take(1)
                             .forEach { StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers) }
                     }
                 }
@@ -949,7 +949,7 @@ fun ServerPickerSheet(
             isBenchmarking = true
             val probed = sortSourcesLikeWebsite(benchmarkServerSources(sources), target.item.title, selectedLanguage, preferredQuality)
             sources = probed
-            probed.filter { it.isReachable == true && !it.isP2P }.take(2).forEach {
+            probed.filter { it.isReachable == true && !it.isP2P }.take(1).forEach {
                 StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers)
             }
             isBenchmarking = false

@@ -293,12 +293,9 @@ fun MediaDetailsScreen(
         }
         val captured = AppPreferences(context).getCapturedProvider(progressKey)
         if (captured != null && captured.url.startsWith("http", ignoreCase = true)) {
-            StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
-                context = context,
+            StreamingPlaybackCacheManager.prebufferHeadAsync(
                 rawUrl = captured.url,
-                headers = captured.headers,
-                resumeMs = maxOf(primaryPlayTarget.effectiveInitialTimeMs, captured.resumePosMs),
-                durationMs = captured.durationMs
+                headers = captured.headers
             )
             return@LaunchedEffect
         }

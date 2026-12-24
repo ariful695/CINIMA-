@@ -5734,12 +5734,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val throughputListener = StreamingPlaybackCacheManager.createThroughputListener()
         val bandwidthMeter = StreamingPlaybackCacheManager.getBandwidthMeter(this)
         val liveAwareCallFactory = okhttp3.Call.Factory { req ->
-            val client = if (isLive && useLiveHttp1ForCurrent) {
-                PlayerPlaybackNetworking.liveHttp1Client
-            } else {
-                PlayerPlaybackNetworking.playbackHttpClient
-            }
-            client.newCall(req)
+            PlayerPlaybackNetworking.streamingHttpClient.newCall(req)
         }
         val okHttpFactory = OkHttpDataSource.Factory(liveAwareCallFactory)
             .setTransferListener(throughputListener)
@@ -5805,6 +5800,9 @@ class NativePlayerActivity : AppCompatActivity() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 uiIsPlaying = isPlaying
+                StreamingPlaybackCacheManager.setActivePlaybackStreaming(
+                    isPlaying || exo.playbackState == Player.STATE_BUFFERING
+                )
             }
 
             override fun onPositionDiscontinuity(
@@ -5828,6 +5826,7 @@ class NativePlayerActivity : AppCompatActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> {
+                        StreamingPlaybackCacheManager.setActivePlaybackStreaming(true)
                         uiIsEnded = false
                         uiHandler.removeCallbacks(bufferingTimeout)
                         lastBufferedSnapshotMs = exo.bufferedPosition.coerceAtLeast(0L)
@@ -5926,24 +5925,23 @@ class NativePlayerActivity : AppCompatActivity() {
                         applySubtitleStyle()
                         captureWorkingProviderAndMoment(
                             posOverrideMs = if (pendingSeek >= 0L) pendingSeek else actualPos,
-                            triggerMomentDownload = true
+                            triggerMomentDownload = false
                         )
-                        if (!fallbacksWarmedUp) {
-                            fallbacksWarmedUp = true
-                            warmUpFallbackCandidates()
-                        }
-                        if (!isLive && mediaId > 0 && !skipBgDiscovery && fallbackUrls.size < 3 && liveMirrorDiscoveryJob?.isActive != true) {
+                        if (!isLive && mediaId > 0 && !skipBgDiscovery && fallbackUrls.isEmpty() && liveMirrorDiscoveryJob?.isActive != true) {
                             startBackgroundMirrorDiscovery()
                         }
                         uiHandler.removeCallbacks(progressTicker)
                         uiHandler.postDelayed(progressTicker, 15_000L)
                     }
                     Player.STATE_ENDED -> {
+                        StreamingPlaybackCacheManager.setActivePlaybackStreaming(false)
                         uiIsBuffering = false
                         uiIsEnded = true
-                        saveCurrentProgress()
+                        saveCurrentProgress(allowMomentPrefetch = false)
                     }
-                    Player.STATE_IDLE -> {}
+                    Player.STATE_IDLE -> {
+                        StreamingPlaybackCacheManager.setActivePlaybackStreaming(false)
+                    }
                 }
             }
 
@@ -5999,7 +5997,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun warmUpFallbackCandidates() {
-        fallbackUrls.take(3).forEachIndexed { idx, rawFallbackUrl ->
+        fallbackUrls.take(1).forEachIndexed { idx, rawFallbackUrl ->
             if (rawFallbackUrl.startsWith("stremio-lazy://", ignoreCase = true)) {
                 preResolveLazyMirrorInBackground(idx)
                 return@forEachIndexed
@@ -6678,7 +6676,6 @@ class NativePlayerActivity : AppCompatActivity() {
                     fallbackHeaderBundles = ArrayList(ordered.drop(1).map { it.second })
                     refreshUiMirrorInfo()
                 }
-                warmUpFallbackCandidates()
                 beginLoadUrl(streamUrl)
             }
         }
@@ -7248,7 +7245,10 @@ class NativePlayerActivity : AppCompatActivity() {
             .trimEnd('?', '&')
     }
 
-    private fun captureWorkingProviderAndMoment(posOverrideMs: Long? = null, triggerMomentDownload: Boolean = true) {
+    private fun captureWorkingProviderAndMoment(
+        posOverrideMs: Long? = null,
+        triggerMomentDownload: Boolean = false
+    ) {
         if (isLive || mediaId <= 0 || !hasPlayedCurrentServer) return
         val rawActiveUrl = currentActiveUrl().trim()
         if (!rawActiveUrl.startsWith("http", ignoreCase = true)) return
@@ -7288,17 +7288,21 @@ class NativePlayerActivity : AppCompatActivity() {
                 rawUrl = cleanCaptureUrl,
                 headers = LinkedHashMap(customHeaders),
                 resumeMs = posMs,
-                durationMs = durMs
+                durationMs = durMs,
+                allowDuringPlayback = true
             )
         }
     }
 
-    private fun saveCurrentProgress() {
+    private fun saveCurrentProgress(allowMomentPrefetch: Boolean = false) {
         if (isLive || mediaId <= 0 || player == null) return
         val posMs = capturePreservedPositionMs().coerceAtLeast(0L)
         val durMs = effectiveSeekDurationMs().coerceAtLeast(0L)
         if (hasPlayedCurrentServer) {
-            captureWorkingProviderAndMoment(posOverrideMs = posMs, triggerMomentDownload = true)
+            captureWorkingProviderAndMoment(
+                posOverrideMs = posMs,
+                triggerMomentDownload = allowMomentPrefetch
+            )
         }
         if (posMs < 2_000L) return
 
@@ -7351,11 +7355,13 @@ class NativePlayerActivity : AppCompatActivity() {
         super.onPause()
         deactivateLongPress2xSpeed()
         uiHandler.removeCallbacks(progressTicker)
-        saveCurrentProgress()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) {
             // Keep playing in PiP
+            saveCurrentProgress(allowMomentPrefetch = false)
         } else {
             player?.pause()
+            StreamingPlaybackCacheManager.setActivePlaybackStreaming(false)
+            saveCurrentProgress(allowMomentPrefetch = true)
         }
     }
 
@@ -7525,12 +7531,13 @@ class NativePlayerActivity : AppCompatActivity() {
         lazyResolveJob?.cancel()
         prebufferCancelFlag?.set(true)
         prebufferExecutor.shutdownNow()
+        StreamingPlaybackCacheManager.setActivePlaybackStreaming(false)
         uiHandler.removeCallbacks(telemetryTicker)
         uiHandler.removeCallbacks(progressTicker)
         uiHandler.removeCallbacks(bufferingTimeout)
         failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }
         streamProbeExecutor.shutdownNow()
-        saveCurrentProgress()
+        saveCurrentProgress(allowMomentPrefetch = true)
         if (prefs.getSettingBoolean("auto_clear_p2p_exit", true)) {
             StreamingPlaybackCacheManager.clearP2pTempCache(this)
         }

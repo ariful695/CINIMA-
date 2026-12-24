@@ -40,11 +40,12 @@ object StreamingPlaybackCacheManager {
     private const val MIN_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
     private const val MAX_CACHE_SIZE_BYTES = 2048L * 1024L * 1024L
     private const val DEFAULT_CACHE_SIZE_BYTES = 500L * 1024L * 1024L
-    private const val PREWARM_DEDUP_MS = 30_000L
-    private const val MOMENT_PREFETCH_COOLDOWN_MS = 18_000L
+    private const val PREWARM_DEDUP_MS = 60_000L
+    private const val MOMENT_PREFETCH_COOLDOWN_MS = 120_000L
     private const val MAX_MOMENT_FOLDERS = 8
-    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 256 * 1024
-    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 3_200 * 1024
+    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 128 * 1024
+    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 768 * 1024
+    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 3_000_000L
 
     @Volatile
     private var configuredMaxCacheSizeBytes: Long = DEFAULT_CACHE_SIZE_BYTES
@@ -58,12 +59,28 @@ object StreamingPlaybackCacheManager {
     @Volatile
     private var sharedBandwidthMeter: DefaultBandwidthMeter? = null
 
-    private val prebufferWarmExecutor = Executors.newFixedThreadPool(4)
+    private val prebufferWarmExecutor = Executors.newSingleThreadExecutor()
     private val recentPrewarms = ConcurrentHashMap<String, Long>()
     private val recentMomentPrefetches = ConcurrentHashMap<String, Pair<Long, Long>>() // urlKey -> (resumeMs, atMs)
     private val momentMemoryIndex = ConcurrentHashMap<String, MomentDiskEntry>()
     private val lastTransferBytes = AtomicLong(0L)
     private val lastTransferWindowMs = AtomicLong(System.currentTimeMillis())
+
+    @Volatile
+    var isActivePlaybackStreaming: Boolean = false
+        private set
+
+    fun setActivePlaybackStreaming(active: Boolean) {
+        isActivePlaybackStreaming = active
+        if (!active) {
+            lastTransferBytes.set(0L)
+            lastTransferWindowMs.set(System.currentTimeMillis())
+        }
+    }
+
+    private fun shouldDeferBackgroundWarmup(): Boolean {
+        return isActivePlaybackStreaming || isActivelyReceivingBytes(maxIdleMs = 4_500L)
+    }
 
     private data class CachedByteSlice(
         val start: Long,
@@ -86,7 +103,7 @@ object StreamingPlaybackCacheManager {
 
     fun isActivelyReceivingBytes(maxIdleMs: Long = 3_500L): Boolean {
         val last = lastByteReceivedAtMs
-        return last > 0L && (System.currentTimeMillis() - last) <= maxIdleMs && currentThroughputKbps > 10L
+        return last > 0L && (System.currentTimeMillis() - last) <= maxIdleMs && currentThroughputKbps > 20L
     }
 
     fun configureMaxSizeBytes(bytes: Long) {
@@ -109,6 +126,7 @@ object StreamingPlaybackCacheManager {
     @Synchronized
     fun getBandwidthMeter(context: Context): DefaultBandwidthMeter {
         return sharedBandwidthMeter ?: DefaultBandwidthMeter.Builder(context.applicationContext)
+            .setInitialBitrateEstimate(DEFAULT_INITIAL_BITRATE_ESTIMATE)
             .setResetOnNetworkTypeChange(true)
             .build()
             .also { sharedBandwidthMeter = it }
@@ -341,21 +359,21 @@ object StreamingPlaybackCacheManager {
         val is32BitDevice = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
         val isLowRam = is32BitDevice || (am?.isLowRamDevice == true) || memClassMb <= 192 || memInfo.lowMemory
 
-        // Safe memory cap (25–40 MB) prevents OutOfMemoryError crashes on 32-bit Android 10 devices
+        // Safe memory cap prevents OutOfMemoryError crashes on 32-bit Android devices while allowing deep read-ahead on 64-bit
         val targetRamMb = if (isLowRam) {
-            bufferMbPref.coerceIn(24, 25)
+            bufferMbPref.coerceIn(24, 28)
         } else {
-            bufferMbPref.coerceIn(25, 40)
+            bufferMbPref.coerceIn(32, 64)
         }
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
-            isLive -> 5_000
-            isLowRam -> 12_000
-            else -> 15_000
+            isLive -> 6_000
+            isLowRam -> 18_000
+            else -> 25_000
         }
         val maxBufferMs = when {
-            isLive -> 18_000
-            else -> (bufferMbPref * 1_000).coerceIn(30_000, 60_000)
+            isLive -> 22_000
+            else -> (bufferMbPref * 1_000).coerceIn(45_000, 90_000)
         }
         val startupMs = if (startupPrebufferSeconds <= 1) 450 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
         val playStartMs = if (isLive) 300 else startupMs
@@ -380,16 +398,22 @@ object StreamingPlaybackCacheManager {
                 lastByteReceivedAtMs = now
                 val prev = lastTransferWindowMs.get()
                 val elapsed = now - prev
+                if (elapsed > 4_000L && lastTransferWindowMs.compareAndSet(prev, now)) {
+                    // Reset idle pause gaps so buffered pause intervals do not drag down active speed readings
+                    lastTransferBytes.set(bytesTransferred.toLong())
+                    return
+                }
                 if (elapsed >= 600L && lastTransferWindowMs.compareAndSet(prev, now)) {
                     val sampleBytes = lastTransferBytes.getAndSet(0L)
-                    val sampleKbps = ((sampleBytes * 1000L) / elapsed.coerceAtLeast(1L) / 1024L).coerceAtLeast(1L)
+                    // 1 Byte = 8 bits; bytes/ms == KB/s * 1.024, so (bytes * 8 / elapsedMs) gives true kbps (kilobits/sec)
+                    val sampleKbps = ((sampleBytes * 8L) / elapsed.coerceAtLeast(1L)).coerceAtLeast(1L)
                     currentThroughputKbps = if (currentThroughputKbps == 0L) {
                         sampleKbps
                     } else {
                         ((currentThroughputKbps * 6L) + (sampleKbps * 4L)) / 10L
                     }
-                } else if (total > 0L && currentThroughputKbps == 0L && elapsed >= 150L) {
-                    currentThroughputKbps = ((total * 1000L) / elapsed.coerceAtLeast(1L) / 1024L).coerceAtLeast(1L)
+                } else if (total >= 8_192L && currentThroughputKbps == 0L && elapsed >= 150L) {
+                    currentThroughputKbps = ((total * 8L) / elapsed.coerceAtLeast(1L)).coerceAtLeast(1L)
                 }
             }
             override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
@@ -463,17 +487,19 @@ object StreamingPlaybackCacheManager {
     }
 
     /**
-     * Downloads and persists the playback moment for the captured stream:
-     * - For HLS: locates the exact variant + #EXTINF segment covering resumeMs and writes playlist + init + 3 upcoming segments into SimpleCache.
-     * - For progressive MP4/MKV: stores container head (256KB), tail (256KB), and a ~3.2MB slice around resumeMs into lock-free resume_moments disk cache.
+     * Downloads and persists the playback moment for the captured stream when the active player is NOT downloading:
+     * - For HLS: locates the exact variant + #EXTINF segment covering resumeMs and writes playlist + init + 1 upcoming segment into SimpleCache.
+     * - For progressive MP4/MKV: stores container head (128KB), tail (128KB), and a ~768KB slice around resumeMs into lock-free resume_moments disk cache.
      */
     fun prebufferResumeMomentAsync(
         context: Context,
         rawUrl: String,
         headers: Map<String, String> = emptyMap(),
         resumeMs: Long = 0L,
-        durationMs: Long = 0L
+        durationMs: Long = 0L,
+        allowDuringPlayback: Boolean = false
     ) {
+        if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return
         val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
         if (!cleanUrl.startsWith("http", true)) return
         if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("remux=1", true)) return
@@ -481,7 +507,7 @@ object StreamingPlaybackCacheManager {
         val urlKey = canonicalMomentKey(cleanUrl)
         val now = System.currentTimeMillis()
         recentMomentPrefetches[urlKey]?.let { (prevResume, prevAt) ->
-            if (now - prevAt < MOMENT_PREFETCH_COOLDOWN_MS && kotlin.math.abs(resumeMs - prevResume) < 12_000L) {
+            if (now - prevAt < MOMENT_PREFETCH_COOLDOWN_MS && kotlin.math.abs(resumeMs - prevResume) < 60_000L) {
                 return
             }
         }
@@ -489,6 +515,7 @@ object StreamingPlaybackCacheManager {
 
         val appCtx = context.applicationContext
         prebufferWarmExecutor.execute {
+            if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
             try {
                 val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(merged)
                 val headProbe = downloadHttpRange(cleanUrl, safeHeaders, 0L, PROGRESSIVE_HEAD_TAIL_BYTES) ?: return@execute
@@ -505,7 +532,7 @@ object StreamingPlaybackCacheManager {
                     return@execute
                 }
 
-                // Progressive MP4 / MKV / WebM: save head, tail (for moov-at-end), and 3.2MB slice around resumeMs
+                // Progressive MP4 / MKV / WebM: save head, tail (for moov-at-end), and 768KB slice around resumeMs
                 if (totalLength <= 0L) return@execute
                 val rootDir = File(appCtx.cacheDir, "resume_moments")
                 if (!rootDir.exists()) rootDir.mkdirs()
@@ -516,6 +543,8 @@ object StreamingPlaybackCacheManager {
                 val headFile = File(entryDir, "head.bin")
                 headFile.writeBytes(headBytes)
                 slices.add(CachedByteSlice(0L, headBytes.size.toLong(), headFile))
+
+                if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
 
                 if (totalLength > (PROGRESSIVE_HEAD_TAIL_BYTES * 2L)) {
                     val tailStart = (totalLength - PROGRESSIVE_HEAD_TAIL_BYTES).coerceAtLeast(headBytes.size.toLong())
@@ -528,9 +557,11 @@ object StreamingPlaybackCacheManager {
                     }
                 }
 
+                if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
+
                 if (resumeMs >= 2_000L && durationMs >= 10_000L && totalLength > PROGRESSIVE_HEAD_TAIL_BYTES * 3L) {
                     val ratio = (resumeMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 0.99)
-                    val estStart = ((totalLength * ratio).toLong() - (384L * 1024L))
+                    val estStart = ((totalLength * ratio).toLong() - (192L * 1024L))
                         .coerceIn(headBytes.size.toLong(), (totalLength - 65_536L).coerceAtLeast(headBytes.size.toLong()))
                     downloadHttpRange(cleanUrl, safeHeaders, estStart, PROGRESSIVE_MOMENT_SLICE_BYTES)?.let { (_, sliceBytes) ->
                         if (sliceBytes.isNotEmpty()) {
@@ -571,14 +602,15 @@ object StreamingPlaybackCacheManager {
         resumeMs: Long
     ) {
         try {
-            val okFactory = OkHttpDataSource.Factory(PlayerPlaybackNetworking.playbackHttpClient)
+            if (shouldDeferBackgroundWarmup()) return
+            val okFactory = OkHttpDataSource.Factory(PlayerPlaybackNetworking.probeHttpClient)
                 .setDefaultRequestProperties(safeHeaders)
             val disguisedFactory = DisguisedHlsDataSource.Factory(okFactory).apply {
                 updateActiveSource(playlistUrl, safeHeaders, emptyList())
             }
             val cacheDsFactory = createCacheDataSourceFactory(context, disguisedFactory)
 
-            fun writeUrlToSimpleCache(targetUrl: String, maxBytes: Int = 8 * 1024 * 1024): String? {
+            fun writeUrlToSimpleCache(targetUrl: String, maxBytes: Int = 4 * 1024 * 1024): String? {
                 val ds = cacheDsFactory.createDataSource()
                 return try {
                     val spec = DataSpec.Builder().setUri(Uri.parse(targetUrl)).build()
@@ -603,13 +635,13 @@ object StreamingPlaybackCacheManager {
             }
 
             // Cache master or media playlist into SimpleCache first
-            val fetchedText = writeUrlToSimpleCache(playlistUrl, 2 * 1024 * 1024) ?: initialText
+            val fetchedText = writeUrlToSimpleCache(playlistUrl, 1024 * 1024) ?: initialText
             var mediaPlaylistUrl = playlistUrl
             var mediaPlaylistText = fetchedText
             val firstHop = extractFirstHlsFollowUpUrl(fetchedText, playlistUrl)
             if (firstHop != null && firstHop.second) {
                 mediaPlaylistUrl = firstHop.first
-                mediaPlaylistText = writeUrlToSimpleCache(mediaPlaylistUrl, 2 * 1024 * 1024) ?: return
+                mediaPlaylistText = writeUrlToSimpleCache(mediaPlaylistUrl, 1024 * 1024) ?: return
             }
 
             val lines = mediaPlaylistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -633,9 +665,9 @@ object StreamingPlaybackCacheManager {
                 }
             }
             if (!mapInitUrl.isNullOrBlank()) {
-                writeUrlToSimpleCache(mapInitUrl, 2 * 1024 * 1024)
+                writeUrlToSimpleCache(mapInitUrl, 1024 * 1024)
             }
-            if (segments.isEmpty()) return
+            if (segments.isEmpty() || shouldDeferBackgroundWarmup()) return
 
             val targetSec = (resumeMs.coerceAtLeast(0L) / 1000.0)
             var accumSec = 0.0
@@ -651,20 +683,18 @@ object StreamingPlaybackCacheManager {
                     startIdx = i
                 }
             }
-            val endIdx = minOf(segments.size, startIdx + 3)
-            for (i in startIdx until endIdx) {
-                writeUrlToSimpleCache(segments[i].second, 12 * 1024 * 1024)
-            }
+            // Precache only the exact target segment (up to 4MB) instead of 3 x 12MB segments
+            writeUrlToSimpleCache(segments[startIdx].second, 4 * 1024 * 1024)
         } catch (_: Throwable) {
         }
     }
 
     /**
-     * Background prebuffer warm-up: opens TCP/TLS sockets & DNS entries via shared ConnectionPool,
-     * prefetches initial 48KB head, and follows HLS master -> variant -> first segment CDN host
-     * so ExoPlayer sees 0ms connection setup on both manifest and video CDN.
+     * Background prebuffer warm-up: opens TCP/TLS sockets & DNS entries via probe pool,
+     * prefetches small 16KB head when playback is not actively saturating the link.
      */
     fun prebufferHeadAsync(rawUrl: String, headers: Map<String, String> = emptyMap()) {
+        if (shouldDeferBackgroundWarmup()) return
         val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
         if (!cleanUrl.startsWith("http", true)) return
         if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("remux=1", true)) return
@@ -675,23 +705,19 @@ object StreamingPlaybackCacheManager {
         recentPrewarms[cleanUrl] = now
 
         prebufferWarmExecutor.execute {
+            if (shouldDeferBackgroundWarmup()) return@execute
             try {
                 val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(merged)
-                val headBytes = warmHttpHead(cleanUrl, safeHeaders, 48 * 1024) ?: return@execute
+                val headBytes = warmHttpHead(cleanUrl, safeHeaders, 16 * 1024) ?: return@execute
                 if (headBytes.size < 7) return@execute
                 val headPrefix = String(headBytes, 0, minOf(headBytes.size, 32), Charsets.US_ASCII)
-                if (!headPrefix.contains("#EXTM3U", ignoreCase = true)) return@execute
+                if (!headPrefix.contains("#EXTM3U", ignoreCase = true) || shouldDeferBackgroundWarmup()) return@execute
 
-                // Follow HLS playlist up to 2 hops (Master -> Variant -> First segment / init)
+                // Follow HLS master -> variant playlist headers only (avoid multi-segment pre-download)
                 val playlistText = String(headBytes, Charsets.UTF_8)
                 val firstHop = extractFirstHlsFollowUpUrl(playlistText, cleanUrl) ?: return@execute
                 if (firstHop.second) {
-                    val variantBytes = warmHttpHead(firstHop.first, safeHeaders, 32 * 1024) ?: return@execute
-                    val variantText = String(variantBytes, Charsets.UTF_8)
-                    val segHop = extractFirstHlsFollowUpUrl(variantText, firstHop.first) ?: return@execute
-                    warmHttpHead(segHop.first, safeHeaders, 48 * 1024)
-                } else {
-                    warmHttpHead(firstHop.first, safeHeaders, 48 * 1024)
+                    warmHttpHead(firstHop.first, safeHeaders, 16 * 1024)
                 }
             } catch (_: Throwable) {
             }
@@ -699,6 +725,7 @@ object StreamingPlaybackCacheManager {
     }
 
     fun prewarmTorrentAsync(torrentStreamUrl: String) {
+        if (shouldDeferBackgroundWarmup()) return
         val cleanUrl = torrentStreamUrl.trim()
         if (!cleanUrl.contains("/api/torrent/stream", true)) return
         val now = System.currentTimeMillis()
@@ -707,6 +734,7 @@ object StreamingPlaybackCacheManager {
         recentPrewarms[cleanUrl] = now
 
         prebufferWarmExecutor.execute {
+            if (shouldDeferBackgroundWarmup()) return@execute
             runCatching {
                 val uri = Uri.parse(cleanUrl)
                 val auth = uri.authority ?: return@runCatching

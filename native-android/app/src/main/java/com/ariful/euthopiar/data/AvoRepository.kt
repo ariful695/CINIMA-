@@ -127,8 +127,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val sharedDispatcher: okhttp3.Dispatcher by lazy {
             okhttp3.Dispatcher().apply {
-                maxRequests = 96
-                maxRequestsPerHost = 24
+                maxRequests = 24
+                maxRequestsPerHost = 6
             }
         }
 
