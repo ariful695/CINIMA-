@@ -78,12 +78,13 @@ function mixHexColor(hexA: string, hexB: string, ratioB: number): string {
 }
 
 const CircularProgressArtwork: React.FC<{
+  trackId: string;
   coverUrl: string;
   title: string;
   isPlaying: boolean;
   accentColor: string;
   trackColor: string;
-}> = React.memo(({ coverUrl, title, isPlaying, accentColor, trackColor }) => {
+}> = React.memo(({ trackId, coverUrl, title, isPlaying, accentColor, trackColor }) => {
   const { currentTime, duration } = useMusicProgress();
   const targetProgress =
     duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
@@ -111,6 +112,11 @@ const CircularProgressArtwork: React.FC<{
   isPlayingRef.current = isPlaying;
 
   useEffect(() => {
+    displayProgressRef.current = targetProgressRef.current;
+    phaseRef.current = 0;
+  }, [trackId]);
+
+  useEffect(() => {
     lastTsRef.current = performance.now();
 
     const drawPaths = (prog: number, boost: number, phase: number) => {
@@ -120,10 +126,10 @@ const CircularProgressArtwork: React.FC<{
       const amp = baseWaveAmplitude + playingWaveBoost * boost;
 
       if (trackPathRef.current) {
-        if (prog <= 0.008) {
+        if (prog <= 0.002) {
           trackPathRef.current.setAttribute(
             'd',
-            buildPlainArcPath(cx, cy, baseRadius, startAngle + 0.07, Math.PI * 2 - 0.14)
+            buildPlainArcPath(cx, cy, baseRadius, startAngle, Math.PI * 2 - 0.001)
           );
         } else if (prog >= 0.94) {
           trackPathRef.current.setAttribute('d', '');
@@ -138,7 +144,7 @@ const CircularProgressArtwork: React.FC<{
       }
 
       if (activePathRef.current) {
-        if (sweepRad > 0.015) {
+        if (prog > 0.002 && sweepRad > 0.01) {
           activePathRef.current.setAttribute(
             'd',
             buildWavyArcPath(cx, cy, baseRadius, startAngle, sweepRad, amp, phase, waveCount)
@@ -185,6 +191,8 @@ const CircularProgressArtwork: React.FC<{
       }
     };
 
+    drawPaths(displayProgressRef.current, displayBoostRef.current, phaseRef.current);
+
     if (!rafIdRef.current) {
       rafIdRef.current = requestAnimationFrame(step);
     }
@@ -195,7 +203,7 @@ const CircularProgressArtwork: React.FC<{
         rafIdRef.current = 0;
       }
     };
-  }, [isPlaying]);
+  }, [isPlaying, trackId]);
 
   useEffect(() => {
     if (isPlayingRef.current || rafIdRef.current) return;
@@ -206,10 +214,10 @@ const CircularProgressArtwork: React.FC<{
     const amp = baseWaveAmplitude;
 
     if (trackPathRef.current) {
-      if (targetProgress <= 0.008) {
+      if (targetProgress <= 0.002) {
         trackPathRef.current.setAttribute(
           'd',
-          buildPlainArcPath(cx, cy, baseRadius, startAngle + 0.07, Math.PI * 2 - 0.14)
+          buildPlainArcPath(cx, cy, baseRadius, startAngle, Math.PI * 2 - 0.001)
         );
       } else if (targetProgress >= 0.94) {
         trackPathRef.current.setAttribute('d', '');
@@ -225,12 +233,12 @@ const CircularProgressArtwork: React.FC<{
     if (activePathRef.current) {
       activePathRef.current.setAttribute(
         'd',
-        sweepRad > 0.015
+        targetProgress > 0.002 && sweepRad > 0.01
           ? buildWavyArcPath(cx, cy, baseRadius, startAngle, sweepRad, amp, phaseRef.current, waveCount)
           : ''
       );
     }
-  }, [targetProgress]);
+  }, [targetProgress, trackId]);
 
   return (
     <div className="relative h-[54px] w-[54px] shrink-0 flex items-center justify-center">
@@ -352,6 +360,7 @@ export const MusicMiniPlayer: React.FC = () => {
         {/* Left: Circular Wavy Progress Ring + Scalloped Cookie Artwork + Title & Artist */}
         <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
           <CircularProgressArtwork
+            trackId={currentTrack.id}
             coverUrl={currentTrack.coverUrl}
             title={currentTrack.title}
             isPlaying={isPlaying}

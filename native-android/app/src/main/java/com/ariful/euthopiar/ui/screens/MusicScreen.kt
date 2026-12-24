@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -44,6 +45,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -146,6 +148,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -2461,32 +2464,53 @@ fun MusicMiniPlayerBar(
     val scope = rememberCoroutineScope()
     val palette = rememberMetrolistArtworkPalette(track.coverUrl)
 
-    val targetProgress = if (controller.durationMs > 0L) {
-        (controller.currentPosMs.toFloat() / controller.durationMs.toFloat()).coerceIn(0f, 1f)
+    val effectiveDurationMs = if (controller.durationMs > 0L) {
+        controller.durationMs
+    } else {
+        (track.durationSec.toLong() * 1000L).coerceAtLeast(0L)
+    }
+    val targetProgress = if (effectiveDurationMs > 0L) {
+        (controller.currentPosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val isTrackPlaying = controller.isPlaying
+    val latestTargetProgress by rememberUpdatedState(targetProgress)
 
-    var wavePhase by remember { mutableFloatStateOf(0f) }
+    var wavePhase by remember(track.id) { mutableFloatStateOf(0f) }
     var displayProgress by remember(track.id) { mutableFloatStateOf(targetProgress) }
-    var waveAmpFactor by remember { mutableFloatStateOf(if (isTrackPlaying) 1f else 0f) }
+    var waveAmpFactor by remember(track.id) { mutableFloatStateOf(if (isTrackPlaying) 1f else 0f) }
 
     LaunchedEffect(track.id, isTrackPlaying) {
         var lastNs = 0L
-        while (isTrackPlaying || waveAmpFactor > 0.01f || abs(targetProgress - displayProgress) > 0.002f) {
+        while (
+            isTrackPlaying ||
+            waveAmpFactor > 0.01f ||
+            abs(latestTargetProgress - displayProgress) > 0.0015f
+        ) {
             withFrameNanos { frameNs ->
                 if (lastNs == 0L) lastNs = frameNs
                 val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNs = frameNs
 
+                val durMs = if (controller.durationMs > 0L) {
+                    controller.durationMs
+                } else {
+                    (track.durationSec.toLong() * 1000L).coerceAtLeast(0L)
+                }
+                val liveTarget = if (durMs > 0L) {
+                    (controller.currentPosMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    latestTargetProgress
+                }
+
                 val targetAmp = if (isTrackPlaying) 1f else 0f
                 val ampStep = (dt * 7.5f).coerceIn(0f, 1f)
                 waveAmpFactor += (targetAmp - waveAmpFactor) * ampStep
 
-                val diff = targetProgress - displayProgress
+                val diff = liveTarget - displayProgress
                 displayProgress = if (abs(diff) > 0.22f) {
-                    targetProgress
+                    liveTarget
                 } else {
-                    displayProgress + diff * (dt * 10f).coerceIn(0f, 1f)
+                    displayProgress + diff * (dt * 12f).coerceIn(0f, 1f)
                 }
 
                 if (isTrackPlaying || waveAmpFactor > 0.02f) {
@@ -2496,7 +2520,7 @@ fun MusicMiniPlayerBar(
         }
     }
 
-    // Keep displayProgress synced smoothly when paused & user scrubs
+    // Keep displayProgress synced immediately when paused & user scrubs or metadata loads
     LaunchedEffect(targetProgress, isTrackPlaying) {
         if (!isTrackPlaying) {
             displayProgress = targetProgress
@@ -2579,12 +2603,12 @@ fun MusicMiniPlayerBar(
                     val sweepDeg = prog * 360f
                     val gapDeg = 13f
 
-                    // Clean gapped inactive circular arc (never collides with active wavy ends)
-                    if (prog <= 0.008f) {
+                    // Clean gapped inactive circular arc (full ring at 0%, vanishes smoothly near 100%)
+                    if (prog <= 0.002f) {
                         drawArc(
                             color = inactiveRingColor.copy(alpha = 0.68f),
-                            startAngle = -90f + 4f,
-                            sweepAngle = 352f,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
                             useCenter = false,
                             topLeft = Offset(cx - baseRadius, cy - baseRadius),
                             size = Size(baseRadius * 2f, baseRadius * 2f),
@@ -2607,10 +2631,10 @@ fun MusicMiniPlayerBar(
                     }
 
                     // Active thick rounded-cap wavy progress arc starting clockwise from 12 o'clock
-                    if (prog > 0.008f) {
+                    if (prog > 0.002f) {
                         wavyPath.reset()
                         val totalAngle = prog * 2f * PI.toFloat()
-                        val steps = (prog * 108f).roundToInt().coerceIn(14, 108)
+                        val steps = (prog * 120f).roundToInt().coerceIn(16, 120)
                         val maxWaveAmp = 1.75.dp.toPx() * (0.86f + 0.14f * waveAmpFactor)
                         val lobeCount = 9f
                         val fullLoop = prog >= 0.992f
@@ -2754,7 +2778,6 @@ fun MusicNowPlayingSheet(
     onDismiss: () -> Unit
 ) {
     val track = controller.currentTrack ?: return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -2768,6 +2791,15 @@ fun MusicNowPlayingSheet(
     var showLyricsMenu by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var trackNavDir by remember { mutableIntStateOf(1) }
+    val dismissDragY = remember { Animatable(0f) }
+
+    BackHandler {
+        when {
+            activeModalView == "queue" || activeModalView == "quality" -> activeModalView = "player"
+            activeModalView == "lyrics" && isLyricsExpanded -> isLyricsExpanded = false
+            else -> onDismiss()
+        }
+    }
 
     val visualizerPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) controller.startAudioVisualizer()
@@ -2895,50 +2927,106 @@ fun MusicNowPlayingSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = if (activeModalView == "lyrics") Color.Black else palette.gradientBottom,
-        contentColor = Color.White,
-        dragHandle = null
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.96f)
-                .drawBehind {
-                    if (activeModalView == "lyrics") {
-                        drawRect(color = Color.Black)
-                    } else {
-                        val shift = if (controller.isPlaying) gradientShiftState.value else 0f
-                        val topColor = if (shift > 0f) {
-                            palette.gradientTop.mixWith(palette.accentContainer, 0.08f * shift)
-                        } else {
-                            palette.gradientTop
-                        }
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to topColor,
-                                0.50f to palette.gradientMid,
-                                1f to palette.gradientBottom
-                            )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = dismissDragY.value.coerceAtLeast(0f)
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            }
+            .then(
+                if (activeModalView == "player") {
+                    Modifier.pointerInput("sheetDismissDrag") {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                val next = (dismissDragY.value + dragAmount).coerceAtLeast(0f)
+                                if (next > 0f || dragAmount > 0f) {
+                                    change.consume()
+                                    scope.launch { dismissDragY.snapTo(next) }
+                                }
+                            },
+                            onDragEnd = {
+                                if (dismissDragY.value > 180f) {
+                                    onDismiss()
+                                } else {
+                                    scope.launch {
+                                        dismissDragY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    dismissDragY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                }
+                            }
                         )
                     }
+                } else {
+                    Modifier
                 }
+            )
+            .drawBehind {
+                if (activeModalView == "lyrics") {
+                    drawRect(color = Color.Black)
+                } else {
+                    val shift = if (controller.isPlaying) gradientShiftState.value else 0f
+                    val topColor = if (shift > 0f) {
+                        palette.gradientTop.mixWith(palette.accentContainer, 0.08f * shift)
+                    } else {
+                        palette.gradientTop
+                    }
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to topColor,
+                            0.50f to palette.gradientMid,
+                            1f to palette.gradientBottom
+                        )
+                    )
+                }
+            }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
+            // Top Bar: Collapse/Back Circle | Connected Audio/Video Switcher Pill | Cast Circle
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .fillMaxWidth()
+                    .pointerInput("headerDismissDrag") {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                val next = (dismissDragY.value + dragAmount).coerceAtLeast(0f)
+                                if (next > 0f || dragAmount > 0f) {
+                                    change.consume()
+                                    scope.launch { dismissDragY.snapTo(next) }
+                                }
+                            },
+                            onDragEnd = {
+                                if (dismissDragY.value > 160f) {
+                                    onDismiss()
+                                } else {
+                                    scope.launch {
+                                        dismissDragY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    dismissDragY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                }
+                            }
+                        )
+                    },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Top Bar: Collapse/Back Circle | Connected Audio/Video Switcher Pill | Cast Circle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
                     Box(
                         modifier = Modifier
                             .size(44.dp)
@@ -3978,7 +4066,6 @@ fun MusicNowPlayingSheet(
                 }
             }
         }
-    }
 
     if (showSleepTimerDialog) {
         SleepTimerDialog(

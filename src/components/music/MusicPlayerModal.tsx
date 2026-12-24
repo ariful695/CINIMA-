@@ -360,7 +360,7 @@ export const MusicPlayerModal: React.FC = () => {
           className="fixed inset-0 z-50 flex flex-col text-white overflow-hidden select-none [tap-highlight-color:transparent] transition-colors duration-500"
         >
           {/* Top Bar (Exact Metrolist Top Chrome: Collapse | Audio/Video Segmented Pill | Cast/Output) */}
-          <header className="relative z-20 px-4 sm:px-5 pt-4 pb-2 flex items-center justify-between gap-3 max-w-lg w-full mx-auto shrink-0">
+          <header className="relative z-20 px-4 sm:px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-3 max-w-lg w-full mx-auto shrink-0">
             <motion.button
               whileTap={{ scale: 0.9 }}
               type="button"

@@ -1520,8 +1520,12 @@ private fun AvoPlayNativeApp(
 
         // Direct playback opens NativePlayerActivity immediately; provider discovery runs inside the player.
 
-        // Music Now Playing Modal
-        if (showNowPlayingSheet) {
+        // Fullscreen Edge-to-Edge Music Now Playing Overlay (touches top pixel cleanly behind status bar)
+        AnimatedVisibility(
+            visible = showNowPlayingSheet && musicController.currentTrack != null,
+            enter = slideInVertically(tween(280)) { it },
+            exit = slideOutVertically(tween(220)) { it }
+        ) {
             MusicNowPlayingSheet(
                 controller = musicController,
                 likedTracks = likedTracks,
