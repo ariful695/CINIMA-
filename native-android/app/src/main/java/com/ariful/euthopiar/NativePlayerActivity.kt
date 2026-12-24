@@ -47,10 +47,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,6 +127,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,8 +144,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -228,6 +233,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.hypot
 
 private data class TrackOptionUi(
     val groupIndex: Int,
@@ -460,10 +466,16 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiRightSeekSeq by mutableIntStateOf(0)
     private var uiIsScrubbing by mutableStateOf(false)
     private var uiScrubTargetMs by mutableLongStateOf(-1L)
+    private var uiHorizontalScrubVisible by mutableStateOf(false)
+    private var uiHorizontalScrubDeltaMs by mutableLongStateOf(0L)
     private var seekSettlingUntilMs: Long = 0L
     private var activeSeekPendingMs: Long = -1L
     private var explicitSwitchResumePosMs: Long = -1L
     private var lastKnownPlaybackPosMs: Long = 0L
+
+    // Long-press 2.0x speed hold state (restores user's speed cleanly on release)
+    private var uiLongPress2xActive by mutableStateOf(false)
+    private var speedBeforeLongPress: Float = 1.0f
 
     // Brightness / Volume gesture HUD
     private var uiGestureType by mutableStateOf<String?>(null) // "brightness" | "volume"
@@ -515,15 +527,43 @@ class NativePlayerActivity : AppCompatActivity() {
         if (explicitSwitchResumePosMs >= 0L) {
             return explicitSwitchResumePosMs
         }
-        val exoPos = currentPlaybackPositionMs()
-        if (activeSeekPendingMs >= 0L) {
-            return maxOf(activeSeekPendingMs, exoPos)
+        val now = System.currentTimeMillis()
+        if (activeSeekPendingMs >= 0L && (now < seekSettlingUntilMs || (now - lastSeekInvocationAtMs) < 12_000L)) {
+            return activeSeekPendingMs.coerceAtLeast(0L)
         }
+        val exoPos = currentPlaybackPositionMs()
+        if (exoPos > 0L) return exoPos
         return maxOf(
-            exoPos,
             lastKnownPlaybackPosMs.coerceAtLeast(0L),
             startPosMs.coerceAtLeast(0L)
         )
+    }
+
+    private fun captureGestureSeekBasePosMs(): Long {
+        if (isLive) return 0L
+        val now = System.currentTimeMillis()
+        if (activeSeekPendingMs >= 0L && (now < seekSettlingUntilMs || (now - lastSeekInvocationAtMs) < 12_000L)) {
+            return activeSeekPendingMs.coerceAtLeast(0L)
+        }
+        val livePos = currentPlaybackPositionMs()
+        return if (livePos > 0L) livePos else uiCurrentPosMs.coerceAtLeast(0L)
+    }
+
+    private fun activateLongPress2xSpeed() {
+        if (isLive || uiLocked) return
+        val exo = player ?: return
+        if (!uiLongPress2xActive) {
+            speedBeforeLongPress = uiSpeed
+        }
+        uiLongPress2xActive = true
+        exo.setPlaybackParameters(PlaybackParameters(2.0f))
+    }
+
+    private fun deactivateLongPress2xSpeed() {
+        if (!uiLongPress2xActive) return
+        uiLongPress2xActive = false
+        val restore = speedBeforeLongPress.takeIf { it > 0.1f } ?: uiSpeed.takeIf { it > 0.1f } ?: 1.0f
+        player?.setPlaybackParameters(PlaybackParameters(restore))
     }
 
     private val bufferingTimeout: Runnable = Runnable {
@@ -571,16 +611,25 @@ class NativePlayerActivity : AppCompatActivity() {
                 val active = player
                 if (active != null) {
                     val livePos = currentPlaybackPositionMs()
-                    if (livePos > 0L && (activeSeekPendingMs < 0L || abs(livePos - activeSeekPendingMs) <= 4_500L)) {
-                        if (activeSeekPendingMs >= 0L && abs(livePos - activeSeekPendingMs) <= 4_500L) {
+                    val now = System.currentTimeMillis()
+                    val pending = activeSeekPendingMs
+                    if (pending >= 0L) {
+                        val diff = abs(livePos - pending)
+                        val seekElapsed = (now - lastSeekInvocationAtMs).coerceAtLeast(0L)
+                        val landedClose = diff <= 2_500L || (diff <= 8_500L && now >= seekSettlingUntilMs && active.playbackState != Player.STATE_BUFFERING)
+                        if (landedClose || seekElapsed >= 12_000L) {
                             activeSeekPendingMs = -1L
+                            if (livePos > 0L || pending < 2_000L) {
+                                lastKnownPlaybackPosMs = livePos
+                            }
                         }
+                    } else if (livePos > 0L) {
                         lastKnownPlaybackPosMs = livePos
                     }
-                    val now = System.currentTimeMillis()
-                    if (!uiIsScrubbing && now >= seekSettlingUntilMs && (activeSeekPendingMs < 0L || active.playbackState != Player.STATE_BUFFERING)) {
-                        uiCurrentPosMs = if (activeSeekPendingMs >= 4_000L && livePos < 2_000L) {
-                            activeSeekPendingMs
+                    if (!uiIsScrubbing) {
+                        val activePending = activeSeekPendingMs
+                        uiCurrentPosMs = if (activePending >= 0L) {
+                            activePending
                         } else {
                             livePos
                         }
@@ -2228,9 +2277,16 @@ class NativePlayerActivity : AppCompatActivity() {
         val glassAccent = PlayerGlassColors.CrystalAccent
         if (uiPipMode) return
 
+        val haptic = LocalHapticFeedback.current
+        val gestureScope = rememberCoroutineScope()
+        val sliderInteractionSource = remember { MutableInteractionSource() }
+        val isSliderDragged by sliderInteractionSource.collectIsDraggedAsState()
+        val isSliderPressed by sliderInteractionSource.collectIsPressedAsState()
+        val effectiveScrubbing = uiIsScrubbing || isSliderDragged || isSliderPressed
+
         // Auto-hide HUD after 4 seconds of active playback (never while user is scrubbing)
-        LaunchedEffect(uiControlsVisible, uiIsPlaying, uiIsBuffering, uiActiveSheet, uiLocked, uiIsScrubbing) {
-            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && !uiIsScrubbing && uiActiveSheet == null && !uiLocked && uiErrorMsg == null && !uiP2pVisible) {
+        LaunchedEffect(uiControlsVisible, uiIsPlaying, uiIsBuffering, uiActiveSheet, uiLocked, effectiveScrubbing) {
+            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && !effectiveScrubbing && uiActiveSheet == null && !uiLocked && uiErrorMsg == null && !uiP2pVisible) {
                 delay(4_200L)
                 uiControlsVisible = false
             }
@@ -2282,71 +2338,223 @@ class NativePlayerActivity : AppCompatActivity() {
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(uiLocked, isLive) {
-                    detectTapGestures(
-                        onTap = {
-                            if (uiLocked) {
-                                uiUnlockHintVisible = !uiUnlockHintVisible
-                            } else {
-                                uiControlsVisible = !uiControlsVisible
-                            }
-                        },
-                        onDoubleTap = { offset ->
-                            if (uiLocked) {
-                                uiUnlockHintVisible = true
-                                return@detectTapGestures
-                            }
-                            if (isLive) {
-                                uiControlsVisible = !uiControlsVisible
-                                return@detectTapGestures
-                            }
-                            val width = size.width.toFloat().coerceAtLeast(1f)
-                            val isForward = offset.x >= width * 0.5f
-                            performSeekDelta(isForward, stepSeconds)
+                    val touchSlop = viewConfiguration.touchSlop
+                    val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(350L)
+                    val doubleTapTimeoutMs = viewConfiguration.doubleTapTimeoutMillis.coerceIn(180L, 320L)
+                    var pendingSingleTapJob: Job? = null
+                    var lastTapUpAtMs = 0L
+                    var lastTapPos = Offset.Zero
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (uiActiveSheet != null || uiShowDownloadPicker || uiP2pVisible || !uiErrorMsg.isNullOrBlank()) {
+                            return@awaitEachGesture
                         }
-                    )
-                }
-                .pointerInput(uiLocked) {
-                    var dragAccum = 0f
-                    var isLeftSide = true
-                    var startVal = 0.5f
-                    detectVerticalDragGestures(
-                        onDragStart = { startOffset ->
-                            if (uiLocked) return@detectVerticalDragGestures
-                            dragAccum = 0f
-                            isLeftSide = startOffset.x < size.width * 0.5f
-                            startVal = if (isLeftSide) {
-                                val cur = window.attributes.screenBrightness
-                                if (cur < 0f) 0.5f else cur.coerceIn(0.03f, 1f)
-                            } else {
-                                val am = getSystemService(AUDIO_SERVICE) as AudioManager
-                                val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxV.toFloat()
+                        val downPos = down.position
+                        val downTime = System.currentTimeMillis()
+                        val inControlBarZone = uiControlsVisible && (
+                            downPos.y < 68.dp.toPx() || downPos.y > (size.height - 110.dp.toPx())
+                        )
+
+                        if (uiLocked) {
+                            var moved = false
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (ch.isConsumed) break
+                                if (!ch.pressed) {
+                                    if (!moved) {
+                                        uiUnlockHintVisible = !uiUnlockHintVisible
+                                    }
+                                    break
+                                }
+                                if (hypot((ch.position.x - downPos.x).toDouble(), (ch.position.y - downPos.y).toDouble()) > touchSlop) {
+                                    moved = true
+                                }
                             }
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            if (uiLocked) return@detectVerticalDragGestures
-                            change.consume()
-                            dragAccum -= dragAmount
-                            val h = size.height.toFloat().coerceAtLeast(400f)
-                            val next = (startVal + (dragAccum / (h * 0.65f))).coerceIn(0f, 1f)
-                            if (isLeftSide) {
-                                val b = next.coerceIn(0.03f, 1f)
-                                val lp = window.attributes
-                                lp.screenBrightness = b
-                                window.attributes = lp
-                                uiGestureType = "brightness"
-                                uiGestureValue = b
-                            } else {
-                                val am = getSystemService(AUDIO_SERVICE) as AudioManager
-                                val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                val targetVol = kotlin.math.round(next * maxV).toInt().coerceIn(0, maxV)
-                                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                uiGestureType = "volume"
-                                uiGestureValue = targetVol.toFloat() / maxV.toFloat()
-                            }
-                            uiGestureSeq++
+                            return@awaitEachGesture
                         }
-                    )
+
+                        // Modes: 0=undecided, 1=vertical drag, 2=horizontal timeline swipe, 3=long-press 2x, 4=tap up, 5=cancelled/ignored
+                        var mode = 0
+                        var upPos = downPos
+                        var vDragAccum = 0f
+                        var vIsLeft = true
+                        var vStartVal = 0.5f
+
+                        var hStartPosMs = 0L
+                        var hDurationMs = 0L
+                        var hCurrentTargetMs = 0L
+
+                        while (mode == 0) {
+                            val remainingMs = (longPressTimeoutMs - (System.currentTimeMillis() - downTime)).coerceAtLeast(1L)
+                            val ev = withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                            if (ev == null) {
+                                if (!inControlBarZone && !isLive && player != null && uiActiveSheet == null && !uiShowDownloadPicker && !uiP2pVisible && uiErrorMsg == null) {
+                                    mode = 3
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                    lastTapUpAtMs = 0L
+                                    activateLongPress2xSpeed()
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                } else {
+                                    mode = 5
+                                }
+                                break
+                            }
+                            val ch = ev.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || ch.isConsumed || ev.changes.count { it.pressed } > 1) {
+                                mode = 5
+                                break
+                            }
+                            if (!ch.pressed) {
+                                upPos = ch.position
+                                mode = 4
+                                break
+                            }
+                            val dx = ch.position.x - downPos.x
+                            val dy = ch.position.y - downPos.y
+                            val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                            if (dist > touchSlop) {
+                                val edgeMarginPx = 32.dp.toPx()
+                                val nearEdge = downPos.x < edgeMarginPx || downPos.x > (size.width - edgeMarginPx)
+                                if (!inControlBarZone && !nearEdge && abs(dx) > abs(dy) * 1.35f && !isLive && effectiveSeekDurationMs() > 0L) {
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                    lastTapUpAtMs = 0L
+                                    mode = 2
+                                    hDurationMs = effectiveSeekDurationMs()
+                                    hStartPosMs = captureGestureSeekBasePosMs().coerceIn(0L, hDurationMs)
+                                    hCurrentTargetMs = hStartPosMs
+                                    uiIsScrubbing = true
+                                    uiHorizontalScrubVisible = true
+                                    uiHorizontalScrubDeltaMs = 0L
+                                    uiScrubTargetMs = hStartPosMs
+                                    ch.consume()
+                                } else if (!inControlBarZone && abs(dy) >= abs(dx)) {
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                    lastTapUpAtMs = 0L
+                                    mode = 1
+                                    vDragAccum = 0f
+                                    vIsLeft = downPos.x < size.width * 0.5f
+                                    vStartVal = if (vIsLeft) {
+                                        val cur = window.attributes.screenBrightness
+                                        if (cur < 0f) 0.5f else cur.coerceIn(0.03f, 1f)
+                                    } else {
+                                        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                                        val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxV.toFloat()
+                                    }
+                                    ch.consume()
+                                } else {
+                                    mode = 5
+                                }
+                            }
+                        }
+
+                        when (mode) {
+                            1 -> {
+                                var prevY = downPos.y
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) break
+                                    val dragAmount = ch.position.y - prevY
+                                    prevY = ch.position.y
+                                    ch.consume()
+                                    vDragAccum -= dragAmount
+                                    val h = size.height.toFloat().coerceAtLeast(400f)
+                                    val next = (vStartVal + (vDragAccum / (h * 0.65f))).coerceIn(0f, 1f)
+                                    if (vIsLeft) {
+                                        val b = next.coerceIn(0.03f, 1f)
+                                        val lp = window.attributes
+                                        lp.screenBrightness = b
+                                        window.attributes = lp
+                                        uiGestureType = "brightness"
+                                        uiGestureValue = b
+                                    } else {
+                                        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                                        val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        val targetVol = kotlin.math.round(next * maxV).toInt().coerceIn(0, maxV)
+                                        am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        uiGestureType = "volume"
+                                        uiGestureValue = targetVol.toFloat() / maxV.toFloat()
+                                    }
+                                    uiGestureSeq++
+                                }
+                            }
+                            2 -> {
+                                try {
+                                    val spanMs = minOf(hDurationMs, 180_000L).coerceAtLeast(30_000L)
+                                    val widthPx = size.width.toFloat().coerceAtLeast(300f)
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        val totalDx = ch.position.x - downPos.x
+                                        val deltaMs = ((totalDx / widthPx) * spanMs).toLong()
+                                        val nextTarget = (hStartPosMs + deltaMs).coerceIn(0L, hDurationMs)
+                                        hCurrentTargetMs = nextTarget
+                                        uiScrubTargetMs = nextTarget
+                                        uiHorizontalScrubDeltaMs = nextTarget - hStartPosMs
+                                    }
+                                    val commitTarget = hCurrentTargetMs
+                                    uiHorizontalScrubVisible = false
+                                    performSeekToPositionMs(commitTarget)
+                                } finally {
+                                    uiHorizontalScrubVisible = false
+                                    uiHorizontalScrubDeltaMs = 0L
+                                    uiIsScrubbing = false
+                                    uiScrubTargetMs = -1L
+                                }
+                            }
+                            3 -> {
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val anyPressed = ev.changes.any { it.pressed }
+                                        ev.changes.forEach { it.consume() }
+                                        if (!anyPressed) break
+                                    }
+                                } finally {
+                                    deactivateLongPress2xSpeed()
+                                }
+                            }
+                            4 -> {
+                                val now = System.currentTimeMillis()
+                                if (isLive) {
+                                    uiControlsVisible = !uiControlsVisible
+                                } else {
+                                    val tapDist = hypot((upPos.x - lastTapPos.x).toDouble(), (upPos.y - lastTapPos.y).toDouble())
+                                    if (lastTapUpAtMs > 0L && (now - lastTapUpAtMs) <= doubleTapTimeoutMs && tapDist <= 90.dp.toPx()) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        lastTapUpAtMs = 0L
+                                        val width = size.width.toFloat().coerceAtLeast(1f)
+                                        val isForward = upPos.x >= width * 0.5f
+                                        performSeekDelta(isForward, stepSeconds)
+                                    } else {
+                                        lastTapUpAtMs = now
+                                        lastTapPos = upPos
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = gestureScope.launch {
+                                            delay(doubleTapTimeoutMs)
+                                            uiControlsVisible = !uiControlsVisible
+                                            lastTapUpAtMs = 0L
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    if (ev.changes.none { it.pressed }) break
+                                }
+                            }
+                        }
+                    }
                 }
         ) {
             // Subtle top + bottom scrims when controls visible
@@ -2520,6 +2728,125 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
 
+            // Top-center Long-Press 2.0x Speed Pill HUD
+            AnimatedVisibility(
+                visible = uiLongPress2xActive && !uiLocked && !isLive && uiErrorMsg == null,
+                enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.90f, animationSpec = tween(140)),
+                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f, animationSpec = tween(150)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .padding(top = 14.dp)
+            ) {
+                val speedPulse by rememberInfiniteTransition(label = "speed2xPulse").animateFloat(
+                    initialValue = 0.55f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "speed2xAlpha"
+                )
+                Box(
+                    modifier = Modifier.frostedGlass(
+                        shape = RoundedCornerShape(50),
+                        baseTint = PlayerGlassColors.GlassElevated,
+                        sheenTopAlpha = 0.16f,
+                        borderAlpha = 0.34f,
+                        highlighted = true
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FastForward,
+                            contentDescription = "2.0x Speed",
+                            tint = Color.White.copy(alpha = speedPulse),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "2.0x Speed",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+
+            // Center Horizontal Timeline Swipe Scrub Preview Pill
+            AnimatedVisibility(
+                visible = uiHorizontalScrubVisible && uiScrubTargetMs >= 0L && !uiLocked && !isLive && uiErrorMsg == null,
+                enter = fadeIn(tween(100)) + scaleIn(initialScale = 0.92f, animationSpec = tween(120)),
+                exit = fadeOut(tween(140)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = 16.dp)
+            ) {
+                val scrubDur = maxOf(uiDurationMs, knownStreamDurationMs).coerceAtLeast(1L)
+                val scrubTarget = uiScrubTargetMs.coerceIn(0L, scrubDur)
+                val deltaSec = uiHorizontalScrubDeltaMs / 1000L
+                val deltaSign = if (deltaSec >= 0L) "+" else "-"
+                val deltaAbs = abs(deltaSec)
+                val deltaFormatted = String.format(Locale.US, "%s%02d:%02d", deltaSign, deltaAbs / 60L, deltaAbs % 60L)
+                Box(
+                    modifier = Modifier.frostedGlass(
+                        shape = RoundedCornerShape(20.dp),
+                        baseTint = PlayerGlassColors.GlassElevated,
+                        sheenTopAlpha = 0.14f,
+                        borderAlpha = 0.28f,
+                        highlighted = true
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = formatPlayerTime(scrubTarget),
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = "/ ${formatPlayerTime(scrubDur)}",
+                                color = PlayerGlassColors.TextSecondary,
+                                fontSize = 12.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (scrubTarget.toFloat() / scrubDur.toFloat()).coerceIn(0f, 1f) },
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.22f),
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .width(150.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                        Text(
+                            text = deltaFormatted,
+                            color = Color(0xFFD6DCE8),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+
             // Top & Bottom Icon-Only Smoked Glass Controls
             AnimatedVisibility(
                 visible = uiControlsVisible && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
@@ -2618,6 +2945,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             size = 40.dp,
                             iconSize = 18.dp,
                             onClick = {
+                                deactivateLongPress2xSpeed()
                                 uiLocked = true
                                 uiUnlockHintVisible = true
                                 uiControlsVisible = false
@@ -2727,7 +3055,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                 )
                             }
                         } else {
-                            val duration = uiDurationMs.coerceAtLeast(0L)
+                            val duration = maxOf(uiDurationMs, knownStreamDurationMs).coerceAtLeast(0L)
                             val canSeek = duration > 0L
                             val livePos = if (canSeek) uiCurrentPosMs.coerceIn(0L, duration) else uiCurrentPosMs.coerceAtLeast(0L)
                             val displayTimeMs = if (uiIsScrubbing && uiScrubTargetMs >= 0L && canSeek) {
@@ -2763,21 +3091,22 @@ class NativePlayerActivity : AppCompatActivity() {
                                 Slider(
                                     value = sliderVal,
                                     enabled = canSeek,
+                                    interactionSource = sliderInteractionSource,
                                     onValueChange = { f ->
-                                        val dur = effectiveSeekDurationMs()
+                                        val dur = maxOf(effectiveSeekDurationMs(), duration)
                                         if (dur > 0L) {
                                             uiIsScrubbing = true
                                             uiScrubTargetMs = (f * dur).toLong().coerceIn(0L, dur)
                                         }
                                     },
                                     onValueChangeFinished = {
-                                        val dur = effectiveSeekDurationMs()
+                                        val dur = maxOf(effectiveSeekDurationMs(), duration)
                                         val targetMs = if (uiScrubTargetMs >= 0L) uiScrubTargetMs else uiCurrentPosMs
-                                        uiIsScrubbing = false
-                                        uiScrubTargetMs = -1L
                                         if (dur > 0L) {
                                             performSeekToPositionMs(targetMs)
                                         }
+                                        uiIsScrubbing = false
+                                        uiScrubTargetMs = -1L
                                     },
                                     colors = SliderDefaults.colors(
                                         thumbColor = Color.White,
@@ -5080,8 +5409,11 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        exo.setSeekParameters(SeekParameters.EXACT)
+        exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         exo.seekTo(targetPos)
+        if (exo.playbackState == Player.STATE_IDLE) {
+            exo.prepare()
+        }
     }
 
     private fun performSeekDelta(isForward: Boolean, stepSec: Int) {
@@ -5099,11 +5431,7 @@ class NativePlayerActivity : AppCompatActivity() {
             uiLeftSeekSeq++
         }
 
-        val basePos = if (System.currentTimeMillis() < seekSettlingUntilMs && activeSeekPendingMs >= 0L) {
-            activeSeekPendingMs
-        } else {
-            maxOf(currentPlaybackPositionMs(), uiCurrentPosMs)
-        }
+        val basePos = captureGestureSeekBasePosMs()
         val dur = effectiveSeekDurationMs()
         val targetPos = (basePos + dir * stepSec * 1000L).let { pos ->
             if (dur > 0L) pos.coerceIn(0L, dur) else pos.coerceAtLeast(0L)
@@ -5398,6 +5726,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
         sharedExtractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
@@ -5458,6 +5787,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 reason: Int
             ) {
                 if (isLive) return
+                if (reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
                 val landedPos = remuxBaseOffsetMs + newPosition.positionMs.coerceAtLeast(0L)
                 if (activeSeekPendingMs >= 4_000L && landedPos < 2_000L &&
                     (System.currentTimeMillis() - lastSeekInvocationAtMs) < 12_000L
@@ -5541,9 +5871,16 @@ class NativePlayerActivity : AppCompatActivity() {
                         if (pendingSeek >= 1_000L && actualPos < 2_000L && !isLive && !exo.isCurrentMediaItemSeekable) {
                             if (performServerRemuxSeek(pendingSeek)) return
                         }
-                        if (pendingSeek < 0L || abs(actualPos - pendingSeek) <= 4_500L) {
+                        val seekSettled = pendingSeek < 0L ||
+                            abs(actualPos - pendingSeek) <= 2_500L ||
+                            (abs(actualPos - pendingSeek) <= 8_500L && System.currentTimeMillis() >= seekSettlingUntilMs)
+                        if (seekSettled) {
                             activeSeekPendingMs = -1L
                             explicitSwitchResumePosMs = -1L
+                        }
+                        val effectiveSpeed = if (uiLongPress2xActive && !isLive && !uiLocked) 2.0f else uiSpeed
+                        if (abs(exo.playbackParameters.speed - effectiveSpeed) > 0.01f) {
+                            exo.setPlaybackParameters(PlaybackParameters(effectiveSpeed))
                         }
                         hasPlayedCurrentServer = true
                         inPlaceReconnectCount = 0
@@ -5554,7 +5891,10 @@ class NativePlayerActivity : AppCompatActivity() {
                         uiP2pVisible = false
                         uiErrorMsg = null
                         applySubtitleStyle()
-                        captureWorkingProviderAndMoment(posOverrideMs = actualPos, triggerMomentDownload = true)
+                        captureWorkingProviderAndMoment(
+                            posOverrideMs = if (pendingSeek >= 0L) pendingSeek else actualPos,
+                            triggerMomentDownload = true
+                        )
                         if (!fallbacksWarmedUp) {
                             fallbacksWarmedUp = true
                             warmUpFallbackCandidates()
@@ -6976,6 +7316,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        deactivateLongPress2xSpeed()
         uiHandler.removeCallbacks(progressTicker)
         saveCurrentProgress()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) {
@@ -7145,6 +7486,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        deactivateLongPress2xSpeed()
         providerDiscoveryJob?.cancel()
         liveMirrorDiscoveryJob?.cancel()
         lazyResolveJob?.cancel()
