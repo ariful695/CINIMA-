@@ -1023,6 +1023,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const [currentTime, setCurrentTime] = useState(initialResolvedResume);
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
   const seekPreviewTimeRef = useRef<number | null>(null);
+  const isScrubActiveRef = useRef(false);
+  const pendingUserSeekRef = useRef<{ target: number; startedAt: number } | null>(null);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
 
@@ -2308,6 +2310,14 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const getAbsolutePlaybackPosition = useCallback((): number => {
     const rawTime = videoRef.current?.currentTime || 0;
     const absCur = seekOffsetSecondsRef.current + rawTime;
+    const pendingUser = pendingUserSeekRef.current;
+    if (
+      pendingUser &&
+      Date.now() - pendingUser.startedAt < 4500 &&
+      (videoRef.current?.seeking || Math.abs(absCur - pendingUser.target) > 4)
+    ) {
+      return pendingUser.target;
+    }
     if (
       pendingResumeTargetRef.current > 3 &&
       seekOffsetSecondsRef.current === 0 &&
@@ -4263,6 +4273,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       resumePositionRef.current = target;
       pendingResumeTargetRef.current = 0;
       resumeSeekAttemptsRef.current = 0;
+      pendingUserSeekRef.current = { target, startedAt: Date.now() };
       setResumedNoticeTime(null);
 
       if (isServerRemuxUrl(activeSource?.url) && activeSource) {
@@ -5139,6 +5150,27 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             }}
             onSeeked={(e) => {
               const absCur = seekOffsetSecondsRef.current + (e.currentTarget.currentTime || 0);
+              const pendingUser = pendingUserSeekRef.current;
+              if (pendingUser) {
+                if (Math.abs(absCur - pendingUser.target) <= 4) {
+                  pendingUserSeekRef.current = null;
+                } else if (
+                  !isLive &&
+                  pendingUser.target > 12 &&
+                  absCur <= 12 &&
+                  !isServerRemuxUrl(activeSource?.url) &&
+                  activeSource &&
+                  activeSource.format !== 'hls' &&
+                  activeSource.format !== 'dash'
+                ) {
+                  const rescueTarget = pendingUser.target;
+                  pendingUserSeekRef.current = { target: rescueTarget, startedAt: Date.now() };
+                  resumePositionRef.current = rescueTarget;
+                  if (tryAutoRemuxUpgrade(activeSource)) {
+                    return;
+                  }
+                }
+              }
               if (
                 pendingResumeTargetRef.current > 3 &&
                 Math.abs(absCur - pendingResumeTargetRef.current) <= 4
@@ -5276,8 +5308,21 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 }
               }
 
-              // Protect saved resume timestamp against initial 0:00 timeupdate events before seek completes
-              if (
+              const pendingUser = pendingUserSeekRef.current;
+              const waitingForUserSeek =
+                !isLive &&
+                pendingUser !== null &&
+                Date.now() - pendingUser.startedAt < 4500 &&
+                (video.seeking || Math.abs(computedCurrent - pendingUser.target) > 4);
+
+              if (pendingUser && !waitingForUserSeek && Math.abs(computedCurrent - pendingUser.target) <= 4) {
+                pendingUserSeekRef.current = null;
+              }
+
+              // Protect saved resume or explicit user scrub timestamp against stale 0:00 / 0:10 timeupdate events before seek completes
+              if (waitingForUserSeek) {
+                resumePositionRef.current = pendingUser.target;
+              } else if (
                 !isLive &&
                 pendingResumeTargetRef.current > 3 &&
                 seekOffsetSecondsRef.current === 0
@@ -5308,7 +5353,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               if (now - lastUiTimeUpdateRef.current >= 250) {
                 lastUiTimeUpdateRef.current = now;
                 setIsBuffering(false);
-                if (seekPreviewTimeRef.current === null) {
+                if (seekPreviewTimeRef.current === null && !waitingForUserSeek) {
                   setCurrentTime(computedCurrent);
                 }
                 if (video.buffered.length > 0) {
@@ -5958,13 +6003,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     step={0.5}
                     value={Math.min(displayTime, sliderMax)}
                     aria-label="Seek timeline"
+                    onPointerDown={() => {
+                      isScrubActiveRef.current = true;
+                    }}
+                    onTouchStart={() => {
+                      isScrubActiveRef.current = true;
+                    }}
+                    onMouseDown={() => {
+                      isScrubActiveRef.current = true;
+                    }}
                     onChange={(e) => {
+                      isScrubActiveRef.current = true;
                       const next = Number(e.target.value);
                       seekPreviewTimeRef.current = next;
                       setSeekPreviewTime(next);
                       setCurrentTime(next);
                     }}
                     onPointerUp={(e) => {
+                      if (!isScrubActiveRef.current && seekPreviewTimeRef.current === null) return;
+                      isScrubActiveRef.current = false;
                       const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
                       seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
@@ -5974,6 +6031,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                       wakeControls();
                     }}
                     onPointerCancel={() => {
+                      if (!isScrubActiveRef.current && seekPreviewTimeRef.current === null) return;
+                      isScrubActiveRef.current = false;
                       const target = seekPreviewTimeRef.current;
                       seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
@@ -5982,6 +6041,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                       }
                     }}
                     onTouchEnd={(e) => {
+                      if (!isScrubActiveRef.current && seekPreviewTimeRef.current === null) return;
+                      isScrubActiveRef.current = false;
                       const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
                       seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
@@ -5991,6 +6052,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                       wakeControls();
                     }}
                     onTouchCancel={() => {
+                      if (!isScrubActiveRef.current && seekPreviewTimeRef.current === null) return;
+                      isScrubActiveRef.current = false;
                       const target = seekPreviewTimeRef.current;
                       seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
@@ -5999,6 +6062,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                       }
                     }}
                     onMouseUp={(e) => {
+                      if (!isScrubActiveRef.current && seekPreviewTimeRef.current === null) return;
+                      isScrubActiveRef.current = false;
                       const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
                       seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
@@ -6009,6 +6074,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     }}
                     onKeyUp={(e) => {
                       const target = seekPreviewTimeRef.current ?? Number(e.currentTarget.value);
+                      isScrubActiveRef.current = false;
                       seekPreviewTimeRef.current = null;
                       setSeekPreviewTime(null);
                       if (Number.isFinite(target)) {

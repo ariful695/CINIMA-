@@ -1374,6 +1374,11 @@ private fun AvoPlayNativeApp(
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
+                    },
+                    onPauseBackgroundMusic = {
+                        if (musicController.isPlaying) {
+                            musicController.togglePlayPause()
+                        }
                     }
                 )
             }

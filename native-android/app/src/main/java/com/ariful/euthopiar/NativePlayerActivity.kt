@@ -541,12 +541,22 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun captureGestureSeekBasePosMs(): Long {
         if (isLive) return 0L
+        if (uiIsScrubbing && uiScrubTargetMs >= 0L) {
+            return uiScrubTargetMs.coerceAtLeast(0L)
+        }
         val now = System.currentTimeMillis()
         if (activeSeekPendingMs >= 0L && (now < seekSettlingUntilMs || (now - lastSeekInvocationAtMs) < 12_000L)) {
             return activeSeekPendingMs.coerceAtLeast(0L)
         }
+        val exo = player
         val livePos = currentPlaybackPositionMs()
-        return if (livePos > 0L) livePos else uiCurrentPosMs.coerceAtLeast(0L)
+        if (exo != null && exo.playbackState == Player.STATE_READY && livePos > 0L) {
+            if (livePos < 2_000L && lastKnownPlaybackPosMs >= 4_000L && (now - lastSeekInvocationAtMs) < 4_500L) {
+                return maxOf(uiCurrentPosMs, lastKnownPlaybackPosMs).coerceAtLeast(0L)
+            }
+            return livePos
+        }
+        return maxOf(livePos, uiCurrentPosMs, lastKnownPlaybackPosMs, startPosMs).coerceAtLeast(0L)
     }
 
     private fun activateLongPress2xSpeed() {
@@ -587,7 +597,7 @@ class NativePlayerActivity : AppCompatActivity() {
             val preserved = capturePreservedPositionMs()
             if (preserved > 0L) startPosMs = preserved
             if (!isLive && !active.isCurrentMediaItemSeekable && activeSeekPendingMs >= 4_000L && !activeUrl.contains("remux=1", true)) {
-                if (performServerRemuxSeek(preserved)) return@Runnable
+                if (performServerRemuxSeek(preserved, allowSeekRescue = true)) return@Runnable
             }
             // If this provider already played frames cleanly, reconnect the SAME provider in-place before switching
             if (!isLive && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
@@ -616,8 +626,23 @@ class NativePlayerActivity : AppCompatActivity() {
                     if (pending >= 0L) {
                         val diff = abs(livePos - pending)
                         val seekElapsed = (now - lastSeekInvocationAtMs).coerceAtLeast(0L)
-                        val landedClose = diff <= 2_500L || (diff <= 8_500L && now >= seekSettlingUntilMs && active.playbackState != Player.STATE_BUFFERING)
-                        if (landedClose || seekElapsed >= 12_000L) {
+                        val snappedBackToOrigin = pending >= 4_000L && livePos < 1_500L
+                        val landedClose = !snappedBackToOrigin && (
+                            diff <= 1_800L ||
+                                (diff <= 4_500L && now >= seekSettlingUntilMs && active.playbackState == Player.STATE_READY)
+                            )
+                        if (landedClose) {
+                            activeSeekPendingMs = -1L
+                            lastKnownPlaybackPosMs = livePos
+                        } else if (snappedBackToOrigin &&
+                            seekElapsed >= 1_800L &&
+                            active.playbackState == Player.STATE_READY &&
+                            !currentActiveUrl().contains("remux=1", true) &&
+                            performServerRemuxSeek(pending, allowSeekRescue = true)
+                        ) {
+                            uiHandler.postDelayed(this, 350L)
+                            return
+                        } else if (seekElapsed >= 12_000L) {
                             activeSeekPendingMs = -1L
                             if (livePos > 0L || pending < 2_000L) {
                                 lastKnownPlaybackPosMs = livePos
@@ -3101,7 +3126,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     },
                                     onValueChangeFinished = {
                                         val dur = maxOf(effectiveSeekDurationMs(), duration)
-                                        val targetMs = if (uiScrubTargetMs >= 0L) uiScrubTargetMs else uiCurrentPosMs
+                                        val targetMs = if (uiScrubTargetMs >= 0L) uiScrubTargetMs else displayTimeMs
                                         if (dur > 0L) {
                                             performSeekToPositionMs(targetMs)
                                         }
@@ -3116,7 +3141,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = formatPlayerTime(uiDurationMs),
+                                    text = formatPlayerTime(duration),
                                     color = PlayerGlassColors.TextSecondary,
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -5308,8 +5333,8 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildProxyRemuxUrlWithSeek(rawUrl: String, seekSec: Long): String? {
-        if (prefs.isZeroBackendMode()) return null
+    private fun buildProxyRemuxUrlWithSeek(rawUrl: String, seekSec: Long, allowSeekRescue: Boolean = false): String? {
+        if (prefs.isZeroBackendMode() && !allowSeekRescue) return null
         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
         val serverBase = prefs.getServerBaseUrl().trimEnd('/')
         if (!cleanUrl.startsWith("http", true) || serverBase.isBlank()) return null
@@ -5367,12 +5392,12 @@ class NativePlayerActivity : AppCompatActivity() {
         return proxyBuilder.build().toString()
     }
 
-    private fun performServerRemuxSeek(targetPosMs: Long): Boolean {
+    private fun performServerRemuxSeek(targetPosMs: Long, allowSeekRescue: Boolean = false): Boolean {
         if (isLive) return false
         val dur = effectiveSeekDurationMs()
         val clamped = if (dur > 0L) targetPosMs.coerceIn(0L, dur) else targetPosMs.coerceAtLeast(0L)
         val seekSec = (clamped / 1000L).coerceAtLeast(0L)
-        val seekUrl = buildProxyRemuxUrlWithSeek(currentActiveUrl(), seekSec) ?: return false
+        val seekUrl = buildProxyRemuxUrlWithSeek(currentActiveUrl(), seekSec, allowSeekRescue = allowSeekRescue) ?: return false
 
         remuxBaseOffsetMs = seekSec * 1000L
         startPosMs = clamped
@@ -5380,7 +5405,7 @@ class NativePlayerActivity : AppCompatActivity() {
         activeSeekPendingMs = clamped
         pendingInitialResumeMs = 0L
         lastSeekInvocationAtMs = System.currentTimeMillis()
-        seekSettlingUntilMs = System.currentTimeMillis() + 2_500L
+        seekSettlingUntilMs = System.currentTimeMillis() + 3_500L
         uiCurrentPosMs = clamped
         proxyRelayAttempted = true
         forcedMimeOverride = MimeTypes.VIDEO_MP4
@@ -5396,7 +5421,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val targetPos = if (dur > 0L) targetPosRaw.coerceIn(0L, dur) else targetPosRaw.coerceAtLeast(0L)
 
         lastSeekInvocationAtMs = System.currentTimeMillis()
-        seekSettlingUntilMs = System.currentTimeMillis() + 2_200L
+        seekSettlingUntilMs = System.currentTimeMillis() + 3_500L
         activeSeekPendingMs = targetPos
         lastKnownPlaybackPosMs = targetPos
         startPosMs = targetPos
@@ -5405,11 +5430,12 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val isRemux = currentActiveUrl().contains("remux=1", true)
         val unseekablePrepared = exo.playbackState != Player.STATE_IDLE && !exo.isCurrentMediaItemSeekable
-        if ((isRemux || unseekablePrepared) && performServerRemuxSeek(targetPos)) {
+        if ((isRemux || unseekablePrepared) && performServerRemuxSeek(targetPos, allowSeekRescue = unseekablePrepared)) {
             return
         }
 
-        exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+        // Exact seek prevents sparse 10s-keyframe movies (e.g. MKV/WebRip) from snapping seeks backward to 00:00 or 00:10
+        exo.setSeekParameters(SeekParameters.EXACT)
         exo.seekTo(targetPos)
         if (exo.playbackState == Player.STATE_IDLE) {
             exo.prepare()
@@ -5759,7 +5785,7 @@ class NativePlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setSeekParameters(SeekParameters.EXACT)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .build()
@@ -5793,7 +5819,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     (System.currentTimeMillis() - lastSeekInvocationAtMs) < 12_000L
                 ) {
                     val target = activeSeekPendingMs
-                    if (!currentActiveUrl().contains("remux=1", true) && performServerRemuxSeek(target)) {
+                    if (!currentActiveUrl().contains("remux=1", true) && performServerRemuxSeek(target, allowSeekRescue = true)) {
                         return
                     }
                 }
@@ -5855,12 +5881,12 @@ class NativePlayerActivity : AppCompatActivity() {
                             pendingInitialResumeMs = 0L
                             if (!isLive && abs(actualPos - expectedResume) > 2_500L) {
                                 if (!exo.isCurrentMediaItemSeekable) {
-                                    if (performServerRemuxSeek(expectedResume)) return
+                                    if (performServerRemuxSeek(expectedResume, allowSeekRescue = true)) return
                                 } else {
                                     activeSeekPendingMs = expectedResume
                                     lastSeekInvocationAtMs = System.currentTimeMillis()
-                                    seekSettlingUntilMs = System.currentTimeMillis() + 2_500L
-                                    exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                    seekSettlingUntilMs = System.currentTimeMillis() + 3_500L
+                                    exo.setSeekParameters(SeekParameters.EXACT)
                                     exo.seekTo(expectedResume)
                                 }
                             } else {
@@ -5868,12 +5894,19 @@ class NativePlayerActivity : AppCompatActivity() {
                             }
                         }
                         val pendingSeek = activeSeekPendingMs
-                        if (pendingSeek >= 1_000L && actualPos < 2_000L && !isLive && !exo.isCurrentMediaItemSeekable) {
-                            if (performServerRemuxSeek(pendingSeek)) return
+                        if (pendingSeek >= 4_000L && actualPos < 2_000L && !isLive &&
+                            (!exo.isCurrentMediaItemSeekable || (System.currentTimeMillis() - lastSeekInvocationAtMs) > 1_200L)
+                        ) {
+                            if (!currentActiveUrl().contains("remux=1", true) &&
+                                performServerRemuxSeek(pendingSeek, allowSeekRescue = true)
+                            ) return
                         }
                         val seekSettled = pendingSeek < 0L ||
-                            abs(actualPos - pendingSeek) <= 2_500L ||
-                            (abs(actualPos - pendingSeek) <= 8_500L && System.currentTimeMillis() >= seekSettlingUntilMs)
+                            (
+                                !(pendingSeek >= 4_000L && actualPos < 1_500L) &&
+                                    (abs(actualPos - pendingSeek) <= 1_800L ||
+                                        (abs(actualPos - pendingSeek) <= 4_500L && System.currentTimeMillis() >= seekSettlingUntilMs))
+                            )
                         if (seekSettled) {
                             activeSeekPendingMs = -1L
                             explicitSwitchResumePosMs = -1L
@@ -6773,7 +6806,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             val mediaSource = sourceFactory?.createMediaSource(mediaItem)
-            exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            exo.setSeekParameters(SeekParameters.EXACT)
             if (mediaSource != null) {
                 if (safeStartPos > 0L) {
                     exo.setMediaSource(mediaSource, safeStartPos)

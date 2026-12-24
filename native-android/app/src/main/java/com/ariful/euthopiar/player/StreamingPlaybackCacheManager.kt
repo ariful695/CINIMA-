@@ -301,7 +301,16 @@ object StreamingPlaybackCacheManager {
         override fun getResponseHeaders(): Map<String, List<String>> {
             if (upstreamOpened) return upstream.responseHeaders
             val total = activeEntry?.totalLength ?: return emptyMap()
-            return mapOf("Content-Length" to listOf(total.toString()))
+            val pos = currentSpec?.position?.coerceAtLeast(0L) ?: 0L
+            val headers = LinkedHashMap<String, List<String>>(4)
+            headers["Accept-Ranges"] = listOf("bytes")
+            val avail = (total - pos).coerceAtLeast(0L)
+            headers["Content-Length"] = listOf((if (pos > 0L) avail else total).toString())
+            if (pos > 0L && total > 0L && pos < total) {
+                val rangeEnd = (total - 1L).coerceAtLeast(pos)
+                headers["Content-Range"] = listOf("bytes $pos-$rangeEnd/$total")
+            }
+            return headers
         }
 
         override fun close() {

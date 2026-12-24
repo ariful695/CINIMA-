@@ -92,59 +92,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Exact constants & curves ported from MetrolistGroup/Metrolist (shared/src/commonMain/.../lyrics/)
-private val LyPlusScrollEasing = CubicBezierEasing(0.41f, 0f, 0.12f, 0.99f)
+// Smooth zero-overshoot Metrolist deceleration curves & scroll constants
+private val SmoothMetrolistEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val LyPlusScrollEasing = SmoothMetrolistEasing
 private const val LYRICS_ANCHOR_RATIO = 0.44f
-private const val LYRICS_FORCED_SCROLL_MS = 500
-private const val MAX_STAGGER_STEPS = 12
-private const val LYRICS_DELAY_INCREMENT_MS = 38f
-private const val SPRING_ZETA_DEFAULT = 0.72f
+private const val LYRICS_FORCED_SCROLL_MS = 540
+private const val MAX_STAGGER_STEPS = 5
+private const val LYRICS_DELAY_INCREMENT_MS = 22f
 private const val MIN_WORD_ANIMATION_DURATION_MS = 100L
-private const val LYRICS_PROGRESSIVE_BLUR_MAX_DP = 7.5f
-private const val LINE_VISIBILITY_MS = 250
-
-/**
- * Exact underdamped spring curve from Metrolist's LyricsScrollAnimation.kt (LyPlusSpring).
- * Follows LyPlusScrollEasing up to peakMs, then settles smoothly via cosine tail.
- */
-private class LyPlusSpring(
-    private val peakMs: Float,
-    zeta: Float = SPRING_ZETA_DEFAULT,
-    settleRatio: Float = 1.5f
-) {
-    private val tailMs = peakMs * settleRatio
-    private val peakValue: Float
-    val totalMs: Float = peakMs + tailMs
-
-    init {
-        val peakS = (peakMs / 1000.0).coerceAtLeast(0.01)
-        val clampedZeta = zeta.coerceIn(0.3f, 0.97f).toDouble()
-        val omegaD = PI / peakS
-        val omega0 = omegaD / sqrt(1.0 - clampedZeta * clampedZeta)
-        val decayRate = clampedZeta * omega0
-        val dt = 1.0 / 120.0
-        var pv = 1.0
-        var t = 0.0
-        while (t <= peakS) {
-            pv = 1.0 - exp(-decayRate * t) * (cos(omegaD * t) + (decayRate / omegaD) * sin(omegaD * t))
-            t += dt
-        }
-        peakValue = pv.toFloat()
-    }
-
-    fun value(tMs: Float): Float = when {
-        tMs <= 0f -> 0f
-        tMs >= totalMs -> 1f
-        tMs < peakMs -> peakValue * LyPlusScrollEasing.transform(tMs / peakMs)
-        else -> {
-            val u = (tMs - peakMs) / tailMs
-            1f + (peakValue - 1f) * 0.5f * (1f + cos(PI.toFloat() * u))
-        }
-    }
-}
-
-private val DefaultScrollSpring = LyPlusSpring(peakMs = 400f, zeta = SPRING_ZETA_DEFAULT)
-private val DefaultScrollSpringEasing = Easing { f -> DefaultScrollSpring.value(f * DefaultScrollSpring.totalMs) }
+private const val LINE_VISIBILITY_MS = 260
 
 /**
  * Exact critically damped emphasis spring from Metrolist's words/Apple.kt.
@@ -232,7 +188,7 @@ private class LineLookState(initial: LineLook) {
     private var segment by mutableStateOf(Segment(initial, initial, 1, 1, Animatable(0f)))
 
     private fun fraction(clockMs: Float, durationMs: Int): Float =
-        FastOutSlowInEasing.transform((clockMs / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f))
+        SmoothMetrolistEasing.transform((clockMs / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f))
 
     private fun Segment.mix(a: Float, b: Float, durationMs: Int): Float =
         if (a == b) b else a + (b - a) * fraction(clock.value, durationMs)
@@ -378,7 +334,14 @@ fun MetrolistLyricsView(
             }
         } else {
             previousScrollIdx = targetIdx.toLong()
-            listState.animateScrollToItem(index = targetIdx, scrollOffset = 0)
+            val avgItemHeight = layoutInfo.visibleItemsInfo
+                .takeIf { it.isNotEmpty() }
+                ?.map { it.size }
+                ?.average()
+                ?.toFloat()
+                ?: (viewportH * 0.08f)
+            val approxCenterOffset = -((viewportH * LYRICS_ANCHOR_RATIO) - (avgItemHeight / 2f)).roundToInt()
+            listState.animateScrollToItem(index = targetIdx, scrollOffset = approxCenterOffset)
             val settledInfo = listState.layoutInfo
             val settledViewportH = settledInfo.viewportSize.height
             val settledItem = settledInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
@@ -386,10 +349,10 @@ fun MetrolistLyricsView(
                 val itemCenterScreenY =
                     settledItem.offset - settledInfo.viewportStartOffset + (settledItem.size / 2f)
                 val deltaPx = itemCenterScreenY - (settledViewportH * LYRICS_ANCHOR_RATIO)
-                if (abs(deltaPx) > 2f) {
+                if (abs(deltaPx) > 4f) {
                     listState.animateScrollBy(
                         value = deltaPx,
-                        animationSpec = tween(durationMillis = 320, easing = LyPlusScrollEasing)
+                        animationSpec = tween(durationMillis = 280, easing = SmoothMetrolistEasing)
                     )
                 }
             }
@@ -746,52 +709,25 @@ private fun SyncedLyricRow(
         scale = targetScale
     )
     val lineLook = remember(line.timeMs, line.text) { LineLookState(lineLookTarget) }
-    val alphaDurationMs = 750 + staggerDelayMs
-    val scaleDurationMs = 800 + staggerDelayMs * 2
+    val alphaDurationMs = 400 + staggerDelayMs
+    val scaleDurationMs = 460 + staggerDelayMs
     LaunchedEffect(lineLookTarget) {
         lineLook.animateTo(lineLookTarget, alphaDurationMs, scaleDurationMs)
     }
 
-    // Subtle cascade follow-through tuned so it never fights animateScrollBy
-    val waveOffsetPx = remember(line.timeMs, line.text) { Animatable(0f) }
-    val waveAmplitudePx = with(density) { 4.dp.toPx() }
-    LaunchedEffect(scrollWaveSeq) {
-        if (scrollWaveSeq <= 0L) {
-            waveOffsetPx.snapTo(0f)
-            return@LaunchedEffect
-        }
-        if (userScrolledAway || staggerSteps <= 0 || distanceFromActive > 6) return@LaunchedEffect
-        val dir = if (scrollWaveDirectionDown) 1f else -1f
-        val startOffset = dir * (waveAmplitudePx * (staggerSteps.coerceAtMost(4) / 4f))
-        waveOffsetPx.animateTo(
-            targetValue = startOffset,
-            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
-        )
-        waveOffsetPx.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(
-                durationMillis = 420,
-                delayMillis = (staggerDelayMs * 0.35f).roundToInt(),
-                easing = LyPlusScrollEasing
-            )
-        )
-    }
-
-    // Active line lift & horizontal slide (Metrolist Apple mode uses subtle lift)
-    val activeLiftAnim = remember(line.timeMs, line.text) {
-        Animatable(if (isActive && animationMode == LyricsAnimationMode.APPLE) 1f else 0f)
+    // Smooth horizontal slide only when SLIDE animation mode is selected (no vertical bounce)
+    val slideAnim = remember(line.timeMs, line.text) {
+        Animatable(if (isActive && animationMode == LyricsAnimationMode.SLIDE) 1f else 0f)
     }
     LaunchedEffect(isActive, animationMode) {
-        activeLiftAnim.animateTo(
-            targetValue = if (isActive && animationMode == LyricsAnimationMode.APPLE) 1f else 0f,
-            animationSpec = tween(durationMillis = 460, easing = LyPlusScrollEasing)
+        slideAnim.animateTo(
+            targetValue = if (isActive && animationMode == LyricsAnimationMode.SLIDE) 1f else 0f,
+            animationSpec = tween(durationMillis = 420, easing = SmoothMetrolistEasing)
         )
     }
-    val liftPx = with(density) { (-2.5f).dp.toPx() } * activeLiftAnim.value
-
     val slideXPx = with(density) {
-        if (isActive && animationMode == LyricsAnimationMode.SLIDE) 3.dp.toPx() else 0f
-    } * activeLiftAnim.value
+        if (animationMode == LyricsAnimationMode.SLIDE) 3.dp.toPx() * slideAnim.value else 0f
+    }
 
     // Progressive vertical blur on Android 12+ capped smoothly for 60/120fps stability
     val blurRadiusDp = remember(isActive, distanceFromActive, userScrolledAway, isBg) {
@@ -827,22 +763,7 @@ private fun SyncedLyricRow(
         }
     }
 
-    // Active word critically damped emphasis pulse for whole-line micro-breathe
-    val wordPulseBoost = if (useWordSync && animationMode == LyricsAnimationMode.APPLE) {
-        val activeWord = line.words.firstOrNull { w ->
-            val end = w.endTimeMs?.takeIf { it > w.timeMs } ?: (w.timeMs + 420L)
-            framePosMs in w.timeMs..end
-        }
-        if (activeWord != null) {
-            val durSec = ((activeWord.endTimeMs ?: (activeWord.timeMs + 420L)) - activeWord.timeMs)
-                .coerceAtLeast(MIN_WORD_ANIMATION_DURATION_MS) / 1000f
-            val tSec = ((framePosMs - activeWord.timeMs) / 1000f).coerceAtLeast(0f)
-            val sp = emphasisSpring(tSec, durSec.coerceAtMost(3f))
-            val pulse = sp * (1f - emphasisSpring(tSec - (durSec * 0.45f), durSec.coerceAtMost(3f)))
-            (pulse * 0.018f).coerceIn(0f, 0.022f)
-        } else 0f
-    } else 0f
-    val currentScale = lineLook.scale + wordPulseBoost
+    val currentScale = lineLook.scale
 
     val baseGlowStrength = when {
         !isActive || isBg -> 0f
@@ -877,7 +798,7 @@ private fun SyncedLyricRow(
                 alpha = lineLook.alpha.coerceIn(0f, 1f)
                 scaleX = currentScale
                 scaleY = currentScale
-                translationY = waveOffsetPx.value + liftPx
+                translationY = 0f
                 translationX = slideXPx
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                 clip = false
@@ -928,7 +849,7 @@ private fun SyncedLyricRow(
                             addStyle(
                                 SpanStyle(
                                     color = charColor,
-                                    fontWeight = if (localSp > 0.18f) FontWeight.ExtraBold else FontWeight.Bold,
+                                    fontWeight = FontWeight.Bold,
                                     shadow = charShadow
                                 ),
                                 start = start,
@@ -970,7 +891,7 @@ private fun SyncedLyricRow(
                         addStyle(
                             SpanStyle(
                                 color = tokenColor,
-                                fontWeight = if (p > 0.08f) FontWeight.ExtraBold else FontWeight.Bold,
+                                fontWeight = FontWeight.Bold,
                                 shadow = tokenShadow
                             ),
                             start = start,
@@ -1003,10 +924,10 @@ private fun SyncedLyricRow(
                     fontSize = if (isBg) 19.sp else 26.sp,
                     lineHeight = if (isBg) 27.sp else 35.sp,
                     fontFamily = FontFamily.SansSerif,
-                    fontWeight = if (isActive) FontWeight.ExtraBold else if (isBg) FontWeight.Medium else FontWeight.Bold,
+                    fontWeight = if (isBg) FontWeight.Medium else FontWeight.Bold,
                     fontStyle = if (isBg) FontStyle.Italic else FontStyle.Normal,
                     textAlign = TextAlign.Center,
-                    letterSpacing = if (joiningScript) 0.sp else if (isActive) (-0.3).sp else (-0.15).sp,
+                    letterSpacing = if (joiningScript) 0.sp else (-0.2).sp,
                     shadow = lineShadow
                 ),
                 modifier = Modifier.fillMaxWidth()

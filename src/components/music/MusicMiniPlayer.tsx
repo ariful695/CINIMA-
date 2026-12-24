@@ -14,13 +14,11 @@ function buildWavyArcPath(
   amplitude: number,
   phase: number,
   waveCount: number
-): { path: string; tipX: number; tipY: number } {
-  if (sweepRad <= 0.004) return { path: '', tipX: cx, tipY: cy - baseRadius };
+): string {
+  if (sweepRad <= 0.004) return '';
   const steps = Math.max(24, Math.ceil((sweepRad * 180) / Math.PI / 1.8));
-  const taperRad = Math.min(0.24, sweepRad * 0.3);
+  const taperRad = Math.min(0.2, sweepRad * 0.28);
   let d = '';
-  let tipX = cx;
-  let tipY = cy - baseRadius;
 
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -30,26 +28,14 @@ function buildWavyArcPath(
     const taper = taperRad > 0.001 ? Math.min(1, edgeDist / taperRad) : 1;
     const smoothTaper = taper * taper * (3 - 2 * taper);
 
-    // Expressive dual-harmonic wave: fluid liquid motion matching Metrolist
-    const wave =
-      Math.sin(waveCount * localAngle - phase) * 0.82 +
-      Math.sin(waveCount * 2 * localAngle + phase * 0.7) * 0.18;
+    const wave = Math.sin(waveCount * localAngle - phase);
     const r = baseRadius + amplitude * smoothTaper * wave;
     const x = cx + r * Math.cos(theta);
     const y = cy + r * Math.sin(theta);
 
-    if (i === 0) {
-      d += `M${x.toFixed(2)} ${y.toFixed(2)}`;
-    } else {
-      d += ` L${x.toFixed(2)} ${y.toFixed(2)}`;
-    }
-
-    if (i === steps) {
-      tipX = x;
-      tipY = y;
-    }
+    d += i === 0 ? `M${x.toFixed(2)} ${y.toFixed(2)}` : ` L${x.toFixed(2)} ${y.toFixed(2)}`;
   }
-  return { path: d, tipX, tipY };
+  return d;
 }
 
 function buildPlainArcPath(
@@ -72,6 +58,25 @@ function buildPlainArcPath(
   return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${radius} ${radius} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
 }
 
+function mixHexColor(hexA: string, hexB: string, ratioB: number): string {
+  const parse = (hex: string): [number, number, number] => {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return [48, 49, 59];
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  };
+  const [ar, ag, ab] = parse(hexA);
+  const [br, bg, bb] = parse(hexB);
+  const t = Math.max(0, Math.min(1, ratioB));
+  const r = Math.round(ar + (br - ar) * t);
+  const g = Math.round(ag + (bg - ag) * t);
+  const b = Math.round(ab + (bb - ab) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
 const CircularProgressArtwork: React.FC<{
   coverUrl: string;
   title: string;
@@ -83,21 +88,21 @@ const CircularProgressArtwork: React.FC<{
   const targetProgress =
     duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
 
-  const size = 52;
+  const size = 54;
   const cx = size / 2;
   const cy = size / 2;
-  const strokeWidth = 2.8;
-  const baseRadius = 22.2;
-  const maxAmplitude = 1.95;
-  const waveCount = 7.5;
+  const strokeWidth = 3.35;
+  const baseRadius = 23.2;
+  const baseWaveAmplitude = 1.65;
+  const playingWaveBoost = 0.25;
+  const waveCount = 9;
 
   const activePathRef = useRef<SVGPathElement | null>(null);
   const trackPathRef = useRef<SVGPathElement | null>(null);
-  const tipCircleRef = useRef<SVGCircleElement | null>(null);
   const targetProgressRef = useRef(targetProgress);
   const isPlayingRef = useRef(isPlaying);
   const phaseRef = useRef(0);
-  const displayAmpRef = useRef(isPlaying ? maxAmplitude : 0);
+  const displayBoostRef = useRef(isPlaying ? 1 : 0);
   const displayProgressRef = useRef(targetProgress);
   const rafIdRef = useRef<number>(0);
   const lastTsRef = useRef<number>(0);
@@ -108,82 +113,69 @@ const CircularProgressArtwork: React.FC<{
   useEffect(() => {
     lastTsRef.current = performance.now();
 
+    const drawPaths = (prog: number, boost: number, phase: number) => {
+      const startAngle = -Math.PI / 2;
+      const sweepRad = prog * Math.PI * 2;
+      const gapRad = 0.22;
+      const amp = baseWaveAmplitude + playingWaveBoost * boost;
+
+      if (trackPathRef.current) {
+        if (prog <= 0.008) {
+          trackPathRef.current.setAttribute(
+            'd',
+            buildPlainArcPath(cx, cy, baseRadius, startAngle + 0.07, Math.PI * 2 - 0.14)
+          );
+        } else if (prog >= 0.94) {
+          trackPathRef.current.setAttribute('d', '');
+        } else {
+          const remStart = startAngle + sweepRad + gapRad;
+          const remSweep = Math.PI * 2 - sweepRad - gapRad * 2;
+          trackPathRef.current.setAttribute(
+            'd',
+            remSweep > 0.08 ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep) : ''
+          );
+        }
+      }
+
+      if (activePathRef.current) {
+        if (sweepRad > 0.015) {
+          activePathRef.current.setAttribute(
+            'd',
+            buildWavyArcPath(cx, cy, baseRadius, startAngle, sweepRad, amp, phase, waveCount)
+          );
+        } else {
+          activePathRef.current.setAttribute('d', '');
+        }
+      }
+    };
+
     const step = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTsRef.current) / 1000));
       lastTsRef.current = now;
 
       const playing = isPlayingRef.current;
       const tgtProg = targetProgressRef.current;
-      const tgtAmp = playing ? maxAmplitude : 0;
+      const tgtBoost = playing ? 1 : 0;
 
-      const ampBlend = 1 - Math.exp(-7.5 * dt);
-      displayAmpRef.current += (tgtAmp - displayAmpRef.current) * ampBlend;
+      const boostBlend = 1 - Math.exp(-7.5 * dt);
+      displayBoostRef.current += (tgtBoost - displayBoostRef.current) * boostBlend;
 
       const progDiff = tgtProg - displayProgressRef.current;
       if (Math.abs(progDiff) > 0.2) {
         displayProgressRef.current = tgtProg;
       } else {
-        displayProgressRef.current += progDiff * (1 - Math.exp(-9.5 * dt));
+        displayProgressRef.current += progDiff * (1 - Math.exp(-10 * dt));
       }
 
-      if (playing || displayAmpRef.current > 0.02) {
-        phaseRef.current = (phaseRef.current + dt * 3.6) % (Math.PI * 2);
+      if (playing || displayBoostRef.current > 0.02) {
+        phaseRef.current = (phaseRef.current + dt * 3.1) % (Math.PI * 2);
       }
 
-      const startAngle = -Math.PI / 2;
-      const sweepRad = displayProgressRef.current * Math.PI * 2;
-      const activeEl = activePathRef.current;
-      const trackEl = trackPathRef.current;
-      const tipEl = tipCircleRef.current;
-
-      if (activeEl) {
-        if (sweepRad > 0.012) {
-          const wavy = buildWavyArcPath(
-            cx,
-            cy,
-            baseRadius,
-            startAngle,
-            sweepRad,
-            displayAmpRef.current,
-            phaseRef.current,
-            waveCount
-          );
-          activeEl.setAttribute('d', wavy.path);
-          if (tipEl) {
-            tipEl.setAttribute('cx', wavy.tipX.toFixed(2));
-            tipEl.setAttribute('cy', wavy.tipY.toFixed(2));
-            tipEl.setAttribute('opacity', displayProgressRef.current > 0.02 ? '1' : '0');
-          }
-        } else {
-          activeEl.setAttribute('d', '');
-          if (tipEl) tipEl.setAttribute('opacity', '0');
-        }
-      }
-
-      if (trackEl) {
-        if (displayProgressRef.current <= 0.008) {
-          trackEl.setAttribute(
-            'd',
-            buildPlainArcPath(cx, cy, baseRadius, startAngle, Math.PI * 2 - 0.005)
-          );
-        } else if (displayProgressRef.current >= 0.965) {
-          trackEl.setAttribute('d', '');
-        } else {
-          const gapRad = 0.12;
-          const remStart = startAngle + sweepRad + gapRad;
-          const remSweep = Math.PI * 2 - sweepRad - gapRad * 2;
-          trackEl.setAttribute(
-            'd',
-            remSweep > 0.04
-              ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep)
-              : ''
-          );
-        }
-      }
+      drawPaths(displayProgressRef.current, displayBoostRef.current, phaseRef.current);
 
       const shouldContinue =
         playing ||
-        Math.abs(tgtAmp - displayAmpRef.current) > 0.015 ||
+        Math.abs(tgtBoost - displayBoostRef.current) > 0.015 ||
         Math.abs(tgtProg - displayProgressRef.current) > 0.002;
 
       if (shouldContinue) {
@@ -205,59 +197,43 @@ const CircularProgressArtwork: React.FC<{
     };
   }, [isPlaying]);
 
-  // Redraw immediately when targetProgress updates while paused
   useEffect(() => {
     if (isPlayingRef.current || rafIdRef.current) return;
     displayProgressRef.current = targetProgress;
     const startAngle = -Math.PI / 2;
     const sweepRad = targetProgress * Math.PI * 2;
-    if (activePathRef.current) {
-      if (sweepRad > 0.012) {
-        const wavy = buildWavyArcPath(
-          cx,
-          cy,
-          baseRadius,
-          startAngle,
-          sweepRad,
-          displayAmpRef.current,
-          phaseRef.current,
-          waveCount
-        );
-        activePathRef.current.setAttribute('d', wavy.path);
-        if (tipCircleRef.current) {
-          tipCircleRef.current.setAttribute('cx', wavy.tipX.toFixed(2));
-          tipCircleRef.current.setAttribute('cy', wavy.tipY.toFixed(2));
-          tipCircleRef.current.setAttribute('opacity', targetProgress > 0.02 ? '1' : '0');
-        }
-      } else {
-        activePathRef.current.setAttribute('d', '');
-        if (tipCircleRef.current) tipCircleRef.current.setAttribute('opacity', '0');
-      }
-    }
+    const gapRad = 0.22;
+    const amp = baseWaveAmplitude;
+
     if (trackPathRef.current) {
       if (targetProgress <= 0.008) {
         trackPathRef.current.setAttribute(
           'd',
-          buildPlainArcPath(cx, cy, baseRadius, startAngle, Math.PI * 2 - 0.005)
+          buildPlainArcPath(cx, cy, baseRadius, startAngle + 0.07, Math.PI * 2 - 0.14)
         );
-      } else if (targetProgress >= 0.965) {
+      } else if (targetProgress >= 0.94) {
         trackPathRef.current.setAttribute('d', '');
       } else {
-        const gapRad = 0.12;
         const remStart = startAngle + sweepRad + gapRad;
         const remSweep = Math.PI * 2 - sweepRad - gapRad * 2;
         trackPathRef.current.setAttribute(
           'd',
-          remSweep > 0.04
-            ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep)
-            : ''
+          remSweep > 0.08 ? buildPlainArcPath(cx, cy, baseRadius, remStart, remSweep) : ''
         );
       }
+    }
+    if (activePathRef.current) {
+      activePathRef.current.setAttribute(
+        'd',
+        sweepRad > 0.015
+          ? buildWavyArcPath(cx, cy, baseRadius, startAngle, sweepRad, amp, phaseRef.current, waveCount)
+          : ''
+      );
     }
   }, [targetProgress]);
 
   return (
-    <div className="relative h-[52px] w-[52px] shrink-0 flex items-center justify-center">
+    <div className="relative h-[54px] w-[54px] shrink-0 flex items-center justify-center">
       <svg
         width={size}
         height={size}
@@ -269,9 +245,9 @@ const CircularProgressArtwork: React.FC<{
           ref={trackPathRef}
           fill="none"
           stroke={trackColor}
-          strokeWidth={strokeWidth}
+          strokeWidth={strokeWidth * 0.92}
           strokeLinecap="round"
-          opacity={0.42}
+          opacity={0.72}
         />
         <path
           ref={activePathRef}
@@ -280,27 +256,13 @@ const CircularProgressArtwork: React.FC<{
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="filter drop-shadow-[0_0_3px_rgba(255,255,255,0.22)]"
-        />
-        <circle
-          ref={tipCircleRef}
-          r={2.2}
-          fill={accentColor}
-          opacity={0}
-          className="transition-opacity duration-150"
         />
       </svg>
-      {/* 12 o'clock accent indicator dot matching Metrolist MiniPlayer */}
-      <span
-        aria-hidden="true"
-        className="absolute top-[1.5px] left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full pointer-events-none shadow-sm"
-        style={{ backgroundColor: accentColor }}
-      />
       <MusicArtwork
         src={coverUrl}
         alt={title}
-        variant="circle"
-        className="h-[38px] w-[38px]"
+        variant="cookie"
+        className="h-[37px] w-[37px]"
         iconClassName="h-4 w-4"
       />
     </div>
@@ -325,6 +287,12 @@ export const MusicMiniPlayer: React.FC = () => {
   const [dragOffset, setDragOffset] = useState(0);
 
   if (!currentTrack || isPlayerOpen || isLyricsOpen) return null;
+
+  const pillSurfaceColor = mixHexColor(palette.miniPlayerContainer, '#343540', 0.56);
+  const tonalCircleColor = mixHexColor(palette.tonalContainer, '#474854', 0.52);
+  const activeAccentColor = palette.isMonochrome ? '#D9DBE3' : palette.accentContainer;
+  const onActiveColor = palette.isMonochrome ? '#262730' : palette.onAccentContent;
+  const inactiveRingColor = mixHexColor(palette.inactiveTrack, '#636572', 0.45);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     swipeStartX.current = e.clientX;
@@ -357,7 +325,7 @@ export const MusicMiniPlayer: React.FC = () => {
       initial={{ y: 20, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       exit={{ y: 20, opacity: 0 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
       className="fixed bottom-[74px] lg:bottom-4 inset-x-3 lg:left-72 lg:right-6 z-40 max-w-xl lg:max-w-2xl mx-auto select-none"
     >
       <div
@@ -376,19 +344,19 @@ export const MusicMiniPlayer: React.FC = () => {
         }}
         aria-label={`Open player for ${currentTrack.title} by ${currentTrack.artist}`}
         style={{
-          backgroundColor: palette.miniPlayerContainer,
+          backgroundColor: pillSurfaceColor,
           transform: dragOffset !== 0 ? `translate3d(${dragOffset}px, 0, 0)` : undefined,
         }}
-        className="relative overflow-hidden rounded-full border border-white/[0.06] shadow-[0_14px_38px_rgba(0,0,0,0.92)] cursor-pointer transition-[transform,background-color] duration-200 px-2.5 py-1.5 flex items-center justify-between gap-2.5 touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-white/40 [tap-highlight-color:transparent]"
+        className="relative overflow-hidden rounded-full shadow-[0_14px_38px_rgba(0,0,0,0.88)] cursor-pointer transition-[transform,background-color] duration-200 px-2.5 py-2 flex items-center justify-between gap-3 touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-white/40 [tap-highlight-color:transparent]"
       >
-        {/* Left: Circular Progress Ring + Artwork + Truncated Title & Artist */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
+        {/* Left: Circular Wavy Progress Ring + Scalloped Cookie Artwork + Title & Artist */}
+        <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
           <CircularProgressArtwork
             coverUrl={currentTrack.coverUrl}
             title={currentTrack.title}
             isPlaying={isPlaying}
-            accentColor={palette.accentContainer}
-            trackColor={palette.inactiveTrack}
+            accentColor={activeAccentColor}
+            trackColor={inactiveRingColor}
           />
 
           <AnimatePresence mode="wait" initial={false}>
@@ -397,18 +365,18 @@ export const MusicMiniPlayer: React.FC = () => {
               initial={{ opacity: 0, x: 8 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -8 }}
-              transition={{ duration: 0.16 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               className="min-w-0 flex-1 overflow-hidden pr-1"
             >
               <h4
                 style={{ color: palette.miniPlayerText }}
-                className="font-metrolist-serif text-[14px] sm:text-[15px] font-bold truncate leading-tight"
+                className="font-metrolist-serif text-[15px] sm:text-[16px] font-bold truncate leading-tight"
               >
                 {currentTrack.title}
               </h4>
               <p
                 style={{ color: palette.miniPlayerSubText }}
-                className="text-[12px] font-medium truncate mt-0.5 leading-tight"
+                className="text-[12.5px] font-normal truncate mt-0.5 leading-tight opacity-80"
               >
                 {currentTrack.artist}
               </p>
@@ -416,61 +384,61 @@ export const MusicMiniPlayer: React.FC = () => {
           </AnimatePresence>
         </div>
 
-        {/* Right: Metrolist Prev / Morphing Accent Play-Pause / Next */}
+        {/* Right: Prev Circle | Larger Light Full-Circle Play/Pause | Next Circle */}
         <div
-          className="flex items-center gap-1 shrink-0"
+          className="flex items-center gap-1.5 shrink-0"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <motion.button
-            whileTap={{ scale: 0.86 }}
+            whileTap={{ scale: 0.9 }}
             type="button"
             onClick={playPrevious}
             aria-label="Previous track"
-            className="h-10 w-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/90 transition-colors outline-none"
+            style={{ backgroundColor: tonalCircleColor }}
+            className="h-11 w-11 rounded-full hover:brightness-110 flex items-center justify-center text-[#E1E3EB] transition-[filter,transform] outline-none"
           >
-            <SkipBack className="h-[18px] w-[18px] fill-current" />
+            <SkipBack className="h-[19px] w-[19px] fill-current" />
           </motion.button>
 
           <motion.button
-            whileTap={{ scale: 0.88 }}
-            animate={{ borderRadius: isPlaying ? '14px' : '999px' }}
-            transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+            whileTap={{ scale: 0.92 }}
             type="button"
             onClick={togglePlayPause}
             aria-label={isPlaying ? 'Pause' : 'Play'}
             style={{
-              backgroundColor: palette.accentContainer,
-              color: palette.onAccentContent,
+              backgroundColor: activeAccentColor,
+              color: onActiveColor,
             }}
-            className="h-10 w-10 flex items-center justify-center shadow-md transition-colors overflow-hidden outline-none"
+            className="h-[46px] w-[46px] rounded-full flex items-center justify-center shadow-md hover:brightness-105 transition-[filter,transform] overflow-hidden outline-none"
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
                 key={isPlaying ? 'pause' : 'play'}
-                initial={{ scale: 0.6, opacity: 0 }}
+                initial={{ scale: 0.72, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.6, opacity: 0 }}
-                transition={{ duration: 0.12 }}
+                exit={{ scale: 0.72, opacity: 0 }}
+                transition={{ duration: 0.14 }}
                 className="flex items-center justify-center"
               >
                 {isPlaying ? (
-                  <Pause className="h-[18px] w-[18px] fill-current" />
+                  <Pause className="h-[20px] w-[20px] fill-current" />
                 ) : (
-                  <Play className="h-[18px] w-[18px] fill-current translate-x-[1px]" />
+                  <Play className="h-[20px] w-[20px] fill-current translate-x-[1px]" />
                 )}
               </motion.span>
             </AnimatePresence>
           </motion.button>
 
           <motion.button
-            whileTap={{ scale: 0.86 }}
+            whileTap={{ scale: 0.9 }}
             type="button"
             onClick={playNext}
             aria-label="Next track"
-            className="h-11 w-10 rounded-full hover:bg-white/10 flex items-center justify-center text-white/90 transition-colors outline-none"
+            style={{ backgroundColor: tonalCircleColor }}
+            className="h-11 w-11 rounded-full hover:brightness-110 flex items-center justify-center text-[#E1E3EB] transition-[filter,transform] outline-none"
           >
-            <SkipForward className="h-[18px] w-[18px] fill-current" />
+            <SkipForward className="h-[19px] w-[19px] fill-current" />
           </motion.button>
         </div>
       </div>

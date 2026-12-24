@@ -169,7 +169,7 @@ const SyncedLineText: React.FC<{
               return (
                 <React.Fragment key={idx}>
                   <span
-                    className={isActive && currentTime >= wStart ? 'text-white font-bold' : undefined}
+                    className={isActive && currentTime >= wStart ? 'text-white' : undefined}
                     style={
                       isActive && currentTime < wStart
                         ? { color: 'rgba(255,255,255,0.40)' }
@@ -201,10 +201,10 @@ const SyncedLineText: React.FC<{
               return (
                 <React.Fragment key={idx}>
                   <span
-                    className="text-white font-bold"
+                    className="text-white"
                     style={{
                       textShadow: glowShadow,
-                      transition: 'text-shadow 200ms ease-out',
+                      transition: 'text-shadow 220ms ease-out',
                     }}
                   >
                     {w.text}
@@ -223,38 +223,26 @@ const SyncedLineText: React.FC<{
               );
             }
 
-            const wave = Math.sin(p * Math.PI);
-            const liftPx = animationMode === 'APPLE' ? -1.4 * wave : 0;
-            const slideX = animationMode === 'SLIDE' ? (1 - p) * 1.8 : 0;
-            const activeScale =
-              animationMode === 'APPLE'
-                ? 1 + 0.022 * wave
-                : animationMode === 'GLOW'
-                  ? 1 + 0.018 * wave
-                  : 1;
+            const slideX = animationMode === 'SLIDE' ? (1 - p) * 1.4 : 0;
             const activeShadow =
               animationMode === 'GLOW'
                 ? '0 0 8px rgba(255,255,255,0.32)'
                 : animationMode === 'APPLE'
-                  ? '0 0 6px rgba(255,255,255,0.24)'
+                  ? '0 0 6px rgba(255,255,255,0.22)'
                   : undefined;
 
             return (
               <React.Fragment key={idx}>
                 <span
-                  className="inline-block"
+                  className={slideX !== 0 ? 'inline-block' : 'inline'}
                   style={{
-                    transform:
-                      liftPx !== 0 || slideX !== 0 || activeScale !== 1
-                        ? `translate3d(${slideX.toFixed(2)}px, ${liftPx.toFixed(2)}px, 0) scale(${activeScale.toFixed(3)})`
-                        : undefined,
-                    backgroundImage: `linear-gradient(90deg, #FFFFFF ${pct}%, rgba(255,255,255,0.34) ${softEnd}%)`,
+                    transform: slideX !== 0 ? `translate3d(${slideX.toFixed(2)}px, 0, 0)` : undefined,
+                    backgroundImage: `linear-gradient(90deg, #FFFFFF ${pct}%, rgba(255,255,255,0.35) ${softEnd}%)`,
                     WebkitBackgroundClip: 'text',
                     backgroundClip: 'text',
                     color: 'transparent',
                     WebkitTextFillColor: 'transparent',
                     textShadow: activeShadow,
-                    willChange: 'transform',
                   }}
                 >
                   {w.text}
@@ -305,7 +293,7 @@ const ActiveSweepLine: React.FC<{
           return (
             <span
               key={i}
-              className="text-white font-bold"
+              className="text-white"
               style={{
                 textShadow:
                   animationMode === 'GLOW'
@@ -328,18 +316,13 @@ const ActiveSweepLine: React.FC<{
         const localP = clamp01((clamped - tok.startRatio) / span);
         const wordPct = localP * 100;
         const softEnd = Math.min(100, wordPct + 22);
-        const wave = Math.sin(localP * Math.PI);
-        const liftPx = animationMode === 'APPLE' ? -1.2 * wave : 0;
-        const slideX = animationMode === 'SLIDE' ? (1 - localP) * 1.6 : 0;
+        const slideX = animationMode === 'SLIDE' ? (1 - localP) * 1.4 : 0;
         return (
           <span
             key={i}
-            className="inline-block"
+            className={slideX !== 0 ? 'inline-block' : 'inline'}
             style={{
-              transform:
-                liftPx !== 0 || slideX !== 0
-                  ? `translate3d(${slideX.toFixed(2)}px, ${liftPx.toFixed(2)}px, 0)`
-                  : undefined,
+              transform: slideX !== 0 ? `translate3d(${slideX.toFixed(2)}px, 0, 0)` : undefined,
               backgroundImage: `linear-gradient(90deg, #FFFFFF ${wordPct.toFixed(1)}%, rgba(255, 255, 255, 0.36) ${softEnd.toFixed(1)}%)`,
               WebkitBackgroundClip: 'text',
               backgroundClip: 'text',
@@ -396,14 +379,7 @@ const LyricLineButton: React.FC<{
             : isPast
               ? 0.16
               : 0.16;
-    const targetScale = isActive
-      ? animationMode === 'APPLE'
-        ? 1.025
-        : 1.015
-      : dist === 1
-        ? 0.985
-        : 0.965;
-    const targetY = isActive && animationMode === 'APPLE' ? -1.5 : 0;
+    const targetScale = isActive ? 1 : dist === 1 ? 0.96 : 0.93;
 
     return (
       <button
@@ -412,15 +388,13 @@ const LyricLineButton: React.FC<{
         onClick={() => onSeekLine(line.time)}
         style={{
           opacity: targetOpacity,
-          transform: `translate3d(0, ${targetY}px, 0) scale(${targetScale})`,
+          transform: `scale(${targetScale})`,
           transformOrigin: 'center center',
           transition:
-            'transform 340ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 300ms cubic-bezier(0.2, 0.9, 0.3, 1)',
-          willChange: isActive || dist <= 1 ? 'transform, opacity' : 'auto',
+            'transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 400ms cubic-bezier(0.22, 1, 0.36, 1)',
+          willChange: isActive || dist <= 2 ? 'transform, opacity' : 'auto',
         }}
-        className={`w-full block text-center font-metrolist-serif text-[21px] sm:text-[26px] leading-[1.36] cursor-pointer outline-none select-none active:scale-95 hover:!opacity-90 ${
-          isActive ? 'font-bold' : 'font-semibold'
-        } ${
+        className={`w-full block text-center font-metrolist-serif font-bold text-[21px] sm:text-[26px] leading-[1.36] cursor-pointer outline-none select-none active:opacity-75 hover:!opacity-90 ${
           line.isBackground ? 'italic text-white/75 text-[18px] sm:text-[21px]' : 'text-white'
         }`}
       >
@@ -659,15 +633,15 @@ export const MetrolistLyricsView: React.FC<MetrolistLyricsViewProps> = React.mem
         const target = scrollTargetRef.current;
         if (container && target !== null && now >= manualScrollUntilRef.current) {
           const current = container.scrollTop;
-          // Sync internal tracker if user/browser adjusted scroll externally
-          if (Math.abs(current - scrollCurrentRef.current) > 2.5) {
+          // Ignore subpixel / DPR browser scrollTop rounding drift so spring never stutters mid-glide
+          if (Math.abs(current - scrollCurrentRef.current) > 10) {
             scrollCurrentRef.current = current;
             scrollVelocityRef.current = 0;
           }
           const diff = target - scrollCurrentRef.current;
           if (Math.abs(diff) > 0.35 || Math.abs(scrollVelocityRef.current) > 1.5) {
-            // Critically damped spring (omega = 7.6 rad/s -> silky smooth ~0.35s settle, zero bounce)
-            const omega = 7.6;
+            // Critically damped spring (omega = 6.2 rad/s -> calm ~0.48s Metrolist glide, zero bounce)
+            const omega = 6.2;
             const springForce = diff * omega * omega;
             const dampingForce = scrollVelocityRef.current * (2 * omega);
             scrollVelocityRef.current += (springForce - dampingForce) * dt;

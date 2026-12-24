@@ -28,10 +28,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,6 +94,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -125,6 +129,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -138,9 +143,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -192,7 +199,8 @@ private enum class EuthopiarSettingsRoute(val title: String) {
     HISTORY("Watch History"),
     STORAGE("Storage & cache"),
     UPDATES("Application Updates"),
-    ABOUT("About Euthopiar")
+    ABOUT("About Euthopiar"),
+    HIDDEN_VAULT("Private Vault")
 }
 
 private enum class EuthopiarAppLanguage(val tag: String, val nativeName: String, val englishName: String) {
@@ -333,7 +341,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("about", "About AVOPLAY", "Build info, licenses & privacy architecture", EuthopiarSettingsRoute.ABOUT, Icons.Outlined.Info, "stack open source")
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
     repository: AvoRepository,
@@ -364,16 +372,43 @@ fun SettingsScreen(
     onRemoveProgress: (String) -> Unit,
     onClearHistory: () -> Unit,
     isCheckingUpdate: Boolean = false,
-    onCheckForUpdate: () -> Unit = {}
+    onCheckForUpdate: () -> Unit = {},
+    onPauseBackgroundMusic: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
     val prefs = remember(context) { AppPreferences(context) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
 
     var route by remember { mutableStateOf(EuthopiarSettingsRoute.HOME) }
     var searchQuery by remember { mutableStateOf("") }
+    var isVaultUnlocked by remember { mutableStateOf(false) }
+    var showVaultPasswordDialog by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapAtMs by remember { mutableLongStateOf(0L) }
+
+    fun openHiddenVaultPromptOrRoute() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (isVaultUnlocked) {
+            route = EuthopiarSettingsRoute.HIDDEN_VAULT
+        } else {
+            showVaultPasswordDialog = true
+        }
+    }
+
+    fun handleSecretVersionTap() {
+        val now = System.currentTimeMillis()
+        val nextCount = if (now - lastVersionTapAtMs <= 2_500L) versionTapCount + 1 else 1
+        lastVersionTapAtMs = now
+        if (nextCount >= 5) {
+            versionTapCount = 0
+            openHiddenVaultPromptOrRoute()
+        } else {
+            versionTapCount = nextCount
+        }
+    }
 
     // Profiles state
     var profiles by remember { mutableStateOf(prefs.getProfiles()) }
@@ -712,6 +747,12 @@ fun SettingsScreen(
                                     .statusBarsPadding()
                                     .padding(horizontal = 20.dp)
                                     .padding(top = 20.dp, bottom = 14.dp)
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                        onLongClick = { openHiddenVaultPromptOrRoute() }
+                                    )
                                     .gpuStaggeredEntrance(0)
                             )
                         }
@@ -765,7 +806,25 @@ fun SettingsScreen(
                         }
 
                         if (qTrim.isNotEmpty()) {
-                            if (filteredEntries.isEmpty()) {
+                            val showSecretSearchEntry = qTrim == HIDDEN_VAULT_PASSCODE
+                            if (showSecretSearchEntry) {
+                                item(key = "srch-secret-vault") {
+                                    EuthopiarSettingsRow(
+                                        title = if (isVaultUnlocked) "Private Vault" else "Restricted Access",
+                                        subtitle = if (isVaultUnlocked) "Open hidden audio collection" else "Passcode required to unlock",
+                                        icon = Icons.Outlined.Lock,
+                                        accent = accent,
+                                        tileBg = controlBgColor,
+                                        modifier = Modifier.gpuStaggeredEntrance(0),
+                                        onClick = {
+                                            searchQuery = ""
+                                            openHiddenVaultPromptOrRoute()
+                                        }
+                                    )
+                                    EuthopiarHairline(hairlineColor)
+                                }
+                            }
+                            if (filteredEntries.isEmpty() && !showSecretSearchEntry) {
                                 item(key = "homeSearchEmpty") {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
@@ -926,6 +985,18 @@ fun SettingsScreen(
                                     modifier = Modifier.gpuStaggeredEntrance(8),
                                     onClick = { route = EuthopiarSettingsRoute.STORAGE }
                                 )
+                                if (isVaultUnlocked) {
+                                    EuthopiarHairline(hairlineColor)
+                                    EuthopiarSettingsRow(
+                                        title = "Private Vault",
+                                        subtitle = "${HIDDEN_VAULT_TRACKS.size} offline songs unlocked",
+                                        icon = Icons.Outlined.Lock,
+                                        accent = accent,
+                                        tileBg = controlBgColor,
+                                        modifier = Modifier.gpuStaggeredEntrance(8),
+                                        onClick = { route = EuthopiarSettingsRoute.HIDDEN_VAULT }
+                                    )
+                                }
                             }
 
                             item(key = "grpAbout") {
@@ -953,7 +1024,15 @@ fun SettingsScreen(
 
                             item(key = "versionFooter") {
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 24.dp, bottom = 8.dp)
+                                        .combinedClickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { handleSecretVersionTap() },
+                                            onLongClick = { openHiddenVaultPromptOrRoute() }
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -2769,7 +2848,17 @@ fun SettingsScreen(
                                         .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                                 )
                                 Text("AVOPLAY", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
-                                Text("Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color.White.copy(alpha = 0.56f), fontSize = 12.5.sp)
+                                Text(
+                                    text = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                    color = Color.White.copy(alpha = 0.56f),
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { handleSecretVersionTap() },
+                                        onLongClick = { openHiddenVaultPromptOrRoute() }
+                                    )
+                                )
                                 Text("Movies, series, anime, live TV & music.", color = Color.White.copy(alpha = 0.68f), fontSize = 12.5.sp, textAlign = TextAlign.Center)
                             }
                         }
@@ -2799,8 +2888,38 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                EuthopiarSettingsRoute.HIDDEN_VAULT -> {
+                    HiddenVaultSubPage(
+                        accent = accent,
+                        surfaceCardColor = surfaceCardColor,
+                        controlBgColor = controlBgColor,
+                        hairlineColor = hairlineColor,
+                        onBack = { route = EuthopiarSettingsRoute.HOME },
+                        onLockVault = {
+                            isVaultUnlocked = false
+                            route = EuthopiarSettingsRoute.HOME
+                        },
+                        onPauseBackgroundMusic = onPauseBackgroundMusic
+                    )
+                }
             }
         }
+    }
+
+    if (showVaultPasswordDialog) {
+        HiddenVaultPasswordDialog(
+            accent = accent,
+            surfaceCardColor = surfaceCardColor,
+            controlBgColor = controlBgColor,
+            hairlineColor = hairlineColor,
+            onDismiss = { showVaultPasswordDialog = false },
+            onUnlocked = {
+                showVaultPasswordDialog = false
+                isVaultUnlocked = true
+                route = EuthopiarSettingsRoute.HIDDEN_VAULT
+            }
+        )
     }
 
     // Manage Profiles Bottom Sheet

@@ -75,6 +75,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -2430,6 +2431,23 @@ private fun MusicBeatVisualizer(
     }
 }
 
+private val MetrolistCookieShape = GenericShape { size, _ ->
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    val maxR = min(cx, cy)
+    val lobes = 10f
+    val depth = 0.085f
+    val steps = 120
+    for (i in 0..steps) {
+        val theta = (i.toFloat() / steps.toFloat()) * 2f * PI.toFloat()
+        val r = maxR * (1f - depth * 0.5f + depth * 0.5f * cos(lobes * theta))
+        val x = cx + r * cos(theta)
+        val y = cy + r * sin(theta)
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
 @Composable
 fun MusicMiniPlayerBar(
     controller: MusicPlayerController,
@@ -2461,7 +2479,7 @@ fun MusicMiniPlayerBar(
                 lastNs = frameNs
 
                 val targetAmp = if (isTrackPlaying) 1f else 0f
-                val ampStep = (dt * 8.5f).coerceIn(0f, 1f)
+                val ampStep = (dt * 7.5f).coerceIn(0f, 1f)
                 waveAmpFactor += (targetAmp - waveAmpFactor) * ampStep
 
                 val diff = targetProgress - displayProgress
@@ -2472,13 +2490,13 @@ fun MusicMiniPlayerBar(
                 }
 
                 if (isTrackPlaying || waveAmpFactor > 0.02f) {
-                    wavePhase = (wavePhase + dt * 3.4f) % (2f * PI.toFloat())
+                    wavePhase = (wavePhase + dt * 3.1f) % (2f * PI.toFloat())
                 }
             }
         }
     }
 
-    // Keep displayProgress synced smoothly even when paused & user scrubs
+    // Keep displayProgress synced smoothly when paused & user scrubs
     LaunchedEffect(targetProgress, isTrackPlaying) {
         if (!isTrackPlaying) {
             displayProgress = targetProgress
@@ -2486,23 +2504,31 @@ fun MusicMiniPlayerBar(
     }
 
     val wavyPath = remember { Path() }
-
-    val playBtnCorner by animateDpAsState(
-        targetValue = if (controller.isPlaying) 14.dp else 22.dp,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 360f),
-        label = "miniPlayRadius"
-    )
     val swipeOffsetX = remember(track.id) { Animatable(0f) }
+    val pillSurfaceColor = remember(palette) {
+        palette.miniPlayerContainer.mixWith(Color(0xFF343540), 0.56f)
+    }
+    val tonalBtnColor = remember(palette) {
+        palette.tonalContainer.mixWith(Color(0xFF474854), 0.52f)
+    }
+    val activeWaveColor = remember(palette) {
+        if (palette.isMonochrome) Color(0xFFD9DBE3) else palette.accentContainer
+    }
+    val onActiveColor = remember(palette) {
+        if (palette.isMonochrome) Color(0xFF262730) else palette.onAccentContent
+    }
+    val inactiveRingColor = remember(palette) {
+        palette.inactiveTrack.mixWith(Color(0xFF636572), 0.45f)
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
-            .shadow(16.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = palette.seedColor.copy(alpha = 0.25f))
-            .clip(RoundedCornerShape(28.dp))
-            .background(palette.miniPlayerContainer)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+            .shadow(16.dp, RoundedCornerShape(50), ambientColor = Color.Black, spotColor = palette.seedColor.copy(alpha = 0.22f))
+            .clip(RoundedCornerShape(50))
+            .background(pillSurfaceColor)
             .pointerInput(track.id) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -2520,173 +2546,198 @@ fun MusicMiniPlayerBar(
                             controller.playPrevious()
                         }
                         scope.launch {
-                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
+                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = 380f))
                         }
                     },
                     onDragCancel = {
                         scope.launch {
-                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
+                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = 380f))
                         }
                     }
                 )
             }
             .clickable { onOpenSheet() }
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Metrolist Expressive Circular Wavy Progress Ring + Scalloped Cookie Album Art
+            Box(
+                modifier = Modifier.size(54.dp),
+                contentAlignment = Alignment.Center
             ) {
-                // Material 3 Circular Wave Progress Bar wrapped around circular Mini Player Artwork
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val strokePx = 3.3.dp.toPx()
+                    val baseRadius = min(cx, cy) - strokePx * 0.72f - 1.dp.toPx()
+                    val prog = displayProgress.coerceIn(0f, 1f)
+                    val sweepDeg = prog * 360f
+                    val gapDeg = 13f
+
+                    // Clean gapped inactive circular arc (never collides with active wavy ends)
+                    if (prog <= 0.008f) {
+                        drawArc(
+                            color = inactiveRingColor.copy(alpha = 0.68f),
+                            startAngle = -90f + 4f,
+                            sweepAngle = 352f,
+                            useCenter = false,
+                            topLeft = Offset(cx - baseRadius, cy - baseRadius),
+                            size = Size(baseRadius * 2f, baseRadius * 2f),
+                            style = Stroke(width = strokePx * 0.92f, cap = StrokeCap.Round)
+                        )
+                    } else if (prog < 0.94f) {
+                        val remStartDeg = -90f + sweepDeg + gapDeg
+                        val remSweepDeg = (360f - sweepDeg - gapDeg * 2f).coerceAtLeast(0f)
+                        if (remSweepDeg > 6f) {
+                            drawArc(
+                                color = inactiveRingColor.copy(alpha = 0.68f),
+                                startAngle = remStartDeg,
+                                sweepAngle = remSweepDeg,
+                                useCenter = false,
+                                topLeft = Offset(cx - baseRadius, cy - baseRadius),
+                                size = Size(baseRadius * 2f, baseRadius * 2f),
+                                style = Stroke(width = strokePx * 0.92f, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    // Active thick rounded-cap wavy progress arc starting clockwise from 12 o'clock
+                    if (prog > 0.008f) {
+                        wavyPath.reset()
+                        val totalAngle = prog * 2f * PI.toFloat()
+                        val steps = (prog * 108f).roundToInt().coerceIn(14, 108)
+                        val maxWaveAmp = 1.75.dp.toPx() * (0.86f + 0.14f * waveAmpFactor)
+                        val lobeCount = 9f
+                        val fullLoop = prog >= 0.992f
+                        for (i in 0..steps) {
+                            val t = i.toFloat() / steps.toFloat()
+                            val localAngle = t * totalAngle
+                            val theta = -PI.toFloat() * 0.5f + localAngle
+                            val edgeDist = min(localAngle, totalAngle - localAngle)
+                            val taperRad = min(0.20f, totalAngle * 0.28f)
+                            val endTaper = if (fullLoop || taperRad <= 0.001f) {
+                                1f
+                            } else {
+                                val u = (edgeDist / taperRad).coerceIn(0f, 1f)
+                                u * u * (3f - 2f * u)
+                            }
+                            val r = baseRadius + maxWaveAmp * endTaper * sin(lobeCount * localAngle - wavePhase)
+                            val px = cx + r * cos(theta)
+                            val py = cy + r * sin(theta)
+                            if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
+                        }
+                        drawPath(
+                            path = wavyPath,
+                            color = activeWaveColor,
+                            style = Stroke(
+                                width = strokePx,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+                }
+
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(com.ariful.euthopiar.data.ArtworkUrlUtils.upgradeYtmArtworkUrl(track.coverUrl))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(37.dp)
+                        .clip(MetrolistCookieShape)
+                        .background(palette.gradientMid)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = track.title,
+                    color = palette.miniPlayerText,
+                    fontSize = 15.5.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee()
+                )
+                Text(
+                    text = track.artist.ifBlank { "Music" },
+                    color = palette.miniPlayerSubText.copy(alpha = 0.78f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Screenshot-exact Prev Circle | Larger Light Play/Pause Full Circle | Next Circle
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Box(
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(tonalBtnColor)
+                        .clickable { controller.playPrevious() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        val cx = size.width * 0.5f
-                        val cy = size.height * 0.5f
-                        val strokePx = 2.6.dp.toPx()
-                        val baseRadius = min(cx, cy) - strokePx - 1.dp.toPx()
-                        drawCircle(
-                            color = palette.inactiveTrack.copy(alpha = 0.34f),
-                            radius = baseRadius,
-                            center = Offset(cx, cy),
-                            style = Stroke(width = strokePx)
-                        )
-                        val prog = displayProgress.coerceIn(0f, 1f)
-                        if (prog > 0.004f) {
-                            wavyPath.reset()
-                            val totalAngle = prog * 2f * PI.toFloat()
-                            val steps = (prog * 90f).roundToInt().coerceIn(10, 90)
-                            val maxWaveAmp = 1.65.dp.toPx() * waveAmpFactor
-                            val lobeCount = 7f
-                            val fullLoop = prog >= 0.992f
-                            for (i in 0..steps) {
-                                val t = i.toFloat() / steps.toFloat()
-                                val theta = -PI.toFloat() * 0.5f + t * totalAngle
-                                val endTaper = if (fullLoop) 1f else sin(t * PI.toFloat()).coerceIn(0.18f, 1f)
-                                val r = baseRadius + maxWaveAmp * endTaper * sin(lobeCount * theta - wavePhase)
-                                val px = cx + r * cos(theta)
-                                val py = cy + r * sin(theta)
-                                if (i == 0) wavyPath.moveTo(px, py) else wavyPath.lineTo(px, py)
-                            }
-                            drawPath(
-                                path = wavyPath,
-                                color = palette.accentContainer,
-                                style = Stroke(
-                                    width = strokePx,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
-                                )
-                            )
-                        }
-                        // 12 o'clock accent indicator dot matching M3 expressive circular track
-                        drawCircle(
-                            color = palette.accentContainer,
-                            radius = 2.dp.toPx(),
-                            center = Offset(cx, cy - baseRadius)
-                        )
-                    }
-
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(com.ariful.euthopiar.data.ArtworkUrlUtils.upgradeYtmArtworkUrl(track.coverUrl))
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                            .background(palette.gradientMid)
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous",
+                        tint = Color(0xFFE1E3EB),
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(activeWaveColor)
+                        .clickable { controller.togglePlayPause() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = track.title,
-                        color = palette.miniPlayerText,
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        modifier = Modifier.basicMarquee()
-                    )
-                    Text(
-                        text = track.artist.ifBlank { "Music" },
-                        color = palette.miniPlayerSubText,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (controller.isBuffering) {
+                        Material3ExpressiveLoader(
+                            size = 20.dp,
+                            color = onActiveColor
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = onActiveColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
-                // Metrolist Prev | Morphing Squircle Play/Pause | Next cluster
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(tonalBtnColor)
+                        .clickable { controller.playNext() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(palette.tonalContainer.copy(alpha = 0.85f))
-                            .clickable { controller.playPrevious() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipPrevious,
-                            contentDescription = "Previous",
-                            tint = palette.onTonalContent,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(playBtnCorner))
-                            .background(palette.accentContainer)
-                            .clickable { controller.togglePlayPause() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (controller.isBuffering) {
-                            Material3ExpressiveLoader(
-                                size = 19.dp,
-                                color = palette.onAccentContent
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = palette.onAccentContent,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(palette.tonalContainer.copy(alpha = 0.85f))
-                            .clickable { controller.playNext() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "Next",
-                            tint = palette.onTonalContent,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Next",
+                        tint = Color(0xFFE1E3EB),
+                        modifier = Modifier.size(21.dp)
+                    )
                 }
             }
         }

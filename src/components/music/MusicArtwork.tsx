@@ -1,12 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Music2 } from 'lucide-react';
 import { upgradeArtworkUrl, getArtworkFallbackUrl } from '../../utils/artworkUrl';
 
+function buildCookieClipPath(): string {
+  const cx = 0.5;
+  const cy = 0.5;
+  const maxR = 0.5;
+  const lobes = 10;
+  const depth = 0.085;
+  const steps = 96;
+  let d = '';
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    const r = maxR * (1 - depth * 0.5 + depth * 0.5 * Math.cos(lobes * theta));
+    const x = cx + r * Math.cos(theta);
+    const y = cy + r * Math.sin(theta);
+    d += i === 0 ? `M${x.toFixed(4)} ${y.toFixed(4)}` : ` L${x.toFixed(4)} ${y.toFixed(4)}`;
+  }
+  return `${d} Z`;
+}
+
+const COOKIE_CLIP_PATH_D = buildCookieClipPath();
+
 interface MusicArtworkProps {
   src?: string;
   alt: string;
-  variant?: 'rounded' | 'circle' | 'square';
+  variant?: 'rounded' | 'circle' | 'square' | 'cookie';
   className?: string;
   iconClassName?: string;
 }
@@ -18,6 +38,8 @@ export const MusicArtwork: React.FC<MusicArtworkProps> = ({
   className = '',
   iconClassName = 'h-6 w-6',
 }) => {
+  const rawClipId = useId();
+  const clipId = useMemo(() => `avo-cookie-${rawClipId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawClipId]);
   const upgraded = upgradeArtworkUrl(src);
   const [activeSrc, setActiveSrc] = useState(upgraded);
   const [failed, setFailed] = useState(false);
@@ -30,14 +52,26 @@ export const MusicArtwork: React.FC<MusicArtworkProps> = ({
   const shapeClass =
     variant === 'circle'
       ? 'rounded-full'
+      : variant === 'cookie'
+      ? ''
       : variant === 'square'
       ? 'rounded-lg'
       : 'rounded-2xl';
 
   return (
     <div
+      style={variant === 'cookie' ? { clipPath: `url(#${clipId})` } : undefined}
       className={`relative overflow-hidden bg-[#121216] flex items-center justify-center select-none ${shapeClass} ${className}`}
     >
+      {variant === 'cookie' && (
+        <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
+          <defs>
+            <clipPath id={clipId} clipPathUnits="objectBoundingBox">
+              <path d={COOKIE_CLIP_PATH_D} />
+            </clipPath>
+          </defs>
+        </svg>
+      )}
       {activeSrc && !failed ? (
         <img
           src={activeSrc}

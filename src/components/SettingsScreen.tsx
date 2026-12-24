@@ -42,6 +42,10 @@ import {
 } from '../types/media';
 import { MediaCard } from './MediaCard';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  HiddenVaultPasswordModal,
+  HiddenVaultSection,
+} from './HiddenVaultModal';
 
 export const SettingsScreen: React.FC = React.memo(() => {
   const {
@@ -77,6 +81,29 @@ export const SettingsScreen: React.FC = React.memo(() => {
     googleLatencyMs: number;
     status: string;
   } | null>(null);
+  const [vaultUnlocked, setVaultUnlocked] = useState(false);
+  const [vaultModalOpen, setVaultModalOpen] = useState(false);
+  const secretTapRef = React.useRef<{ count: number; lastAt: number }>({
+    count: 0,
+    lastAt: 0,
+  });
+
+  const openSecretPromptOrVault = () => {
+    if (!vaultUnlocked) {
+      setVaultModalOpen(true);
+    }
+  };
+
+  const handleSecretTap = () => {
+    const now = Date.now();
+    const prev = secretTapRef.current;
+    const count = now - prev.lastAt <= 2500 ? prev.count + 1 : 1;
+    secretTapRef.current = { count, lastAt: now };
+    if (count >= 5) {
+      secretTapRef.current = { count: 0, lastAt: 0 };
+      openSecretPromptOrVault();
+    }
+  };
 
   const handleTestDns = async () => {
     setDnsTesting(true);
@@ -258,7 +285,11 @@ export const SettingsScreen: React.FC = React.memo(() => {
       {/* Header & Sub-tab Switch */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+          <h1
+            onClick={handleSecretTap}
+            onDoubleClick={openSecretPromptOrVault}
+            className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white select-none"
+          >
             My List &amp; Settings
           </h1>
         </div>
@@ -851,8 +882,36 @@ export const SettingsScreen: React.FC = React.memo(() => {
               </button>
             </div>
           </section>
+
+          {vaultUnlocked && (
+            <HiddenVaultSection
+              accentHex={accentHex}
+              onLock={() => setVaultUnlocked(false)}
+            />
+          )}
+
+          <div className="pt-2 text-center">
+            <button
+              type="button"
+              onClick={handleSecretTap}
+              onDoubleClick={openSecretPromptOrVault}
+              className="text-[11px] font-medium text-slate-500/80 hover:text-slate-400 transition-colors select-none"
+            >
+              AVOPLAY Settings
+            </button>
+          </div>
         </div>
       )}
+
+      <HiddenVaultPasswordModal
+        open={vaultModalOpen}
+        accentHex={accentHex}
+        onClose={() => setVaultModalOpen(false)}
+        onUnlocked={() => {
+          setVaultModalOpen(false);
+          setVaultUnlocked(true);
+        }}
+      />
     </div>
   );
 });
