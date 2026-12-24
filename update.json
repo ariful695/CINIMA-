@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.391",
-  "latestVersionCode": 391,
+  "latestVersion": "1.2.392",
+  "latestVersionCode": 392,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.391-391/AVOPLAY.apk",
-  "sha256": "4e3d184880504c86b4d05658d1dac718b1ec64aadc74cad2ff517742329c28d1",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.392-392/AVOPLAY.apk",
+  "sha256": "55f8e4b7c6e970f202af9cd8871a921422c680029e1e7a727a92ad7ad7691b53",
   "fileSizeBytes": 37844194,
-  "releaseNotes": "• refactor(player): optimize network clients and streaming pools\n• feat(music): add edge-to-edge now playing overlay and improve mini-player track switching\n• feat(assets): add secret audio tracks to assets",
+  "releaseNotes": "• perf(player): optimize playback buffering and network routing\n• refactor(player): optimize network clients and streaming pools\n• feat(music): add edge-to-edge now playing overlay and improve mini-player track switching",
   "forceUpdate": false,
-  "updatedAt": "2026-12-24T13:11:29.438Z"
+  "updatedAt": "2026-12-24T15:56:15.226Z"
 }
