@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.387",
-  "latestVersionCode": 387,
+  "latestVersion": "1.2.388",
+  "latestVersionCode": 388,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.387-387/AVOPLAY.apk",
-  "sha256": "3348e9eceff0a799378d42a7b5a10d33418fda928d6b7dd2e972c154bc1a60ce",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.388-388/AVOPLAY.apk",
+  "sha256": "6db46aee8229bf4791c0d457bcffe98c614a557af767add54cc6f2dbe47050e1",
   "fileSizeBytes": 21885707,
-  "releaseNotes": "• refactor(player): assign lyrics coroutine job to a local variable\n• fix(notifications): check post notifications permission on Android 13+\n• feat(audio): add audio effects manager with equalizer and boost\n• refactor(player): optimize live stream and media extraction logic",
+  "releaseNotes": "• fix(player): improve touch gesture handling and imports in NativePlayerActivity\n• refactor(player): assign lyrics coroutine job to a local variable\n• fix(notifications): check post notifications permission on Android 13+\n• feat(audio): add audio effects manager with equalizer and boost",
   "forceUpdate": false,
-  "updatedAt": "2026-12-23T17:31:40.707Z"
+  "updatedAt": "2026-12-24T09:09:22.430Z"
 }
