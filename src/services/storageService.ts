@@ -247,17 +247,6 @@ export const DEFAULT_VERIFIED_LIVE_ADDONS: StremioAddonConfig[] = [
     logo: 'https://cricfy-stremio-addon.vercel.app/favicon.ico',
     version: '1.0.4',
   },
-  {
-    id: 'builtin-playfy-tv',
-    name: 'PlayFy Live TV',
-    manifestUrl: '/api/playfy/manifest.json',
-    baseUrl: '/api/playfy',
-    enabled: true,
-    description:
-      'Live TV, Sports Events, FanCode, Tapmad, ZEE5 HD, Sun NXT, Akash Go, Bangla, India, Pakistan, UK & US channels via PlayFy',
-    logo: '/api/playfy/logo.svg',
-    version: '1.7.0',
-  },
 ];
 
 export const DEFAULT_STREMIO_ADDONS: StremioAddonConfig[] = [
@@ -531,7 +520,7 @@ export const storageService = {
     const hindiPackFlagKeyV3 = 'kinostream_stremio_hindi_pack_v3';
     const p2pFixedPackKeyV5 = 'kinostream_p2p_fixed_pack_v6';
     const liveTvPackMigrationKeyV3 = 'kinostream_live_tv_pack_v3';
-    const liveTvPlayfyMigrationKey = 'kinostream_live_tv_pack_playfy_v1';
+    const liveTvCricfyOnlyKey = 'kinostream_live_tv_cricfy_only_v1';
     const normUrl = (u: string) =>
       (u || '').trim().replace(/^stremio:\/\//i, 'https://').replace(/\/+$/, '').toLowerCase();
     const isCricfyAddon = (a: Pick<StremioAddonConfig, 'id' | 'manifestUrl' | 'name'>) => {
@@ -553,7 +542,8 @@ export const storageService = {
       );
     };
     const isOldLiveTvAddon = (a: Pick<StremioAddonConfig, 'id' | 'manifestUrl' | 'name' | 'description'>) => {
-      if (isCricfyAddon(a) || isPlayfyAddon(a)) return false;
+      if (isCricfyAddon(a)) return false;
+      if (isPlayfyAddon(a)) return true;
       const m = normUrl(a.manifestUrl);
       const id = (a.id || '').toLowerCase();
       if (
@@ -751,23 +741,27 @@ export const storageService = {
         }
       }
 
-      if (localStorage.getItem(liveTvPlayfyMigrationKey) !== '1') {
-        localStorage.setItem(liveTvPlayfyMigrationKey, '1');
-        const playfyDef = DEFAULT_VERIFIED_LIVE_ADDONS.find((a) => a.id === 'builtin-playfy-tv');
-        if (playfyDef) {
-          const playfyIdx = nextList.findIndex((a) => isPlayfyAddon(a));
-          if (playfyIdx === -1) {
-            nextList = [...nextList, { ...playfyDef, addedAt: Date.now() }];
-            changed = true;
-          } else if (!nextList[playfyIdx].enabled || nextList[playfyIdx].manifestUrl !== playfyDef.manifestUrl) {
-            nextList[playfyIdx] = {
-              ...nextList[playfyIdx],
-              manifestUrl: playfyDef.manifestUrl,
-              baseUrl: playfyDef.baseUrl,
-              enabled: true,
-            };
-            changed = true;
-          }
+      if (localStorage.getItem(liveTvCricfyOnlyKey) !== '1') {
+        localStorage.setItem(liveTvCricfyOnlyKey, '1');
+        // Remove PlayFy and all other legacy Live TV addons; keep CricFy only (VOD/Movies/Series/Subtitles untouched)
+        const filtered = nextList.filter((addon) => !isOldLiveTvAddon(addon) && !isPlayfyAddon(addon));
+        if (filtered.length !== nextList.length) {
+          nextList = filtered;
+          changed = true;
+        }
+        const cricfyDef = DEFAULT_VERIFIED_LIVE_ADDONS[0];
+        const cricfyIdx = nextList.findIndex((a) => isCricfyAddon(a));
+        if (cricfyIdx === -1) {
+          nextList = [...nextList, { ...cricfyDef, addedAt: Date.now() }];
+          changed = true;
+        } else if (!nextList[cricfyIdx].enabled || nextList[cricfyIdx].manifestUrl !== cricfyDef.manifestUrl) {
+          nextList[cricfyIdx] = {
+            ...nextList[cricfyIdx],
+            manifestUrl: cricfyDef.manifestUrl,
+            baseUrl: cricfyDef.baseUrl,
+            enabled: true,
+          };
+          changed = true;
         }
       }
 
@@ -867,7 +861,7 @@ export const storageService = {
     localStorage.setItem('kinostream_plaviohd_migrated_v4', '1');
     localStorage.setItem('kinostream_plaviohd_migrated_v5', '1');
     localStorage.setItem(liveTvPackMigrationKeyV3, '1');
-    localStorage.setItem(liveTvPlayfyMigrationKey, '1');
+    localStorage.setItem(liveTvCricfyOnlyKey, '1');
     localStorage.setItem('kinostream_hindi_first_stremio_v6', '1');
     localStorage.setItem('kinostream_hindi_first_stremio_v7', '1');
     localStorage.setItem('kinostream_stremio_hindi_bn_eng_only_v1', '1');

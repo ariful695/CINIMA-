@@ -560,49 +560,56 @@ private fun AvoPlayNativeApp(
         }
         Toast.makeText(context, "Saving inside app: ${track.title}", Toast.LENGTH_SHORT).show()
         appScope.launch {
-            val resolved = runCatching {
-                repository.resolveMusicStream(track, musicController.audioQuality)
-            }.getOrNull() ?: runCatching {
-                repository.resolveMusicStream(track, musicController.audioQuality, forceRefresh = true, skipYoutube = true)
-            }.getOrNull()
-            val downloadUrl = resolved?.url?.takeIf { it.isNotBlank() } ?: track.audioUrl.trim()
-            if (downloadUrl.isBlank() ||
-                downloadUrl.contains("youtube.com/embed", ignoreCase = true) ||
-                downloadUrl.contains("m3u8", ignoreCase = true)
-            ) {
-                Toast.makeText(context, "Unable to save audio for ${track.title}.", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
+            val dlClient = com.ariful.euthopiar.player.PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .callTimeout(180, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
 
-            val savedFile = withContext(Dispatchers.IO) {
+            val privateDir = File(context.filesDir, "offline_music").apply {
+                if (!exists()) mkdirs()
+                val noMedia = File(this, ".nomedia")
+                if (!noMedia.exists()) runCatching { noMedia.createNewFile() }
+            }
+            val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "track_${System.currentTimeMillis()}" }
+
+            suspend fun tryDownloadCandidate(
+                candidateUrl: String,
+                candidateMime: String,
+                candidateHeaders: Map<String, String>
+            ): Result<File> = withContext(Dispatchers.IO) {
                 runCatching {
-                    val privateDir = File(context.filesDir, "offline_music").apply {
-                        if (!exists()) mkdirs()
-                        val noMedia = File(this, ".nomedia")
-                        if (!noMedia.exists()) runCatching { noMedia.createNewFile() }
+                    val cleanUrl = candidateUrl.trim()
+                    if (cleanUrl.isBlank() ||
+                        cleanUrl.contains("youtube.com/embed", ignoreCase = true) ||
+                        cleanUrl.contains("m3u8", ignoreCase = true)
+                    ) {
+                        error("Unsupported audio stream")
                     }
-                    val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "track_${System.currentTimeMillis()}" }
-                    val mime = resolved?.mimeType.orEmpty()
                     val ext = when {
-                        mime.contains("webm", ignoreCase = true) || downloadUrl.contains("mime=audio%2Fwebm", true) -> "webm"
-                        mime.contains("mpeg", ignoreCase = true) || downloadUrl.endsWith(".mp3", true) -> "mp3"
+                        candidateMime.contains("webm", ignoreCase = true) || cleanUrl.contains("mime=audio%2Fwebm", true) -> "webm"
+                        candidateMime.contains("mpeg", ignoreCase = true) || cleanUrl.endsWith(".mp3", true) -> "mp3"
                         else -> "m4a"
                     }
                     val destFile = File(privateDir, "$safeId.$ext")
                     val partFile = File(privateDir, "$safeId.$ext.part")
 
-                    val dlClient = OkHttpClient.Builder()
-                        .connectTimeout(15, TimeUnit.SECONDS)
-                        .readTimeout(45, TimeUnit.SECONDS)
-                        .callTimeout(180, TimeUnit.SECONDS)
-                        .followRedirects(true)
-                        .followSslRedirects(true)
-                        .build()
-                    val reqBuilder = Request.Builder().url(downloadUrl)
+                    val (parsedUrl, mergedHeaders) = com.ariful.euthopiar.player.PlayerPlaybackNetworking.parseUrlAndInlineHeaders(
+                        cleanUrl,
+                        candidateHeaders
+                    )
+                    val safeHeaders = com.ariful.euthopiar.player.PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+                    val reqBuilder = Request.Builder().url(parsedUrl)
                     var hasUa = false
-                    resolved?.headers?.forEach { (key, value) ->
-                        if (key.isNotBlank() && value.isNotBlank()) {
-                            if (key.equals("User-Agent", ignoreCase = true)) hasUa = true
+                    safeHeaders.forEach { (key, value) ->
+                        val lower = key.lowercase()
+                        if (key.isNotBlank() && value.isNotBlank() &&
+                            lower != "host" && lower != "content-length" && lower != "accept-encoding"
+                        ) {
+                            if (lower == "user-agent") hasUa = true
                             reqBuilder.header(key, value)
                         }
                     }
@@ -618,7 +625,9 @@ private fun AvoPlayNativeApp(
                         val body = res.body ?: error("Empty response")
                         val ct = res.header("Content-Type").orEmpty().lowercase()
                         if (ct.contains("text/html")) error("Invalid audio response")
+                        val expectedLen = res.header("Content-Length")?.toLongOrNull() ?: -1L
                         if (partFile.exists()) partFile.delete()
+                        var written = 0L
                         FileOutputStream(partFile).use { out ->
                             body.byteStream().use { input ->
                                 val buf = ByteArray(16 * 1024)
@@ -626,9 +635,14 @@ private fun AvoPlayNativeApp(
                                     val read = input.read(buf)
                                     if (read <= 0) break
                                     out.write(buf, 0, read)
+                                    written += read
                                 }
                                 out.flush()
                             }
+                        }
+                        if (expectedLen > 0L && written < expectedLen) {
+                            partFile.delete()
+                            error("Incomplete stream")
                         }
                     }
                     if (!partFile.exists() || partFile.length() < 1024L) {
@@ -641,11 +655,43 @@ private fun AvoPlayNativeApp(
                         partFile.delete()
                     }
                     destFile
+                }
+            }
+
+            var savedFile: File? = null
+            var resolved = runCatching {
+                repository.resolveMusicStream(track, musicController.audioQuality)
+            }.getOrNull()
+            var lastError = ""
+
+            val primaryUrl = resolved?.url?.takeIf { it.isNotBlank() } ?: track.audioUrl.trim()
+            if (primaryUrl.isNotBlank()) {
+                val res1 = tryDownloadCandidate(primaryUrl, resolved?.mimeType.orEmpty(), resolved?.headers.orEmpty())
+                savedFile = res1.getOrNull()
+                if (savedFile == null) {
+                    lastError = res1.exceptionOrNull()?.message.orEmpty()
+                }
+            }
+
+            if (savedFile == null) {
+                val fallback = runCatching {
+                    repository.resolveMusicStream(track, musicController.audioQuality, forceRefresh = true, skipYoutube = true)
                 }.getOrNull()
+                val fallbackUrl = fallback?.url?.takeIf { it.isNotBlank() }.orEmpty()
+                if (fallbackUrl.isNotBlank() && fallbackUrl != primaryUrl) {
+                    val res2 = tryDownloadCandidate(fallbackUrl, fallback?.mimeType.orEmpty(), fallback?.headers.orEmpty())
+                    savedFile = res2.getOrNull()
+                    if (savedFile != null) {
+                        resolved = fallback
+                    } else {
+                        lastError = res2.exceptionOrNull()?.message.orEmpty().ifBlank { lastError }
+                    }
+                }
             }
 
             if (savedFile == null || !savedFile.exists() || savedFile.length() <= 0L) {
-                Toast.makeText(context, "Download failed for ${track.title}.", Toast.LENGTH_SHORT).show()
+                val detail = lastError.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                Toast.makeText(context, "Download failed for ${track.title}$detail.", Toast.LENGTH_LONG).show()
                 return@launch
             }
 

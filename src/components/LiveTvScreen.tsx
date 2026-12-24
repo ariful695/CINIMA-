@@ -21,12 +21,6 @@ import { SportsEventsScreen } from './SportsEventsScreen';
 import { sanitizeSourceDisplayName } from '../utils/streamFilters';
 import { cleanMatchChannelName, cricbuzzService } from '../services/cricbuzzService';
 
-interface PlayFyCategoryMeta {
-  id: string;
-  title: string;
-  image?: string;
-}
-
 interface ChannelGroup {
   key: string;
   name: string;
@@ -153,44 +147,6 @@ export const LiveTvScreen: React.FC = React.memo(() => {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [matchesRefreshTick, setMatchesRefreshTick] = useState(0);
   const [matchesLoading, setMatchesLoading] = useState(false);
-  const [playfyCategories, setPlayfyCategories] = useState<PlayFyCategoryMeta[]>([]);
-
-  // Fetch exact PlayFy categories + category logos
-  useEffect(() => {
-    let active = true;
-    const loadCategories = async () => {
-      try {
-        const res = await fetch(resolveApiUrl('/api/playfy/categories'));
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          ok?: boolean;
-          categories?: PlayFyCategoryMeta[];
-        };
-        if (active && Array.isArray(data.categories)) {
-          setPlayfyCategories(data.categories);
-        }
-      } catch {
-        // Best-effort category logo enrichment
-      }
-    };
-    void loadCategories();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Build lookup map of PlayFy category title / normalized key -> PlayFy logo URL
-  const categoryLogoMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const cat of playfyCategories) {
-      const title = (cat.title || '').trim();
-      const image = (cat.image || '').trim();
-      if (!title || !image) continue;
-      map.set(title.toLowerCase(), image);
-      map.set(normalizeKey(title), image);
-    }
-    return map;
-  }, [playfyCategories]);
 
   // Group duplicate streams of the same channel into primary + fallbackFeeds mirrors
   const groupedChannels = useMemo<ChannelGroup[]>(() => {
@@ -201,7 +157,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       if (!ch.needsRemux) s += 20;
       if (!ch.drm) s += 10;
       if (ch.logo) s += 5;
-      if (/playfy/i.test(ch.playlistId || ch.playlistName || '')) s += 8;
+      if (/cricfy/i.test(ch.playlistId || ch.playlistName || '')) s += 8;
       return s;
     };
 
@@ -264,29 +220,25 @@ export const LiveTvScreen: React.FC = React.memo(() => {
       }
     }
 
-    const playfyOrder = new Map<string, number>();
-    playfyCategories.forEach((c, idx) => {
-      playfyOrder.set(normalizeKey(c.title || ''), idx);
-    });
+    const CRICFY_GENRE_ORDER = [
+      'fancode ind', 'sonyliv', 'icc tv', 'tapmad live', 'prime live',
+      'sky sports', 'free sports', 'crichd', 'jiotv+', 'jiohotstar',
+      'waves ott', 'jio cinema ind', 'sun nxt', 'sun nxt 2', 'sun direct',
+      'dish tv', 'india tv', 'india tv 2', 'toffee bd', 'ayna', 'ayna 2',
+      'voot bd', 'samsung tv', 'distro tv', 'free tv', 'pishow', 'watcho',
+      'dangal tv', 'sofast', 'izzi go', 'pluto tv', 'world tv 2',
+    ];
+    const genreOrderMap = new Map<string, number>();
+    CRICFY_GENRE_ORDER.forEach((g, idx) => genreOrderMap.set(normalizeKey(g), idx));
 
     const dynamicCats = Array.from(counts.entries())
-      .map(([k, info]) => {
-        const directPlayfyLogo =
-          categoryLogoMap.get(info.label.toLowerCase()) || categoryLogoMap.get(k);
-        const fuzzyPlayfyLogo =
-          directPlayfyLogo ||
-          playfyCategories.find((c) => {
-            const ct = normalizeKey(c.title || '');
-            return ct && (ct.includes(k) || k.includes(ct));
-          })?.image;
-        return {
-          id: info.label,
-          label: info.label,
-          count: info.count,
-          logoUrl: fuzzyPlayfyLogo || info.sampleLogo,
-          order: playfyOrder.has(k) ? (playfyOrder.get(k) as number) : 500,
-        };
-      })
+      .map(([k, info]) => ({
+        id: info.label,
+        label: info.label,
+        count: info.count,
+        logoUrl: info.sampleLogo,
+        order: genreOrderMap.has(k) ? (genreOrderMap.get(k) as number) : 500,
+      }))
       .sort((a, b) => a.order - b.order || b.count - a.count || a.label.localeCompare(b.label));
 
     const favCount = groupedChannels.filter((g) =>
@@ -314,7 +266,7 @@ export const LiveTvScreen: React.FC = React.memo(() => {
         : []),
       ...dynamicCats,
     ];
-  }, [groupedChannels, playfyCategories, categoryLogoMap, favoriteChannelIds]);
+  }, [groupedChannels, favoriteChannelIds]);
 
   const filteredChannels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

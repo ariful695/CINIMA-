@@ -2185,7 +2185,7 @@ export const cricbuzzService = {
       };
     }
 
-    const playfyLiveEvents = await fetchPlayFyLiveEvents(forceRefresh);
+    const playfyLiveEvents: SportsEvent[] = [];
 
     const streamLiveEvents: SportsEvent[] = cricfyLiveEvents.map((ev) => ({
       ...ev,

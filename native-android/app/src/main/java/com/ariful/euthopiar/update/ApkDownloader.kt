@@ -18,9 +18,11 @@ class ApkDownloader(context: Context) {
     private val updatesDir = File(context.applicationContext.filesDir, "updates")
 
     private val downloadClient: OkHttpClient = OkHttpClient.Builder()
+        .dns(com.ariful.euthopiar.player.PlayerPlaybackNetworking.playbackDns)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -53,83 +55,106 @@ class ApkDownloader(context: Context) {
             if (tempFile.exists()) tempFile.delete()
             if (finalFile.exists()) finalFile.delete()
 
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "AVOPLAY-Android/${BuildConfig.VERSION_NAME}")
-                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
-                .get()
-                .build()
+            val maxAttempts = 2
+            var lastError: Exception? = null
+            for (attempt in 1..maxAttempts) {
+                if (tempFile.exists()) tempFile.delete()
+                if (finalFile.exists()) finalFile.delete()
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "AVOPLAY-Android/${BuildConfig.VERSION_NAME}")
+                    .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                    .get()
+                    .build()
 
-            val call = downloadClient.newCall(request)
-            activeCall = call
-
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Download failed with HTTP ${response.code}")
-                    )
-                }
-                if (!response.request.url.isHttps) {
-                    return@withContext Result.failure(
-                        SecurityException("Blocked non-HTTPS redirect during APK download.")
-                    )
-                }
-
-                val body = response.body
-                    ?: return@withContext Result.failure(IllegalStateException("Empty APK download body."))
-
-                val reportedLength = body.contentLength()
-                val totalBytes = when {
-                    reportedLength > 0L -> reportedLength
-                    config.fileSizeBytes > 0L -> config.fileSizeBytes
-                    else -> -1L
-                }
-
-                val buffer = ByteArray(16 * 1024)
-                var downloaded = 0L
-                var lastReportTime = 0L
-                var lastReportedPercent = -1
-
-                body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-
-                            val percent = if (totalBytes > 0L) {
-                                ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                            } else {
-                                0
+                val call = downloadClient.newCall(request)
+                activeCall = call
+                try {
+                    call.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            if (attempt < maxAttempts && (response.code == 408 || response.code == 429 || response.code >= 500)) {
+                                lastError = IllegalStateException("Download failed with HTTP ${response.code}")
+                                return@use
                             }
-                            val now = System.currentTimeMillis()
-                            if (percent != lastReportedPercent || now - lastReportTime >= 150L) {
-                                lastReportedPercent = percent
-                                lastReportTime = now
-                                onProgress(downloaded, totalBytes, percent)
+                            return@withContext Result.failure(
+                                IllegalStateException("Download failed with HTTP ${response.code}")
+                            )
+                        }
+                        if (!response.request.url.isHttps) {
+                            return@withContext Result.failure(
+                                SecurityException("Blocked non-HTTPS redirect during APK download.")
+                            )
+                        }
+                        val ct = response.header("Content-Type").orEmpty().lowercase()
+                        if (ct.contains("text/html")) {
+                            return@withContext Result.failure(
+                                IllegalStateException("Update link returned an HTML page instead of an APK.")
+                            )
+                        }
+
+                        val body = response.body
+                            ?: return@withContext Result.failure(IllegalStateException("Empty APK download body."))
+
+                        val reportedLength = body.contentLength()
+                        val totalBytes = when {
+                            reportedLength > 0L -> reportedLength
+                            config.fileSizeBytes > 0L -> config.fileSizeBytes
+                            else -> -1L
+                        }
+
+                        val buffer = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastReportTime = 0L
+                        var lastReportedPercent = -1
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(tempFile).use { output ->
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+
+                                    val percent = if (totalBytes > 0L) {
+                                        ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                    } else {
+                                        0
+                                    }
+                                    val now = System.currentTimeMillis()
+                                    if (percent != lastReportedPercent || now - lastReportTime >= 150L) {
+                                        lastReportedPercent = percent
+                                        lastReportTime = now
+                                        onProgress(downloaded, totalBytes, percent)
+                                    }
+                                }
+                                output.flush()
                             }
                         }
-                        output.flush()
+
+                        if (downloaded < 512L * 1024L) {
+                            tempFile.delete()
+                            return@withContext Result.failure(
+                                IllegalStateException("Downloaded file is too small ($downloaded bytes) and is not a valid APK.")
+                            )
+                        }
+
+                        if (!tempFile.renameTo(finalFile)) {
+                            tempFile.copyTo(finalFile, overwrite = true)
+                            tempFile.delete()
+                        }
+
+                        onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded, 100)
+                        return@withContext Result.success(finalFile)
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    if (attempt >= maxAttempts) return@withContext Result.failure(e)
                 }
-
-                if (downloaded < 512L * 1024L) {
-                    tempFile.delete()
-                    return@withContext Result.failure(
-                        IllegalStateException("Downloaded file is too small ($downloaded bytes) and is not a valid APK.")
-                    )
-                }
-
-                if (!tempFile.renameTo(finalFile)) {
-                    tempFile.copyTo(finalFile, overwrite = true)
-                    tempFile.delete()
-                }
-
-                onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded, 100)
-                Result.success(finalFile)
             }
+            Result.failure(lastError ?: IllegalStateException("APK download failed."))
         } catch (e: Exception) {
             Result.failure(e)
         } finally {

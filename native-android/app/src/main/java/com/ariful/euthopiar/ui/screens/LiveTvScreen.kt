@@ -693,7 +693,7 @@ fun LiveTvScreen(
                 if (channels.isEmpty()) channelsLoading = true
             }
             try {
-                // Fetch PlayFy events + all Live TV channels in parallel, rendering each as soon as it arrives
+                // Fetch CricFy Live TV channels & sports match events in parallel
                 val eventsDeferred = async { repository.getLiveEvents(emptyList(), forceRefresh = isManualRefresh) }
                 val channelsDeferred = async { repository.getLiveChannels(forceRefresh = isManualRefresh) }
 
@@ -743,7 +743,7 @@ fun LiveTvScreen(
                 if (orderedNow.isNotEmpty()) playfyCategoriesOrdered = orderedNow
             } catch (_: Exception) {
                 if (events.isEmpty() && channels.isEmpty()) {
-                    Toast.makeText(context, "Unable to reach Live TV server. Tap Retry.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Unable to load CricFy Live TV. Tap Retry.", Toast.LENGTH_SHORT).show()
                 }
             } finally {
                 loading = false
@@ -995,8 +995,8 @@ fun LiveTvScreen(
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
         val chId = ev.channelId
-        val isPlayFyEvent = chId != null && chId.startsWith("event:", ignoreCase = true)
-        if (isPlayFyEvent && (!hasDirectPlayableInList || ev.channels.size <= 1)) {
+        val isLazyCricfyEvent = chId != null && chId.startsWith("stremio-lazy://", ignoreCase = true)
+        if (isLazyCricfyEvent && !hasDirectPlayableInList) {
             scope.launch {
                 resolvingEventId = ev.id
                 try {

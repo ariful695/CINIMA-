@@ -474,6 +474,7 @@ function scoreCricfyGenrePriority(genre: string): number {
   const g = genre.trim().toUpperCase();
   if (g === 'FANCODE IND' || g === 'FANCODE' || g === 'FANCODE (IND)') return 120;
   if (g === 'SONYLIV') return 115;
+  if (g === 'ICC TV') return 114;
   if (g === 'CRICHD' || g.includes('CRICKET')) return 112;
   if (g === 'AYNA 2' || g === 'SONY BD' || g === 'AKASH GO') return 110;
   if (g === 'WAVES OTT' || g === 'PLUTO TV' || g === 'SAMSUNG TV' || g === 'TUBI TV') return 106;
@@ -1000,7 +1001,7 @@ export const liveTvAddonService = {
     };
 
     const enabledLiveAddons = stremioAddons
-      .filter((a) => a.enabled && isLiveTvStremioAddon(a) && a.manifestUrl)
+      .filter((a) => a.enabled && isCricfyAddonConfig(a) && !isPlayfyAddonConfig(a) && a.manifestUrl)
       .sort((a, b) => addonPriorityScore(b) - addonPriorityScore(a));
 
     const perAddonChannels: LiveChannel[][] = new Array(enabledLiveAddons.length)
@@ -1028,12 +1029,7 @@ export const liveTvAddonService = {
       streams?: RawStremioStream[];
     };
 
-    const curatedPromise = iptvOrgService
-      .fetchRegionChannels(undefined, false)
-      .catch(() => ({ channels: [] as LiveChannel[] }));
-
     await Promise.allSettled([
-      curatedPromise,
       ...enabledLiveAddons.map(async (addon, addonIdx) => {
         try {
           const rawCleanLabel = addon.name.replace(/^[^\p{L}\p{N}]+/u, '').trim() || addon.name;
@@ -1345,27 +1341,6 @@ export const liveTvAddonService = {
     for (const batch of perAddonChannels) {
       if (batch.length > 0) {
         channels.push(...batch);
-      }
-    }
-
-    const curatedOutcome = await curatedPromise;
-    if (curatedOutcome.channels.length > 0) {
-      for (const ch of curatedOutcome.channels) {
-        channels.push(ch);
-        if (ch.fallbackFeeds && ch.fallbackFeeds.length > 0) {
-          for (let fIdx = 0; fIdx < ch.fallbackFeeds.length; fIdx++) {
-            const fb = ch.fallbackFeeds[fIdx];
-            if (!fb?.url || fb.url === ch.streamUrl) continue;
-            channels.push({
-              ...ch,
-              id: `${ch.id}-fb${fIdx}`,
-              streamUrl: fb.url,
-              playlistName: fb.label || ch.playlistName,
-              headers: fb.headers || ch.headers,
-              fallbackFeeds: undefined,
-            });
-          }
-        }
       }
     }
 

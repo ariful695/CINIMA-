@@ -1,6 +1,7 @@
 package com.ariful.euthopiar.downloads
 
 import android.util.Xml
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.net.URI
@@ -38,9 +39,12 @@ object DownloadParsers {
 
     fun resolveRelativeUrl(baseUrl: String, ref: String): String {
         val clean = ref.trim()
+        if (clean.isBlank()) return clean
         if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) return clean
+        val encodedRef = if (clean.contains(' ')) clean.replace(" ", "%20") else clean
+        baseUrl.toHttpUrlOrNull()?.resolve(encodedRef)?.toString()?.let { return it }
         return runCatching {
-            URI(baseUrl).resolve(clean).toString()
+            URI(baseUrl).resolve(encodedRef).toString()
         }.getOrDefault(clean)
     }
 
@@ -331,6 +335,7 @@ object DownloadParsers {
             var repWidth = 0
             var repHeight = 0
             var repCodecs = ""
+            var repMimeType = ""
             var repBaseUrl = ""
             var readingBaseUrl = false
 
@@ -364,8 +369,8 @@ object DownloadParsers {
                                 repWidth = parser.getAttributeValue(null, "width")?.toIntOrNull() ?: 0
                                 repHeight = parser.getAttributeValue(null, "height")?.toIntOrNull() ?: 0
                                 repCodecs = parser.getAttributeValue(null, "codecs").orEmpty()
-                                val repMime = parser.getAttributeValue(null, "mimeType").orEmpty().lowercase(Locale.US)
-                                if (repMime.isNotBlank()) curMimeType = repMime
+                                val repMimeAttr = parser.getAttributeValue(null, "mimeType").orEmpty().lowercase(Locale.US)
+                                repMimeType = repMimeAttr.ifBlank { curMimeType }
                                 repBaseUrl = adaptBaseUrl.ifBlank { periodBaseUrl.ifBlank { mpdBaseUrl } }
                             }
                             "BaseURL" -> readingBaseUrl = true
@@ -407,12 +412,13 @@ object DownloadParsers {
                         when (tag) {
                             "BaseURL" -> readingBaseUrl = false
                             "Representation" -> {
-                                val isVideo = curContentType == "video" || curMimeType.startsWith("video/") || repHeight > 0
-                                val isAudio = curContentType == "audio" || curMimeType.startsWith("audio/")
+                                val effectiveMime = repMimeType.ifBlank { curMimeType }
+                                val isVideo = curContentType == "video" || effectiveMime.startsWith("video/") || repHeight > 0
+                                val isAudio = curContentType == "audio" || effectiveMime.startsWith("audio/")
                                 val rep = RawRep(
                                     id = repId,
                                     contentType = curContentType,
-                                    mimeType = curMimeType,
+                                    mimeType = effectiveMime,
                                     lang = curLang,
                                     bandwidth = repBandwidth,
                                     width = repWidth,
@@ -422,6 +428,7 @@ object DownloadParsers {
                                 )
                                 if (isVideo) videoReps.add(rep)
                                 else if (isAudio) audioReps.add(rep)
+                                repMimeType = ""
                                 inRepresentation = false
                             }
                             "AdaptationSet" -> {
