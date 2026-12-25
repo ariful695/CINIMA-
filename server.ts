@@ -2038,6 +2038,7 @@ interface PreparedTorrentFileState {
   targetBytes: number;
   expandedAfterHead: boolean;
   activeSeekWindow?: { from: number; to: number };
+  activeCriticalWindow?: { from: number; to: number };
 }
 
 interface ActiveTorrentEntry {
@@ -2123,7 +2124,7 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
     path: dirPath,
     trackers,
     connections: 300,
-    uploads: 2,
+    uploads: 10,
     dht: true,
     verify: fs.existsSync(torrentCacheFile),
   } as Record<string, unknown>);
@@ -2302,9 +2303,9 @@ function expandTorrentPrebufferWindow(
   if (state.preEndPiece > state.fileStartPiece) {
     engine.select(state.fileStartPiece + 1, state.preEndPiece, 16);
   }
-  // Pre-select EOF tail for MP4/M4V/MOV containers (moov atom) at high priority right after piece #0 verifies
-  const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(state.fileName);
-  if (needsTailMoov && state.tailStartPiece > state.preEndPiece) {
+  // Pre-select EOF tail for MP4/M4V/MOV (moov atom) AND MKV/WebM (Cues index) at high priority right after piece #0 verifies
+  const needsTailIndex = /\.(mp4|m4v|mov|mkv|webm)$/i.test(state.fileName);
+  if (needsTailIndex && state.tailStartPiece > state.preEndPiece) {
     engine.critical?.(state.fileEndPiece, 1);
     engine.select(state.tailStartPiece, state.fileEndPiece, 18);
   }
@@ -2336,7 +2337,7 @@ function prepareTorrentFile(
     Math.floor((fileOffset + Math.max(1, fileLength) - 1) / pieceLength)
   );
 
-  // Header (~2 MB) + Tail (~1.5 MB for MP4 moov) + Sequential Lookahead Pre-buffer (4-32 MB)
+  // Header (~2 MB) + Tail (~1.5 MB for MP4 moov or MKV Cues) + Sequential Lookahead Pre-buffer (4-32 MB)
   const headPieces = Math.max(1, Math.ceil((2 * 1024 * 1024) / pieceLength));
   const headEndPiece = Math.min(fileEndPiece, fileStartPiece + headPieces - 1);
 
@@ -2366,6 +2367,7 @@ function prepareTorrentFile(
     targetBytes,
     expandedAfterHead: existingState?.expandedAfterHead ?? false,
     activeSeekWindow: existingState?.activeSeekWindow,
+    activeCriticalWindow: existingState?.activeCriticalWindow,
   };
   entry.preparedFiles.set(fileIdx, state);
 
@@ -2377,12 +2379,12 @@ function prepareTorrentFile(
           file.deselect();
         } catch {}
       }
-      // Phase 1 (Parallel Fast-Start): Pin piece #0 critically AND fetch initial lookahead + EOF MP4 moov tail simultaneously
+      // Phase 1 (Parallel Fast-Start): Pin piece #0 critically AND fetch initial lookahead + EOF MP4 moov / MKV Cues tail simultaneously
       const initialFocusEnd = Math.min(fileEndPiece, fileStartPiece + Math.max(2, Math.min(4, Math.ceil((2 * 1024 * 1024) / pieceLength))));
       engine.critical?.(fileStartPiece, 1);
       engine.select(fileStartPiece, initialFocusEnd, 24);
-      const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(file.name);
-      if (needsTailMoov && tailStartPiece > initialFocusEnd) {
+      const needsTailIndex = /\.(mp4|m4v|mov|mkv|webm)$/i.test(file.name);
+      if (needsTailIndex && tailStartPiece > initialFocusEnd) {
         engine.critical?.(fileEndPiece, 1);
         engine.select(tailStartPiece, fileEndPiece, 22);
       }
@@ -2526,9 +2528,11 @@ function prioritizeTorrentSeek(
       Math.floor((state.fileOffset + Math.max(0, seekByteOffset)) / state.pieceLength)
     )
   );
-  // Sliding 24 MB sequential lookahead window ahead of active cursor (matching Euthopiar's sustained buffer demand)
+  // Sliding 24 MB sequential lookahead window ahead of active cursor, with urgent 4 MB playhead focus
   const aheadCount = Math.max(3, Math.ceil((24 * 1024 * 1024) / state.pieceLength));
   const seekEnd = Math.min(state.fileEndPiece, seekPiece + aheadCount - 1);
+  const urgentPieces = Math.max(1, Math.min(4, Math.ceil((4 * 1024 * 1024) / state.pieceLength)));
+  const urgentEnd = Math.min(seekEnd, seekPiece + urgentPieces - 1);
 
   if (
     state.activeSeekWindow &&
@@ -2538,18 +2542,42 @@ function prioritizeTorrentSeek(
     return;
   }
 
-  if (state.activeSeekWindow && state.activeSeekWindow.from < seekPiece) {
+  // Clear obsolete seek/deadline windows (forward OR backward seeks) while preserving fileStartPiece & tailStartPiece..fileEndPiece
+  const oldWin = state.activeSeekWindow;
+  if (oldWin) {
     try {
-      const releaseEnd = Math.min(state.activeSeekWindow.to, seekPiece - 1);
-      if (releaseEnd >= state.activeSeekWindow.from) {
-        engine.deselect?.(state.activeSeekWindow.from, releaseEnd, 16);
+      const keepStart = seekPiece;
+      const keepEnd = seekEnd;
+      if (oldWin.from < keepStart) {
+        const dropTo = Math.min(oldWin.to, keepStart - 1);
+        const safeFrom = Math.max(oldWin.from, state.fileStartPiece + 1);
+        if (dropTo >= safeFrom) {
+          engine.deselect?.(safeFrom, dropTo, 16);
+        }
+      }
+      if (oldWin.to > keepEnd) {
+        const dropFrom = Math.max(oldWin.from, keepEnd + 1);
+        const safeTo = Math.min(oldWin.to, state.tailStartPiece - 1);
+        if (safeTo >= dropFrom) {
+          engine.deselect?.(dropFrom, safeTo, 16);
+        }
       }
     } catch {}
   }
+  const oldCrit = state.activeCriticalWindow;
+  if (oldCrit && (oldCrit.to < seekPiece || oldCrit.from > seekPiece + 3)) {
+    try {
+      engine.deselect?.(oldCrit.from, oldCrit.to, 22);
+    } catch {}
+  }
 
-  engine.critical?.(seekPiece, 3);
-  engine.select(seekPiece, seekEnd, 16);
+  engine.critical?.(seekPiece, Math.min(3, Math.max(1, urgentEnd - seekPiece + 1)));
+  engine.select(seekPiece, urgentEnd, 22);
+  if (seekEnd > urgentEnd) {
+    engine.select(urgentEnd + 1, seekEnd, 16);
+  }
   state.activeSeekWindow = { from: seekPiece, to: seekEnd };
+  state.activeCriticalWindow = { from: seekPiece, to: urgentEnd };
 }
 
 interface ProbedAudioTrack {
@@ -2790,6 +2818,21 @@ function parseTargetQualityHeight(q?: string): number | null {
 
 const activeTranscodeProcs = new Map<string, ReturnType<typeof spawn>>();
 
+function parseRetryAfterDelayMs(retryAfterHeader: string | null | undefined, fallbackMs = 900, maxMs = 6000): number {
+  const jitter = Math.floor(Math.random() * 260);
+  if (!retryAfterHeader) return Math.min(maxMs, fallbackMs + jitter);
+  const raw = retryAfterHeader.trim();
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs >= 0) {
+    return Math.min(maxMs, Math.max(250, Math.round(secs * 1000) + jitter));
+  }
+  const parsedDate = Date.parse(raw);
+  if (Number.isFinite(parsedDate)) {
+    return Math.min(maxMs, Math.max(250, parsedDate - Date.now() + jitter));
+  }
+  return Math.min(maxMs, fallbackMs + jitter);
+}
+
 async function pipeStreamThroughFfmpegRemux(
   inputSource: string | NodeJS.ReadableStream,
   res: express.Response,
@@ -2933,7 +2976,7 @@ async function pipeStreamThroughFfmpegRemux(
       const args: string[] = [
         '-hide_banner',
         '-loglevel', 'info',
-        '-fflags', isMpegTsInputUrl || isHlsInputUrl ? '+genpts+discardcorrupt+nobuffer' : '+discardcorrupt',
+        '-fflags', isMpegTsInputUrl || isHlsInputUrl ? '+discardcorrupt+genpts+igndts+nobuffer' : '+discardcorrupt',
         '-avoid_negative_ts', 'make_zero',
         '-probesize', isLocalInputSource ? '262144' : isHlsInputUrl ? '1200000' : '600000',
         '-analyzeduration', isLocalInputSource ? '250000' : isHlsInputUrl ? '1200000' : '600000',
@@ -2956,15 +2999,20 @@ async function pipeStreamThroughFfmpegRemux(
         const isLocalUrl =
           inputSource.startsWith('http://127.0.0.1') || inputSource.startsWith('http://localhost');
         if (!isLocalUrl) {
+          // Scope FFmpeg HTTP reconnect flags strictly to live MPEG-TS / non-HLS streams; never apply globally to HLS segment rotation
           args.push(
             '-protocol_whitelist', 'file,http,https,tcp,tls,crypto',
-            '-rw_timeout', '12000000',
-            '-reconnect', '1',
-            '-reconnect_streamed', '1',
-            '-reconnect_on_network_error', '1',
-            ...(isHlsInputUrl ? ['-reconnect_at_eof', '1'] : []),
-            '-reconnect_delay_max', '4'
+            '-rw_timeout', '10000000'
           );
+          if (!isHlsInputUrl) {
+            args.push(
+              '-reconnect', '1',
+              '-reconnect_streamed', '1',
+              '-reconnect_on_network_error', '1',
+              '-reconnect_on_http_error', '408,429,500,502,503,504',
+              '-reconnect_delay_max', '2'
+            );
+          }
           const headerLines = Object.entries(mergedHeaders)
             .filter(([k, v]) => Boolean(k?.trim()) && Boolean(v?.trim()))
             .map(([k, v]) => `${k.trim()}: ${v.trim()}`);
@@ -3215,8 +3263,7 @@ async function pipeStreamThroughFfmpegRemux(
   const isLocalInput =
     inputSource.startsWith('http://127.0.0.1') || inputSource.startsWith('http://localhost');
 
-  // If ffmpeg libavformat rejected CDN TLS/Referer and output zero bytes on a non-HLS direct file, fall back to Node fetch() -> pipe:0
-  // Skip pipe-fetch when seeking deep (>30s) because piping linearly from byte 0 cannot reach the seek offset within startup budget.
+  // If ffmpeg libavformat rejected CDN TLS/Referer/UA or a sleeping channel didn't wake yet, fall back through supervisor header profiles -> pipe:0
   if (
     outcome === 'empty' &&
     !isLocalInput &&
@@ -3225,27 +3272,69 @@ async function pipeStreamThroughFfmpegRemux(
     !res.destroyed &&
     !res.writableEnded
   ) {
-    try {
-      const fetchRes = await fetch(inputSource, {
-        headers: mergedHeaders,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(6500),
-      });
-      const ct = (fetchRes.headers.get('content-type') || '').toLowerCase();
-      if (
-        fetchRes.ok &&
-        fetchRes.body &&
-        !ct.includes('text/html') &&
-        !ct.includes('application/json') &&
-        !ct.includes('mpegurl')
-      ) {
-        const nodeStream = Readable.fromWeb(fetchRes.body as unknown as NodeReadableStream);
-        outcome = await runAttempt('pipe-fetch', nodeStream);
-      } else {
-        void fetchRes.body?.cancel();
+    const candidateProfiles: Array<Record<string, string>> = [
+      mergedHeaders,
+      { ...mergedHeaders, 'User-Agent': 'VLC/3.0.20 LibVLC/3.0.20' },
+      (() => {
+        const stripped: Record<string, string> = { ...mergedHeaders, 'User-Agent': 'IPTVSmartersPlayer' };
+        delete stripped.Referer;
+        delete stripped.referer;
+        delete stripped.Origin;
+        delete stripped.origin;
+        return stripped;
+      })(),
+    ];
+    for (const hdrProfile of candidateProfiles) {
+      if (res.destroyed || res.writableEnded) break;
+      try {
+        const fetchRes = await fetch(inputSource, {
+          headers: hdrProfile,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(7000),
+        });
+        const ct = (fetchRes.headers.get('content-type') || '').toLowerCase();
+        if ([401, 451, 452, 453, 455, 456, 458, 462, 463].includes(fetchRes.status)) {
+          void fetchRes.body?.cancel();
+          break;
+        }
+        if (fetchRes.status === 429 || fetchRes.status === 503) {
+          const ra = parseRetryAfterDelayMs(fetchRes.headers.get('retry-after'), 1200, 4500);
+          void fetchRes.body?.cancel();
+          await new Promise((r) => setTimeout(r, ra));
+          continue;
+        }
+        if (
+          fetchRes.ok &&
+          fetchRes.body &&
+          !ct.includes('text/html') &&
+          !ct.includes('application/json') &&
+          !ct.includes('mpegurl')
+        ) {
+          const nodeStream = Readable.fromWeb(fetchRes.body as unknown as NodeReadableStream);
+          outcome = await runAttempt('pipe-fetch', nodeStream);
+          if (outcome === 'sent' || outcome === 'aborted') break;
+        } else {
+          void fetchRes.body?.cancel();
+        }
+      } catch {
+        // Try next profile or wake attempt
       }
-    } catch {
-      // Return 502 below if fallback also failed
+    }
+  }
+
+  // Bounded outer supervisor wake retry for sleeping on-demand live channels that returned empty on first open
+  if (
+    outcome === 'empty' &&
+    isMpegTsInputUrl &&
+    !isLocalInput &&
+    !(seekSeconds && seekSeconds > 0) &&
+    !res.headersSent &&
+    !res.destroyed &&
+    !res.writableEnded
+  ) {
+    await new Promise((r) => setTimeout(r, 900));
+    if (!res.destroyed && !res.writableEnded) {
+      outcome = await runAttempt('url');
     }
   }
 
@@ -3772,7 +3861,6 @@ let curatedLiveTvCache: { channels: CuratedLiveChannelPayload[]; expiresAt: numb
 let curatedLiveTvInflight: Promise<CuratedLiveChannelPayload[]> | null = null;
 const zileanApiCache = new Map<string, { items: unknown[]; expiresAt: number }>();
 const popcornApiCache = new Map<string, { items: unknown[]; expiresAt: number }>();
-const peerTubeApiCache = new Map<string, { items: unknown[]; expiresAt: number }>();
 
 interface CuratedLiveChannelPayload {
   id: string;
@@ -5836,38 +5924,74 @@ async function startServer() {
     });
 
     try {
-      const fetchProxyOnce = () =>
+      const fetchProxyWithHeaders = (hdrs: Record<string, string>) =>
         fetchWithSafeRedirects(targetUrl, {
           method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-          headers: forwardHeaders,
+          headers: hdrs,
           signal: controller.signal,
         });
 
-      let proxyResult: Awaited<ReturnType<typeof fetchProxyOnce>>;
+      let proxyResult: Awaited<ReturnType<typeof fetchProxyWithHeaders>>;
       try {
-        proxyResult = await fetchProxyOnce();
+        proxyResult = await fetchProxyWithHeaders(forwardHeaders);
       } catch (firstErr) {
         if (req.method === 'HEAD' || clientClosed || controller.signal.aborted) {
           throw firstErr;
         }
-        await new Promise((r) => setTimeout(r, 200));
+        await new Promise((r) => setTimeout(r, 250 + Math.floor(Math.random() * 180)));
         if (clientClosed || controller.signal.aborted) {
           throw firstErr;
         }
-        proxyResult = await fetchProxyOnce();
+        proxyResult = await fetchProxyWithHeaders(forwardHeaders);
       }
 
+      // Layer 1/2/3 IPTV & CDN defense:
+      // - Fast-fail account/geo/concurrency blocks [401, 451, 452, 453, 455, 456, 458, 462, 463] without hammering origin
+      // - 429/503 rate limits honor Retry-After with jitter backoff
+      // - 403/454/457/461 identity/header rejections rotate IPTV User-Agent or strip hotlink Referer/Origin
+      const initialStatus = proxyResult.blockedBySsrf ? 400 : proxyResult.response.status;
       if (
         !proxyResult.blockedBySsrf &&
         req.method !== 'HEAD' &&
         !clientClosed &&
-        !controller.signal.aborted &&
-        [502, 503, 504].includes(proxyResult.response.status)
+        !controller.signal.aborted
       ) {
-        void proxyResult.response.body?.cancel();
-        await new Promise((r) => setTimeout(r, 200));
-        if (!clientClosed && !controller.signal.aborted) {
-          proxyResult = await fetchProxyOnce();
+        if ([429, 502, 503, 504].includes(initialStatus)) {
+          const delayMs =
+            initialStatus === 429 || initialStatus === 503
+              ? parseRetryAfterDelayMs(proxyResult.response.headers.get('retry-after'), 700, 4000)
+              : 240 + Math.floor(Math.random() * 180);
+          void proxyResult.response.body?.cancel();
+          await new Promise((r) => setTimeout(r, delayMs));
+          if (!clientClosed && !controller.signal.aborted) {
+            proxyResult = await fetchProxyWithHeaders(forwardHeaders);
+          }
+        } else if ([403, 454, 457, 461].includes(initialStatus)) {
+          void proxyResult.response.body?.cancel();
+          const altHeaders: Record<string, string> = { ...forwardHeaders };
+          if (initialStatus === 454 || initialStatus === 457 || initialStatus === 461) {
+            altHeaders['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
+          } else {
+            const hasExplicitRef = Boolean(altHeaders['Referer'] || altHeaders['referer']);
+            if (hasExplicitRef) {
+              delete altHeaders['Referer'];
+              delete altHeaders['referer'];
+              delete altHeaders['Origin'];
+              delete altHeaders['origin'];
+            } else {
+              try {
+                const origin = new URL(targetUrl).origin;
+                altHeaders['Referer'] = `${origin}/`;
+                altHeaders['Origin'] = origin;
+              } catch {}
+            }
+            if ((altHeaders['User-Agent'] || '') === DEFAULT_UA) {
+              altHeaders['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
+            }
+          }
+          if (!clientClosed && !controller.signal.aborted) {
+            proxyResult = await fetchProxyWithHeaders(altHeaders);
+          }
         }
       }
 
@@ -6143,6 +6267,11 @@ async function startServer() {
         return res.status(502).json({ error: 'Upstream returned a ZIP archive instead of a playable video stream' });
       }
 
+      const retryAfterHeader = response.headers.get('retry-after');
+      if (retryAfterHeader) {
+        res.setHeader('Retry-After', retryAfterHeader);
+      }
+
       const isCaptionPath = urlPath.endsWith('.vtt') || urlPath.endsWith('.srt') || urlPath.endsWith('.webvtt');
       const disguisedSegment =
         isSegment &&
@@ -6167,6 +6296,27 @@ async function startServer() {
       }
 
       const nodeStream = Readable.fromWeb(response.body as unknown as NodeReadableStream);
+      // Stalled socket protection: abort hung upstream streams if no chunks arrive within 45s
+      let idleWatchdog: NodeJS.Timeout | null = null;
+      const bumpIdleWatchdog = () => {
+        if (idleWatchdog) clearTimeout(idleWatchdog);
+        idleWatchdog = setTimeout(() => {
+          nodeStream.destroy(new Error('Upstream stream idle timeout'));
+        }, 45000);
+        idleWatchdog.unref?.();
+      };
+      const clearIdleWatchdog = () => {
+        if (idleWatchdog) {
+          clearTimeout(idleWatchdog);
+          idleWatchdog = null;
+        }
+      };
+      bumpIdleWatchdog();
+      nodeStream.on('data', bumpIdleWatchdog);
+      nodeStream.once('end', clearIdleWatchdog);
+      nodeStream.once('close', clearIdleWatchdog);
+      nodeStream.once('error', clearIdleWatchdog);
+
       const shouldInspectHead =
         !isCaptionPath &&
         !(response.status === 206 && !isSegment) &&
@@ -6186,10 +6336,12 @@ async function startServer() {
         if (contentLength) res.setHeader('Content-Length', contentLength);
         res.status(response.status);
         nodeStream.on('error', () => {
+          clearIdleWatchdog();
           if (!res.headersSent) res.status(502);
           if (!res.writableEnded) res.end();
         });
         res.on('close', () => {
+          clearIdleWatchdog();
           nodeStream.destroy();
         });
         nodeStream.pipe(res);
@@ -7605,6 +7757,13 @@ async function startServer() {
                 detectedLangs.length === 0 ||
                 detectedLangs[0] === 'Original';
 
+              if (
+                /(?:youtube\.com|youtu\.be|youtube-nocookie\.com|peertube|joinpeertube)/i.test(
+                  `${streamUrl} ${rawText} ${cleanName}`
+                )
+              ) {
+                return;
+              }
               candidates.push({
                 id: `nuvio-${repoTag}-${scraper.id}-${idx}`,
                 providerName: `${cleanName} (Nuvio)`,
@@ -9317,160 +9476,10 @@ async function startServer() {
     }
   });
 
-  // PDF Provider #38 (PeerTube decentralized SepiaSearch + direct MP4 file resolution)
-  app.get('/api/providers/peertube', async (req, res) => {
+  // PeerTube provider disabled and removed to prevent wrong/mismatched movies, series, and anime
+  app.get('/api/providers/peertube', (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    const query = String(req.query.query || '').trim();
-    const mediaType = req.query.mediaType === 'tv' ? 'tv' : 'movie';
-    const yearNum = /^\d{4}$/.test(String(req.query.year || '')) ? Number(req.query.year) : null;
-    const expectedRuntimeMin = Number(req.query.runtime || 0);
-    if (query.length < 2) {
-      return res.json({ ok: false, items: [] });
-    }
-    const cacheKey = `${mediaType}:${query.toLowerCase()}:${yearNum || ''}:${expectedRuntimeMin || ''}`;
-    const cached = peerTubeApiCache.get(cacheKey);
-    if (cached && Date.now() < cached.expiresAt) {
-      return res.json({ ok: true, items: cached.items });
-    }
-
-    try {
-      const searchUrl = `https://search.joinpeertube.org/api/v1/search/videos?search=${encodeURIComponent(query)}&count=8&nsfw=false`;
-      const response = await fetch(searchUrl, {
-        headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(6000),
-      });
-      if (!response.ok) {
-        return res.json({ ok: false, items: [] });
-      }
-      const searchData = (await response.json()) as {
-        data?: Array<{
-          uuid?: string;
-          name?: string;
-          duration?: number;
-          language?: { id?: string; label?: string };
-          account?: { host?: string };
-          url?: string;
-        }>;
-      };
-      const hits = (searchData?.data || []).slice(0, 6);
-      const wantsShort = /\b(short|trailer|teaser|clip|promo)\b/i.test(query);
-      const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'full', 'movie', 'film']);
-      const queryTokens = query
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter((t) => t.length >= 2 && !stopWords.has(t) && !/^(19|20)\d{2}$/.test(t));
-      const noiseRe =
-        /\b(trailer|teaser|promo|preview|review|reaction|explained|recap|interview|making\s*of|behind\s*the\s*scenes|parody|spoof|mashup|podcast|documentary|vlog|gameplay|unboxing|lesson|lecture|sermon|news)\b/i;
-
-      const minDurSec = wantsShort
-        ? 60
-        : mediaType === 'movie'
-        ? expectedRuntimeMin > 0 && expectedRuntimeMin < 55
-          ? Math.max(300, Math.round(expectedRuntimeMin * 0.72 * 60))
-          : expectedRuntimeMin >= 55
-          ? Math.max(55 * 60, Math.round(expectedRuntimeMin * 0.78 * 60))
-          : 65 * 60
-        : expectedRuntimeMin > 0
-        ? Math.max(300, Math.round(expectedRuntimeMin * 0.58 * 60))
-        : 1080;
-      const maxDurSec =
-        mediaType === 'movie' && expectedRuntimeMin >= 45
-          ? Math.round(expectedRuntimeMin * 1.25 * 60)
-          : mediaType === 'tv' && expectedRuntimeMin >= 15
-          ? Math.max(3600, Math.round(expectedRuntimeMin * 1.65 * 60))
-          : 18000;
-
-      const filteredHits = hits.filter((hit) => {
-        const titleStr = (hit.name || '').trim();
-        if (!titleStr) return false;
-        if (!wantsShort && !noiseRe.test(query) && noiseRe.test(titleStr)) return false;
-        const dur = Number(hit.duration || 0);
-        if (dur <= 0 || dur < minDurSec || dur > maxDurSec) return false;
-        const titleWords = titleStr
-          .toLowerCase()
-          .replace(/[^a-z0-9\s]/g, ' ')
-          .split(/\s+/)
-          .filter(Boolean);
-        if (queryTokens.length > 0) {
-          const exactHits = queryTokens.filter((t) => titleWords.includes(t)).length;
-          if (exactHits < queryTokens.length) return false;
-          // For single-word titles on PeerTube, reject unrelated multi-word videos unless year matches strictly
-          if (queryTokens.length === 1) {
-            const extraWords = titleWords.filter(
-              (w) =>
-                w !== queryTokens[0] &&
-                !stopWords.has(w) &&
-                !/^(19|20)\d{2}$/.test(w) &&
-                !/^(hd|4k|1080p|720p|480p|hindi|english|bengali|dubbed|subbed)$/.test(w)
-            );
-            if (extraWords.length > 0) return false;
-          }
-        }
-        if (mediaType === 'movie' && yearNum !== null) {
-          const years = Array.from(titleStr.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) => Number(m[1]));
-          if (years.length > 0 && !years.some((y) => Math.abs(y - yearNum) <= 1)) return false;
-          if (yearNum >= new Date().getUTCFullYear() && years.length === 0) return false;
-        }
-        return true;
-      });
-
-      const resolved = await Promise.allSettled(
-        filteredHits.map(async (hit) => {
-          const host = hit.account?.host || (hit.url ? new URL(hit.url).hostname : '');
-          if (!host || !hit.uuid) return null;
-          const detailUrl = `https://${host}/api/v1/videos/${encodeURIComponent(hit.uuid)}`;
-          if (!(await assertPublicHostnameResolvesSafely(detailUrl))) return null;
-          const dRes = await fetch(detailUrl, {
-            headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
-            signal: AbortSignal.timeout(4000),
-          });
-          if (!dRes.ok) return null;
-          const detail = (await dRes.json()) as {
-            files?: Array<{
-              fileUrl?: string;
-              resolution?: { id?: number; label?: string };
-              size?: number;
-            }>;
-            streamingPlaylists?: Array<{ playlistUrl?: string }>;
-          };
-          const hlsUrl = detail.streamingPlaylists?.[0]?.playlistUrl;
-          const files = (detail.files || [])
-            .filter((f) => Boolean(f.fileUrl && /^https?:\/\//i.test(f.fileUrl)))
-            .sort((a, b) => (b.resolution?.id || 0) - (a.resolution?.id || 0));
-          const bestFile = files[0];
-          const playUrl = hlsUrl || bestFile?.fileUrl;
-          if (!playUrl) return null;
-          return {
-            title: hit.name || query,
-            host,
-            duration: hit.duration || 0,
-            language: hit.language?.label || 'English',
-            quality: bestFile?.resolution?.label || (hlsUrl ? 'Auto HLS' : 'HD'),
-            format: hlsUrl ? 'hls' : 'mp4',
-            url: playUrl,
-          };
-        })
-      );
-
-      type PeerTubeItem = {
-        title: string;
-        host: string;
-        duration: number;
-        language: string;
-        quality: string;
-        format: string;
-        url: string;
-      };
-      const items = resolved
-        .map((r) => (r.status === 'fulfilled' ? (r.value as PeerTubeItem | null) : null))
-        .filter((item): item is PeerTubeItem => Boolean(item));
-
-      peerTubeApiCache.set(cacheKey, { items, expiresAt: Date.now() + 5 * 60 * 1000 });
-      res.json({ ok: true, items });
-    } catch {
-      res.json({ ok: false, items: [] });
-    }
+    res.json({ ok: true, items: [] });
   });
 
   // Self-hosted / user-configured real HTTP bridges from PDF directory: Prowlarr (#12), Jackett (#13), Jellyfin (#26), Plex (#27), Emby (#28), Orion (#31/#46), Xtream / TiviMate (#43) / IPTV Smarters (#44)
@@ -9894,429 +9903,13 @@ async function startServer() {
     });
   });
 
-  // Search for official Hindi or Bengali dubbed TV series full episodes on YouTube
-  const ytEpisodeCache = new Map<string, { fetchedAt: number; data: unknown }>();
-  app.get('/api/youtube/episode', async (req, res) => {
-    const title = String(req.query.title || '').trim();
-    const season = Number(req.query.season || 1);
-    const episode = Number(req.query.episode || 1);
-    const lang = String(req.query.lang || '').toLowerCase();
-    const isBengali = lang.includes('bengali') || lang.includes('bn') || title.toLowerCase().includes('bengali');
-    if (!title) {
-      return res.status(400).json({ error: 'Missing title query parameter' });
-    }
-
-    const cacheKey = `${title.toLowerCase()}:s${season}:e${episode}:lang:${isBengali ? 'bn' : 'hi'}`;
-    const cached = ytEpisodeCache.get(cacheKey);
-    if (cached && Date.now() - cached.fetchedAt < 60 * 60 * 1000) {
-      return res.json(cached.data);
-    }
-
-    try {
-      const isCid = /\b(c\.?i\.?d\.?)\b/i.test(title);
-      // Fallback curate known top IDs for C.I.D. S1E1 to guarantee instant playback without timeout
-      if (isCid && season === 1 && episode === 1) {
-        const topId = isBengali ? 'AlZuNGfIRxQ' : 'FOY67ghyOc0';
-        const source = {
-          id: `yt-official-${topId}-${isBengali ? 'bn' : 'hi'}`,
-          providerName: isBengali ? 'Sony Aath (Official YouTube)' : 'SET India (Official YouTube)',
-          label: isBengali ? 'C.I.D. Bengali - Season 1 Episode 1 - Full Episode' : 'CID (सीआईडी) Season 1 - Episode 1 - Full Episode',
-          quality: '1080p Official',
-          url: `https://www.youtube-nocookie.com/embed/${topId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3`,
-          format: 'youtube',
-          isFullEpisode: true,
-          audioLanguage: isBengali ? 'Bengali' : 'Hindi',
-          note: `Official Full Episode · ${isBengali ? 'Sony Aath' : 'SET India'} · ${isBengali ? 'Bengali Dub' : 'Hindi'}`,
-          isDirectPlayable: true,
-          isVerified: true,
-        };
-        const payload = { found: true, sources: [source] };
-        ytEpisodeCache.set(cacheKey, { fetchedAt: Date.now(), data: payload });
-        return res.json(payload);
-      }
-
-      const searchQuery = isCid
-        ? isBengali
-          ? `CID Bengali Season ${season} Episode ${episode} Sony Aath Full Episode`
-          : `CID Season ${season} Episode ${episode} SET India Full Episode`
-        : isBengali
-        ? `${title} Bengali Season ${season} Episode ${episode} Full Episode`
-        : `${title} Season ${season} Episode ${episode} Full Episode`;
-
-      const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
-      const response = await fetch(ytUrl, {
-        headers: { 'User-Agent': DEFAULT_UA, 'Accept-Language': 'en-US,en;q=0.9' },
-        signal: AbortSignal.timeout(9000),
-      });
-
-      if (!response.ok) {
-        return res.status(502).json({ error: 'Failed to search YouTube' });
-      }
-
-      const html = await response.text();
-      const videoIds = Array.from(
-        new Set(Array.from(html.matchAll(/"videoId":"([a-zA-Z0-9_-]{11})"/g)).map((m) => m[1]))
-      ).slice(0, 4);
-
-      if (videoIds.length === 0) {
-        return res.json({ found: false, sources: [] });
-      }
-
-      const topId = videoIds[0];
-      const oembedRes = await fetch(`https://noembed.com/embed?url=https://www.youtube.com/watch?v=${topId}`, {
-        signal: AbortSignal.timeout(3500),
-      }).catch(() => null);
-      const oembed = oembedRes && oembedRes.ok ? ((await oembedRes.json().catch(() => ({}))) as Record<string, string>) : {};
-
-      const videoTitle = oembed?.title || `${title} S${season}E${episode} Full Episode`;
-      const author = oembed?.author_name || (isCid ? (isBengali ? 'Sony Aath' : 'SET India') : 'YouTube');
-
-      const source = {
-        id: `yt-official-${topId}-${isBengali ? 'bn' : 'hi'}`,
-        providerName: `${author} (Official YouTube)`,
-        label: `${videoTitle.slice(0, 60)} · Full Episode`,
-        quality: '1080p Official',
-        url: `https://www.youtube-nocookie.com/embed/${topId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3`,
-        format: 'youtube',
-        isFullEpisode: true,
-        audioLanguage: isBengali ? 'Bengali' : 'Hindi',
-        note: `Official Full Episode · ${author} · ${isBengali ? 'Bengali Dub' : 'Hindi'}`,
-        isDirectPlayable: true,
-        isVerified: true,
-      };
-
-      const payload = { found: true, sources: [source] };
-      ytEpisodeCache.set(cacheKey, { fetchedAt: Date.now(), data: payload });
-      res.json(payload);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to resolve YouTube episode';
-      res.status(502).json({ error: msg, found: false, sources: [] });
-    }
+  // YouTube movie/series/anime endpoints disabled and removed to prevent wrong/mismatched playback
+  app.get('/api/youtube/episode', (_req, res) => {
+    res.json({ found: false, sources: [] });
   });
 
-  // Universal YouTube catalog search for full Movies (Goldmines, Shemaroo, Ultra),
-  // Series/Cartoons (Gopal Bhar, C.I.D., TMKOC), and Anime (Death Note, Muse Asia, Ani-One)
-  const ytCatalogStreamsCache = new Map<string, { fetchedAt: number; data: unknown }>();
-  const TRUSTED_YT_CHANNEL_REGEX =
-    /\b(goldmines|shemaroo|ultra\s*movie|rajshri|venus|pen\s*movies|rkd\s*studios|aditya\s*movies|yrf|t-series|dharma|muse\s*asia|muse\s*india|ani-?one|crunchyroll|set\s*india|sony\s*aath|ssoftoons|green\s*gold|sab\s*tv|colors|zee|hungama|disney|pogo|cartoon\s*network)\b/i;
-  const YT_REJECT_NOISE_REGEX =
-    /\b(trailer|teaser|official\s*promo|promo|reaction|review|explained|ending\s*explained|movie\s*explanation|story\s*in\s*hindi|recap|summary|analysis|breakdown|essay|walkthrough|gameplay|podcast|interview|soundtrack|ost|playlist|compilation|fan\s*made|fan\s*edit|ai\s*movie|concept|parody|spoof|cover|live\s*stream|shorts|#shorts|status|ringtone|jukebox|making\s*of|behind\s*the\s*scenes|blooper|bloopers|best\s*scenes|comedy\s*scenes|climax\s*scene|fight\s*scene|deleted\s*scene|dubbed\s*clip)\b/i;
-
-  const parseYtDurationSeconds = (raw: string): number => {
-    const clean = (raw || '').trim();
-    if (!clean || !/^\d+(?::\d{2}){1,2}$/.test(clean)) return 0;
-    const parts = clean.split(':').map((n) => parseInt(n, 10));
-    if (parts.some((n) => Number.isNaN(n))) return 0;
-    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-    return parts[0] * 60 + parts[1];
-  };
-
-  interface YtParsedCandidate {
-    videoId: string;
-    title: string;
-    channel: string;
-    durationText: string;
-    durationSec: number;
-  }
-
-  const searchYouTubeCatalogQuery = async (query: string): Promise<YtParsedCandidate[]> => {
-    try {
-      const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': DEFAULT_UA,
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-        signal: AbortSignal.timeout(4800),
-      });
-      if (!response.ok) return [];
-      const html = await response.text();
-      const m = html.match(/(?:var\s+ytInitialData\s*=|window\["ytInitialData"\]\s*=)\s*(\{.+?\});\s*(?:<\/script>|var\s)/s);
-      if (!m?.[1]) return [];
-      const root = JSON.parse(m[1]) as unknown;
-      const out: YtParsedCandidate[] = [];
-      const seen = new Set<string>();
-      const walk = (node: unknown) => {
-        if (!node || typeof node !== 'object') return;
-        if (Array.isArray(node)) {
-          for (const item of node) {
-            if (out.length >= 24) break;
-            walk(item);
-          }
-          return;
-        }
-        const rec = node as Record<string, unknown>;
-        const vr = rec.videoRenderer as Record<string, unknown> | undefined;
-        if (vr && typeof vr.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(vr.videoId)) {
-          if (!seen.has(vr.videoId)) {
-            const titleRuns = (vr.title as { runs?: Array<{ text?: string }>; simpleText?: string } | undefined);
-            const vTitle = titleRuns?.runs?.map((r) => r.text || '').join('') || titleRuns?.simpleText || '';
-            const ownerRuns = (vr.ownerText as { runs?: Array<{ text?: string }> } | undefined)?.runs;
-            const channel = ownerRuns?.[0]?.text || '';
-            const durationText = (vr.lengthText as { simpleText?: string } | undefined)?.simpleText || '';
-            const durationSec = parseYtDurationSeconds(durationText);
-            if (vTitle && durationSec > 0) {
-              seen.add(vr.videoId);
-              out.push({
-                videoId: vr.videoId,
-                title: vTitle.trim(),
-                channel: channel.trim() || 'YouTube',
-                durationText,
-                durationSec,
-              });
-            }
-          }
-          return;
-        }
-        for (const key of Object.keys(rec)) {
-          if (out.length >= 24) break;
-          walk(rec[key]);
-        }
-      };
-      walk(root);
-      return out;
-    } catch {
-      return [];
-    }
-  };
-
-  app.get('/api/youtube/streams', async (req, res) => {
-    const rawTitle = String(req.query.title || '').trim();
-    const mediaType = req.query.mediaType === 'tv' ? 'tv' : 'movie';
-    const season = Number(req.query.season || 1);
-    const episode = Number(req.query.episode || 1);
-    const year = String(req.query.year || '').trim();
-    const langParam = String(req.query.lang || '').toLowerCase();
-    const isAnime = req.query.isAnime === '1' || req.query.isAnime === 'true';
-    const expectedRuntimeMin = Number(req.query.runtime || 0);
-
-    if (!rawTitle) {
-      return res.json({ found: false, sources: [] });
-    }
-
-    const cacheKey = `ytcat:v2:${mediaType}:${rawTitle.toLowerCase()}:s${season}:e${episode}:${year}:${langParam}:${isAnime ? 1 : 0}`;
-    const cached = ytCatalogStreamsCache.get(cacheKey);
-    if (cached && Date.now() - cached.fetchedAt < 45 * 60 * 1000) {
-      return res.json(cached.data);
-    }
-
-    try {
-      const cleanTitle = rawTitle.replace(/\s*[:\-–—]+\s*/g, ' ').replace(/\s+/g, ' ').trim();
-      const isBengaliHint =
-        langParam.includes('bn') ||
-        langParam.includes('bengali') ||
-        /\b(gopal\s*bhar|batul|feluda|byomkesh|bengali|bangla)\b/i.test(cleanTitle);
-      const isIndianHint =
-        isBengaliHint ||
-        ['hi', 'ta', 'te', 'ml', 'kn', 'mr', 'pa'].some((code) => langParam.includes(code)) ||
-        /\b(hindi|bollywood|south|goldmines|shemaroo|cid|c\.i\.d|taarak)\b/i.test(cleanTitle);
-
-      const queries: string[] =
-        mediaType === 'movie'
-          ? Array.from(
-              new Set(
-                [
-                  isIndianHint ? `${cleanTitle} ${year} full movie hindi`.trim() : `${cleanTitle} ${year} full movie`.trim(),
-                  isIndianHint ? `${cleanTitle} goldmines full movie` : '',
-                  isBengaliHint ? `${cleanTitle} bengali full movie` : isIndianHint ? `${cleanTitle} full movie` : `${cleanTitle} ${year} full movie english`.trim(),
-                  isAnime ? `${cleanTitle} full anime movie` : '',
-                ].filter(Boolean)
-              )
-            ).slice(0, 3)
-          : isAnime
-          ? [
-              `${cleanTitle} episode ${episode} muse asia`,
-              `${cleanTitle} episode ${episode} hindi full episode`,
-              `${cleanTitle} episode ${episode} full episode`,
-            ]
-          : isBengaliHint
-          ? [
-              `${cleanTitle} episode ${episode} bengali`,
-              `${cleanTitle} episode ${episode} sony aath`,
-              `${cleanTitle} episode ${episode} full episode`,
-            ]
-          : [
-              `${cleanTitle} episode ${episode} full episode`,
-              `${cleanTitle} season ${season} episode ${episode} full episode`,
-              isIndianHint ? `${cleanTitle} episode ${episode} hindi` : '',
-            ].filter(Boolean);
-
-      const batches = await Promise.allSettled(queries.map((q) => searchYouTubeCatalogQuery(q)));
-      const merged: YtParsedCandidate[] = [];
-      const seenIds = new Set<string>();
-      for (const b of batches) {
-        if (b.status === 'fulfilled') {
-          for (const item of b.value) {
-            if (!seenIds.has(item.videoId)) {
-              seenIds.add(item.videoId);
-              merged.push(item);
-            }
-          }
-        }
-      }
-
-      const titleStopWords = new Set(['the', 'and', 'for', 'with', 'part', 'movie', 'film', 'full', 'episode', 'season', 'series']);
-      const titleTokens = cleanTitle
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length >= 2 && !titleStopWords.has(w));
-      const allowNoiseQuery = YT_REJECT_NOISE_REGEX.test(cleanTitle);
-      const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const reqYearNum = /^\d{4}$/.test(year) ? Number(year) : null;
-
-      const minSec =
-        mediaType === 'movie'
-          ? expectedRuntimeMin > 0 && expectedRuntimeMin < 55
-            ? Math.max(600, Math.round(expectedRuntimeMin * 0.72 * 60))
-            : expectedRuntimeMin >= 55
-            ? Math.max(55 * 60, Math.round(expectedRuntimeMin * 0.78 * 60))
-            : 3900 // >= 65 min for unknown-runtime full movies (blocks 52-minute wrong movies/clips/recaps)
-          : isAnime
-          ? 780 // >= 13 min for anime episodes (blocks 8m chopped clips)
-          : 360; // >= 6 min for cartoon/TV series episodes (Gopal Bhar 10-20m)
-      const maxSec =
-        mediaType === 'movie' && expectedRuntimeMin >= 45
-          ? Math.round(expectedRuntimeMin * 1.25 * 60)
-          : mediaType === 'tv'
-          ? 7200
-          : 18000;
-
-      const romanMap: Record<string, number> = { ii: 2, iii: 3, iv: 4, v: 5 };
-      const extractSequelNum = (text: string): number | null => {
-        const m1 = text.match(/\b(?:chapter|part|vol|volume)\s*(\d+)\b/i);
-        if (m1) return Number(m1[1]);
-        const m2 = text.match(/\b([2-9])\s*(?:full\s*movie|hindi|english|bengali|\||\(|-|$)/i);
-        if (m2) return Number(m2[1]);
-        const m3 = text.match(/\b(ii|iii|iv|v)\b/i);
-        if (m3) return romanMap[m3[1].toLowerCase()] || null;
-        return null;
-      };
-      const requestedSequelNum = extractSequelNum(cleanTitle);
-
-      const toBengaliDigits = (num: number): string =>
-        String(num).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)] || d);
-
-      const bnEp = toBengaliDigits(episode);
-      const epPad = String(episode).padStart(2, '0');
-      const epExactRegex = new RegExp(
-        `(?:\\b(?:ep|episode|e|পর্ব|part)\\s*[.#:-]?\\s*0*${episode}\\b|#\\s*0*${episode}\\b|s0*${season}\\s*e0*${episode}\\b|\\b${epPad}\\b|${bnEp})`,
-        'i'
-      );
-      const otherEpMatchRegex = /\b(?:ep|episode)\s*[.#:-]?\s*(\d{1,4})\b/gi;
-
-      const scored = merged
-        .filter((cand) => {
-          if (cand.durationSec < minSec || cand.durationSec > maxSec) return false;
-          if (!allowNoiseQuery && YT_REJECT_NOISE_REGEX.test(cand.title)) return false;
-
-          // Always require trusted official YouTube channels for catalog movie/TV/anime streams so random user uploads never play
-          const hayCheck = `${cand.title} ${cand.channel}`;
-          if (!TRUSTED_YT_CHANNEL_REGEX.test(hayCheck)) {
-            return false;
-          }
-
-          const norm = cand.title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
-          const candWords = norm.split(/\s+/).filter(Boolean);
-          if (titleTokens.length > 0) {
-            const matches = titleTokens.filter((tok) => new RegExp(`\\b${escapeRe(tok)}\\b`).test(norm)).length;
-            const minRequired = titleTokens.length <= 3 ? titleTokens.length : Math.ceil(titleTokens.length * 0.8);
-            if (matches < minRequired) return false;
-
-            // Enforce word order for 2+ token titles so mockbusters never match YouTube results
-            if (titleTokens.length >= 2) {
-              let lastIdx = -1;
-              let inOrder = 0;
-              for (const tok of titleTokens) {
-                const idx = candWords.indexOf(tok);
-                if (idx >= 0 && idx > lastIdx) {
-                  inOrder += 1;
-                  lastIdx = idx;
-                }
-              }
-              const needOrder = titleTokens.length === 2 ? 2 : Math.ceil(titleTokens.length * 0.7);
-              if (inOrder < needOrder) return false;
-            }
-          }
-
-          if (mediaType === 'movie' && reqYearNum !== null) {
-            const candYears = Array.from(cand.title.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) => Number(m[1]));
-            if (candYears.length > 0 && !candYears.some((y) => Math.abs(y - reqYearNum) <= 1)) {
-              return false;
-            }
-          }
-
-          const candSeqNum = extractSequelNum(cand.title);
-          if (requestedSequelNum !== null && candSeqNum !== null && candSeqNum !== requestedSequelNum) {
-            return false;
-          }
-          if (mediaType === 'movie' && requestedSequelNum === null && candSeqNum !== null && candSeqNum > 1) {
-            return false;
-          }
-
-          if (mediaType === 'tv') {
-            const foundEps = Array.from(cand.title.matchAll(otherEpMatchRegex)).map((m) => Number(m[1]));
-            if (foundEps.length > 0 && !foundEps.includes(episode)) {
-              return false;
-            }
-          }
-          return true;
-        })
-        .map((cand) => {
-          const hay = `${cand.title} ${cand.channel}`;
-          const isTrusted = TRUSTED_YT_CHANNEL_REGEX.test(hay);
-          const hasEpMatch = mediaType === 'tv' && epExactRegex.test(cand.title);
-          const hasFullKeyword = /\b(full\s*(?:movie|episode|hd)|hindi\s*dubbed|official|muse\s*asia|goldmines)\b/i.test(hay);
-          let langLabel = 'Original';
-          if (/\b(bengali|bangla|sony\s*aath|ssoftoons)\b/i.test(hay)) {
-            langLabel = 'Bengali';
-          } else if (/\b(hindi|hin|goldmines|shemaroo|set\s*india|sab\s*tv|muse\s*india|bollywood|south\s*movie)\b/i.test(hay)) {
-            langLabel = 'Hindi';
-          } else if (/\b(muse\s*asia|ani-?one|sub|english\s*sub)\b/i.test(hay)) {
-            langLabel = 'English';
-          }
-
-          let score = 0;
-          if (isTrusted) score += 40;
-          if (hasFullKeyword) score += 20;
-          if (mediaType === 'tv' && hasEpMatch) score += 35;
-          if (mediaType === 'movie' && cand.durationSec >= 4500) score += 25;
-          if (langLabel === 'Hindi' || langLabel === 'Bengali') score += 10;
-
-          return {
-            cand,
-            isTrusted,
-            langLabel,
-            score,
-          };
-        })
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 6);
-
-      const sources = scored.map(({ cand, isTrusted, langLabel }) => ({
-        id: `yt-cat-${cand.videoId}`,
-        providerName: `${cand.channel} (YouTube)`,
-        label: `${cand.title.slice(0, 72)} · ${cand.durationText}`,
-        quality: isTrusted ? '1080p HD' : '720p HD',
-        videoId: cand.videoId,
-        url: `https://www.youtube-nocookie.com/embed/${cand.videoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3`,
-        watchUrl: `https://www.youtube.com/watch?v=${cand.videoId}`,
-        format: 'youtube',
-        isFullEpisode: isTrusted,
-        audioLanguage: langLabel,
-        note: `YouTube Full ${mediaType === 'movie' ? 'Movie' : isAnime ? 'Anime' : 'Episode'} · ${cand.channel} · ${cand.durationText}`,
-        isDirectPlayable: true,
-        isVerified: isTrusted,
-        durationSec: cand.durationSec,
-      }));
-
-      const payload = { found: sources.length > 0, sources };
-      ytCatalogStreamsCache.set(cacheKey, { fetchedAt: Date.now(), data: payload });
-      res.json(payload);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to search YouTube catalog';
-      res.status(502).json({ error: msg, found: false, sources: [] });
-    }
+  app.get('/api/youtube/streams', (_req, res) => {
+    res.json({ found: false, sources: [] });
   });
 
   // Music streaming backend (NOCTURNE engine: JioSaavn 320kbps streams, search, charts, albums, artists, synced lyrics)

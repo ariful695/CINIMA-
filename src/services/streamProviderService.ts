@@ -10,7 +10,6 @@ import { dejavuApiService } from './dejavuApiService';
 import { nuvioService } from './nuvioService';
 import { storageService } from './storageService';
 import { stremioAddonService } from './stremioAddonService';
-import { tmdbService } from './tmdbService';
 import { cloudStreamProviderResolver } from './cloudStreamProviderResolver';
 import {
   getCanonicalStreamTargetUrl,
@@ -289,44 +288,6 @@ async function resolvePdfDirectoryProviders(
 
   const tasks: Promise<void>[] = [];
 
-  // PDF #38: PeerTube decentralized direct MP4/HLS streams (strictly filtered by title/year/duration on server)
-  if (params.title && params.title.trim().length >= 2) {
-    const q =
-      effectiveType === 'tv' && params.seasonNumber && params.episodeNumber
-        ? `${params.title} S${String(params.seasonNumber).padStart(2, '0')}E${String(params.episodeNumber).padStart(2, '0')}`
-        : params.title;
-    const ptParams = new URLSearchParams({
-      query: q,
-      mediaType: effectiveType,
-      ...(params.releaseYear ? { year: String(params.releaseYear) } : {}),
-      ...(params.runtimeMinutes && params.runtimeMinutes > 0
-        ? { runtime: String(Math.round(params.runtimeMinutes)) }
-        : {}),
-    });
-    tasks.push(
-      fetch(`/api/providers/peertube?${ptParams.toString()}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { ok?: boolean; items?: Array<{ title: string; quality: string; language: string; format: 'hls' | 'mp4'; url: string; duration?: number }> } | null) => {
-          if (!data?.ok || !Array.isArray(data.items)) return;
-          data.items.forEach((it, idx) => {
-            if (!it.url) return;
-            results.push({
-              id: `peertube-${params.tmdbId}-${idx}`,
-              providerName: 'PeerTube',
-              label: `${it.title.slice(0, 56)} · ${it.quality}`,
-              quality: it.quality || 'HD',
-              url: it.url,
-              format: it.format === 'hls' ? 'hls' : 'mp4',
-              audioLanguage: it.language || 'English',
-              isDirectPlayable: true,
-              durationSec: it.duration && it.duration > 0 ? Math.round(it.duration) : undefined,
-            });
-          });
-        })
-        .catch(() => {})
-    );
-  }
-
   // PDF #14 (Zilean) + #17 (Debrid Media Manager) & PDF #20 (Popcorn Time) when P2P is active
   if (p2pEnabled && params.imdbId && /^tt\d{5,}$/i.test(params.imdbId)) {
     const zParams = new URLSearchParams({ imdbId: params.imdbId });
@@ -464,31 +425,6 @@ async function resolveArchiveStreams(params: StreamQueryParams): Promise<StreamS
   }
 }
 
-async function resolveTmdbTrailers(params: StreamQueryParams): Promise<StreamSource[]> {
-  if (!params.tmdbId || params.archiveIdentifier || params.dejavuId) return [];
-
-  try {
-    const videos = await tmdbService.getMediaVideos(params.tmdbId, params.mediaType);
-    const trailers = videos.filter(
-      (v) => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser' || v.official)
-    );
-
-    return trailers.slice(0, 2).map((v) => ({
-      id: `tmdb-trailer-${v.key}`,
-      providerName: 'TMDB & YouTube',
-      label: `${v.name || 'Official Trailer'} · HD`,
-      quality: '1080p Official',
-      url: `https://www.youtube-nocookie.com/embed/${v.key}?autoplay=1&rel=0`,
-      format: 'youtube',
-      note: 'Official HD studio trailer',
-      isDefault: false,
-      isDirectPlayable: true,
-    }));
-  } catch {
-    return [];
-  }
-}
-
 function matchesEpisodeFilter(
   source: StreamSource,
   params: StreamQueryParams,
@@ -560,11 +496,8 @@ function rankSource(
   const isDirectInstant = !isP2P && !isRemux && s.isDirectPlayable !== false;
 
   // Instant direct HTTP/HLS/MP4 streams from ANY fast provider outrank remux=1 and P2P torrents so playback starts immediately.
-  // Keep community PeerTube uploads below verified catalog scrapers (still above P2P).
   let score = isDirectInstant
-    ? s.providerName === 'PeerTube'
-      ? 0.5
-      : s.isVerified
+    ? s.isVerified
       ? -12
       : -9.5
     : !isP2P
@@ -626,6 +559,14 @@ function mergeResults(
   for (const list of lists) {
     for (const s of list) {
       if (!s.url || !matchesEpisodeFilter(s, params, mapping)) continue;
+      if (
+        s.format === 'youtube' ||
+        /(?:youtube\.com|youtu\.be|youtube-nocookie\.com|peertube|joinpeertube)/i.test(
+          `${s.providerName || ''} ${s.extensionName || ''} ${s.id || ''} ${s.url || ''}`
+        )
+      ) {
+        continue;
+      }
       if (!p2pEnabled && s.url.includes('/api/torrent/stream')) continue;
       if (!isAllowedStreamLanguage(s.audioLanguage, s.label)) continue;
       if (
@@ -733,7 +674,6 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
     let customRes: StreamResolutionResult = { sources: [], subtitles: [] };
     let dejavuRes: StreamResolutionResult = { sources: [], subtitles: [] };
     let bengaliSources: StreamSource[] = [];
-    let officialEpisodeSources: StreamSource[] = [];
     let pdfDirectorySources: StreamSource[] = [];
     let settled = false;
 
@@ -754,9 +694,14 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
         : Promise.resolve(null);
 
     const buildSnapshot = (): StreamResolutionResult => {
-      const isBengaliRestricted = isBengaliCandidate || isCustomBengaliOnly;
       const stripDisallowed = (list: StreamSource[]) =>
-        isBengaliRestricted ? list.filter((s) => s.format !== 'youtube') : list;
+        list.filter(
+          (s) =>
+            s.format !== 'youtube' &&
+            !/(?:youtube\.com|youtu\.be|youtube-nocookie\.com|peertube|joinpeertube)/i.test(
+              `${s.providerName || ''} ${s.id || ''} ${s.url || ''}`
+            )
+        );
 
       const verifiedArchive = archiveSources.map((s) => ({ ...s, isVerified: true }));
       const rawCandidates = mergeResults(
@@ -766,7 +711,6 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
           stripDisallowed(nuvioSources),
           stripDisallowed(stremioSources),
           stripDisallowed(pdfDirectorySources),
-          stripDisallowed(officialEpisodeSources),
           stripDisallowed(dejavuRes.sources),
           stripDisallowed(customRes.sources),
         ],
@@ -895,41 +839,6 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
             })
             .catch(() => [] as StreamSource[])
         : Promise.resolve([] as StreamSource[]),
-
-      !isCustomBengaliOnly
-        ? (() => {
-            const ytQs = new URLSearchParams({
-              title: params.title,
-              mediaType: effectiveType,
-              year: String(params.releaseYear || ''),
-              lang: String(params.originalLanguage || ''),
-              isAnime: isLikelyAnimeTitle(params) ? '1' : '0',
-              ...(params.runtimeMinutes && params.runtimeMinutes > 0
-                ? { runtime: String(Math.round(params.runtimeMinutes)) }
-                : {}),
-              ...(effectiveType === 'tv'
-                ? {
-                    season: String(params.seasonNumber || 1),
-                    episode: String(params.episodeNumber || 1),
-                  }
-                : {}),
-            });
-            return fetch(`/api/youtube/streams?${ytQs.toString()}`)
-              .then((r) => (r.ok ? r.json() : null))
-              .then((ytData) => {
-                if (Array.isArray(ytData?.sources) && ytData.sources.length > 0) {
-                  const verifiedOnly = (ytData.sources as StreamSource[]).filter(
-                    (s) => Boolean(s?.isVerified)
-                  );
-                  if (verifiedOnly.length > 0) {
-                    officialEpisodeSources = verifiedOnly;
-                    emitProgress();
-                  }
-                }
-              })
-              .catch(() => {});
-          })()
-        : Promise.resolve(),
 
       !isCustomBengaliOnly
         ? resolvePdfDirectoryProviders(params, effectiveType)

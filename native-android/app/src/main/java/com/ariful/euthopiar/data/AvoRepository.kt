@@ -2044,6 +2044,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                     val label = s.optString("label").ifBlank { "HD Server ${i + 1}" }
                     val provider = s.optString("providerName").ifBlank { "Nuvio Server" }
+                    if (s.optString("format").equals("youtube", true) ||
+                        Regex("youtube\\.com|youtu\\.be|youtube-nocookie\\.com|peertube|joinpeertube", RegexOption.IGNORE_CASE)
+                            .containsMatchIn("$provider $label $finalStreamUrl")
+                    ) {
+                        continue
+                    }
                     if (target != null && !isStreamMetadataMatchingTarget(target, filename = "", title = label, name = provider, rawUrl = finalStreamUrl)) {
                         continue
                     }
@@ -3263,9 +3269,15 @@ class AvoRepository(private val prefs: AppPreferences) {
         fun normalizeSourceUrlKey(raw: String): String =
             raw.trim().substringBefore("#").lowercase()
 
+        val blockedTubeRegex = Regex("youtube\\.com|youtu\\.be|youtube-nocookie\\.com|peertube|joinpeertube", RegexOption.IGNORE_CASE)
         suspend fun emitBatch(newSources: List<StreamSource>, newSubs: List<SubtitleTrack>, forceEmit: Boolean = false) {
             val allowedSources = newSources.filter {
-                isAllowedStreamLanguage(it, isAnimeMedia, item.originalLanguage) && (allowTorrentSources || !it.isP2P)
+                !it.format.equals("youtube", true) &&
+                    !it.id.startsWith("yt-", true) &&
+                    !it.id.startsWith("peertube-", true) &&
+                    !blockedTubeRegex.containsMatchIn("${it.providerName} ${it.url}") &&
+                    isAllowedStreamLanguage(it, isAnimeMedia, item.originalLanguage) &&
+                    (allowTorrentSources || !it.isP2P)
             }
             if (!forceEmit && allowedSources.isEmpty() && newSubs.isEmpty()) return
             val snapshot = mutex.withLock {
@@ -3395,55 +3407,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 0C: Only accept server-verified official YouTube channels (never run unfiltered InnerTube searches for movies/series)
-            if (!disabledIds.contains("stremio-youtube-cinema") && !prefs.isZeroBackendMode() && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
-                launch {
-                    val minDurSec = if (item.mediaType == MediaType.MOVIE) 3900 else 1200
-                    val ytUrl = buildString {
-                        append("${baseUrl()}/api/youtube/streams")
-                        append("?title=${encode(item.title)}")
-                        append("&mediaType=${item.mediaType.value}")
-                        if (year.length == 4) append("&year=$year")
-                        if (item.originalLanguage.isNotBlank()) append("&lang=${encode(item.originalLanguage)}")
-                        if (isAnimeMedia) append("&isAnime=1")
-                        if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
-                    }
-                    val rawYt = getText(ytUrl, 4)
-                    val ytSources = if (!rawYt.isNullOrBlank()) {
-                        runCatching {
-                            val arr = JSONObject(rawYt).optJSONArray("sources") ?: return@runCatching emptyList<StreamSource>()
-                            buildList {
-                                for (i in 0 until arr.length()) {
-                                    val s = arr.optJSONObject(i) ?: continue
-                                    if (!s.optBoolean("isVerified", false)) continue
-                                    val vid = s.optString("videoId").trim()
-                                    if (vid.length != 11) continue
-                                    val durSec = s.optInt("durationSec", 0)
-                                    if (durSec in 1 until minDurSec) continue
-                                    add(
-                                        StreamSource(
-                                            id = s.optString("id").ifBlank { "yt-cat-$vid" },
-                                            providerName = s.optString("providerName").ifBlank { "YouTube" },
-                                            label = s.optString("label").ifBlank { item.title },
-                                            quality = s.optString("quality").ifBlank { "720p HD" },
-                                            url = "stremio-lazy://yt|$vid",
-                                            format = "youtube",
-                                            audioLanguage = s.optString("audioLanguage").ifBlank { "Original" },
-                                            isDirectPlayable = true,
-                                            isVerified = true,
-                                            note = s.optString("note").takeIf { it.isNotBlank() }
-                                        )
-                                    )
-                                }
-                            }
-                        }.getOrDefault(emptyList())
-                    } else emptyList()
-                    if (ytSources.isNotEmpty()) {
-                        emitBatch(ytSources, emptyList())
-                    }
-                }
-            }
-
             // Wave 1: Fast-Lane Nuvio (minimal stagger so streams arrive quickly)
             val fastDone = CompletableDeferred<Unit>()
             if (hindiPriorityUrls.isNotEmpty()) {
@@ -3571,116 +3534,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                 launch {
                     val arch = resolveArchiveStreams(item.archiveIdentifier)
                     emitBatch(arch, emptyList())
-                }
-            }
-
-            // PDF Provider #38 (PeerTube decentralized SepiaSearch direct on-device HLS/MP4; Render fallback only if direct fails)
-            if (item.title.trim().length >= 2) {
-                launch {
-                    val query = item.title.trim()
-                    val directList = runCatching {
-                        val searchUrl = "https://search.joinpeertube.org/api/v1/search/videos?search=${encode(query)}&count=8&nsfw=false"
-                        val searchBody = getText(searchUrl, 5) ?: return@runCatching emptyList<StreamSource>()
-                        val hits = JSONObject(searchBody).optJSONArray("data") ?: return@runCatching emptyList<StreamSource>()
-                        val maxHits = minOf(hits.length(), 5)
-                        (0 until maxHits).map { idx ->
-                            async {
-                                val hit = hits.optJSONObject(idx) ?: return@async null
-                                val uuid = hit.optString("uuid").trim()
-                                val hitUrl = hit.optString("url").trim()
-                                val host = hit.optJSONObject("account")?.optString("host").orEmpty().trim()
-                                    .ifBlank { runCatching { Uri.parse(hitUrl).host.orEmpty() }.getOrDefault("") }
-                                if (host.isBlank() || uuid.isBlank()) return@async null
-                                val detailBody = getText("https://$host/api/v1/videos/${encode(uuid)}", 4) ?: return@async null
-                                val detail = JSONObject(detailBody)
-                                val hlsUrl = detail.optJSONArray("streamingPlaylists")
-                                    ?.optJSONObject(0)
-                                    ?.optString("playlistUrl")
-                                    ?.trim()
-                                    ?.takeIf { it.startsWith("http", true) }
-                                var bestMp4Url: String? = null
-                                var bestMp4Res = -1
-                                var bestMp4Label = "HD"
-                                detail.optJSONArray("files")?.let { filesArr ->
-                                    for (fIdx in 0 until filesArr.length()) {
-                                        val fObj = filesArr.optJSONObject(fIdx) ?: continue
-                                        val fUrl = fObj.optString("fileUrl").trim()
-                                        if (!fUrl.startsWith("http", true)) continue
-                                        val resObj = fObj.optJSONObject("resolution")
-                                        val resId = resObj?.optInt("id", 0) ?: 0
-                                        if (resId > bestMp4Res) {
-                                            bestMp4Res = resId
-                                            bestMp4Url = fUrl
-                                            bestMp4Label = resObj?.optString("label").orEmpty().ifBlank { "HD" }
-                                        }
-                                    }
-                                }
-                                val playUrl = hlsUrl ?: bestMp4Url ?: return@async null
-                                val hitTitle = hit.optString("name", item.title)
-                                val durationSec = hit.optInt("duration", 0)
-                                val minDur = if (item.mediaType == MediaType.MOVIE) 600 else 180
-                                if (durationSec in 1 until minDur) return@async null
-                                if (!isStreamMetadataMatchingTarget(target, filename = "", title = hitTitle, name = "PeerTube", rawUrl = playUrl)) {
-                                    return@async null
-                                }
-                                val lang = hit.optJSONObject("language")?.optString("label").orEmpty().ifBlank { "Original" }
-                                StreamSource(
-                                    id = "peertube-$idx-${playUrl.hashCode()}",
-                                    providerName = "PeerTube",
-                                    label = hitTitle,
-                                    quality = if (hlsUrl != null) "Auto HLS" else bestMp4Label,
-                                    url = playUrl,
-                                    format = if (hlsUrl != null) "hls" else "mp4",
-                                    audioLanguage = lang,
-                                    isDirectPlayable = true,
-                                    isVerified = false,
-                                    note = "PeerTube · $host"
-                                )
-                            }
-                        }.awaitAll().filterNotNull()
-                    }.getOrDefault(emptyList())
-
-                    if (directList.isNotEmpty()) {
-                        emitBatch(directList, emptyList())
-                        return@launch
-                    }
-
-                    val raw = getText("${baseUrl()}/api/providers/peertube?query=${encode(query)}", 6)
-                    if (!raw.isNullOrBlank()) {
-                        val list = runCatching {
-                            val arr = JSONObject(raw).optJSONArray("items") ?: JSONArray()
-                            buildList {
-                                for (i in 0 until arr.length()) {
-                                    val o = arr.optJSONObject(i) ?: continue
-                                    val playUrl = o.optString("url").trim()
-                                    if (!playUrl.startsWith("http")) continue
-                                    val hitTitle = o.optString("title", item.title)
-                                    val durationSec = o.optInt("duration", 0)
-                                    val minDur = if (item.mediaType == MediaType.MOVIE) 600 else 180
-                                    if (durationSec in 1 until minDur) continue
-                                    if (!isStreamMetadataMatchingTarget(target, filename = "", title = hitTitle, name = "PeerTube", rawUrl = playUrl)) {
-                                        continue
-                                    }
-                                    val format = o.optString("format", if (playUrl.contains(".m3u8", true)) "hls" else "mp4")
-                                    add(
-                                        StreamSource(
-                                            id = "peertube-$i-${playUrl.hashCode()}",
-                                            providerName = "PeerTube",
-                                            label = hitTitle,
-                                            quality = o.optString("quality", "HD"),
-                                            url = playUrl,
-                                            format = format,
-                                            audioLanguage = o.optString("language", "Original"),
-                                            isDirectPlayable = true,
-                                            isVerified = false,
-                                            note = "PeerTube · ${o.optString("host")}"
-                                        )
-                                    )
-                                }
-                            }
-                        }.getOrDefault(emptyList())
-                        if (list.isNotEmpty()) emitBatch(list, emptyList())
-                    }
                 }
             }
 

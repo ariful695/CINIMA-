@@ -202,20 +202,16 @@ export const ServerPickerModal: React.FC = React.memo(() => {
 
   const fullMovieSources = useMemo(
     () =>
-      sources.filter((s) =>
-        isBengaliTarget
-          ? s.format !== 'youtube'
-          : s.format !== 'youtube' || Boolean(s.isFullEpisode)
+      sources.filter(
+        (s) =>
+          s.format !== 'youtube' &&
+          !/(?:youtube\.com|youtu\.be|youtube-nocookie\.com|peertube|joinpeertube)/i.test(
+            `${s.providerName || ''} ${s.id || ''} ${s.url || ''}`
+          )
       ),
-    [sources, isBengaliTarget]
+    [sources]
   );
-  const trailerSources = useMemo(
-    () =>
-      isBengaliTarget
-        ? []
-        : sources.filter((s) => s.format === 'youtube' && !s.isFullEpisode),
-    [sources, isBengaliTarget]
-  );
+  const trailerSources = useMemo<StreamSource[]>(() => [], []);
 
   const verifiedDirectCount = useMemo(
     () =>

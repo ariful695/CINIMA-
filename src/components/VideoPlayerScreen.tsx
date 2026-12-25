@@ -2023,9 +2023,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         ? nextSources.map((s) => (s.id === preferredOverride.id ? preferredOverride : s))
         : nextSources;
 
-      const baseAllowed = isBengaliSession
-        ? mergedIncoming.filter((s) => s.format !== 'youtube')
-        : mergedIncoming;
+      const baseAllowed = mergedIncoming.filter(
+        (s) =>
+          s.format !== 'youtube' &&
+          !/(?:youtube\.com|youtu\.be|youtube-nocookie\.com|peertube|joinpeertube)/i.test(
+            `${s.providerName || ''} ${s.id || ''} ${s.url || ''}`
+          )
+      );
 
       const allowedSources =
         capturedEntry?.source?.url &&
@@ -3718,16 +3722,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             return;
           }
           const httpCode = data.response?.code ?? 0;
+          const retryAfterHdr =
+            data.networkDetails && 'getResponseHeader' in data.networkDetails && typeof data.networkDetails.getResponseHeader === 'function'
+              ? data.networkDetails.getResponseHeader('Retry-After')
+              : data.networkDetails && 'headers' in data.networkDetails && data.networkDetails.headers
+              ? data.networkDetails.headers.get('Retry-After')
+              : null;
           const isManifestParseErr =
             isLive &&
             data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR &&
             retryCount >= 2;
           const isGeoOrAuthBlocked =
-            isLive && !hasPlayedFramesRef.current && [401, 403, 451, 452, 475].includes(httpCode);
+            isLive &&
+            !hasPlayedFramesRef.current &&
+            [401, 403, 451, 452, 453, 455, 456, 458, 462, 463, 475].includes(httpCode);
           const isHardHttpReject =
             !hasPlayedFramesRef.current &&
             (isLive || hasAltVodMirrors) &&
-            [401, 403, 404, 410, 451, 452, 475].includes(httpCode);
+            [401, 403, 404, 410, 451, 452, 453, 455, 456, 458, 462, 463, 475].includes(httpCode);
+          const isRateLimited = httpCode === 429 || httpCode === 503;
           const isUnsupportedHlsDrm =
             isLive &&
             (data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR ||
@@ -3750,7 +3763,15 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           }
           if (!isManifestParseErr && !isHardHttpReject && !isUnsupportedHlsDrm && data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCount < maxRetries) {
             retryCount += 1;
-            const retryDelayMs = Math.min(1800, 400 * retryCount);
+            const parsedRa = retryAfterHdr ? parseInt(String(retryAfterHdr).trim(), 10) : NaN;
+            const retryDelayMs = isRateLimited
+              ? Math.min(
+                  12000,
+                  Number.isFinite(parsedRa) && parsedRa > 0
+                    ? parsedRa * 1000
+                    : 900 * Math.pow(2, retryCount - 1)
+                ) + Math.floor(Math.random() * 350)
+              : Math.min(2400, 450 * retryCount + Math.floor(Math.random() * 200));
             window.setTimeout(() => {
               if (!cancelled) {
                 hls.startLoad(isLive ? -1 : undefined);
@@ -3769,7 +3790,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
           clearStallTimer();
           const msg = isGeoOrAuthBlocked
-            ? 'This broadcast feed is geo-restricted or blocked by the upstream CDN. Switching to an open feed...'
+            ? httpCode === 458
+              ? 'IPTV provider concurrent stream limit reached (HTTP 458). Close other devices or switch channels.'
+              : httpCode >= 451 && httpCode <= 453
+              ? `IPTV account/token rejected by provider (HTTP ${httpCode}). Switching to an open feed...`
+              : 'This broadcast feed is geo-restricted or blocked by the upstream CDN. Switching to an open feed...'
+            : isRateLimited
+            ? 'Upstream CDN rate limited requests (HTTP 429). Switching to an alternate feed...'
             : isUnsupportedHlsDrm
             ? 'This live feed uses hardware DRM encryption that is not open in browsers. Switching to an open feed...'
             : isManifestParseErr

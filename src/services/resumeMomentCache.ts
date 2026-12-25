@@ -236,7 +236,7 @@ class ResumeMomentCacheService {
             if (accum >= resumeSec) break;
           }
         }
-        const slice = segments.slice(startIdx, Math.min(segments.length, startIdx + 2));
+        const slice = segments.slice(startIdx, Math.min(segments.length, startIdx + 3));
         await Promise.allSettled(
           slice.map(async (seg) => {
             const sRes = await fetch(seg.url, { credentials: 'omit' });
@@ -249,9 +249,9 @@ class ResumeMomentCacheService {
         return;
       }
 
-      // Progressive MP4/MKV: warm head container bytes + byte range around resumeSec into HTTP cache / CacheStorage
+      // Progressive MP4/MKV: warm 512KB head + EOF 512KB index atom (MP4 moov / MKV Cues) + resume byte slice
       const headRes = await fetch(normUrl, {
-        headers: { Range: 'bytes=0-262143' },
+        headers: { Range: 'bytes=0-524287' },
         credentials: 'omit',
       });
       if (!headRes.ok && headRes.status !== 206) return;
@@ -260,15 +260,30 @@ class ResumeMomentCacheService {
       const totalBytes = totalMatch ? parseInt(totalMatch[1], 10) : 0;
       void headRes.arrayBuffer();
 
+      const tasks: Promise<unknown>[] = [];
+      if (totalBytes > 2 * 1024 * 1024) {
+        const tailStart = Math.max(524_288, totalBytes - 524_288);
+        tasks.push(
+          fetch(normUrl, {
+            headers: { Range: `bytes=${tailStart}-${totalBytes - 1}` },
+            credentials: 'omit',
+          }).then((r) => r.arrayBuffer()).catch(() => {})
+        );
+      }
+
       if (resumeSec >= 3 && durationSec >= 10 && totalBytes > 1_000_000) {
         const ratio = Math.min(0.98, Math.max(0, resumeSec / durationSec));
-        const estStart = Math.max(262_144, Math.floor(totalBytes * ratio) - 256 * 1024);
+        const estStart = Math.max(524_288, Math.floor(totalBytes * ratio) - 256 * 1024);
         const estEnd = Math.min(totalBytes - 1, estStart + 2 * 1024 * 1024 - 1);
-        const sliceRes = await fetch(normUrl, {
-          headers: { Range: `bytes=${estStart}-${estEnd}` },
-          credentials: 'omit',
-        });
-        void sliceRes.arrayBuffer();
+        tasks.push(
+          fetch(normUrl, {
+            headers: { Range: `bytes=${estStart}-${estEnd}` },
+            credentials: 'omit',
+          }).then((r) => r.arrayBuffer()).catch(() => {})
+        );
+      }
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
       }
     } catch {
       // Non-fatal background warmup

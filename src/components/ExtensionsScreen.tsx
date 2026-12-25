@@ -1013,7 +1013,7 @@ export const ExtensionsScreen: React.FC = React.memo(() => {
               : directoryTab === 'live'
               ? 'Search Live TV sources...'
               : directoryTab === 'directory'
-              ? 'Search 46 providers (Zilean, Popcorn Time, PeerTube, Jellyfin, Orion...)...'
+              ? 'Search providers (Zilean, Popcorn Time, Jellyfin, Orion...)...'
               : selectedRepo
               ? `Search within ${selectedRepo.name}...`
               : 'Search CloudStream repositories...'

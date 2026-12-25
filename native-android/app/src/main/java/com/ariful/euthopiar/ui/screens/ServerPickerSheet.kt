@@ -773,7 +773,11 @@ private suspend fun resolveBestAutoplayStreamUncached(
 
                 val unprobedDirect = next.sources
                     .filter(::isRealDirectHttp)
-                    .filterNot { it.providerName.equals("PeerTube", ignoreCase = true) }
+                    .filterNot {
+                        it.format.equals("youtube", true) ||
+                            it.providerName.contains("PeerTube", ignoreCase = true) ||
+                            it.providerName.contains("YouTube", ignoreCase = true)
+                    }
                     .distinctBy { it.url.trim().lowercase() }
                     .filter { src ->
                         val key = src.url.trim()

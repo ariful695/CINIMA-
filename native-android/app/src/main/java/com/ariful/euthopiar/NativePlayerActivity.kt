@@ -6302,8 +6302,9 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val httpError = cause as? HttpDataSource.InvalidResponseCodeException
         val httpCode = httpError?.responseCode
-        val isHardDeadHttp = httpCode in listOf(404, 410, 451) ||
-            Regex("(?:response\\s*code|http)\\s*:?\\s*(?:404|410|451)\\b", RegexOption.IGNORE_CASE).containsMatchIn(causeSummary)
+        val isHardDeadHttp = httpCode in listOf(401, 404, 410, 451, 452, 453, 455, 456, 458, 462, 463) ||
+            Regex("(?:response\\s*code|http)\\s*:?\\s*(?:401|404|410|451|452|453|455|456|458|462|463)\\b", RegexOption.IGNORE_CASE)
+                .containsMatchIn(causeSummary)
         val hasBackupMirror = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
         val isFormatError = cause is UnrecognizedInputFormatException ||
             causeSummary.contains("None of the available extractors", true) ||
@@ -6334,9 +6335,9 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        val isHttpBlocked = httpCode in listOf(401, 403, 452, 475)
+        val isHttpBlocked = httpCode in listOf(403, 454, 457, 461, 475)
         // If this provider was already playing smoothly mid-movie and hit a transient drop, retry IN-PLACE first
-        if (!isLive && !isHardDeadHttp && !isHttpBlocked && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
+        if (!isLive && !isHardDeadHttp && !isHttpBlocked && httpCode != 429 && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
             inPlaceReconnectCount++
             val curActive = currentActiveUrl()
             if (curActive.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
@@ -6347,7 +6348,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         val shouldRemuxViaRelay = isFormatError && mimeSniffRetried && activeDrmConfig() == null && !isLive && !hasBackupMirror
-        val allowRelayBeforeFallback = (isHttpBlocked && (!hasBackupMirror || isLive)) || !hasBackupMirror || (isLive && isTransientIoOrHttp2)
+        val allowRelayBeforeFallback = (isHttpBlocked && (!hasBackupMirror || isLive)) || !hasBackupMirror || (isLive && isTransientIoOrHttp2 && httpCode != 429)
         if (!isHardDeadHttp && !proxyRelayAttempted && allowRelayBeforeFallback && !(hasBackupMirror && isFormatError && !isLive) && tryProxyRelayForCurrentServer(
                 reason = httpCode?.let { "HTTP $it" } ?: error.errorCodeName,
                 forceRemux = shouldRemuxViaRelay
@@ -6374,12 +6375,16 @@ class NativePlayerActivity : AppCompatActivity() {
         if (httpErr != null) {
             val code = httpErr.responseCode
             val reason = when (code) {
-                401 -> "Unauthorized (token expired)"
-                403 -> "Forbidden (blocked by server)"
+                401 -> "Unauthorized (token or account expired)"
+                403 -> "Forbidden (blocked by server or CDN)"
                 404 -> "Stream not found"
                 410 -> "Stream expired / removed"
-                429 -> "Rate limited"
-                451 -> "Geo-blocked / unavailable"
+                429 -> "Rate limited (too many requests)"
+                451, 452, 453 -> "IPTV account expired or disabled ($code)"
+                454, 457, 461 -> "Provider rejected player User-Agent ($code)"
+                455, 456 -> "Geographic or network block ($code)"
+                458 -> "Concurrent stream session limit reached (458)"
+                462, 463 -> "Registered device identifier rejected ($code)"
                 in 500..599 -> "Server temporarily unavailable"
                 else -> "Request rejected"
             }

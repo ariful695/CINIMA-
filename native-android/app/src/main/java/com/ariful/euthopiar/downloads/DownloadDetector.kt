@@ -234,16 +234,19 @@ object DownloadDetector {
                 }
             }
 
-            // Some CDNs reject Range: bytes=0-0 with 403/405/416/501 while allowing a normal GET
-            if (httpCode in setOf(401, 403, 405, 416, 501) || (httpCode == 0 && mime.isBlank())) {
+            // Some CDNs reject Range: bytes=0-0 with 403/405/416/454/457/461/501 while allowing a normal GET or alternate UA
+            if (httpCode in setOf(401, 403, 405, 416, 454, 457, 461, 501) || (httpCode == 0 && mime.isBlank())) {
                 plainGetTried = true
                 val strippedHeaders = safeHeaders.filterKeys { k ->
                     !k.equals("Referer", true) && !k.equals("Origin", true)
                 }
-                val probeHeadersList = if ((httpCode == 401 || httpCode == 403) && strippedHeaders.size < safeHeaders.size) {
-                    listOf(safeHeaders, strippedHeaders)
-                } else {
-                    listOf(safeHeaders)
+                val vlcUaHeaders = LinkedHashMap(safeHeaders).apply {
+                    put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
+                }
+                val probeHeadersList = buildList {
+                    add(safeHeaders)
+                    if (httpCode in setOf(403, 454, 457, 461)) add(vlcUaHeaders)
+                    if ((httpCode == 401 || httpCode == 403) && strippedHeaders.size < safeHeaders.size) add(strippedHeaders)
                 }
                 for ((attemptIdx, probeHeaders) in probeHeadersList.withIndex()) {
                     try {
@@ -251,8 +254,8 @@ object DownloadDetector {
                         client.newCall(plainReq).execute().use { res ->
                             httpCode = res.code
                             finalUrl = res.request.url.toString()
-                            if (res.code == 401 || res.code == 403 || res.code == 404) {
-                                if (res.code != 404 && attemptIdx < probeHeadersList.lastIndex) {
+                            if (res.code in setOf(401, 403, 404, 410, 429, 451, 452, 453, 455, 456, 458, 462, 463)) {
+                                if (res.code in setOf(401, 403) && attemptIdx < probeHeadersList.lastIndex) {
                                     return@use
                                 }
                                 return DetectionResult(

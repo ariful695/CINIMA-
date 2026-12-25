@@ -46,6 +46,49 @@ interface HlsMetaRecord {
   tasks: HlsSegmentTask[];
 }
 
+function readChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number,
+  callerSignal: AbortSignal
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    if (callerSignal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      callerSignal.removeEventListener('abort', onAbort);
+      reject(new Error(`Stream stalled (no data received for ${Math.round(timeoutMs / 1000)}s)`));
+    }, timeoutMs);
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    callerSignal.addEventListener('abort', onAbort, { once: true });
+    reader.read().then(
+      (res) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        callerSignal.removeEventListener('abort', onAbort);
+        resolve(res);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        callerSignal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export interface OfflineVaultStorageInfo {
   vaultBytes: number;
   completedCount: number;
@@ -365,7 +408,9 @@ function rankDownloadableSources(sources: StreamSource[]): StreamSource[] {
       s.format !== 'youtube' &&
       s.format !== 'embed' &&
       Boolean(s.url) &&
-      (s.format === 'mp4' || s.format === 'hls')
+      (s.format === 'mp4' ||
+        s.format === 'hls' ||
+        /\.(mp4|m4v|mov|mkv|webm|ts|m3u8)(\b|\?|&|$)/i.test(s.url))
   );
   if (candidates.length === 0) return [];
 
@@ -378,7 +423,8 @@ function rankDownloadableSources(sources: StreamSource[]): StreamSource[] {
     if (s.format === 'mp4' && !isRemux && !isP2P) score += 260;
     if (s.format === 'hls' && !isRemux && !isP2P) score += 230;
     if (isRemux) score -= 500;
-    if (isP2P) score -= 240;
+    // Never put P2P first priority over direct HTTP/HLS sources
+    if (isP2P) score -= 650;
     const q = (s.quality || '').toUpperCase();
     // Match 720p preference for fast, reliable offline downloads while keeping 1080p high
     if (q.includes('720')) score += 45;
@@ -549,8 +595,41 @@ async function resolveHlsMediaPlaylistPlan(
     throw new Error(`Failed to fetch HLS manifest (HTTP ${res.status})`);
   }
   let text = await res.text();
+  if (isHtmlOrJsonErrorText(text)) {
+    throw new Error('HLS source returned an HTML/JSON error page instead of a playlist');
+  }
   if (!text.includes('#EXTM3U')) {
     throw new Error('Upstream stream did not return a valid HLS playlist');
+  }
+
+  // Classify HLS Encryption Tiers early (Tier 3 DRM / EXT-X-SESSION-KEY cannot play from raw ciphertext)
+  const checkHlsDrmUnsupported = (playlistText: string): string | null => {
+    for (const rawLine of playlistText.split(/\r?\n/)) {
+      const upper = rawLine.trim().toUpperCase();
+      if (upper.startsWith('#EXT-X-SESSION-KEY:')) {
+        return 'Stream uses HLS session DRM protection (#EXT-X-SESSION-KEY) unavailable for raw offline export.';
+      }
+      if (upper.startsWith('#EXT-X-KEY:')) {
+        const methodMatch = upper.match(/METHOD=([^,\s]+)/);
+        const method = (methodMatch?.[1] || '').trim();
+        if (
+          method &&
+          method !== 'NONE' &&
+          method !== 'AES-128'
+        ) {
+          return `Stream uses hardware DRM (${method}) that cannot be decrypted offline.`;
+        }
+        if (/URI="SKD:\/\//i.test(rawLine)) {
+          return 'Stream uses FairPlay DRM (skd://) unavailable for offline download.';
+        }
+      }
+    }
+    return null;
+  };
+
+  const masterDrmError = checkHlsDrmUnsupported(text);
+  if (masterDrmError) {
+    throw new Error(masterDrmError);
   }
 
   // If master playlist, select preferred media stream variant (prefer <=720p for speed, fallback to best)
@@ -597,8 +676,12 @@ async function resolveHlsMediaPlaylistPlan(
         throw new Error(`Failed to fetch HLS media variant (HTTP ${res.status})`);
       }
       text = await res.text();
-      if (!text.includes('#EXTM3U')) {
+      if (isHtmlOrJsonErrorText(text) || !text.includes('#EXTM3U')) {
         throw new Error('HLS media variant returned an invalid playlist');
+      }
+      const mediaDrmError = checkHlsDrmUnsupported(text);
+      if (mediaDrmError) {
+        throw new Error(mediaDrmError);
       }
     }
   }
@@ -650,15 +733,23 @@ async function resolveHlsMediaPlaylistPlan(
     }
 
     if (trimmed.startsWith('#EXT-X-MAP:')) {
-      const updated = rawLine.replace(/URI="([^"]+)"/i, (_m, uriVal: string) => {
+      const brMatch = trimmed.match(/BYTERANGE="(\d+)(?:@(\d+))?"/i);
+      const mapRangeHeader = brMatch
+        ? `bytes=${parseInt(brMatch[2] || '0', 10)}-${parseInt(brMatch[2] || '0', 10) + parseInt(brMatch[1], 10) - 1}`
+        : undefined;
+      let updated = rawLine.replace(/URI="([^"]+)"/i, (_m, uriVal: string) => {
         const unitId = `init-${mapCounter++}`;
         const abs = resolvePlaylistAbsoluteUrl(uriVal, playlistFetchUrl);
         tasks.push({
           unitId,
           url: buildFetchableStreamUrl(abs, true, playlistFetchUrl),
+          rangeHeader: mapRangeHeader,
         });
         return `URI="offline-hls://${downloadId}/${unitId}"`;
       });
+      if (mapRangeHeader) {
+        updated = updated.replace(/,?\s*BYTERANGE="[^"]+"/i, '');
+      }
       rewrittenLines.push(updated);
       continue;
     }
@@ -1214,14 +1305,197 @@ class OfflineDownloadService {
   ): Promise<OfflineDownloadItem> {
     const fetchUrl = buildFetchableStreamUrl(item.sourceUrl, false);
     const isRemux = item.sourceUrl.includes('remux=1') || fetchUrl.includes('remux=1');
-    const alignedCompleted = isRemux ? 0 : Math.max(0, item.completedUnits || 0);
-    let resumeOffset = alignedCompleted * MP4_CHUNK_BYTES;
-    let nextChunkIndex = alignedCompleted;
 
     if (isRemux && (item.completedUnits || 0) > 0) {
       await deleteDownloadUnitsFromDb(item.id);
       item = { ...item, bytesDownloaded: 0, completedUnits: 0, totalUnits: 0, progress: 0 };
     }
+
+    // Step 1: Probe Range support & file size on non-remux direct streams (split files >= 20 MB across parallel connections per architecture)
+    let probeContentType = '';
+    let probedTotalBytes = 0;
+    let supportsRangeSplit = false;
+
+    if (!isRemux) {
+      try {
+        const probeRes = await fetchWithRetry(
+          fetchUrl,
+          { headers: { Range: 'bytes=0-0' } },
+          { maxRetries: 1, timeoutMs: 10000, callerSignal: signal }
+        );
+        probeContentType = (probeRes.headers.get('content-type') || '').toLowerCase();
+        if (probeContentType.includes('mpegurl') || probeContentType.includes('m3u8')) {
+          void probeRes.body?.cancel();
+          return this.downloadAndEncryptHls(
+            { ...item, format: 'hls', mimeType: 'application/vnd.apple.mpegurl' },
+            signal
+          );
+        }
+        if (probeContentType.includes('text/html') || probeContentType.includes('application/json')) {
+          void probeRes.body?.cancel();
+          throw new Error('Stream server returned an HTML/JSON error page instead of video.');
+        }
+        const cr = probeRes.headers.get('content-range') || '';
+        const crMatch = /\/(\d+)$/.exec(cr);
+        if (probeRes.status === 206 && crMatch) {
+          probedTotalBytes = parseInt(crMatch[1], 10);
+          supportsRangeSplit = Number.isFinite(probedTotalBytes) && probedTotalBytes >= 20 * 1024 * 1024;
+        }
+        void probeRes.body?.cancel();
+      } catch (probeErr) {
+        if (signal.aborted || (probeErr instanceof DOMException && probeErr.name === 'AbortError')) {
+          throw probeErr;
+        }
+      }
+    }
+
+    // Fast Path A: Multi-connection parallel HTTP Range pipeline for files >= 20 MB (4-6 workers, zero-gap resume)
+    if (supportsRangeSplit && probedTotalBytes >= 20 * 1024 * 1024) {
+      const totalChunks = Math.ceil(probedTotalBytes / MP4_CHUNK_BYTES);
+      const pendingIndices: number[] = [];
+      let existingBytes = 0;
+      let existingUnits = 0;
+
+      for (let i = 0; i < totalChunks; i += 1) {
+        const stored = await getChunkRecord(item.id, `chunk-${i}`);
+        if (stored) {
+          existingUnits += 1;
+          existingBytes += stored.byteLength;
+        } else {
+          pendingIndices.push(i);
+        }
+      }
+
+      let bytesDownloaded = existingBytes;
+      let completedChunks = existingUnits;
+      let lastSaveAt = Date.now();
+      let cursor = 0;
+      let workerCount = probedTotalBytes >= 220 * 1024 * 1024 ? 6 : 4;
+      let fatalError: Error | null = null;
+      let cooldownUntil = 0;
+
+      item = {
+        ...item,
+        totalBytes: probedTotalBytes,
+        bytesDownloaded,
+        completedUnits: completedChunks,
+        totalUnits: totalChunks,
+        progress: totalChunks > 0 ? Math.min(99, Math.round((completedChunks / totalChunks) * 100)) : 0,
+      };
+      await this.saveItem(item);
+
+      const fetchAndStoreChunk = async (chunkIdx: number) => {
+        const start = chunkIdx * MP4_CHUNK_BYTES;
+        const end = Math.min(probedTotalBytes - 1, start + MP4_CHUNK_BYTES - 1);
+        const expectedLen = end - start + 1;
+        const nowTs = Date.now();
+        if (cooldownUntil > nowTs) {
+          await sleepAbortable(cooldownUntil - nowTs, signal);
+        }
+
+        const chunkRes = await fetchWithRetry(
+          fetchUrl,
+          { headers: { Range: `bytes=${start}-${end}` } },
+          { maxRetries: 4, timeoutMs: 25000, callerSignal: signal }
+        );
+        if (chunkRes.status === 429 || chunkRes.status === 503) {
+          workerCount = Math.max(2, Math.floor(workerCount * 0.6));
+          const retryAfter = parseInt(chunkRes.headers.get('retry-after') || '', 10);
+          const backoffMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(10000, retryAfter * 1000) : 1400;
+          cooldownUntil = Math.max(cooldownUntil, Date.now() + backoffMs);
+          void chunkRes.body?.cancel();
+          throw new Error(`HTTP ${chunkRes.status}`);
+        }
+        if (!chunkRes.ok && chunkRes.status !== 206) {
+          void chunkRes.body?.cancel();
+          throw new Error(`Range chunk ${chunkIdx} failed (HTTP ${chunkRes.status})`);
+        }
+        const buf = await chunkRes.arrayBuffer();
+        if (buf.byteLength === 0) {
+          throw new Error(`Range chunk ${chunkIdx} returned empty body`);
+        }
+        if (chunkIdx === 0 && isHtmlOrJsonErrorBuffer(buf)) {
+          throw new Error('Stream server returned an HTML/JSON error page instead of video.');
+        }
+        const finalBuf = buf.byteLength > expectedLen ? buf.slice(0, expectedLen) : buf;
+        await encryptAndStoreUnit(item.id, `chunk-${chunkIdx}`, finalBuf);
+
+        completedChunks += 1;
+        bytesDownloaded += finalBuf.byteLength;
+        const now = Date.now();
+        if (now - lastSaveAt > 450 || completedChunks === totalChunks) {
+          lastSaveAt = now;
+          item = {
+            ...item,
+            totalBytes: probedTotalBytes,
+            bytesDownloaded,
+            completedUnits: completedChunks,
+            totalUnits: totalChunks,
+            progress: Math.min(99, Math.round((bytesDownloaded / probedTotalBytes) * 100)),
+          };
+          await this.saveItem(item);
+        }
+      };
+
+      const failedChunks: number[] = [];
+      const rangeWorker = async (workerId: number) => {
+        while (cursor < pendingIndices.length) {
+          if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          if (fatalError) return;
+          if (workerId >= workerCount) {
+            await sleepAbortable(300, signal);
+            continue;
+          }
+          const nextPos = cursor;
+          cursor += 1;
+          const cIdx = pendingIndices[nextPos];
+          try {
+            await fetchAndStoreChunk(cIdx);
+          } catch (err) {
+            if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+              throw err;
+            }
+            const msg = err instanceof Error ? err.message : '';
+            if (/HTML\/JSON|HTTP 401|HTTP 403|HTTP 404|HTTP 410|HTTP 451/.test(msg)) {
+              fatalError = err instanceof Error ? err : new Error(msg);
+              return;
+            }
+            failedChunks.push(cIdx);
+            if (!fatalError && err instanceof Error) {
+              // Keep first error message for reporting if retry pass fails
+            }
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(workerCount, pendingIndices.length) }, (_, wid) => rangeWorker(wid))
+      );
+
+      if (fatalError) throw fatalError;
+
+      if (failedChunks.length > 0) {
+        await sleepAbortable(750, signal);
+        for (const cIdx of failedChunks) {
+          if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          await fetchAndStoreChunk(cIdx);
+        }
+      }
+
+      return {
+        ...item,
+        mimeType: probeContentType.startsWith('video/') ? probeContentType : 'video/mp4',
+        bytesDownloaded,
+        totalBytes: Math.max(probedTotalBytes, bytesDownloaded),
+        completedUnits: totalChunks,
+        totalUnits: totalChunks,
+      };
+    }
+
+    // Path B: Single persistent keep-alive stream for <20 MB assets, non-Range servers, or live FFmpeg remuxes
+    const alignedCompleted = isRemux ? 0 : Math.max(0, item.completedUnits || 0);
+    let resumeOffset = alignedCompleted * MP4_CHUNK_BYTES;
+    let nextChunkIndex = alignedCompleted;
 
     const headers: Record<string, string> = {};
     if (resumeOffset > 0 && !isRemux) {
@@ -1300,7 +1574,7 @@ class OfflineDownloadService {
         if (signal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithTimeout(reader, 22000, signal);
         if (done) break;
         if (!value || value.byteLength === 0) continue;
 
@@ -1408,22 +1682,43 @@ class OfflineDownloadService {
     };
     await this.saveItem(item);
 
+    // AIMD Adaptive Concurrency (4 -> 16 in-flight segment requests; additive increase on smooth hits, multiplicative decrease on 429/503)
     let cursor = 0;
     let lastSaveAt = Date.now();
-    const concurrency = 3;
+    const maxConcurrency = 16;
+    const minConcurrency = 4;
+    let targetConcurrency = 6;
+    let smoothStreak = 0;
+    let globalCooldownUntil = 0;
     const failedTasks: HlsSegmentTask[] = [];
     let firstSegError: Error | null = null;
+    let fatalAbortError: Error | null = null;
 
     const downloadOneTask = async (task: HlsSegmentTask): Promise<void> => {
+      const waitMs = globalCooldownUntil - Date.now();
+      if (waitMs > 0) {
+        await sleepAbortable(waitMs, signal);
+      }
       const headers: Record<string, string> = {};
       if (task.rangeHeader) headers['Range'] = task.rangeHeader;
 
       const segRes = await fetchWithRetry(
         task.url,
         { headers },
-        { maxRetries: 3, timeoutMs: 20000, callerSignal: signal }
+        { maxRetries: 3, timeoutMs: 22000, callerSignal: signal }
       );
-      if (!segRes.ok) {
+      if (!segRes.ok && segRes.status !== 206) {
+        if (segRes.status === 429 || segRes.status === 503) {
+          targetConcurrency = Math.max(minConcurrency, Math.floor(targetConcurrency * 0.6));
+          smoothStreak = 0;
+          const retryAfter = parseInt(segRes.headers.get('retry-after') || '', 10);
+          const backoffMs =
+            Number.isFinite(retryAfter) && retryAfter > 0
+              ? Math.min(12000, retryAfter * 1000)
+              : 1400 + Math.floor(Math.random() * 400);
+          globalCooldownUntil = Math.max(globalCooldownUntil, Date.now() + backoffMs);
+        }
+        void segRes.body?.cancel();
         throw new Error(`HLS segment failed (HTTP ${segRes.status})`);
       }
       const segCt = (segRes.headers.get('content-type') || '').toLowerCase();
@@ -1438,9 +1733,18 @@ class OfflineDownloadService {
       if (isHtmlOrJsonErrorBuffer(buf)) {
         throw new Error('HLS segment returned an invalid error payload');
       }
+      if (task.unitId.startsWith('key-') && buf.byteLength !== 16) {
+        throw new Error(`HLS decryption key invalid length (${buf.byteLength} bytes)`);
+      }
+
       await encryptAndStoreUnit(item.id, task.unitId, buf);
       completedCount += 1;
       totalBytesDownloaded += buf.byteLength;
+      smoothStreak += 1;
+      if (smoothStreak >= 8 && targetConcurrency < maxConcurrency) {
+        targetConcurrency += 1;
+        smoothStreak = 0;
+      }
 
       const avgBytes = completedCount > 0 ? totalBytesDownloaded / completedCount : 0;
       const estimatedTotal = Math.round(avgBytes * totalUnits);
@@ -1460,10 +1764,16 @@ class OfflineDownloadService {
       }
     };
 
-    const worker = async () => {
+    const worker = async (workerId: number) => {
       while (cursor < pendingTasks.length) {
         if (signal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
+        }
+        if (fatalAbortError) return;
+        if (workerId >= targetConcurrency) {
+          await sleepAbortable(250, signal);
+          if (cursor >= pendingTasks.length) break;
+          continue;
         }
         const idx = cursor;
         cursor += 1;
@@ -1474,6 +1784,11 @@ class OfflineDownloadService {
           if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
             throw err;
           }
+          const msg = err instanceof Error ? err.message : '';
+          if (task.unitId.startsWith('key-') && /HTTP 401|HTTP 403|HTTP 404|invalid length/.test(msg)) {
+            fatalAbortError = err instanceof Error ? err : new Error(msg);
+            return;
+          }
           failedTasks.push(task);
           if (!firstSegError && err instanceof Error) {
             firstSegError = err;
@@ -1483,12 +1798,16 @@ class OfflineDownloadService {
     };
 
     await Promise.all(
-      Array.from({ length: Math.min(concurrency, pendingTasks.length) }, () => worker())
+      Array.from({ length: Math.min(maxConcurrency, pendingTasks.length) }, (_, wid) => worker(wid))
     );
 
-    // Gentle second pass for any transiently failed segments before failing the mirror
+    if (fatalAbortError) {
+      throw fatalAbortError;
+    }
+
+    // Gentle second pass for transiently failed segments (excluding already-exhausted 401/403/410)
     if (failedTasks.length > 0 && failedTasks.length < totalUnits) {
-      await sleepAbortable(750, signal);
+      await sleepAbortable(850, signal);
       for (const task of failedTasks) {
         if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
         await downloadOneTask(task);
@@ -1508,6 +1827,7 @@ class OfflineDownloadService {
 
   /**
    * Decrypts an encrypted MP4 vault entry inside app memory ONLY and yields a temporary Blob URL.
+   * Uses batched parallel WebCrypto decryption for fast movie startup.
    * Caller MUST revoke the Blob URL immediately upon closing playback.
    */
   async decryptMp4BlobUrl(downloadId: string): Promise<string> {
@@ -1515,10 +1835,16 @@ class OfflineDownloadService {
     if (!item || item.status !== 'completed') {
       throw new Error('Encrypted offline media is incomplete or unavailable.');
     }
-    const buffers: ArrayBuffer[] = [];
-    for (let i = 0; i < item.completedUnits; i += 1) {
-      const plain = await decryptStoredUnit(downloadId, `chunk-${i}`);
-      buffers.push(plain);
+    const buffers = new Array<ArrayBuffer>(item.completedUnits);
+    const batchSize = 6;
+    for (let start = 0; start < item.completedUnits; start += batchSize) {
+      const end = Math.min(item.completedUnits, start + batchSize);
+      await Promise.all(
+        Array.from({ length: end - start }, async (_, offset) => {
+          const idx = start + offset;
+          buffers[idx] = await decryptStoredUnit(downloadId, `chunk-${idx}`);
+        })
+      );
     }
     const blob = new Blob(buffers, { type: item.mimeType || 'video/mp4' });
     return URL.createObjectURL(blob);

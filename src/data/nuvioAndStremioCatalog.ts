@@ -2868,7 +2868,6 @@ export const STREAMING_ALTERNATIVES_DIRECTORY: PdfAlternativeEntry[] = [
   { num: 35, name: 'Plavio', url: 'https://github.com/PlavioMedia/Plavio', kind: 'stremio', manifestUrl: 'https://hd.plavio.site/%7B%22hi%22%3A%22on%22%2C%22multi%22%3A%22on%22%2C%22en%22%3A%22on%22%7D/manifest.json', category: 'Streaming App' },
   { num: 36, name: 'Fusion (iOS/macOS/tvOS)', url: 'https://itsrenoria.github.io/fusion-starter-kit', kind: 'reference', category: 'Streaming App' },
   { num: 37, name: 'OpenFlix', url: 'https://github.com/nobaross/OpenFlix', kind: 'reference', category: 'Media Server' },
-  { num: 38, name: 'PeerTube', url: 'https://joinpeertube.org', kind: 'builtin', category: 'Streaming App' },
   { num: 39, name: 'Rapidbay', url: 'https://github.com/hauxir/rapidbay', kind: 'reference', category: 'Debrid & P2P' },
   { num: 40, name: 'PseudoTV Live', url: 'https://github.com/PseudoTV/PseudoTV_Live', kind: 'reference', category: 'Live TV & IPTV' },
   { num: 41, name: 'OSMC (Open Source Media Center)', url: 'https://osmc.tv', kind: 'reference', category: 'Media Server' },

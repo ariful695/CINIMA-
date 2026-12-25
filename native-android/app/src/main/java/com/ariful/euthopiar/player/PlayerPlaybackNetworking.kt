@@ -273,6 +273,7 @@ object PlayerPlaybackNetworking {
     }
 
     private const val PLAYFY_STREAM_UA = "PLAYFy/1.7 (Android)"
+    const val IPTV_PLAYER_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
 
     private fun deriveOriginFromReferer(referer: String?): String? {
         if (referer.isNullOrBlank()) return null
@@ -287,12 +288,30 @@ object PlayerPlaybackNetworking {
 
     private fun nextFallbackRequest(request: Request, response: Response, attempt: Int = 0): Request? {
         val code = response.code
-        val isBlocked = code == 403 || code == 406 || code == 428 || code == 451
+        // Hard-stop account/geo/concurrency/device rejections (401, 451-453, 455-456, 458, 462-463): never blindly retry
+        if (code in setOf(401, 451, 452, 453, 455, 456, 458, 462, 463)) return null
+        val isUaRejected = code in setOf(454, 457, 461)
+        val isRateLimited = code == 429
+        val isBlocked = isUaRejected || isRateLimited || code == 403 || code == 406 || code == 428
         if (!isBlocked) return null
+
+        if (isRateLimited) {
+            if (attempt >= 1) return null
+            val retryAfterSec = response.header("Retry-After")?.trim()?.toLongOrNull() ?: 1L
+            val backoffMs = (retryAfterSec * 1000L).coerceIn(500L, 2500L)
+            runCatching { Thread.sleep(backoffMs) }
+            return request.newBuilder().build()
+        }
 
         val ua = request.header("User-Agent").orEmpty()
         val referer = request.header("Referer")
         val origin = request.header("Origin")
+
+        if (isUaRejected && !ua.equals(IPTV_PLAYER_USER_AGENT, ignoreCase = true)) {
+            return request.newBuilder()
+                .header("User-Agent", IPTV_PLAYER_USER_AGENT)
+                .build()
+        }
 
         // Pre-signed storage URLs reject extra Referer/Origin/Cookie/Authorization headers
         if (code == 403 && isPreSignedStorageUrl(request.url)) {
@@ -338,8 +357,8 @@ object PlayerPlaybackNetworking {
         if (attempt == 1) {
             val nextUa = when {
                 isPlayFyHost -> PLAYFY_STREAM_UA
+                isStrictLive && !ua.equals(IPTV_PLAYER_USER_AGENT, true) -> IPTV_PLAYER_USER_AGENT
                 isStrictLive && !ua.equals(DEFAULT_MOBILE_USER_AGENT, true) -> DEFAULT_MOBILE_USER_AGENT
-                isStrictLive -> PLAYFY_STREAM_UA
                 else -> NATIVE_PLAYER_USER_AGENT
             }
             if (!ua.equals(nextUa, ignoreCase = true)) {

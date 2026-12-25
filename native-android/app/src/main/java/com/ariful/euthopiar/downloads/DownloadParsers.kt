@@ -170,18 +170,29 @@ object DownloadParsers {
                 line.startsWith("#EXT-X-ENDLIST", true) -> {
                     endList = true
                 }
+                line.startsWith("#EXT-X-SESSION-KEY:", true) -> {
+                    val attrs = parseHlsAttributes(line)
+                    val method = attrs["METHOD"]?.uppercase(Locale.US).orEmpty().ifBlank { "DRM" }
+                    hasDrm = true
+                    drmMessage = "Stream uses session DRM ($method / #EXT-X-SESSION-KEY) unavailable for offline download."
+                }
                 line.startsWith("#EXT-X-KEY:", true) -> {
                     val attrs = parseHlsAttributes(line)
                     val method = attrs["METHOD"]?.uppercase(Locale.US).orEmpty()
+                    val uri = attrs["URI"].orEmpty()
                     when (method) {
                         "NONE", "" -> {
                             currentKeyUrl = null
                             currentIvHex = null
                         }
                         "AES-128" -> {
-                            val uri = attrs["URI"].orEmpty()
-                            currentKeyUrl = if (uri.isNotBlank()) resolveRelativeUrl(baseUrl, uri) else null
-                            currentIvHex = attrs["IV"]?.removePrefix("0x")?.removePrefix("0X")?.trim()
+                            if (uri.startsWith("skd://", ignoreCase = true)) {
+                                hasDrm = true
+                                drmMessage = "Stream uses FairPlay DRM (skd://) unavailable offline."
+                            } else {
+                                currentKeyUrl = if (uri.isNotBlank()) resolveRelativeUrl(baseUrl, uri) else null
+                                currentIvHex = attrs["IV"]?.removePrefix("0x")?.removePrefix("0X")?.trim()
+                            }
                         }
                         else -> {
                             hasDrm = true

@@ -86,11 +86,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         }
 
         private const val IO_BUFFER_BYTES = 256 * 1024 // 256 KB buffer for peak disk/network throughput
-        private const val MIN_CHUNK_SIZE = 1024L * 1024L // 1 MB
-        private const val MAX_CHUNK_SIZE_NORMAL = 4L * 1024L * 1024L // 4 MB
-        private const val MAX_CHUNK_SIZE_TURBO = 8L * 1024L * 1024L // 8 MB
-        private const val MAX_SPLIT_THRESHOLD = 512L * 1024L // Split unfinished range if > 512 KB left
-        private const val MIN_MULTI_CONN_SIZE = 4L * 1024L * 1024L // Use multi-connection for >= 4 MB
+        private const val MIN_CHUNK_SIZE = 4L * 1024L * 1024L // 4 MB floor per Range chunk
+        private const val MAX_CHUNK_SIZE_NORMAL = 16L * 1024L * 1024L // 16 MB chunk sizing for large movies
+        private const val MAX_CHUNK_SIZE_TURBO = 20L * 1024L * 1024L // 20 MB chunk sizing for high-speed links
+        private const val MAX_SPLIT_THRESHOLD = 1024L * 1024L // Split unfinished range if > 1 MB left
+        private const val MIN_MULTI_CONN_SIZE = 20L * 1024L * 1024L // Route >= 20 MB files to multi-conn Range; keep < 20 MB on keep-alive HTTP
         private const val MAX_RETRIES_PER_PIECE = 5
         private const val UI_EMIT_INTERVAL_MS = 250L // Max 4 updates/sec
         private const val PERSIST_INTERVAL_MS = 1200L
@@ -106,17 +106,16 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
     private val downloadDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 48
-            maxRequestsPerHost = 16
+            maxRequests = 64
+            maxRequestsPerHost = 24
         }
     }
 
     // Reuse shared playback client interceptors (pre-signed redirect header stripping, cookies, DoH DNS)
-    // with HTTP/1.1 + dedicated dispatcher so multi-chunk Range downloads open true parallel TCP streams
-    // without blocking playback or multiplexing chunks over a single HTTP/2 flow.
+    // with HTTP/2 + HTTP/1.1 ALPN so progressive Range workers and parallel HLS/DASH pipelines both saturate bandwidth.
     val httpClient: OkHttpClient = PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
         .dispatcher(downloadDispatcher)
-        .protocols(listOf(Protocol.HTTP_1_1))
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(64, 5, TimeUnit.MINUTES))
         .dns(PlayerPlaybackNetworking.playbackDns)
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -1046,14 +1045,14 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                 else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
 
                                 httpClient.newCall(reqBuilder.build()).execute().use { res ->
-                                    if (res.code == 401 || res.code == 404) {
+                                    if (res.code in setOf(401, 404, 410, 451, 452, 453, 455, 456, 458, 462, 463)) {
                                         fatalError.compareAndSet(
                                             null,
                                             DownloadErrorCode.HTTP_4XX to "Server returned HTTP ${res.code}."
                                         )
                                         return@use
                                     }
-                                    if (res.code == 403) {
+                                    if (res.code == 403 || res.code == 454 || res.code == 457 || res.code == 461) {
                                         // Some CDNs reject parallel burst Range requests with 403; throttle down to 1 stream and retry first.
                                         val hits = rateLimitHits.incrementAndGet()
                                         if (targetConns.get() > 1 || hits <= 2) {
@@ -1064,7 +1063,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                             if (attempts > MAX_RETRIES_PER_PIECE) {
                                                 fatalError.compareAndSet(
                                                     null,
-                                                    DownloadErrorCode.HTTP_4XX to "Server returned HTTP 403."
+                                                    DownloadErrorCode.HTTP_4XX to "Server returned HTTP ${res.code}."
                                                 )
                                                 return@use
                                             }
@@ -1073,13 +1072,14 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                         }
                                         fatalError.compareAndSet(
                                             null,
-                                            DownloadErrorCode.HTTP_4XX to "Server returned HTTP 403."
+                                            DownloadErrorCode.HTTP_4XX to "Server returned HTTP ${res.code}."
                                         )
                                         return@use
                                     }
                                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
                                         errorCounter.incrementAndGet()
                                         if (res.code == 429) {
+                                            rateLimitHits.incrementAndGet()
                                             targetConns.set(1)
                                             if (host.isNotBlank()) bestConnectionsPerHost[host] = 1
                                         }
@@ -1120,10 +1120,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                         return@use
                                     }
                                     val ct = res.header("Content-Type").orEmpty().lowercase(Locale.US)
-                                    if (ct.contains("text/html")) {
+                                    if (ct.contains("text/html") || ct.contains("application/json")) {
                                         fatalError.compareAndSet(
                                             null,
-                                            DownloadErrorCode.HTTP_4XX to "Server returned an HTML page instead of media."
+                                            DownloadErrorCode.HTTP_4XX to "Server returned an HTML/JSON page instead of media."
                                         )
                                         return@use
                                     }
@@ -1153,6 +1153,13 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                                     delay(backoffDelayMs(attempts))
                                                 }
                                             }
+                                            break
+                                        }
+                                        if (writePos == 0L && isSoftErrorOrZipMagic(buf, readLen)) {
+                                            fatalError.compareAndSet(
+                                                null,
+                                                DownloadErrorCode.HTTP_4XX to "Server returned an HTML/JSON/ZIP payload instead of media."
+                                            )
                                             break
                                         }
                                         // Re-check cEndAtom after blocking read in case another worker stole the tail of this chunk.
@@ -1370,11 +1377,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server rejected byte range (HTTP 416).", runToken)
                         return
                     }
-                    if (res.code == 401 || res.code == 404) {
+                    if (res.code in setOf(401, 404, 410, 451, 452, 453, 455, 456, 458, 462, 463)) {
                         failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
                         return
                     }
-                    if (res.code == 403) {
+                    if (res.code == 403 || res.code == 454 || res.code == 457 || res.code == 461) {
                         attempts++
                         val canStrip = !stripRefOrigin && job.headers.keys.any {
                             it.equals("Referer", true) || it.equals("Origin", true)
@@ -1384,7 +1391,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                             delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
                             return@use
                         }
-                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP 403.", runToken)
+                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
                         return
                     }
                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
@@ -1403,8 +1410,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     }
                     val appendMode = res.code == 206 && resumeFrom > 0L
                     val ct = res.header("Content-Type").orEmpty().lowercase(Locale.US)
-                    if (!appendMode && ct.contains("text/html")) {
-                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML page instead of media.", runToken)
+                    if (!appendMode && (ct.contains("text/html") || ct.contains("application/json"))) {
+                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML/JSON page instead of media.", runToken)
                         return
                     }
                     val contentRangeTotal = if (res.code == 206) {
@@ -1431,6 +1438,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                             while (currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
                                 val r = stream.read(buf)
                                 if (r <= 0) break
+                                if (done == 0L && isSoftErrorOrZipMagic(buf, r)) {
+                                    failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML/JSON/ZIP payload instead of media.", runToken)
+                                    return
+                                }
                                 applySpeedLimit(r)
                                 out.write(buf, 0, r)
                                 done += r
@@ -1635,9 +1646,13 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             return@coroutineScope
         }
 
-        // VOD Parallel Segment Download
+        // VOD AIMD Parallel Segment Download (scales 4..24 in-flight requests, backs off cleanly on 429/503)
         val segments = mediaParsed.segments
-        val concurrency = computeSegmentConcurrency(job.turboMode)
+        val maxConcurrency = computeSegmentConcurrency(job.turboMode)
+        val minConcurrency = min(4, maxConcurrency)
+        val activeCap = AtomicInteger(min(maxConcurrency, max(minConcurrency, maxConcurrency / 2)))
+        val smoothStreak = AtomicInteger(0)
+        val cooldownUntilMs = AtomicLong(0L)
         val totalSegs = segments.size
         val doneSegs = AtomicInteger(0)
         val failedSegs = AtomicInteger(0)
@@ -1650,9 +1665,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 containerExt = ext,
                 segmentsTotalCount = totalSegs,
                 segmentsDoneCount = 0,
-                activeConnections = concurrency,
-                maxConnections = concurrency,
-                activeLimitReason = "Parallel HLS (${concurrency}x segments)"
+                activeConnections = activeCap.get(),
+                maxConnections = maxConcurrency,
+                activeLimitReason = "AIMD HLS (${activeCap.get()}/${maxConcurrency}x)"
             ),
             forcePersist = true,
             forceEmit = true
@@ -1660,9 +1675,16 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
         val queue = java.util.concurrent.ConcurrentLinkedDeque(segments)
         val failedList = java.util.concurrent.ConcurrentLinkedQueue<DownloadSegment>()
-        val workers = (0 until concurrency).map {
+        val workers = (0 until maxConcurrency).map { workerId ->
             async(Dispatchers.IO) {
                 while (isActive && isCurrentRun(job.id, runToken)) {
+                    if (workerId >= activeCap.get()) {
+                        if (queue.isEmpty()) break
+                        delay(200L)
+                        continue
+                    }
+                    val waitMs = cooldownUntilMs.get() - System.currentTimeMillis()
+                    if (waitMs > 0L) delay(waitMs)
                     val seg = queue.pollFirst() ?: break
                     val targetName = if (seg.isInit) "init.seg" else String.format(Locale.US, "seg_%05d.seg", seg.index)
                     val segFile = File(segDir, targetName)
@@ -1671,12 +1693,22 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         totalBytesDone.addAndGet(segFile.length())
                         continue
                     }
-                    val bytes = downloadAndDecryptSegment(seg, job.headers)
+                    val bytes = downloadAndDecryptSegment(seg, job.headers) { retryAfterMs ->
+                        val nextCap = max(minConcurrency, (activeCap.get() * 3) / 5)
+                        activeCap.set(nextCap)
+                        smoothStreak.set(0)
+                        cooldownUntilMs.set(max(cooldownUntilMs.get(), System.currentTimeMillis() + retryAfterMs))
+                    }
                     if (!isActive || !isCurrentRun(job.id, runToken)) break
                     if (bytes == null || bytes.isEmpty()) {
                         failedList.add(seg)
                         failedSegs.incrementAndGet()
                     } else {
+                        if (smoothStreak.incrementAndGet() >= 8) {
+                            smoothStreak.set(0)
+                            val curCap = activeCap.get()
+                            if (curCap < maxConcurrency) activeCap.compareAndSet(curCap, curCap + 1)
+                        }
                         val tmpSeg = File(segDir, "$targetName.tmp")
                         tmpSeg.writeBytes(bytes)
                         if (!tmpSeg.renameTo(segFile)) {
@@ -1699,7 +1731,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                 segmentsTotalCount = totalSegs,
                                 speedBps = bps,
                                 etaSec = eta,
-                                activeConnections = concurrency
+                                activeConnections = activeCap.get(),
+                                maxConnections = maxConcurrency,
+                                activeLimitReason = "AIMD HLS (${activeCap.get()}x)"
                             )
                         )
                     }
@@ -1873,14 +1907,20 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         val vDir = File(jobDir, "dash_v").apply { mkdirs() }
         val aDir = File(jobDir, "dash_a").apply { if (audioFile != null) mkdirs() }
 
-        val videoOk = downloadDashTrack(videoTrack, vDir, videoFile, job.headers, concurrency, job.id, totalSegCount, doneSegs, bytesDone, startNs)
-        if (!isActive || !isCurrentRun(job.id, runToken)) return@coroutineScope
-        val midState = synchronized(jobsById) { jobsById[job.id]?.state }
-        if (midState == DownloadState.PAUSED || midState == DownloadState.CANCELED) return@coroutineScope
+        // Download video and audio fMP4 tracks CONCURRENTLY (matching PDF multi-track DASH architecture)
+        val videoConcurrency = if (audioFile != null) max(4, (concurrency * 3) / 4) else concurrency
+        val audioConcurrency = if (audioFile != null) max(2, concurrency - videoConcurrency) else 0
+        val videoDeferred = async {
+            downloadDashTrack(videoTrack, vDir, videoFile, job.headers, videoConcurrency, job.id, totalSegCount, doneSegs, bytesDone, startNs)
+        }
+        val audioDeferred = if (audioTrack != null && audioFile != null) {
+            async {
+                downloadDashTrack(audioTrack, aDir, audioFile, job.headers, audioConcurrency, job.id, totalSegCount, doneSegs, bytesDone, startNs)
+            }
+        } else null
 
-        val audioOk = if (audioTrack != null && audioFile != null) {
-            downloadDashTrack(audioTrack, aDir, audioFile, job.headers, concurrency, job.id, totalSegCount, doneSegs, bytesDone, startNs)
-        } else true
+        val videoOk = videoDeferred.await()
+        val audioOk = audioDeferred?.await() ?: true
 
         if (!isActive || !isCurrentRun(job.id, runToken)) return@coroutineScope
         val afterState = synchronized(jobsById) { jobsById[job.id]?.state }
@@ -2223,11 +2263,34 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     // SEGMENT & NETWORK HELPERS
     // ──────────────────────────────────────────────────────────────────────────
 
-    private suspend fun downloadAndDecryptSegment(seg: DownloadSegment, headers: Map<String, String>): ByteArray? {
-        val raw = downloadBytesWithRetry(seg.url, headers, seg.byteRangeStart, seg.byteRangeEnd)
-            ?.takeIf { it.isNotEmpty() } ?: return null
+    private fun isSoftErrorOrZipMagic(buf: ByteArray, len: Int): Boolean {
+        if (len >= 4 && buf[0] == 0x50.toByte() && buf[1] == 0x4B.toByte() &&
+            buf[2] == 0x03.toByte() && buf[3] == 0x04.toByte()
+        ) {
+            return true
+        }
+        if (len >= 8) {
+            val headText = String(buf, 0, min(len, 256), Charsets.UTF_8)
+                .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                .lowercase(Locale.US)
+            if (headText.startsWith("<!doctype") || headText.startsWith("<html") ||
+                headText.startsWith("<head") || headText.startsWith("<body") ||
+                headText.startsWith("{\"error\"")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private suspend fun downloadAndDecryptSegment(
+        seg: DownloadSegment,
+        headers: Map<String, String>,
+        onRateLimited: ((Long) -> Unit)? = null
+    ): ByteArray? {
+        val raw = downloadBytesWithRetry(seg.url, headers, seg.byteRangeStart, seg.byteRangeEnd, onRateLimited) ?: return null
         val keyUrl = seg.keyUrl ?: return raw
-        val key = hlsKeyCache[keyUrl] ?: downloadBytesWithRetry(keyUrl, headers, -1L, -1L)?.also {
+        val key = hlsKeyCache[keyUrl] ?: downloadBytesWithRetry(keyUrl, headers, -1L, -1L, onRateLimited)?.also {
             if (it.size == 16) hlsKeyCache[keyUrl] = it
         } ?: return null
         if (key.size != 16) return null
@@ -2253,7 +2316,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         url: String,
         headers: Map<String, String>,
         rangeStart: Long,
-        rangeEnd: Long
+        rangeEnd: Long,
+        onRateLimited: ((Long) -> Unit)? = null
     ): ByteArray? {
         var attempt = 0
         var stripRefOrigin = false
@@ -2270,8 +2334,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     reqBuilder.header("Range", "bytes=$rangeStart-$rangeEnd")
                 }
                 httpClient.newCall(reqBuilder.build()).execute().use { res ->
-                    if (res.code == 401 || res.code == 404) return null
-                    if (res.code == 403) {
+                    if (res.code in setOf(401, 404, 410, 451, 452, 453, 455, 456, 458, 462, 463)) return null
+                    if (res.code == 403 || res.code == 454 || res.code == 457 || res.code == 461) {
                         val canStrip = !stripRefOrigin && headers.keys.any {
                             it.equals("Referer", true) || it.equals("Origin", true)
                         }
@@ -2284,7 +2348,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         return null
                     }
                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
-                        delay(parseRetryAfterMs(res.header("Retry-After"), attempt))
+                        val waitMs = parseRetryAfterMs(res.header("Retry-After"), attempt)
+                        if (res.code == 429 || res.code == 503) {
+                            onRateLimited?.invoke(waitMs)
+                        }
+                        delay(waitMs)
                         attempt++
                         return@use
                     }
@@ -2293,16 +2361,12 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     if (ct.contains("text/html") || ct.contains("application/json")) return null
                     val bytes = res.body?.bytes() ?: return null
                     if (bytes.isEmpty()) return null
+                    if (isSoftErrorOrZipMagic(bytes, bytes.size)) return null
                     if (bytes.size >= 8) {
-                        val headText = String(bytes, 0, min(bytes.size, 256), Charsets.UTF_8)
+                        val headText = String(bytes, 0, min(bytes.size, 64), Charsets.UTF_8)
                             .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                             .lowercase(Locale.US)
-                        if (headText.startsWith("<!doctype") || headText.startsWith("<html") ||
-                            headText.startsWith("<head") || headText.startsWith("{\"error\"") ||
-                            headText.startsWith("#extm3u")
-                        ) {
-                            return null
-                        }
+                        if (headText.startsWith("#extm3u")) return null
                     }
                     applySpeedLimit(bytes.size)
                     return bytes
@@ -2445,9 +2509,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             ?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) }
             ?: true
         return when {
-            turbo && isWifi -> 16
-            turbo -> 10
-            isWifi -> 8
+            turbo && isWifi -> 24
+            turbo -> 12
+            isWifi -> 10
             else -> 4
         }
     }

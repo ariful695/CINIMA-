@@ -43,8 +43,8 @@ object StreamingPlaybackCacheManager {
     private const val PREWARM_DEDUP_MS = 60_000L
     private const val MOMENT_PREFETCH_COOLDOWN_MS = 120_000L
     private const val MAX_MOMENT_FOLDERS = 8
-    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 128 * 1024
-    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 768 * 1024
+    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 512 * 1024
+    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 1024 * 1024
     private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 4_500_000L
 
     @Volatile
@@ -683,8 +683,11 @@ object StreamingPlaybackCacheManager {
                     startIdx = i
                 }
             }
-            // Precache only the exact target segment (up to 4MB) instead of 3 x 12MB segments
+            // Precache target segment + immediate next segment (up to 4MB each) for zero-stutter resume handoff
             writeUrlToSimpleCache(segments[startIdx].second, 4 * 1024 * 1024)
+            if (startIdx + 1 < segments.size && !shouldDeferBackgroundWarmup()) {
+                writeUrlToSimpleCache(segments[startIdx + 1].second, 4 * 1024 * 1024)
+            }
         } catch (_: Throwable) {
         }
     }
