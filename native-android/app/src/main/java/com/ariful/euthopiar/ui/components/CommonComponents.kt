@@ -2,6 +2,7 @@ package com.ariful.euthopiar.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,6 +15,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -1353,8 +1355,7 @@ private val DOCK_ENTRIES = listOf(
     DockEntry(NavTab.ANIME, "Anime", Icons.Rounded.LocalFireDepartment),
     DockEntry(NavTab.MUSIC, "Music", Icons.Rounded.MusicNote),
     DockEntry(NavTab.LIVE, "Live TV", Icons.Rounded.LiveTv),
-    DockEntry(NavTab.DOWNLOADS, "Vault", Icons.Rounded.Download),
-    DockEntry(NavTab.SETTINGS, "Settings", Icons.Rounded.Settings)
+    DockEntry(NavTab.DOWNLOADS, "Vault", Icons.Rounded.Download)
 )
 
 @Composable
@@ -1398,58 +1399,72 @@ fun FloatingBottomDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = if (isDocked) 0.dp else 10.dp, vertical = if (isDocked) 0.dp else 10.dp)
-                .height(64.dp)
-                .shadow(if (isDocked) 10.dp else 22.dp, dockShape, spotColor = Color.Black)
+                .padding(horizontal = if (isDocked) 0.dp else 12.dp, vertical = if (isDocked) 0.dp else 10.dp)
+                .height(62.dp)
+                .shadow(if (isDocked) 10.dp else 24.dp, dockShape, spotColor = Color.Black)
                 .clip(dockShape)
                 .background(dockBg)
-                .border(1.dp, borderBrush, dockShape)
-                .padding(horizontal = if (isDocked) 10.dp else 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .border(0.9.dp, borderBrush, dockShape)
+                .padding(horizontal = if (isDocked) 12.dp else 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             DOCK_ENTRIES.forEach { entry ->
                 val isSelected = activeTab == entry.tab
                 val tapMod = rememberSpringTapModifier(
                     onClick = { onSelectTab(entry.tab) },
-                    scaleDown = 0.92f
+                    scaleDown = 0.91f
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isSelected) 1.08f else 1f,
+                    animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
+                    label = "dockIconScale"
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = if (isSelected) Color.White else AvoColors.TextSecondary,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "dockFgColor"
                 )
                 val pillBg = if (isSelected) {
                     Brush.horizontalGradient(
-                        listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.11f))
+                        listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.12f))
                     )
                 } else {
                     Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
                 }
-                val fgColor = if (isSelected) Color.White else AvoColors.TextSecondary
 
                 Row(
                     modifier = Modifier
-                        .height(42.dp)
+                        .height(44.dp)
                         .then(tapMod)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(15.dp))
                         .background(pillBg)
                         .then(
                             if (isSelected) {
                                 Modifier.border(
-                                    1.dp,
+                                    0.9.dp,
                                     Brush.verticalGradient(
-                                        listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.22f))
+                                        listOf(Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.18f))
                                     ),
-                                    RoundedCornerShape(14.dp)
+                                    RoundedCornerShape(15.dp)
                                 )
                             } else Modifier
                         )
-                        .padding(horizontal = if (isSelected) 11.dp else 8.dp),
+                        .padding(horizontal = if (isSelected) 14.dp else 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box {
                         Icon(
                             imageVector = entry.icon,
                             contentDescription = entry.label,
-                            tint = if (isSelected) Color.White else fgColor,
-                            modifier = Modifier.size(19.dp)
+                            tint = fgColor,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
                         )
                         if (entry.tab == NavTab.DOWNLOADS && activeDownloadsCount > 0) {
                             Box(
@@ -1463,11 +1478,18 @@ fun FloatingBottomDock(
                             )
                         }
                     }
-                    AnimatedVisibility(visible = isSelected) {
+                    AnimatedVisibility(
+                        visible = isSelected,
+                        enter = fadeIn(tween(180)) + scaleIn(
+                            initialScale = 0.88f,
+                            animationSpec = spring(stiffness = 400f, dampingRatio = 0.78f)
+                        ),
+                        exit = fadeOut(tween(120))
+                    ) {
                         Text(
                             text = entry.label,
                             color = Color.White,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )

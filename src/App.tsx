@@ -94,7 +94,7 @@ const DOCK_ITEMS: Array<{
   { id: 'anime', label: 'Anime', icon: Flame },
   { id: 'music', label: 'Music', icon: Music2 },
   { id: 'live', label: 'Live TV', icon: Tv },
-  { id: 'library', label: 'Settings', icon: Settings },
+  { id: 'library', label: 'Profile & Settings', icon: Settings },
 ];
 
 const LIQUID_SPRING = {
@@ -655,8 +655,8 @@ const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => openLibrarySection('settings')}
-              aria-label="User Profile"
-              className="h-10 w-10 rounded-full overflow-hidden border-2 border-white/40 bg-gradient-to-br from-indigo-300 via-sky-200 to-purple-300 flex items-center justify-center shadow-md shadow-indigo-500/10 active:scale-95 transition-transform"
+              aria-label="Profile & Settings"
+              className="h-10 w-10 rounded-full overflow-hidden border-2 border-white/40 hover:border-white/75 bg-gradient-to-br from-indigo-300 via-sky-200 to-purple-300 flex items-center justify-center shadow-md shadow-indigo-500/10 active:scale-95 transition-[transform,border-color,box-shadow] duration-200"
             >
               {userProfile?.photoURL ? (
                 <img
@@ -768,33 +768,27 @@ const AppShell: React.FC = () => {
         </React.Suspense>
       )}
 
-      {/* Floating Smooth Animated Mobile Navigation Dock (hidden when fullscreen music modal is open) */}
+      {/* Floating Smooth Animated Mobile Navigation Dock (Settings merged into Profile avatar; hidden when fullscreen music modal is open) */}
       {!isMusicModalOpen && (
         <motion.nav
           initial={{ y: 24, opacity: 0 }}
-          animate={{ y: navVisible ? 0 : 80, opacity: navVisible ? 1 : 0 }}
-          transition={{ type: 'spring', stiffness: 350, damping: 28 }}
+          animate={{ y: navVisible ? 0 : 88, opacity: navVisible ? 1 : 0 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.85 }}
           aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-2 inset-x-3 z-30 h-[62px] px-3 rounded-2xl bg-[#0D1220]/96 border border-white/20 shadow-[0_16px_40px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.25)] flex items-center justify-between"
+          className="lg:hidden fixed bottom-2.5 inset-x-3.5 z-30 h-[60px] px-2.5 rounded-2xl bg-[#0B0F19]/92 backdrop-blur-xl border border-white/[0.16] shadow-[0_18px_44px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.2)] flex items-center justify-around"
         >
-        {DOCK_ITEMS.filter((item) => item.id !== 'search').map((item) => {
+        {DOCK_ITEMS.filter((item) => item.id !== 'search' && item.id !== 'library').map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
             <motion.button
               key={item.id}
-              whileHover={{ y: -2 }}
+              whileHover={{ y: -1.5 }}
               whileTap={{ scale: 0.92 }}
               type="button"
-              onClick={() => {
-                if (item.id === 'library') {
-                  openLibrarySection('settings');
-                } else {
-                  setActiveTab(item.id);
-                }
-              }}
+              onClick={() => setActiveTab(item.id)}
               aria-label={item.label}
-              className={`relative min-h-[46px] rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap px-3 ${
+              className={`relative min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap px-4 ${
                 active
                   ? 'text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white'
@@ -803,22 +797,22 @@ const AppShell: React.FC = () => {
               {active && (
                 <motion.span
                   layoutId="mobile-nav-liquid"
-                  transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.8 }}
-                  className="absolute inset-0 rounded-xl bg-white shadow-[0_6px_20px_rgba(255,255,255,0.35)]"
+                  transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.72 }}
+                  className="absolute inset-0 rounded-xl bg-white shadow-[0_6px_22px_rgba(255,255,255,0.3)]"
                 />
               )}
               <motion.div
-                animate={{ scale: active ? 1.1 : 1 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                animate={{ scale: active ? 1.08 : 1 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                 className="relative z-10 flex items-center justify-center"
               >
                 <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-slate-950' : 'text-slate-400'}`} />
               </motion.div>
               {active && (
                 <motion.span
-                  initial={{ opacity: 0, x: -6, scale: 0.9 }}
+                  initial={{ opacity: 0, x: -5, scale: 0.92 }}
                   animate={{ opacity: 1, x: 0, scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
                   className="relative z-10 text-xs font-bold text-slate-950 tracking-tight"
                 >
                   {item.label}

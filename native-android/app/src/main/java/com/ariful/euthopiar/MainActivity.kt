@@ -1306,7 +1306,11 @@ private fun AvoPlayNativeApp(
         // Primary Tab Content with smooth crossfade
         AnimatedContent(
             targetState = activeTab,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+            transitionSpec = {
+                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.986f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
+                    .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
+            },
             label = "mainTabContent"
         ) { tab ->
             when (tab) {
@@ -1478,7 +1482,8 @@ private fun AvoPlayNativeApp(
                         if (musicController.isPlaying) {
                             musicController.togglePlayPause()
                         }
-                    }
+                    },
+                    onBack = { activeTab = NavTab.HOME }
                 )
             }
         }
@@ -1503,7 +1508,7 @@ private fun AvoPlayNativeApp(
                 scrolled = isTopBarScrolled,
                 onLogoClick = { activeTab = NavTab.HOME },
                 onSearchClick = { activeTab = NavTab.SEARCH },
-                onProfileClick = { showProfiles = true }
+                onProfileClick = { activeTab = NavTab.SETTINGS }
             )
         }
 

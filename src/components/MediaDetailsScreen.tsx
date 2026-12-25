@@ -216,6 +216,28 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
       setDetails(data);
       const firstSeason = data.seasons?.[0]?.seasonNumber ?? 1;
       setSelectedSeason(firstSeason);
+      if (!(data.id >= 895000 && data.id <= 899999)) {
+        const cw =
+          mediaType === 'tv'
+            ? storageService
+                .getContinueWatching()
+                .find((item) => item.mediaType === 'tv' && item.mediaId === data.id)
+            : undefined;
+        streamProviderService.prefetchStreams({
+          tmdbId: data.id,
+          imdbId: data.imdbId,
+          dejavuId: data.dejavuId || currentSeed?.dejavuId,
+          archiveIdentifier: data.archiveIdentifier || currentSeed?.archiveIdentifier,
+          mediaType: data.mediaType,
+          title: data.title,
+          genreIds: data.genreIds?.length ? data.genreIds : data.genres.map((g) => g.id),
+          originalLanguage: data.originalLanguage,
+          releaseYear: data.releaseDate ? parseInt(data.releaseDate.slice(0, 4), 10) || undefined : undefined,
+          seasonNumber: data.mediaType === 'tv' ? cw?.seasonNumber || firstSeason : undefined,
+          episodeNumber: data.mediaType === 'tv' ? cw?.episodeNumber || 1 : undefined,
+          bengaliSerialSlug: data.bengaliSerialSlug || currentSeed?.bengaliSerialSlug,
+        });
+      }
     } else if (currentSeed) {
       setDetails(makeOptimisticDetails(currentSeed));
     } else {

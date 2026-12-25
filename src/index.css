@@ -121,11 +121,11 @@
 @keyframes ui-fade-slide-up {
   from {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, 10px, 0) scale(0.992);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -163,7 +163,7 @@
 }
 
 .ui-enter {
-  animation: ui-fade-slide-up 200ms var(--ease-liquid) both;
+  animation: ui-fade-slide-up 240ms var(--ease-liquid) both;
 }
 
 .ui-pop {
@@ -387,16 +387,16 @@ input[type="range"].cinema-range::-moz-range-thumb {
 
 /* Catalog card subtle glassmorphism hover animations (fast GPU compositing without VRAM layer explosions) */
 .catalog-glass-card {
-  transition: transform 180ms var(--ease-liquid);
+  transition: transform 200ms var(--ease-liquid);
 }
 
 .catalog-glass-card:hover,
 .catalog-glass-card:focus-within {
-  transform: translate3d(0, -5px, 0) scale(1.015);
+  transform: translate3d(0, -4px, 0) scale(1.018);
 }
 
 .catalog-glass-card:active {
-  transform: translate3d(0, -1px, 0) scale(0.985);
+  transform: translate3d(0, -1px, 0) scale(0.982);
 }
 
 .catalog-glass-rim {

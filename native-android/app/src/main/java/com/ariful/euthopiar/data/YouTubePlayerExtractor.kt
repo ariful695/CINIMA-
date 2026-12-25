@@ -81,9 +81,9 @@ internal object YouTubePlayerExtractor {
     )
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -360,12 +360,11 @@ internal object YouTubePlayerExtractor {
             return@withContext winnerRem.first
         }
 
-        for (spec in remaining.drop(3)) {
-            if (spec.requiresVisitorData && visitorData.isNullOrBlank()) continue
-            val resolved = tryClient(spec, cleanId, quality, visitorData) ?: continue
-            val expiresAt = computeExpiryMs(resolved.url, now)
-            streamCache[cacheKey] = CachedStreamEntry(resolved, spec.id, expiresAt)
-            return@withContext resolved
+        val winnerTail = raceAudioClients(remaining.drop(3), cleanId, quality, visitorData)
+        if (winnerTail != null) {
+            val expiresAt = computeExpiryMs(winnerTail.first.url, now)
+            streamCache[cacheKey] = CachedStreamEntry(winnerTail.first, winnerTail.second, expiresAt)
+            return@withContext winnerTail.first
         }
 
         // Reset failed client history after full sweep fails so a later retry starts clean.

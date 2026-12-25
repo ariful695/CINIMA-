@@ -711,14 +711,20 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
     let settled = false;
 
     let episodeMapping: EpisodeMappingResult | null = null;
-    if (effectiveType === 'tv' && params.tmdbId && params.seasonNumber && params.episodeNumber && !isCustomBengaliOnly) {
-      episodeMapping = await fetchClientEpisodeMapping({
-        tmdbId: params.tmdbId,
-        imdbId: params.imdbId,
-        season: params.seasonNumber,
-        episode: params.episodeNumber,
-      });
-    }
+    const episodeMappingPromise: Promise<EpisodeMappingResult | null> =
+      effectiveType === 'tv' && params.tmdbId && params.seasonNumber && params.episodeNumber && !isCustomBengaliOnly
+        ? fetchClientEpisodeMapping({
+            tmdbId: params.tmdbId,
+            imdbId: params.imdbId,
+            season: params.seasonNumber,
+            episode: params.episodeNumber,
+          })
+            .then((res) => {
+              episodeMapping = res;
+              return res;
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
 
     const buildSnapshot = (): StreamResolutionResult => {
       const isBengaliRestricted = isBengaliCandidate || isCustomBengaliOnly;
@@ -902,6 +908,7 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
         : Promise.resolve(),
     ]);
 
+    await episodeMappingPromise;
     settled = true;
     const finalResult = buildSnapshot();
 

@@ -912,26 +912,27 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         playbackContextRef.current = ctx;
       }
 
-      // Spotify-Style Autoplay: Fetch matching genre & mood radio recommendations
-      musicService
-        .getRadioRecommendations(
-          track,
-          effectiveQueue.map((t) => t.id)
-        )
-        .then((res) => {
-          if (playSessionIdRef.current !== sessionId) return;
-          if (res.genre) {
-            setDetectedGenre(res.genre);
-            detectedGenreRef.current = res.genre;
-          }
-          if (res.mood) {
-            setDetectedMood(res.mood);
-            detectedMoodRef.current = res.mood;
-          }
-          setAutoplayRadioQueue(res.tracks || []);
-          autoplayRadioQueueRef.current = res.tracks || [];
-        })
-        .catch(() => {});
+      // Spotify-Style Autoplay: Defer radio fetch slightly so audio startup gets 100% network priority
+      const radioExcludeIds = effectiveQueue.map((t) => t.id);
+      window.setTimeout(() => {
+        if (playSessionIdRef.current !== sessionId) return;
+        musicService
+          .getRadioRecommendations(track, radioExcludeIds)
+          .then((res) => {
+            if (playSessionIdRef.current !== sessionId) return;
+            if (res.genre) {
+              setDetectedGenre(res.genre);
+              detectedGenreRef.current = res.genre;
+            }
+            if (res.mood) {
+              setDetectedMood(res.mood);
+              detectedMoodRef.current = res.mood;
+            }
+            setAutoplayRadioQueue(res.tracks || []);
+            autoplayRadioQueueRef.current = res.tracks || [];
+          })
+          .catch(() => {});
+      }, 600);
 
       if (
         track.sourceType === 'youtube' ||

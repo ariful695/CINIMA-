@@ -3,6 +3,7 @@ import {
   StreamSource,
   StremioAddonConfig,
   StremioManifest,
+  StremioStream,
   StremioStreamResponse,
 } from '../types/media';
 import { STREMIO_ADDONS_NET_DIRECTORY } from '../data/nuvioAndStremioCatalog';
@@ -779,20 +780,20 @@ export const stremioAddonService = {
       };
 
       const isDirectCorsFriendly = /cncverse|plavio|desitvhub|raghav-sources/i.test(endpointUrl);
-      const timeoutMs = isSlowAddon ? 15500 : 10500;
+      const timeoutMs = isSlowAddon ? 8500 : 6000;
       if (isDirectCorsFriendly) {
         // PlavioHD, CNCVerse, DesiFlix & Raghav support direct CORS (*): bypass Render proxy latency & 429 limits first
         const direct = await tryUrl(endpointUrl, timeoutMs);
         if (direct.data) return direct.data;
         if (direct.fatalStatus) return null;
-        const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, timeoutMs);
+        const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, isSlowAddon ? 7000 : 5000);
         return proxied.data;
       }
 
       const proxied = await tryUrl(`/api/proxy?url=${encodeURIComponent(endpointUrl)}`, timeoutMs);
       if (proxied.data) return proxied.data;
       if (proxied.fatalStatus) return null;
-      const direct = await tryUrl(endpointUrl, isSlowAddon ? 14000 : 9000);
+      const direct = await tryUrl(endpointUrl, isSlowAddon ? 7000 : 5000);
       return direct.data;
     };
 
@@ -818,31 +819,38 @@ export const stremioAddonService = {
           const buildEndpoint = (seg: string) =>
             `${cleanBase}/stream/${stremioType}/${seg}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
 
-          const data = await fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc);
-          let streams = data?.streams || [];
+          const altSeg = isPlavioOrCnc
+            ? primarySegment.startsWith('tt') && tmdbFallbackSeg && primarySegment !== tmdbFallbackSeg
+              ? tmdbFallbackSeg
+              : baseId.startsWith('tt') && primarySegment !== baseId
+              ? (params.mediaType === 'tv' ? imdbSegment : baseId)
+              : ''
+            : '';
 
-          // Fallback to tmdb: if IMDb returned empty (or tt: if tmdb: ran first)
-          if (streams.length === 0 && isPlavioOrCnc) {
-            const altSeg =
-              primarySegment.startsWith('tt') && tmdbFallbackSeg && primarySegment !== tmdbFallbackSeg
-                ? tmdbFallbackSeg
-                : baseId.startsWith('tt') && primarySegment !== baseId
-                ? (params.mediaType === 'tv' ? imdbSegment : baseId)
-                : '';
-            if (altSeg) {
-              const altData = await fetchAddonJson(buildEndpoint(altSeg), true);
-              if (altData?.streams?.length) {
-                streams = altData.streams;
-              }
-            }
+          // Race primary + alternate segment in parallel for hybrid addons instead of waiting sequentially
+          const [primaryData, altData] = altSeg
+            ? await Promise.all([
+                fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc),
+                fetchAddonJson(buildEndpoint(altSeg), true),
+              ])
+            : [await fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc), null];
+
+          let streams: StremioStream[] = [];
+          const seenUrls = new Set<string>();
+          for (const st of [...(primaryData?.streams || []), ...(altData?.streams || [])]) {
+            if (st.url && seenUrls.has(st.url)) continue;
+            if (st.url) seenUrls.add(st.url);
+            streams.push(st);
           }
 
           // Hybrid addons (PlavioHD / HdHub / CNCVerse) mix IMDb-indexed BluRay sources with TMDB mirrors:
-          // if IMDb segment yielded fewer than 2 explicit episode-verified streams, also inspect TMDB segment
+          // if IMDb segment yielded fewer than 2 explicit episode-verified streams and TMDB wasn't already queried, fetch it
           if (
             params.mediaType === 'tv' &&
             episodeMapping?.differsFromTmdb &&
-            /plavio|hdhub|cncverse/i.test(addonHint)
+            /plavio|hdhub|cncverse/i.test(addonHint) &&
+            altSeg !== tmdbSegment &&
+            primarySegment !== tmdbSegment
           ) {
             const explicitImdbCount = streams.filter((st) => {
               const fn = st.behaviorHints?.filename || '';
@@ -853,9 +861,9 @@ export const stremioAddonService = {
             if (explicitImdbCount < 2) {
               const tmdbFallbackData = await fetchAddonJson(buildEndpoint(tmdbSegment), isPlavioOrCnc);
               if (tmdbFallbackData?.streams?.length) {
-                const existingUrls = new Set(streams.map((st) => st.url).filter(Boolean));
                 for (const st of tmdbFallbackData.streams) {
-                  if (st.url && existingUrls.has(st.url)) continue;
+                  if (st.url && seenUrls.has(st.url)) continue;
+                  if (st.url) seenUrls.add(st.url);
                   streams.push(st);
                 }
               }

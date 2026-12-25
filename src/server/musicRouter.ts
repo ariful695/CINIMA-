@@ -99,73 +99,72 @@ async function resolveInnerTubeDirectAudio(videoId: string): Promise<InnerTubeSt
     },
   ];
 
-  for (const c of clients) {
-    try {
-      const clientPayload: Record<string, any> = {
-        clientName: c.clientName,
-        clientVersion: c.clientVersion,
-        hl: 'en',
-        gl: 'US',
-        osName: c.osName,
-        osVersion: c.osVersion,
-        deviceMake: c.deviceMake,
-        deviceModel: c.deviceModel,
-      };
-      if (c.platform) clientPayload.platform = c.platform;
-      if (c.androidSdkVersion) clientPayload.androidSdkVersion = c.androidSdkVersion;
-      if (visitorData) clientPayload.visitorData = visitorData;
+  const clientJobs = clients.map(async (c): Promise<InnerTubeStreamResult> => {
+    const clientPayload: Record<string, any> = {
+      clientName: c.clientName,
+      clientVersion: c.clientVersion,
+      hl: 'en',
+      gl: 'US',
+      osName: c.osName,
+      osVersion: c.osVersion,
+      deviceMake: c.deviceMake,
+      deviceModel: c.deviceModel,
+    };
+    if (c.platform) clientPayload.platform = c.platform;
+    if (c.androidSdkVersion) clientPayload.androidSdkVersion = c.androidSdkVersion;
+    if (visitorData) clientPayload.visitorData = visitorData;
 
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Origin: 'https://music.youtube.com',
-        Referer: 'https://music.youtube.com/',
-        'User-Agent': c.userAgent,
-        'X-YouTube-Client-Name': c.headerName,
-        'X-YouTube-Client-Version': c.clientVersion,
-      };
-      if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Origin: 'https://music.youtube.com',
+      Referer: 'https://music.youtube.com/',
+      'User-Agent': c.userAgent,
+      'X-YouTube-Client-Name': c.headerName,
+      'X-YouTube-Client-Version': c.clientVersion,
+    };
+    if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
 
-      const res = await fetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          context: { client: clientPayload },
-          videoId,
-          contentCheckOk: true,
-          racyCheckOk: true,
-        }),
-        signal: AbortSignal.timeout(4500),
-      });
+    const res = await fetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        context: { client: clientPayload },
+        videoId,
+        contentCheckOk: true,
+        racyCheckOk: true,
+      }),
+      signal: AbortSignal.timeout(3200),
+    });
 
-      if (!res.ok) continue;
-      const json: any = await res.json();
-      if (json?.playabilityStatus?.status !== 'OK') continue;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json: any = await res.json();
+    if (json?.playabilityStatus?.status !== 'OK') throw new Error('Unplayable');
 
-      const formats: any[] = [
-        ...(json?.streamingData?.adaptiveFormats || []),
-        ...(json?.streamingData?.formats || []),
-      ];
+    const formats: any[] = [
+      ...(json?.streamingData?.adaptiveFormats || []),
+      ...(json?.streamingData?.formats || []),
+    ];
 
-      const audioOnly = formats
-        .filter((f) => typeof f?.url === 'string' && String(f?.mimeType || '').startsWith('audio/'))
-        .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
+    const audioOnly = formats
+      .filter((f) => typeof f?.url === 'string' && String(f?.mimeType || '').startsWith('audio/'))
+      .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
 
-      const best = audioOnly[0];
-      if (best?.url) {
-        const dur = Number(json?.videoDetails?.lengthSeconds || 0);
-        return {
-          directAudioUrl: String(best.url),
-          duration: dur > 0 ? dur : undefined,
-          mimeType: String(best.mimeType || 'audio/mp4'),
-        };
-      }
-    } catch {
-      // try next InnerTube client
-    }
+    const best = audioOnly[0];
+    if (!best?.url) throw new Error('No audio format');
+    const dur = Number(json?.videoDetails?.lengthSeconds || 0);
+    return {
+      directAudioUrl: String(best.url),
+      duration: dur > 0 ? dur : undefined,
+      mimeType: String(best.mimeType || 'audio/mp4'),
+    };
+  });
+
+  try {
+    return await Promise.any(clientJobs);
+  } catch {
+    return {};
   }
-
-  return {};
 }
 
 interface ExternalAudioResult {
@@ -238,7 +237,7 @@ async function probeAudioUrlPlayable(url: string, headers: Record<string, string
         Range: 'bytes=0-1023',
         ...headers,
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(2200),
     });
     if (res.status !== 200 && res.status !== 206) return false;
     const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -328,7 +327,7 @@ async function resolveJioSaavnAudio(
         `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=10&q=${encodeURIComponent(q)}`,
         {
           headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json' },
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(3000),
         }
       );
       if (!res.ok) continue;
@@ -377,18 +376,22 @@ async function resolveJioSaavnAudio(
     const urlsToTry = Array.from(
       new Set(bitrates.map((br) => base.replace(/_(96|160|320)\.mp4/i, br)).concat(base))
     );
-    for (const candidateUrl of urlsToTry) {
-      const ok = await probeAudioUrlPlayable(candidateUrl);
-      if (ok) {
-        const dur = Number(item?.more_info?.duration || 0);
-        return {
-          url: candidateUrl,
-          mimeType: 'audio/mp4',
-          duration: dur > 0 ? dur : undefined,
-          sourceType: 'jiosaavn',
-          headers: { 'User-Agent': DEFAULT_UA },
-        };
-      }
+    const probeResults = await Promise.all(
+      urlsToTry.map(async (candidateUrl) => ({
+        url: candidateUrl,
+        ok: await probeAudioUrlPlayable(candidateUrl),
+      }))
+    );
+    const firstOk = probeResults.find((p) => p.ok);
+    if (firstOk) {
+      const dur = Number(item?.more_info?.duration || 0);
+      return {
+        url: firstOk.url,
+        mimeType: 'audio/mp4',
+        duration: dur > 0 ? dur : undefined,
+        sourceType: 'jiosaavn',
+        headers: { 'User-Agent': DEFAULT_UA },
+      };
     }
   }
 
@@ -574,7 +577,7 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
 
   const cacheKey = `${requestedId || `${title.toLowerCase()}::${artist.toLowerCase()}`}::${quality}::${skipYoutube ? 'noyt' : 'yt'}`;
   const cached = !forceRefresh ? streamCache.get(cacheKey) : undefined;
-  if (cached && Date.now() - cached.timestamp < 1000 * 60 * 5) {
+  if (cached && Date.now() - cached.timestamp < 1000 * 60 * 15) {
     return res.json(cached.data);
   }
 
@@ -605,27 +608,28 @@ musicRouter.get('/resolve-stream', async (req: Request, res: Response) => {
     let sourceType = 'youtube';
     let headers: Record<string, string> | undefined;
 
-    // 1. Try YouTube InnerTube direct audio first (unless skipped after client error)
-    if (!skipYoutube && youtubeId) {
-      const inner = await resolveInnerTubeDirectAudio(youtubeId);
-      if (inner.directAudioUrl) {
-        directAudioUrl = `/api/music/stream-proxy?url=${encodeURIComponent(inner.directAudioUrl)}`;
-        mimeType = inner.mimeType || 'audio/mp4';
-        sourceType = 'youtube';
-      }
-      if (inner.duration) {
-        resolvedDuration = inner.duration;
-      }
+    // 1. Race YouTube InnerTube direct audio and JioSaavn 320kbps AAC in parallel so stalled YouTube never blocks playback
+    const innerPromise =
+      !skipYoutube && youtubeId
+        ? resolveInnerTubeDirectAudio(youtubeId).catch(() => ({} as InnerTubeStreamResult))
+        : Promise.resolve({} as InnerTubeStreamResult);
+    const saavnPromise = resolvedTitle
+      ? resolveJioSaavnAudio(resolvedTitle, resolvedArtist, resolvedDuration || durationHint, quality).catch(() => null)
+      : Promise.resolve(null);
+
+    const inner = await innerPromise;
+    if (inner.directAudioUrl) {
+      directAudioUrl = `/api/music/stream-proxy?url=${encodeURIComponent(inner.directAudioUrl)}`;
+      mimeType = inner.mimeType || 'audio/mp4';
+      sourceType = 'youtube';
+    }
+    if (inner.duration) {
+      resolvedDuration = inner.duration;
     }
 
-    // 2. Fallback to JioSaavn 320kbps AAC/M4A (reliable, fast, zero bot-check)
+    // 2. Fallback to already-racing JioSaavn 320kbps AAC/M4A (zero extra wait if InnerTube failed)
     if (!directAudioUrl && resolvedTitle) {
-      const saavn = await resolveJioSaavnAudio(
-        resolvedTitle,
-        resolvedArtist,
-        resolvedDuration || durationHint,
-        quality
-      );
+      const saavn = await saavnPromise;
       if (saavn?.url) {
         directAudioUrl = saavn.url;
         mimeType = saavn.mimeType;

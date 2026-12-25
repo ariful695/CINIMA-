@@ -3320,7 +3320,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     launch {
                         val quickImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                            ?: withTimeoutOrNull(450L) { imdbJob.await() }
+                            ?: withTimeoutOrNull(250L) { imdbJob.await() }
                         val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb)
                         try {
                             plavioAddons.map { addon ->
@@ -3346,12 +3346,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val hasStravo = otherDirectAddons.any {
                             it.id.equals("stremio-stravo", true) || it.id.equals("stremio-hyper", true) || it.manifestUrl.contains("stravo.site", true)
                         }
-                        val waitMs = if (hasStravo) 400L else 280L
+                        val waitMs = if (hasStravo) 250L else 180L
                         val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
                             ?: withTimeoutOrNull(waitMs) { imdbJob.await() }
                         val resolvedKitsu = if (isAnimeMedia) {
-                            withTimeoutOrNull(450L) { kitsuJob?.await() }
+                            withTimeoutOrNull(280L) { kitsuJob?.await() }
                         } else null
                         val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb, kitsuId = resolvedKitsu)
                         val directGate = Semaphore(8)
@@ -3396,7 +3396,6 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 0C: YouTube Cinema & Anime (works both via backend AND fast on-device InnerTube in Zero-Backend mode)
             if (!disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
                 launch {
-                    withTimeoutOrNull(350L) { instantDone.await() }
                     val minDurSec = if (item.mediaType == MediaType.MOVIE) 2700 else 1200
                     val ytSourcesFromServer = if (!prefs.isZeroBackendMode()) {
                         val ytUrl = buildString {
@@ -3486,11 +3485,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 1: Fast-Lane Nuvio (short stagger avoids bursting Render while eliminating multi-second waits)
+            // Wave 1: Fast-Lane Nuvio (minimal stagger so streams arrive quickly)
             val fastDone = CompletableDeferred<Unit>()
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(500L) { instantDone.await() }
+                    withTimeoutOrNull(120L) { instantDone.await() }
                     try {
                         val fastRes = parseNuvioResponse(getText(buildNuvioUrl(hindiPriorityUrls, "&lane=fast"), 6), target)
                         if (fastRes.sources.isNotEmpty() || fastRes.subtitles.isNotEmpty()) {
@@ -3504,12 +3503,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 fastDone.complete(Unit)
             }
 
-            // Wave CS: CloudStream backend execution (runs shortly behind Fast-Lane instead of waiting >3s)
+            // Wave CS: CloudStream backend execution (runs immediately behind Fast-Lane)
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(900L) { fastDone.await() }
+                    withTimeoutOrNull(250L) { fastDone.await() }
                     val resolvedImdbForCs = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                        ?: withTimeoutOrNull(1_000L) { imdbJob.await() }
+                        ?: withTimeoutOrNull(700L) { imdbJob.await() }
                     val reposJson = JSONArray().apply {
                         enabledCloudStream.forEach { r ->
                             put(JSONObject().apply {
@@ -3552,10 +3551,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 2: Deep / Multi-hop Nuvio scrapers (short stagger behind Fast-Lane)
+            // Wave 2: Deep / Multi-hop Nuvio scrapers (minimal stagger behind Fast-Lane)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(900L) { fastDone.await() }
+                    withTimeoutOrNull(250L) { fastDone.await() }
                     val res = parseNuvioResponse(getText(buildNuvioUrl(allNuvioUrls, "&excludeFast=1"), 7), target)
                     emitBatch(res.sources, res.subtitles)
                 }
@@ -7629,20 +7628,40 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         }
 
-        // 1. On-device Metrolist-style YouTube InnerTube extractor (unless skipped after playback error)
-        if (!skipYoutube) {
-            val extracted = YouTubePlayerExtractor.resolveByMetadata(
-                track = track,
-                audioQuality = audioQuality,
-                forceRefresh = forceRefresh
-            )
-            if (extracted != null) {
-                return extracted
+        // 1. Race on-device YouTube InnerTube and direct JioSaavn 320kbps AAC in parallel so songs start fast
+        val racedPrimary: ResolvedMusicStream? = coroutineScope {
+            val ytJob = if (!skipYoutube) {
+                async {
+                    runCatching {
+                        YouTubePlayerExtractor.resolveByMetadata(
+                            track = track,
+                            audioQuality = audioQuality,
+                            forceRefresh = forceRefresh
+                        )
+                    }.getOrNull()
+                }
+            } else null
+            val saavnJob = async {
+                runCatching { resolveJioSaavnDirectAudio(track, audioQuality) }.getOrNull()
+            }
+
+            if (ytJob == null) {
+                saavnJob.await()
+            } else {
+                val saavnResult = saavnJob.await()
+                if (saavnResult != null) {
+                    val ytQuick = withTimeoutOrNull(350L) { ytJob.await() }
+                    ytQuick ?: saavnResult
+                } else {
+                    ytJob.await()
+                }
             }
         }
+        if (racedPrimary != null) {
+            return racedPrimary
+        }
 
-        // 1b. Zero-backend direct JioSaavn (DES-ECB 320/160/96 kbps AAC MP4) & Audius direct streams
-        resolveJioSaavnDirectAudio(track, audioQuality)?.let { return it }
+        // 1b. Direct Audius fallback
         resolveAudiusDirectAudio(track)?.let { return it }
 
         // 2. Backend resolve-stream fallback (only when all direct on-device extractors returned null)
@@ -7713,9 +7732,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             } catch (_: Exception) {}
         }
-
-        // 3. Direct on-device JioSaavn 320kbps AAC fallback (works even if backend server is offline)
-        resolveJioSaavnOnDevice(track, audioQuality)?.let { return it }
 
         return exactAudioUrl.takeIf { isPlayableMusicUrl(it) }?.let {
             ResolvedMusicStream(url = it, durationSec = track.durationSec, sourceType = "fallback")

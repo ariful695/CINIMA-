@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   Bookmark,
   Check,
   Code2,
@@ -55,6 +56,7 @@ export const SettingsScreen: React.FC = React.memo(() => {
     continueWatching,
     librarySubTab: subTab,
     setLibrarySubTab: setSubTab,
+    setActiveTab,
     themeColor,
     setThemeColor,
     isUpdatingAddons,
@@ -284,13 +286,21 @@ export const SettingsScreen: React.FC = React.memo(() => {
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header & Sub-tab Switch */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('home')}
+            aria-label="Back to Home"
+            className="lg:hidden h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] flex items-center justify-center text-white shrink-0 ui-tactile"
+          >
+            <ArrowLeft className="h-4.5 w-4.5" />
+          </button>
           <h1
             onClick={handleSecretTap}
             onDoubleClick={openSecretPromptOrVault}
             className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white select-none"
           >
-            My List &amp; Settings
+            Profile &amp; Settings
           </h1>
         </div>
 
@@ -403,20 +413,15 @@ export const SettingsScreen: React.FC = React.memo(() => {
                     )}
                   </div>
                   <div>
-                    <h2 className="font-display text-lg font-bold text-white flex flex-wrap items-center gap-2">
-                      <span>{userProfile?.displayName || currentUser.email?.split('@')[0] || 'AVO User'}</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                          currentUser.emailVerified
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                        }`}
-                      >
-                        {currentUser.emailVerified ? 'Firebase Verified' : 'Verify Email'}
-                      </span>
+                    <h2 className="font-display text-lg font-bold text-white">
+                      {userProfile?.displayName || currentUser.email?.split('@')[0] || 'AVO User'}
                     </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      {userProfile?.email || currentUser.email}
+                    <p className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span>{userProfile?.email || currentUser.email}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={currentUser.emailVerified ? 'text-emerald-300' : 'text-amber-300'}>
+                        {currentUser.emailVerified ? 'Verified' : 'Email not verified'}
+                      </span>
                     </p>
                   </div>
                 </div>

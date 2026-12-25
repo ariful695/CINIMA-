@@ -2113,10 +2113,13 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           return;
         }
         parallelProbeInFlightRef.current = true;
+        const probeAbort = new AbortController();
+        const probeTimer = window.setTimeout(() => probeAbort.abort(), 1300);
         try {
           const resp = await fetch(resolveApiUrl('/api/stream-probe'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: probeAbort.signal,
             body: JSON.stringify({
               candidates: batch.map((s) => ({
                 id: s.id,
@@ -2124,11 +2127,12 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 headers: s.headers,
                 format: s.format,
               })),
-              timeoutMs: 1600,
-              earlyExitMs: 160,
+              timeoutMs: 950,
+              earlyExitMs: 100,
               isMovie: session.mediaType === 'movie',
             }),
           });
+          window.clearTimeout(probeTimer);
           if (!active || myProbeGen !== probeSessionGenRef.current || activeSourceRef.current) {
             return;
           }
@@ -2189,6 +2193,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         } catch {
           // Probe unavailable — fall back immediately to best static candidate below
         } finally {
+          window.clearTimeout(probeTimer);
           if (myProbeGen === probeSessionGenRef.current) {
             parallelProbeInFlightRef.current = false;
           }

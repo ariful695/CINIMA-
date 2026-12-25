@@ -373,7 +373,8 @@ fun SettingsScreen(
     onClearHistory: () -> Unit,
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
-    onPauseBackgroundMusic: () -> Unit = {}
+    onPauseBackgroundMusic: () -> Unit = {},
+    onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -737,24 +738,47 @@ fun SettingsScreen(
                         contentPadding = PaddingValues(bottom = 120.dp)
                     ) {
                         item(key = "homeTitle") {
-                            Text(
-                                text = "Settings",
-                                color = Color.White.copy(alpha = 0.96f),
-                                fontSize = 36.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = (-0.8).sp,
+                            Row(
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .statusBarsPadding()
                                     .padding(horizontal = 20.dp)
-                                    .padding(top = 20.dp, bottom = 14.dp)
-                                    .combinedClickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {},
-                                        onLongClick = { openHiddenVaultPromptOrRoute() }
+                                    .padding(top = 18.dp, bottom = 14.dp)
+                                    .gpuStaggeredEntrance(0),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(surfaceCardColor)
+                                        .border(1.dp, hairlineColor, CircleShape)
+                                        .then(rememberSpringTapModifier(onClick = onBack, scaleDown = 0.92f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    .gpuStaggeredEntrance(0)
-                            )
+                                }
+                                Text(
+                                    text = "Profile & Settings",
+                                    color = Color.White.copy(alpha = 0.96f),
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.7).sp,
+                                    modifier = Modifier
+                                        .combinedClickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {},
+                                            onLongClick = { openHiddenVaultPromptOrRoute() }
+                                        )
+                                )
+                            }
                         }
 
                         item(key = "homeSearch") {
