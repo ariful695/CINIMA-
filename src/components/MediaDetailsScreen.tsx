@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { bengaliSerialService, BengaliEpisodeItem } from '../services/bengaliSerialService';
 import { dejavuApiService } from '../services/dejavuApiService';
+import { offlineDownloadService } from '../services/offlineDownloadService';
 import { streamProviderService } from '../services/streamProviderService';
 import { storageService } from '../services/storageService';
 import { resumeMomentCache } from '../services/resumeMomentCache';
@@ -546,39 +547,75 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
     if (!details || resolvingAction) return;
     setResolvingAction('download');
     try {
-      const query = {
-        tmdbId: details.id,
+      const target = {
+        mediaId: details.id,
+        mediaType: details.mediaType,
+        title: details.title,
+        subtitle:
+          details.mediaType === 'tv' ? `Season ${selectedSeason} · Episode 1` : undefined,
+        posterPath: details.posterPath,
+        backdropPath: details.backdropPath,
+        fallbackPoster: details.fallbackPoster || seedItem?.fallbackPoster,
+        fallbackBackdrop: details.fallbackBackdrop || seedItem?.fallbackBackdrop,
         imdbId: details.imdbId,
         dejavuId: details.dejavuId || seedItem?.dejavuId,
         archiveIdentifier: details.archiveIdentifier || seedItem?.archiveIdentifier,
-        mediaType: details.mediaType,
-        title: details.title,
+        genreIds: details.genres?.map((g) => g.id) || details.genreIds,
+        originalLanguage: details.originalLanguage,
+        releaseYear: details.releaseDate
+          ? parseInt(String(details.releaseDate).slice(0, 4), 10) || undefined
+          : undefined,
         seasonNumber: details.mediaType === 'tv' ? selectedSeason : undefined,
         episodeNumber: details.mediaType === 'tv' ? 1 : undefined,
+        episodeTitle: details.mediaType === 'tv' ? 'Episode 1' : undefined,
       };
-      const res =
-        details.mediaType === 'tv'
-          ? await streamProviderService.resolveEpisodeStreams(query)
-          : await streamProviderService.resolveMovieStreams(query);
-
-      const mp4Source = res.sources.find((s) => s.format === 'mp4' && s.url.startsWith('http'));
-      if (mp4Source) {
-        const a = document.createElement('a');
-        a.href = mp4Source.url;
-        a.download = `${details.title.replace(/[^\w\s-]/g, '').trim() || 'video'}.mp4`;
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setActionFeedback('Starting MP4 download...');
-      } else {
-        setActionFeedback('Select a stream server below');
+      const item = await offlineDownloadService.startDownload(target);
+      if (item.status === 'failed') {
+        setActionFeedback(item.errorMessage || 'No downloadable stream found');
         handlePrimaryPlay();
+      } else {
+        setActionFeedback(`Downloading "${details.title}" inside App Vault`);
       }
     } catch {
+      setActionFeedback('Select a stream server below');
       handlePrimaryPlay();
     } finally {
       setResolvingAction(null);
+    }
+  };
+
+  const handleDownloadEpisode = async (ep: Episode) => {
+    if (!details) return;
+    setActionFeedback(`Starting download for S${ep.seasonNumber} E${ep.episodeNumber}...`);
+    try {
+      const item = await offlineDownloadService.startDownload({
+        mediaId: details.id,
+        mediaType: 'tv',
+        title: details.title,
+        subtitle: `S${ep.seasonNumber} E${ep.episodeNumber} · ${ep.name}`,
+        posterPath: details.posterPath,
+        backdropPath: ep.stillPath || details.backdropPath,
+        fallbackPoster: details.fallbackPoster || seedItem?.fallbackPoster,
+        fallbackBackdrop: details.fallbackBackdrop || seedItem?.fallbackBackdrop,
+        imdbId: details.imdbId,
+        dejavuId: details.dejavuId || seedItem?.dejavuId,
+        archiveIdentifier: details.archiveIdentifier || seedItem?.archiveIdentifier,
+        genreIds: details.genres?.map((g) => g.id) || details.genreIds,
+        originalLanguage: details.originalLanguage,
+        releaseYear: details.releaseDate
+          ? parseInt(String(details.releaseDate).slice(0, 4), 10) || undefined
+          : undefined,
+        seasonNumber: ep.seasonNumber,
+        episodeNumber: ep.episodeNumber,
+        episodeTitle: ep.name,
+      });
+      if (item.status === 'failed') {
+        setActionFeedback(item.errorMessage || 'No downloadable stream found for this episode');
+      } else {
+        setActionFeedback(`Downloading S${ep.seasonNumber} E${ep.episodeNumber} inside App Vault`);
+      }
+    } catch {
+      setActionFeedback('Unable to start episode download right now');
     }
   };
 
@@ -1191,18 +1228,31 @@ export const MediaDetailsScreen: React.FC<MediaDetailsScreenProps> = React.memo(
                             </p>
                           </div>
 
-                          {/* Quick Play / Server Action Button */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handlePlayEpisode(ep);
-                            }}
-                            aria-label={`Play ${ep.episodeNumber}. ${ep.name}`}
-                            className="h-10 w-10 shrink-0 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-slate-200 hover:text-white ui-tactile"
-                          >
-                            <Play className="h-4 w-4 fill-current ml-0.5" />
-                          </button>
+                          {/* Quick Download & Play Actions */}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDownloadEpisode(ep);
+                              }}
+                              aria-label={`Download ${ep.episodeNumber}. ${ep.name}`}
+                              className="h-9 w-9 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 flex items-center justify-center text-slate-200 hover:text-white ui-tactile"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handlePlayEpisode(ep);
+                              }}
+                              aria-label={`Play ${ep.episodeNumber}. ${ep.name}`}
+                              className="h-10 w-10 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-slate-200 hover:text-white ui-tactile"
+                            >
+                              <Play className="h-4 w-4 fill-current ml-0.5" />
+                            </button>
+                          </div>
                         </div>
                       );
                     })}

@@ -348,17 +348,27 @@ export const MusicPlayerModal: React.FC = () => {
   return (
     <AnimatePresence>
       {isPlayerOpen && currentTrack && (
-        <motion.div
-          key="metrolist-full-player"
-          initial={{ y: '100%' }}
-          animate={{ y: 0 }}
-          exit={{ y: '100%' }}
-          transition={{ type: 'spring', stiffness: 320, damping: 34 }}
-          style={{
-            background: `linear-gradient(180deg, ${palette.gradientTop} 0%, ${palette.gradientMid} 52%, ${palette.gradientBottom} 100%)`,
-          }}
-          className="fixed inset-0 z-50 flex flex-col text-white overflow-hidden select-none [tap-highlight-color:transparent] transition-colors duration-500"
-        >
+        <React.Fragment key="metrolist-full-player-shell">
+          <motion.div
+            key="metrolist-full-player-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-40 bg-black/60 pointer-events-none"
+          />
+          <motion.div
+            key="metrolist-full-player"
+            initial={{ y: '92%', scale: 0.9, opacity: 0.5, borderRadius: '36px' }}
+            animate={{ y: 0, scale: 1, opacity: 1, borderRadius: '0px' }}
+            exit={{ y: '94%', scale: 0.9, opacity: 0.42, borderRadius: '36px' }}
+            transition={{ type: 'spring', stiffness: 290, damping: 32, mass: 0.9 }}
+            style={{
+              transformOrigin: '50% 100%',
+              background: `linear-gradient(180deg, ${palette.gradientTop} 0%, ${palette.gradientMid} 52%, ${palette.gradientBottom} 100%)`,
+            }}
+            className="fixed inset-0 z-50 flex flex-col text-white overflow-hidden select-none will-change-transform [tap-highlight-color:transparent] transition-colors duration-500"
+          >
           {/* Top Bar (Exact Metrolist Top Chrome: Collapse | Audio/Video Segmented Pill | Cast/Output) */}
           <header className="relative z-20 px-4 sm:px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-3 max-w-lg w-full mx-auto shrink-0">
             <motion.button
@@ -1384,7 +1394,8 @@ export const MusicPlayerModal: React.FC = () => {
               </motion.div>
             )}
           </AnimatePresence>
-        </motion.div>
+          </motion.div>
+        </React.Fragment>
       )}
     </AnimatePresence>
   );

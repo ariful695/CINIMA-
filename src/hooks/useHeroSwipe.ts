@@ -14,6 +14,7 @@ export function useHeroSwipe({
   onPauseChange,
 }: UseHeroSwipeOptions) {
   const swipeTrackRef = useRef<HTMLDivElement>(null);
+  const swipeBgRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef({
     active: false,
     mode: 'touch' as 'touch' | 'mouse',
@@ -38,16 +39,31 @@ export function useHeroSwipe({
   onPauseRef.current = onPauseChange;
 
   const setTrackOffset = useCallback((dx: number, animateSnap: boolean) => {
-    const el = swipeTrackRef.current;
-    if (!el) return;
+    const fg = swipeTrackRef.current;
+    const bg = swipeBgRef.current;
     if (animateSnap) {
-      el.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
-      el.style.transform = 'translate3d(0px, 0px, 0px)';
+      if (fg) {
+        fg.style.transition = 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)';
+        fg.style.transform = 'translate3d(0px, 0px, 0px)';
+      }
+      if (bg) {
+        bg.style.transition = 'transform 520ms cubic-bezier(0.22, 1, 0.36, 1)';
+        bg.style.transform = 'translate3d(0px, 0px, 0px) scale(1)';
+      }
     } else {
-      // Subtle damped rubber follow so finger swing feels responsive without breaking full-bleed edges
-      const clamped = Math.max(-44, Math.min(44, dx * 0.28));
-      el.style.transition = 'none';
-      el.style.transform = `translate3d(${clamped.toFixed(1)}px, 0px, 0px)`;
+      // Layered damped rubber parallax: foreground tracks closer to finger while backdrop glides deeper
+      const fgClamped = Math.max(-52, Math.min(52, dx * 0.3));
+      const bgClamped = Math.max(-30, Math.min(30, dx * 0.14));
+      if (fg) {
+        fg.style.transition = 'none';
+        fg.style.transform = `translate3d(${fgClamped.toFixed(1)}px, 0px, 0px)`;
+      }
+      if (bg) {
+        const width = bg.offsetWidth || 360;
+        const bgScale = 1 + (Math.abs(bgClamped) * 2.15) / Math.max(width, 280);
+        bg.style.transition = 'none';
+        bg.style.transform = `translate3d(${bgClamped.toFixed(1)}px, 0px, 0px) scale(${bgScale.toFixed(4)})`;
+      }
     }
   }, []);
 
@@ -240,6 +256,7 @@ export function useHeroSwipe({
 
   return {
     swipeTrackRef,
+    swipeBgRef,
     swipeHandlers: {
       onTouchStart,
       onTouchMove,

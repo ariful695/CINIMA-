@@ -218,7 +218,11 @@ export const AnimeCatalogScreen: React.FC = React.memo(() => {
     setHeroInteractionTick((t) => t + 1);
   }, [heroSlides.length]);
 
-  const { swipeTrackRef: heroSwipeTrackRef, swipeHandlers: heroSwipeHandlers } = useHeroSwipe({
+  const {
+    swipeTrackRef: heroSwipeTrackRef,
+    swipeBgRef: heroSwipeBgRef,
+    swipeHandlers: heroSwipeHandlers,
+  } = useHeroSwipe({
     slideCount: heroSlides.length,
     onNext: handleHeroNext,
     onPrev: handleHeroPrev,
@@ -373,15 +377,44 @@ export const AnimeCatalogScreen: React.FC = React.memo(() => {
           onMouseLeave={() => setHeroPaused(false)}
           {...heroSwipeHandlers}
         >
-          <AnimatePresence initial={false}>
-            <motion.div
-              key={`${activeHero.mediaType}-${activeHero.id}`}
-              initial={{ opacity: 0, scale: 1.03 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute inset-0"
-            >
+          <div
+            ref={heroSwipeBgRef}
+            className="absolute inset-0 will-change-transform"
+          >
+            <AnimatePresence initial={false} custom={heroSwipeDir}>
+              <motion.div
+                key={`${activeHero.mediaType}-${activeHero.id}`}
+                custom={heroSwipeDir}
+                variants={{
+                  enter: (dir: number) => ({
+                    opacity: 0,
+                    x: dir > 0 ? '4%' : '-4%',
+                    scale: 1.09,
+                  }),
+                  center: {
+                    opacity: 1,
+                    x: '0%',
+                    scale: 1,
+                    transition: {
+                      duration: 0.56,
+                      ease: [0.22, 1, 0.36, 1],
+                    },
+                  },
+                  exit: (dir: number) => ({
+                    opacity: 0,
+                    x: dir > 0 ? '-3.5%' : '3.5%',
+                    scale: 1.08,
+                    transition: {
+                      duration: 0.44,
+                      ease: [0.22, 1, 0.36, 1],
+                    },
+                  }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                className="absolute inset-0 will-change-transform"
+              >
               <div className="relative h-full w-full">
                 {/* Mobile portrait framing matches HomeScreen hero proportions */}
                 <div className="sm:hidden h-full w-full">
@@ -416,8 +449,9 @@ export const AnimeCatalogScreen: React.FC = React.memo(() => {
                 {/* Top Contrast Scrim moves upward with hero artwork */}
                 <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-transparent pointer-events-none" />
               </div>
-            </motion.div>
-          </AnimatePresence>
+              </motion.div>
+            </AnimatePresence>
+          </div>
 
           {/* Bottom & Side Cinema Contrast Scrims */}
           <div className="absolute inset-0 bg-gradient-to-t from-[#050609] via-[#050609]/50 to-transparent pointer-events-none" />
@@ -425,16 +459,42 @@ export const AnimeCatalogScreen: React.FC = React.memo(() => {
 
           <div
             ref={heroSwipeTrackRef}
-            className={`relative z-10 flex flex-col justify-end ${
-              activeHero.posterPath || activeHero.fallbackPoster ? 'min-h-[430px]' : 'min-h-[310px]'
-            } sm:min-h-[460px] lg:min-h-[540px] px-4 sm:px-6 lg:px-8 pt-24 pb-5 sm:pb-8 max-w-2xl lg:max-w-3xl will-change-transform`}
+            className="relative z-10 flex flex-col justify-end h-[62svh] min-h-[430px] max-h-[540px] sm:h-[480px] sm:max-h-none lg:h-[560px] px-4 sm:px-6 lg:px-8 pt-20 pb-5 sm:pb-8 max-w-2xl lg:max-w-3xl will-change-transform"
           >
-            <motion.div
-              key={`hero-info-${activeHero.mediaType}-${activeHero.id}`}
-              initial={{ opacity: 0, x: heroSwipeDir * 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            >
+            <AnimatePresence mode="wait" initial={false} custom={heroSwipeDir}>
+              <motion.div
+                key={`hero-info-${activeHero.mediaType}-${activeHero.id}`}
+                custom={heroSwipeDir}
+                variants={{
+                  enter: (dir: number) => ({
+                    opacity: 0,
+                    x: dir > 0 ? 30 : -30,
+                    scale: 0.985,
+                  }),
+                  center: {
+                    opacity: 1,
+                    x: 0,
+                    scale: 1,
+                    transition: {
+                      duration: 0.38,
+                      ease: [0.22, 1, 0.36, 1],
+                    },
+                  },
+                  exit: (dir: number) => ({
+                    opacity: 0,
+                    x: dir > 0 ? -20 : 20,
+                    scale: 0.99,
+                    transition: {
+                      duration: 0.2,
+                      ease: [0.4, 0, 1, 1],
+                    },
+                  }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                className="will-change-transform"
+              >
               {/* Title Logo PNG (when available) or crisp display title — exclusive elastic rubber pull target */}
               <div className="mb-3.5">
                 <div
@@ -496,7 +556,8 @@ export const AnimeCatalogScreen: React.FC = React.memo(() => {
                   </div>
                 )}
               </div>
-            </motion.div>
+              </motion.div>
+            </AnimatePresence>
 
             {/* Primary Hero CTA Row (Play + Details + Watchlist +) */}
             <div className="mt-4 flex items-center gap-2.5 sm:gap-3">
@@ -551,10 +612,10 @@ export const AnimeCatalogScreen: React.FC = React.memo(() => {
                     setHeroInteractionTick((t) => t + 1);
                   }}
                   aria-label={`Slide ${idx + 1}`}
-                  className={`h-[3px] rounded-full transition-[transform,background-color,opacity] duration-200 ${
+                  className={`h-[3.5px] rounded-full transition-[width,transform,background-color,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     idx === heroIndex % heroSlides.length
-                      ? 'w-7 bg-white scale-y-125'
-                      : 'w-5 bg-white/30 hover:bg-white/55'
+                      ? 'w-8 bg-white scale-y-110'
+                      : 'w-4 bg-white/30 hover:bg-white/55'
                   }`}
                 />
               ))}

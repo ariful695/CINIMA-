@@ -512,6 +512,12 @@ fun DownloadQualityPickerOverlay(
 
                     // Primary Download CTA
                     val enabled = selectedCandidate != null
+                    val confirmTap = rememberSpringTapModifier(
+                        onClick = {
+                            selectedCandidate?.let { onConfirmDownload(it, turboEnabled) }
+                        },
+                        scaleDown = 0.97f
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -522,11 +528,7 @@ fun DownloadQualityPickerOverlay(
                                 else Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.1f), Color.White.copy(alpha = 0.08f)))
                             )
                             .border(1.dp, Color.White.copy(alpha = if (enabled) 0.30f else 0.10f), RoundedCornerShape(15.dp))
-                            .then(
-                                if (enabled) rememberSpringTapModifier(onClick = {
-                                    selectedCandidate?.let { onConfirmDownload(it, turboEnabled) }
-                                }, scaleDown = 0.97f) else Modifier
-                            ),
+                            .then(if (enabled) confirmTap else Modifier),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(

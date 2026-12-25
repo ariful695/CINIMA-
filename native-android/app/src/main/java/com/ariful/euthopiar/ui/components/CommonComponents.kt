@@ -1221,29 +1221,36 @@ fun FloatingMobileTopBar(
     onSearchClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
-    val accent = LocalAccentColor.current
-    val bgModifier = if (scrolled) {
-        Modifier
-            .background(Color(0xEB07080D))
-            .border(0.6.dp, Color.White.copy(alpha = 0.10f))
-    } else {
-        Modifier.background(
-            Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.30f), Color.Transparent)
-            )
-        )
-    }
+    val scrolledAlpha by animateFloatAsState(
+        targetValue = if (scrolled) 1f else 0f,
+        animationSpec = tween(durationMillis = 260),
+        label = "topBarBgAlpha"
+    )
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(bgModifier)
-            .statusBarsPadding()
-            .height(60.dp)
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.Black.copy(alpha = 0.78f * (1f - scrolledAlpha)),
+                        Color.Black.copy(alpha = 0.30f * (1f - scrolledAlpha)),
+                        Color.Transparent
+                    )
+                )
+            )
+            .background(Color(0xEB07080D).copy(alpha = 0.92f * scrolledAlpha))
+            .border(0.6.dp, Color.White.copy(alpha = 0.10f * scrolledAlpha))
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(60.dp)
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
@@ -1330,6 +1337,7 @@ fun FloatingMobileTopBar(
                     modifier = Modifier.size(20.dp)
                 )
             }
+        }
         }
     }
 }

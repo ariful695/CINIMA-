@@ -2162,15 +2162,38 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     }
 
     private fun fetchTextWithStatus(url: String, headers: Map<String, String>): Pair<String?, Int> {
-        return try {
-            val reqBuilder = Request.Builder().url(url).header("Accept-Encoding", "identity")
-            applyHeaders(reqBuilder, headers)
-            httpClient.newCall(reqBuilder.build()).execute().use { res ->
-                if (!res.isSuccessful) null to res.code else res.body?.string() to res.code
-            }
-        } catch (_: Exception) {
-            null to 0
+        var lastCode = 0
+        val cleanHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers)
+        val strippedHeaders = cleanHeaders.filterKeys { k ->
+            !k.equals("Referer", true) && !k.equals("Origin", true)
         }
+        val attempts: List<Pair<OkHttpClient, Map<String, String>>> = listOf(
+            httpClient to cleanHeaders,
+            PlayerPlaybackNetworking.streamingHttpClient to cleanHeaders,
+            PlayerPlaybackNetworking.streamingHttpClient to strippedHeaders
+        )
+        for ((idx, pair) in attempts.withIndex()) {
+            val (client, hdrs) = pair
+            try {
+                val reqBuilder = Request.Builder().url(url).header("Accept-Encoding", "identity")
+                applyHeaders(reqBuilder, hdrs)
+                client.newCall(reqBuilder.build()).execute().use { res ->
+                    lastCode = res.code
+                    if (res.isSuccessful) {
+                        val body = res.body?.string()
+                        if (!body.isNullOrBlank()) return body to res.code
+                    } else if (res.code == 404 || res.code == 410) {
+                        return null to res.code
+                    }
+                }
+            } catch (_: Exception) {
+                if (idx == attempts.lastIndex) break
+            }
+            if (idx < attempts.lastIndex) {
+                runCatching { Thread.sleep(250L * (idx + 1)) }
+            }
+        }
+        return null to lastCode
     }
 
     private fun verifyIfRangeMatches(job: DownloadJob): Boolean {
@@ -2512,7 +2535,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             _settings.value = DownloadEngineSettings(
                 wifiOnly = o.optBoolean("wifiOnly", false),
                 allowMetered = o.optBoolean("allowMetered", true),
-                allowRoaming = o.optBoolean("allowRoaming", false),
+                allowRoaming = o.optBoolean("allowRoaming", true),
                 maxConcurrentJobs = o.optInt("maxConcurrentJobs", 2).coerceIn(1, 4),
                 turboMode = o.optBoolean("turboMode", false),
                 speedLimitBytesPerSec = o.optLong("speedLimitBytesPerSec", 0L),

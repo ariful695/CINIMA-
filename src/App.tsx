@@ -617,10 +617,14 @@ const AppShell: React.FC = () => {
       {/* Mobile Compact Header (visible on Home & Anime tabs, hidden on movies, live tv, and settings) */}
       {(activeTab === 'home' || activeTab === 'anime') && (
         <header
-          className={`lg:hidden fixed top-0 inset-x-0 z-30 h-[56px] px-4 flex items-center justify-between transition-colors duration-200 ${
+          className={`lg:hidden fixed top-0 inset-x-0 z-30 h-[56px] px-4 flex items-center justify-between will-change-transform transition-[transform,opacity,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            navVisible
+              ? 'translate-y-0 opacity-100 pointer-events-auto'
+              : '-translate-y-full opacity-0 pointer-events-none'
+          } ${
             !scrolledDown
               ? 'bg-gradient-to-b from-black/75 via-black/35 to-transparent border-b border-transparent'
-              : 'bg-[#07090E]/95 border-b border-white/[0.09]'
+              : 'bg-[#07090E]/92 backdrop-blur-md border-b border-white/[0.09]'
           }`}
         >
           <button
@@ -753,11 +757,11 @@ const AppShell: React.FC = () => {
         </React.Suspense>
       </main>
 
-      {/* Global persistent mini player & modals mounted only when a track or music modal is active */}
+      {/* Global persistent mini player & modals mounted when a track or music modal is active so exit animations play smoothly */}
       {(currentTrack || isMusicModalOpen) && (
         <React.Suspense fallback={null}>
-          {!isMusicModalOpen && <MusicMiniPlayer />}
-          {isPlayerOpen && <MusicPlayerModal />}
+          <MusicMiniPlayer />
+          <MusicPlayerModal />
           {isQueueOpen && <MusicQueueModal />}
           {isLyricsOpen && <MusicLyricsModal />}
           {isQualityModalOpen && <MusicQualityModal />}

@@ -1,12 +1,15 @@
 package com.ariful.euthopiar.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,10 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +104,10 @@ fun HeroCarouselBanner(
         if (slides.size <= 1 || pauseAutoRotate || pagerState.isScrollInProgress) return@LaunchedEffect
         delay(7000L)
         val next = (pagerState.currentPage + 1) % slides.size
-        pagerState.animateScrollToPage(next)
+        pagerState.animateScrollToPage(
+            page = next,
+            animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
+        )
     }
 
     val currentItem = slides[pagerState.currentPage.coerceIn(slides.indices)]
@@ -137,22 +146,37 @@ fun HeroCarouselBanner(
         }
     }
 
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val heroHeight = remember(screenHeightDp) {
+        (screenHeightDp * 0.60f).coerceIn(430f, 540f).dp
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(490.dp)
+            .height(heroHeight)
             .background(AvoColors.VoidBlack)
     ) {
         val serverBase = remember(repository) { repository.baseUrl() }
+        val pagerFlingBehavior = PagerDefaults.flingBehavior(
+            state = pagerState,
+            snapPositionalThreshold = 0.28f,
+            snapAnimationSpec = spring(
+                dampingRatio = 0.88f,
+                stiffness = Spring.StiffnessLow
+            )
+        )
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
+            flingBehavior = pagerFlingBehavior,
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val slide = slides[page]
-            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null
@@ -169,11 +193,16 @@ fun HeroCarouselBanner(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val absOff = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
-                            val sc = 1f + absOff * 0.04f
+                            val pageOffset = (
+                                (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                ).coerceIn(-1f, 1f)
+                            val absOff = kotlin.math.abs(pageOffset)
+                            val smoothOff = absOff * absOff * (3f - 2f * absOff)
+                            val sc = 1f + absOff * 0.20f
                             scaleX = sc
                             scaleY = sc
-                            alpha = (1f - absOff * 0.35f).coerceIn(0.4f, 1f)
+                            translationX = pageOffset * size.width * 0.09f
+                            alpha = (1f - smoothOff * 0.35f).coerceIn(0.42f, 1f)
                         },
                     fallbackContent = {
                         Box(
@@ -194,7 +223,7 @@ fun HeroCarouselBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp)
+                .height(136.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
@@ -206,7 +235,7 @@ fun HeroCarouselBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(310.dp)
+                .height(heroHeight * 0.64f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
@@ -219,27 +248,48 @@ fun HeroCarouselBanner(
                 )
         )
 
-        // Hero Overlay Content with damped horizontal parallax following swipe
+        // Hero Overlay Content with smooth continuous parallax and depth fade following swipe
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp)
                 .graphicsLayer {
-                    val damped = (-pagerState.currentPageOffsetFraction * 44f).coerceIn(-44f, 44f)
+                    val off = pagerState.currentPageOffsetFraction.coerceIn(-1f, 1f)
+                    val absOff = kotlin.math.abs(off)
+                    val damped = (-off * 52f).coerceIn(-52f, 52f)
                     translationX = damped
+                    val scale = 1f - absOff * 0.025f
+                    scaleX = scale
+                    scaleY = scale
                 }
         ) {
             AnimatedContent(
-                targetState = currentItem,
+                targetState = pagerState.currentPage.coerceIn(slides.indices),
                 transitionSpec = {
-                    (fadeIn(tween(280)) +
-                        slideInHorizontally(tween(280)) { it / 10 } +
-                        scaleIn(initialScale = 0.96f, animationSpec = tween(280))) togetherWith
-                        fadeOut(tween(180))
+                    val forward = targetState > initialState ||
+                        (initialState == slides.lastIndex && targetState == 0)
+                    val dir = if (forward) 1 else -1
+                    (fadeIn(tween(380, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(420, easing = FastOutSlowInEasing)) { width ->
+                            (width * 0.14f * dir).toInt()
+                        } +
+                        scaleIn(
+                            initialScale = 0.96f,
+                            animationSpec = tween(420, easing = FastOutSlowInEasing)
+                        )) togetherWith
+                        (fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                            slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { width ->
+                                (-width * 0.10f * dir).toInt()
+                            })
+                },
+                modifier = Modifier.graphicsLayer {
+                    val absOff = kotlin.math.abs(pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    alpha = (1f - absOff * 1.15f).coerceIn(0.22f, 1f)
                 },
                 label = "heroInfo"
-            ) { item ->
+            ) { pageIndex ->
+                val item = slides[pageIndex.coerceIn(slides.indices)]
                 val itemHeroKey = "${item.mediaType.value}:${item.id}"
                 val logoCandidates = remember(heroLogos[itemHeroKey], item.imdbId, serverBase) {
                     val cached = heroLogos[itemHeroKey].orEmpty()
@@ -414,32 +464,38 @@ fun HeroCarouselBanner(
                 }
             }
 
-            // Centered Hero Carousel Dash Indicators
+            // Centered Hero Carousel Dash Indicators (continuously morph with swipe)
             if (slides.size > 1) {
                 Spacer(modifier = Modifier.height(14.dp))
+                val exactPage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, (slides.size - 1).toFloat())
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     slides.forEachIndexed { idx, _ ->
-                        val active = idx == pagerState.currentPage
-                        val dashWidth by animateDpAsState(
-                            targetValue = if (active) 28.dp else 16.dp,
-                            animationSpec = tween(220),
-                            label = "dashWidth"
-                        )
+                        val distance = kotlin.math.abs(exactPage - idx).coerceIn(0f, 1f)
+                        val progress = 1f - distance
+                        val dashWidth = (16f + 14f * progress).dp
+                        val dashAlpha = 0.28f + 0.72f * progress
                         Box(
                             modifier = Modifier
                                 .padding(horizontal = 3.dp)
                                 .width(dashWidth)
                                 .height(3.5.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (active) Color.White else Color.White.copy(alpha = 0.28f)
-                                )
+                                .background(Color.White.copy(alpha = dashAlpha))
                                 .clickable {
-                                    scope.launch { pagerState.animateScrollToPage(idx) }
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(
+                                            page = idx,
+                                            animationSpec = tween(
+                                                durationMillis = 520,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        )
+                                    }
                                 }
                         )
                     }
@@ -481,10 +537,14 @@ private fun MetaChip(
 @Composable
 private fun HeroBannerLoadingSkeleton() {
     val accent = LocalAccentColor.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val heroHeight = remember(screenHeightDp) {
+        (screenHeightDp * 0.60f).coerceIn(430f, 540f).dp
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(470.dp)
+            .height(heroHeight)
             .background(Color(0xFF0A0D16))
     ) {
         // Subtle ambient cinema backdrop glow matching active accent

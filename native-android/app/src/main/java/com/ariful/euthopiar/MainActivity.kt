@@ -18,9 +18,12 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -55,8 +58,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -386,6 +390,7 @@ private fun AvoPlayNativeApp(
     val detailStack = remember { mutableStateListOf<MediaItem>() }
     var autoPlayTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
     var downloadPickerTarget by remember { mutableStateOf<ServerPickerTarget?>(null) }
+    var downloadPickerPreseeded by remember { mutableStateOf(false) }
     var downloadPickerCandidates by remember { mutableStateOf<List<DownloadQualityCandidate>>(emptyList()) }
     var downloadPickerLoading by remember { mutableStateOf(false) }
     var downloadPickerStatus by remember { mutableStateOf("") }
@@ -397,6 +402,41 @@ private fun AvoPlayNativeApp(
 
     LaunchedEffect(downloadPickerTarget) {
         val target = downloadPickerTarget ?: return@LaunchedEffect
+        val wasPreseeded = downloadPickerPreseeded
+        downloadPickerPreseeded = false
+        val serverBase = repository.baseUrl().trimEnd('/')
+        fun normalizeStreamUrl(raw: String): String {
+            val trimmed = raw.trim()
+            return if (trimmed.startsWith("/") && serverBase.startsWith("http", true)) {
+                "$serverBase$trimmed"
+            } else {
+                trimmed
+            }
+        }
+        if (wasPreseeded && downloadPickerCandidates.isNotEmpty()) {
+            val top = downloadPickerCandidates.first()
+            if (top.url.contains(".m3u8", true) || top.url.contains(".mpd", true)) {
+                downloadPickerLoading = true
+                downloadPickerStatus = "Checking HLS/DASH resolution tiers..."
+                try {
+                    val probed = downloadEngine.probeSourceForQualityPicker(top.url, top.headers)
+                    if (probed.variants.isNotEmpty()) {
+                        val variantCandidates = buildCandidatesFromVariants(
+                            baseUrl = probed.resolvedUrl.ifBlank { top.url },
+                            headers = top.headers,
+                            variants = probed.variants,
+                            sourceLabel = top.detail.substringBefore(" · ")
+                        )
+                        downloadPickerCandidates = variantCandidates + downloadPickerCandidates.drop(1)
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    downloadPickerLoading = false
+                    downloadPickerStatus = ""
+                }
+            }
+            return@LaunchedEffect
+        }
         downloadPickerCandidates = emptyList()
         downloadPickerError = null
         downloadPickerLoading = true
@@ -404,7 +444,11 @@ private fun AvoPlayNativeApp(
         var probedMasterUrl: String? = null
         try {
             repository.resolveStreamsProgressive(target).collect { res ->
-                val streamCandidates = buildCandidatesFromStreamSources(res.sources)
+                val normalizedSources = res.sources.map { s ->
+                    val fixedUrl = normalizeStreamUrl(s.url)
+                    if (fixedUrl != s.url) s.copy(url = fixedUrl) else s
+                }
+                val streamCandidates = buildCandidatesFromStreamSources(normalizedSources)
                 if (streamCandidates.isNotEmpty() && probedMasterUrl == null) {
                     downloadPickerCandidates = streamCandidates
                     downloadPickerStatus = "Checking HLS/DASH resolution tiers..."
@@ -490,28 +534,34 @@ private fun AvoPlayNativeApp(
     }
 
     var isTopBarScrolled by remember { mutableStateOf(false) }
+    var topBarVisible by remember { mutableStateOf(true) }
     var dockVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(activeTab, currentListState) {
         dockVisible = true
+        topBarVisible = true
         if (currentListState == null) {
             isTopBarScrolled = true
             return@LaunchedEffect
         }
         var prevIdx = currentListState.firstVisibleItemIndex
         var prevOffset = currentListState.firstVisibleItemScrollOffset
+        isTopBarScrolled = prevIdx > 0 || prevOffset > 40
         snapshotFlow {
             currentListState.firstVisibleItemIndex to currentListState.firstVisibleItemScrollOffset
         }
             .distinctUntilChanged()
             .collect { (idx, offset) ->
                 isTopBarScrolled = idx > 0 || offset > 40
-                if (idx == 0 && offset < 25) {
+                if (idx == 0 && offset < 28) {
                     dockVisible = true
-                } else if (idx > prevIdx || (idx == prevIdx && offset > prevOffset + 18)) {
+                    topBarVisible = true
+                } else if (idx > prevIdx || (idx == prevIdx && offset > prevOffset + 12)) {
                     dockVisible = false
-                } else if (idx < prevIdx || (idx == prevIdx && offset < prevOffset - 18)) {
+                    topBarVisible = false
+                } else if (idx < prevIdx || (idx == prevIdx && offset < prevOffset - 16)) {
                     dockVisible = true
+                    topBarVisible = true
                 }
                 prevIdx = idx
                 prevOffset = offset
@@ -717,7 +767,17 @@ private fun AvoPlayNativeApp(
     }
 
     fun downloadVideo(source: StreamSource, target: ServerPickerTarget, availableSources: List<StreamSource> = listOf(source)) {
-        val seedList = (listOf(source) + availableSources).distinctBy { it.url.trim() }
+        val serverBase = repository.baseUrl().trimEnd('/')
+        val seedList = (listOf(source) + availableSources)
+            .map { s ->
+                val trimmed = s.url.trim()
+                if (trimmed.startsWith("/") && serverBase.startsWith("http", true)) {
+                    s.copy(url = "$serverBase$trimmed")
+                } else {
+                    s
+                }
+            }
+            .distinctBy { it.url.trim() }
         val candidates = buildCandidatesFromStreamSources(seedList)
         if (candidates.isEmpty()) {
             Toast.makeText(context, "This source cannot be downloaded for offline viewing.", Toast.LENGTH_LONG).show()
@@ -726,6 +786,7 @@ private fun AvoPlayNativeApp(
         downloadPickerCandidates = candidates
         downloadPickerError = null
         downloadPickerLoading = false
+        downloadPickerPreseeded = true
         downloadPickerTarget = target
     }
 
@@ -1422,8 +1483,22 @@ private fun AvoPlayNativeApp(
             }
         }
 
-        // Top Floating Header on Home & Anime
-        if (detailStack.isEmpty() && (activeTab == NavTab.HOME || activeTab == NavTab.ANIME)) {
+        // Top Floating Header on Home & Anime (smoothly vanishes when scrolling down)
+        AnimatedVisibility(
+            visible = detailStack.isEmpty() &&
+                (activeTab == NavTab.HOME || activeTab == NavTab.ANIME) &&
+                topBarVisible,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            ) { -it } + fadeIn(
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            ),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+            ) { -it } + fadeOut(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            )
+        ) {
             FloatingMobileTopBar(
                 scrolled = isTopBarScrolled,
                 onLogoClick = { activeTab = NavTab.HOME },
@@ -1484,35 +1559,48 @@ private fun AvoPlayNativeApp(
             onDismiss = { downloadPickerTarget = null },
             onConfirmDownload = { candidate, turbo ->
                 val target = activeDlTarget ?: return@DownloadQualityPickerOverlay
+                if (!com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(candidate.url)) {
+                    Toast.makeText(context, "This source cannot be downloaded inside App Vault.", Toast.LENGTH_LONG).show()
+                    return@DownloadQualityPickerOverlay
+                }
                 val title = if (target.item.mediaType == MediaType.TV && target.seasonNumber != null && target.episodeNumber != null) {
                     "${target.item.title} S${target.seasonNumber}E${target.episodeNumber}"
                 } else {
                     target.item.title
                 }
-                downloadEngine.enqueueUrl(
-                    url = candidate.url,
-                    title = title,
-                    headers = candidate.headers,
-                    turboMode = turbo,
-                    selectedVariantId = candidate.selectedVariantId,
-                    selectedVariantLabel = candidate.selectedVariantLabel,
-                    meta = DownloadMediaMeta(
-                        mediaId = target.item.id,
-                        mediaType = target.item.mediaType,
-                        posterPath = target.item.posterPath,
-                        backdropPath = target.item.backdropPath,
-                        seasonNumber = target.seasonNumber,
-                        episodeNumber = target.episodeNumber,
-                        episodeTitle = target.episodeTitle,
-                        quality = candidate.qualityTag
+                runCatching {
+                    downloadEngine.enqueueUrl(
+                        url = candidate.url,
+                        title = title,
+                        headers = candidate.headers,
+                        turboMode = turbo,
+                        selectedVariantId = candidate.selectedVariantId,
+                        selectedVariantLabel = candidate.selectedVariantLabel,
+                        meta = DownloadMediaMeta(
+                            mediaId = target.item.id,
+                            mediaType = target.item.mediaType,
+                            posterPath = target.item.posterPath,
+                            backdropPath = target.item.backdropPath,
+                            seasonNumber = target.seasonNumber,
+                            episodeNumber = target.episodeNumber,
+                            episodeTitle = target.episodeTitle,
+                            quality = candidate.qualityTag
+                        )
                     )
-                )
-                downloadPickerTarget = null
-                Toast.makeText(
-                    context,
-                    "Downloading ${candidate.qualityTag} inside App Vault.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                }.onSuccess {
+                    downloadPickerTarget = null
+                    Toast.makeText(
+                        context,
+                        "Downloading ${candidate.qualityTag} inside App Vault.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }.onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        err.localizedMessage ?: "Unable to start download.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         )
 
@@ -1523,7 +1611,29 @@ private fun AvoPlayNativeApp(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
             ) {
-                if (musicController.currentTrack != null && (activeTab == NavTab.MUSIC || dockVisible)) {
+                AnimatedVisibility(
+                    visible = !showNowPlayingSheet &&
+                        musicController.currentTrack != null &&
+                        (activeTab == NavTab.MUSIC || dockVisible),
+                    enter = slideInVertically(
+                        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
+                    ) { it / 2 } + fadeIn(
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                    ) + scaleIn(
+                        initialScale = 0.94f,
+                        transformOrigin = TransformOrigin(0.5f, 1f),
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                    ),
+                    exit = slideOutVertically(
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                    ) { it / 3 } + fadeOut(
+                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+                    ) + scaleOut(
+                        targetScale = 0.93f,
+                        transformOrigin = TransformOrigin(0.5f, 1f),
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    )
+                ) {
                     MusicMiniPlayerBar(
                         controller = musicController,
                         onOpenSheet = {
@@ -1558,11 +1668,40 @@ private fun AvoPlayNativeApp(
 
         // Direct playback opens NativePlayerActivity immediately; provider discovery runs inside the player.
 
-        // Fullscreen Edge-to-Edge Music Now Playing Overlay (touches top pixel cleanly behind status bar)
+        // Subtle dimming scrim behind the expanding Now Playing player
         AnimatedVisibility(
             visible = showNowPlayingSheet && musicController.currentTrack != null,
-            enter = slideInVertically(tween(280)) { it },
-            exit = slideOutVertically(tween(220)) { it }
+            enter = fadeIn(animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.62f))
+            )
+        }
+
+        // Fullscreen Edge-to-Edge Music Now Playing Overlay (expands smoothly from mini player and collapses back into it)
+        AnimatedVisibility(
+            visible = showNowPlayingSheet && musicController.currentTrack != null,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+            ) { (it * 0.85f).toInt() } + scaleIn(
+                initialScale = 0.88f,
+                transformOrigin = TransformOrigin(0.5f, 1f),
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            ),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
+            ) { (it * 0.90f).toInt() } + scaleOut(
+                targetScale = 0.88f,
+                transformOrigin = TransformOrigin(0.5f, 1f),
+                animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            )
         ) {
             MusicNowPlayingSheet(
                 controller = musicController,

@@ -2931,7 +2931,16 @@ fun MusicNowPlayingSheet(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = dismissDragY.value.coerceAtLeast(0f)
+                val drag = dismissDragY.value.coerceAtLeast(0f)
+                val progress = (drag / 600f).coerceIn(0f, 1f)
+                translationY = drag
+                val sc = 1f - progress * 0.09f
+                scaleX = sc
+                scaleY = sc
+                alpha = 1f - progress * 0.18f
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                clip = progress > 0.01f
+                shape = RoundedCornerShape((progress * 32f).dp)
             }
             .pointerInput(Unit) {
                 detectTapGestures { }

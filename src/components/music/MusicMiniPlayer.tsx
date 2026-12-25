@@ -294,7 +294,7 @@ export const MusicMiniPlayer: React.FC = () => {
   const swipeDeltaX = useRef(0);
   const [dragOffset, setDragOffset] = useState(0);
 
-  if (!currentTrack || isPlayerOpen || isLyricsOpen) return null;
+  const visible = Boolean(currentTrack && !isPlayerOpen && !isLyricsOpen);
 
   const pillSurfaceColor = mixHexColor(palette.miniPlayerContainer, '#343540', 0.56);
   const tonalCircleColor = mixHexColor(palette.tonalContainer, '#474854', 0.52);
@@ -329,15 +329,19 @@ export const MusicMiniPlayer: React.FC = () => {
   };
 
   return (
-    <motion.div
-      initial={{ y: 20, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      exit={{ y: 20, opacity: 0 }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed bottom-[74px] lg:bottom-4 inset-x-3 lg:left-72 lg:right-6 z-40 max-w-xl lg:max-w-2xl mx-auto select-none"
-    >
-      <div
-        onClick={() => openPlayer('player')}
+    <AnimatePresence>
+      {visible && currentTrack && (
+        <motion.div
+          key="music-mini-player-pill"
+          initial={{ y: 26, scale: 0.95, opacity: 0 }}
+          animate={{ y: 0, scale: 1, opacity: 1 }}
+          exit={{ y: 20, scale: 0.93, opacity: 0 }}
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed bottom-[74px] lg:bottom-4 inset-x-3 lg:left-72 lg:right-6 z-40 max-w-xl lg:max-w-2xl mx-auto select-none will-change-transform"
+        >
+          <motion.div
+            whileTap={{ scale: 0.982 }}
+            onClick={() => openPlayer('player')}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -450,7 +454,9 @@ export const MusicMiniPlayer: React.FC = () => {
             <SkipForward className="h-[19px] w-[19px] fill-current" />
           </motion.button>
         </div>
-      </div>
-    </motion.div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

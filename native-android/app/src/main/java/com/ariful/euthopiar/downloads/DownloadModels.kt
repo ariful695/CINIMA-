@@ -164,7 +164,7 @@ data class DownloadJob(
 data class DownloadEngineSettings(
     val wifiOnly: Boolean = false,
     val allowMetered: Boolean = true,
-    val allowRoaming: Boolean = false,
+    val allowRoaming: Boolean = true,
     val maxConcurrentJobs: Int = 2,
     val turboMode: Boolean = false,
     val speedLimitBytesPerSec: Long = 0L,
