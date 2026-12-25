@@ -368,8 +368,8 @@ private fun isP2pSource(source: StreamSource): Boolean =
 
 private fun autoplayTier(source: StreamSource): Int {
     val p2p = isP2pSource(source)
+    if (source.url.startsWith("stremio-lazy://yt|", true) || source.format.equals("youtube", true)) return 6 // YouTube strictly last (never auto-play ahead of real streams/remux/P2P)
     if (p2p) return 5 // P2P Torrent is strictly Tier 5 (excluded from fast autoplay!)
-    if (source.url.startsWith("stremio-lazy://yt|", true)) return 3 // On-device YouTube Cinema/Anime extraction (sits cleanly behind verified HTTP CDN mirrors, ahead of remux & P2P)
     val hay = "${source.providerName} ${source.id} ${source.url}".lowercase()
     val isStravoOrMoviebox = hay.contains("stravo") || hay.contains("hyper") || hay.contains("hakunaymatata")
     val directMp4 = isDirectMp4Source(source)

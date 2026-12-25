@@ -430,7 +430,7 @@ const AppShell: React.FC = () => {
       </div>
 
       {/* Desktop Translucent Liquid Glass Side Rail */}
-      <aside className="relative z-10 hidden lg:flex lg:flex-col lg:w-56 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-[#0B0E16]/95 border-r border-white/[0.09] px-4 py-6 justify-between">
+      <aside className="relative z-10 hidden lg:flex lg:flex-col lg:w-56 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-[#070B14]/78 backdrop-blur-2xl backdrop-saturate-150 border-r border-white/[0.14] shadow-[inset_-1px_0_0_rgba(147,224,255,0.12)] px-4 py-6 justify-between">
         <div className="space-y-7">
           <button
             type="button"
@@ -469,20 +469,20 @@ const AppShell: React.FC = () => {
                   }}
                   className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'text-slate-900 font-bold'
-                      : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04]'
+                      ? 'text-white font-semibold'
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.05]'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId="desktop-nav-liquid"
                       transition={LIQUID_SPRING}
-                      className="absolute inset-0 rounded-xl bg-white shadow-[0_4px_16px_rgba(255,255,255,0.25)]"
+                      className="absolute inset-0 rounded-xl rust-glass-lens"
                     />
                   )}
                   <Icon
                     className={`relative z-10 h-5 w-5 shrink-0 ${
-                      active ? 'text-slate-900' : 'text-slate-400'
+                      active ? 'text-white drop-shadow-[0_1px_6px_rgba(255,255,255,0.35)]' : 'text-slate-400'
                     }`}
                   />
                   <span className="relative z-10">{item.label}</span>
@@ -504,7 +504,7 @@ const AppShell: React.FC = () => {
                 <motion.span
                   layoutId="desktop-nav-liquid"
                   transition={LIQUID_SPRING}
-                  className="absolute inset-0 rounded-xl bg-white/[0.11] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.3)]"
+                  className="absolute inset-0 rounded-xl rust-glass-lens"
                 />
               )}
               <Bookmark
@@ -624,7 +624,7 @@ const AppShell: React.FC = () => {
           } ${
             !scrolledDown
               ? 'bg-gradient-to-b from-black/75 via-black/35 to-transparent border-b border-transparent'
-              : 'bg-[#07090E]/92 backdrop-blur-md border-b border-white/[0.09]'
+              : 'rust-glass-bar border-x-0 border-t-0 border-b border-white/[0.14]'
           }`}
         >
           <button
@@ -648,7 +648,7 @@ const AppShell: React.FC = () => {
               type="button"
               onClick={() => setActiveTab('search')}
               aria-label="Search catalog"
-              className="h-10 w-10 flex items-center justify-center rounded-full bg-[#0D1220]/88 hover:bg-[#172038] border border-white/20 text-white shadow-sm active:scale-95 transition-[transform,background-color] duration-150 ui-tactile"
+              className="rust-glass-orb h-10 w-10 flex items-center justify-center rounded-full text-white"
             >
               <Search className="h-4.5 w-4.5" />
             </button>
@@ -775,7 +775,7 @@ const AppShell: React.FC = () => {
           animate={{ y: navVisible ? 0 : 88, opacity: navVisible ? 1 : 0 }}
           transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.85 }}
           aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-2.5 inset-x-3.5 z-30 h-[60px] px-2.5 rounded-2xl bg-[#0B0F19]/92 backdrop-blur-xl border border-white/[0.16] shadow-[0_18px_44px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.2)] flex items-center justify-around"
+          className="lg:hidden fixed bottom-2.5 inset-x-3.5 z-30 h-[62px] px-2 rounded-[22px] rust-glass-surface flex items-center justify-around"
         >
         {DOCK_ITEMS.filter((item) => item.id !== 'search' && item.id !== 'library').map((item) => {
           const Icon = item.icon;
@@ -784,36 +784,40 @@ const AppShell: React.FC = () => {
             <motion.button
               key={item.id}
               whileHover={{ y: -1.5 }}
-              whileTap={{ scale: 0.92 }}
+              whileTap={{ scale: 0.91 }}
               type="button"
               onClick={() => setActiveTab(item.id)}
               aria-label={item.label}
-              className={`relative min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap px-4 ${
+              className={`relative min-h-[44px] rounded-[16px] flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap px-4 z-10 ${
                 active
-                  ? 'text-slate-950 font-bold'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'text-white font-semibold'
+                  : 'text-slate-300/80 hover:text-white'
               }`}
             >
               {active && (
                 <motion.span
                   layoutId="mobile-nav-liquid"
                   transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.72 }}
-                  className="absolute inset-0 rounded-xl bg-white shadow-[0_6px_22px_rgba(255,255,255,0.3)]"
+                  className="absolute inset-0 rounded-[16px] rust-glass-lens"
                 />
               )}
               <motion.div
-                animate={{ scale: active ? 1.08 : 1 }}
+                animate={{ scale: active ? 1.09 : 1 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                 className="relative z-10 flex items-center justify-center"
               >
-                <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-slate-950' : 'text-slate-400'}`} />
+                <Icon
+                  className={`h-5 w-5 shrink-0 ${
+                    active ? 'text-white drop-shadow-[0_1px_8px_rgba(255,255,255,0.42)]' : 'text-slate-300/80'
+                  }`}
+                />
               </motion.div>
               {active && (
                 <motion.span
                   initial={{ opacity: 0, x: -5, scale: 0.92 }}
                   animate={{ opacity: 1, x: 0, scale: 1 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                  className="relative z-10 text-xs font-bold text-slate-950 tracking-tight"
+                  className="relative z-10 text-xs font-semibold text-white tracking-tight drop-shadow-[0_1px_4px_rgba(0,0,0,0.4)]"
                 >
                   {item.label}
                 </motion.span>

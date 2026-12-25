@@ -64,6 +64,39 @@ class MusicPlayerController(
     private val localPlayCounts = HashMap<String, Int>()
     private var retriedStreamErrorForTrackId: String? = null
     private var trackPlayStartedAtMs: Long = 0L
+    private val playedSessionIds = ArrayDeque<String>()
+    private val playedSessionKeys = ArrayDeque<String>()
+
+    private fun recordPlayedForAutoplayDedupe(track: MusicTrack) {
+        if (track.id.isNotBlank()) {
+            playedSessionIds.remove(track.id)
+            playedSessionIds.addFirst(track.id)
+            while (playedSessionIds.size > 80) playedSessionIds.removeLast()
+        }
+        val key = MetrolistAutoplayClient.normalizeSongKey(track.title, track.artist)
+        if (key.isNotBlank()) {
+            playedSessionKeys.remove(key)
+            playedSessionKeys.addFirst(key)
+            while (playedSessionKeys.size > 80) playedSessionKeys.removeLast()
+        }
+    }
+
+    private fun filterNewAutoplayCandidates(
+        candidates: List<MusicTrack>,
+        excludeIds: Set<String>,
+        excludeKeys: Set<String>
+    ): List<MusicTrack> {
+        val seenIds = excludeIds.toMutableSet()
+        val seenKeys = excludeKeys.toMutableSet()
+        val out = ArrayList<MusicTrack>(candidates.size)
+        for (item in candidates) {
+            if (item.id.isBlank() || !seenIds.add(item.id)) continue
+            val key = MetrolistAutoplayClient.normalizeSongKey(item.title, item.artist)
+            if (key.isNotBlank() && !seenKeys.add(key)) continue
+            out.add(item)
+        }
+        return out
+    }
 
     var visualizerLevels by mutableStateOf(List(24) { 0.08f })
         private set
@@ -508,6 +541,7 @@ class MusicPlayerController(
         durationMs = (track.durationSec.toLong() * 1000L).coerceAtLeast(0L)
 
         if (!isRestore) {
+            recordPlayedForAutoplayDedupe(track)
             recentTracks = if (prefs != null) {
                 prefs.addRecentMusicTrack(track)
             } else {
@@ -906,11 +940,33 @@ class MusicPlayerController(
         radioJob = scope.launch {
             val exclude = buildSet {
                 add(seedTrack.id)
-                addAll(recentTracks.take(15).map { it.id })
+                addAll(recentTracks.take(40).map { it.id })
+                addAll(playedSessionIds)
                 addAll(queue.map { it.id })
                 addAll(userQueuedTracks.map { it.id })
                 addAll(automixQueue.map { it.id })
                 addAll(excludedTasteIds)
+            }
+            val excludeKeys = buildSet {
+                MetrolistAutoplayClient.normalizeSongKey(seedTrack.title, seedTrack.artist)
+                    .takeIf { it.isNotBlank() }?.let(::add)
+                recentTracks.take(40).forEach { t ->
+                    MetrolistAutoplayClient.normalizeSongKey(t.title, t.artist)
+                        .takeIf { it.isNotBlank() }?.let(::add)
+                }
+                addAll(playedSessionKeys)
+                queue.forEach { t ->
+                    MetrolistAutoplayClient.normalizeSongKey(t.title, t.artist)
+                        .takeIf { it.isNotBlank() }?.let(::add)
+                }
+                userQueuedTracks.forEach { t ->
+                    MetrolistAutoplayClient.normalizeSongKey(t.title, t.artist)
+                        .takeIf { it.isNotBlank() }?.let(::add)
+                }
+                automixQueue.forEach { t ->
+                    MetrolistAutoplayClient.normalizeSongKey(t.title, t.artist)
+                        .takeIf { it.isNotBlank() }?.let(::add)
+                }
             }
             val tokenToUse = if (automixSeedId == seedTrack.id) automixContinuation else null
             val page = runCatching {
@@ -921,22 +977,25 @@ class MusicPlayerController(
                 )
             }.getOrNull()
 
-            var candidates = page?.tracks.orEmpty()
-                .filterNot { it.id in exclude }
-                .distinctBy { it.id }
+            var candidates = filterNewAutoplayCandidates(
+                page?.tracks.orEmpty(),
+                exclude,
+                excludeKeys
+            )
 
             if (candidates.isEmpty()) {
-                candidates = runCatching {
+                val radioRaw = runCatching {
                     repository.getMusicRadioRecommendations(seedTrack, exclude.toList())
                 }.getOrDefault(emptyList())
-                    .filterNot { it.id in exclude }
-                    .distinctBy { it.id }
+                candidates = filterNewAutoplayCandidates(radioRaw, exclude, excludeKeys)
             }
 
             if (candidates.isNotEmpty()) {
                 automixSeedId = seedTrack.id
                 automixContinuation = page?.continuation
-                automixQueue = (automixQueue + candidates).distinctBy { it.id }
+                automixQueue = (automixQueue + candidates)
+                    .distinctBy { it.id }
+                    .distinctBy { MetrolistAutoplayClient.normalizeSongKey(it.title, it.artist).ifBlank { it.id } }
                 rebuildUpNext()
             }
         }
@@ -975,15 +1034,34 @@ class MusicPlayerController(
             return
         }
 
-        // 5. Consume pre-fetched Metrolist Automix queue
-        if (automixQueue.isNotEmpty()) {
-            val nextAuto = automixQueue.first()
-            automixQueue = automixQueue.drop(1)
+        // 5. Consume pre-fetched Metrolist Automix queue (skipping any song played since prefetch)
+        val consumeExcludeIds = buildSet {
+            add(cur.id)
+            addAll(playedSessionIds)
+            addAll(queue.map { it.id })
+            addAll(excludedTasteIds)
+        }
+        val consumeExcludeKeys = buildSet {
+            addAll(playedSessionKeys)
+            queue.forEach { t ->
+                MetrolistAutoplayClient.normalizeSongKey(t.title, t.artist)
+                    .takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+        val filteredAutomix = filterNewAutoplayCandidates(
+            automixQueue,
+            consumeExcludeIds,
+            consumeExcludeKeys
+        )
+        if (filteredAutomix.isNotEmpty()) {
+            val nextAuto = filteredAutomix.first()
+            automixQueue = filteredAutomix.drop(1)
             val updatedQueue = (queue + nextAuto).distinctBy { it.id }
             automixSeedId = nextAuto.id
             playTrack(nextAuto, updatedQueue)
             return
         }
+        automixQueue = emptyList()
 
         // 6. Otherwise fetch Metrolist YouTube Music `/next` Automix + fallback Radio on-demand
         if (radioJob?.isActive == true) return
@@ -991,9 +1069,23 @@ class MusicPlayerController(
             isBuffering = true
             val exclude = buildSet {
                 add(cur.id)
-                addAll(recentTracks.take(16).map { it.id })
+                addAll(recentTracks.take(40).map { it.id })
+                addAll(playedSessionIds)
                 addAll(queue.map { it.id })
                 addAll(excludedTasteIds)
+            }
+            val excludeKeys = buildSet {
+                MetrolistAutoplayClient.normalizeSongKey(cur.title, cur.artist)
+                    .takeIf { it.isNotBlank() }?.let(::add)
+                recentTracks.take(40).forEach { t ->
+                    MetrolistAutoplayClient.normalizeSongKey(t.title, t.artist)
+                        .takeIf { it.isNotBlank() }?.let(::add)
+                }
+                addAll(playedSessionKeys)
+                queue.forEach { t ->
+                    MetrolistAutoplayClient.normalizeSongKey(t.title, t.artist)
+                        .takeIf { it.isNotBlank() }?.let(::add)
+                }
             }
             val page = runCatching {
                 MetrolistAutoplayClient.fetchAutoplayQueue(
@@ -1003,16 +1095,17 @@ class MusicPlayerController(
                 )
             }.getOrNull()
 
-            var candidates = page?.tracks.orEmpty()
-                .filterNot { it.id in exclude }
-                .distinctBy { it.id }
+            var candidates = filterNewAutoplayCandidates(
+                page?.tracks.orEmpty(),
+                exclude,
+                excludeKeys
+            )
 
             if (candidates.isEmpty()) {
-                candidates = runCatching {
+                val radioRaw = runCatching {
                     repository.getMusicRadioRecommendations(cur, exclude.toList())
                 }.getOrDefault(emptyList())
-                    .filterNot { it.id in exclude }
-                    .distinctBy { it.id }
+                candidates = filterNewAutoplayCandidates(radioRaw, exclude, excludeKeys)
             }
 
             if (candidates.isNotEmpty()) {

@@ -281,6 +281,45 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const autoplayRadioQueueRef = useRef<MusicTrack[]>(autoplayRadioQueue);
   const detectedGenreRef = useRef<string | null>(detectedGenre);
   const detectedMoodRef = useRef<string | null>(detectedMood);
+  const playedTrackIdsRef = useRef<string[]>([]);
+  const playedSongKeysRef = useRef<string[]>([]);
+
+  const normalizeSongKey = useCallback((title?: string, artist?: string): string => {
+    const cleanTitle = (title || '')
+      .toLowerCase()
+      .replace(/\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?|visualizer|mv)|lyric(?:s)?\s*(?:video)?|full\s*(?:song|video|audio)|hd|4k|8k|remaster(?:ed)?|feat\.?|ft\.?|from\s+["']?[^)\]]*)[^)\]]*[\)\]]/gi, '')
+      .replace(/\s*(?:[-–—|]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?)|lyric(?:s)?\s*video|full\s*(?:song|video|audio)|from\s+.+|remaster(?:ed)?|radio\s*edit|single\s*version|live\s*version|acoustic\s*version).*)$/gi, '')
+      .replace(/\s+(?:feat\.?|ft\.?)\s+.+$/gi, '')
+      .replace(/[^a-z0-9]/g, '');
+    const primaryArtist = (artist || '')
+      .toLowerCase()
+      .split(/[,&|/]|feat\.?|ft\.?/i)[0]
+      ?.replace(/[^a-z0-9]/g, '') || '';
+    if (!cleanTitle) return '';
+    return `${cleanTitle}::${primaryArtist}`;
+  }, []);
+
+  const dedupeRadioCandidates = useCallback(
+    (
+      candidates: MusicTrack[],
+      excludeIds: Set<string>,
+      excludeKeys: Set<string>
+    ): MusicTrack[] => {
+      const seenIds = new Set<string>(excludeIds);
+      const seenKeys = new Set<string>(excludeKeys);
+      const out: MusicTrack[] = [];
+      for (const item of candidates) {
+        if (!item?.id || seenIds.has(item.id)) continue;
+        const key = normalizeSongKey(item.title, item.artist);
+        if (key && seenKeys.has(key)) continue;
+        seenIds.add(item.id);
+        if (key) seenKeys.add(key);
+        out.push(item);
+      }
+      return out;
+    },
+    [normalizeSongKey]
+  );
 
   useEffect(() => {
     queueRef.current = queue;
@@ -864,6 +903,19 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setDuration(track.duration || 210);
       setIsBuffering(true);
       musicService.addToHistory(track);
+      if (track.id) {
+        playedTrackIdsRef.current = [
+          track.id,
+          ...playedTrackIdsRef.current.filter((id) => id !== track.id),
+        ].slice(0, 80);
+      }
+      const playedKey = normalizeSongKey(track.title, track.artist);
+      if (playedKey) {
+        playedSongKeysRef.current = [
+          playedKey,
+          ...playedSongKeysRef.current.filter((k) => k !== playedKey),
+        ].slice(0, 80);
+      }
 
       if (track.genre) {
         setDetectedGenre(track.genre);
@@ -913,11 +965,18 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       // Spotify-Style Autoplay: Defer radio fetch slightly so audio startup gets 100% network priority
-      const radioExcludeIds = effectiveQueue.map((t) => t.id);
+      const radioExcludeIdsSet = new Set<string>([
+        ...effectiveQueue.map((t) => t.id),
+        ...playedTrackIdsRef.current,
+      ]);
+      const radioExcludeKeysSet = new Set<string>([
+        ...effectiveQueue.map((t) => normalizeSongKey(t.title, t.artist)).filter(Boolean),
+        ...playedSongKeysRef.current,
+      ]);
       window.setTimeout(() => {
         if (playSessionIdRef.current !== sessionId) return;
         musicService
-          .getRadioRecommendations(track, radioExcludeIds)
+          .getRadioRecommendations(track, Array.from(radioExcludeIdsSet))
           .then((res) => {
             if (playSessionIdRef.current !== sessionId) return;
             if (res.genre) {
@@ -928,8 +987,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               setDetectedMood(res.mood);
               detectedMoodRef.current = res.mood;
             }
-            setAutoplayRadioQueue(res.tracks || []);
-            autoplayRadioQueueRef.current = res.tracks || [];
+            const freshRadio = dedupeRadioCandidates(
+              res.tracks || [],
+              radioExcludeIdsSet,
+              radioExcludeKeysSet
+            );
+            setAutoplayRadioQueue(freshRadio);
+            autoplayRadioQueueRef.current = freshRadio;
           })
           .catch(() => {});
       }, 600);
@@ -1120,9 +1184,19 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (autoAdvancingRef.current) return;
         autoAdvancingRef.current = true;
         try {
-          let radioPool = autoplayRadioQueueRef.current;
-          const excludeIds = new Set(curQueue.map((t) => t.id));
-          radioPool = radioPool.filter((t) => !excludeIds.has(t.id));
+          const excludeIds = new Set<string>([
+            ...curQueue.map((t) => t.id),
+            ...playedTrackIdsRef.current,
+          ]);
+          const excludeKeys = new Set<string>([
+            ...curQueue.map((t) => normalizeSongKey(t.title, t.artist)).filter(Boolean),
+            ...playedSongKeysRef.current,
+          ]);
+          let radioPool = dedupeRadioCandidates(
+            autoplayRadioQueueRef.current,
+            excludeIds,
+            excludeKeys
+          );
 
           if (radioPool.length === 0) {
             setIsBuffering(true);
@@ -1140,7 +1214,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 setDetectedMood(res.mood);
                 detectedMoodRef.current = res.mood;
               }
-              radioPool = (res.tracks || []).filter((t) => !excludeIds.has(t.id));
+              radioPool = dedupeRadioCandidates(res.tracks || [], excludeIds, excludeKeys);
             } catch {
               // fallback to trending below
             }
@@ -1148,7 +1222,11 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             if (radioPool.length === 0) {
               try {
                 const tr = await musicService.getTrending();
-                radioPool = (tr.trendingSongs || []).filter((t) => !excludeIds.has(t.id));
+                radioPool = dedupeRadioCandidates(
+                  tr.trendingSongs || [],
+                  excludeIds,
+                  excludeKeys
+                );
               } catch {
                 // ignore
               }
@@ -1179,19 +1257,35 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
             // Top up recommendations asynchronously if remaining radio queue runs low
             if (remainingRadio.length < 4) {
+              const topUpExcludeIds = new Set<string>([
+                ...updatedQueue.map((t) => t.id),
+                ...playedTrackIdsRef.current,
+              ]);
               musicService
-                .getRadioRecommendations(
-                  nextRadioTrack,
-                  updatedQueue.map((t) => t.id)
-                )
+                .getRadioRecommendations(nextRadioTrack, Array.from(topUpExcludeIds))
                 .then((res) => {
-                  const existingSet = new Set(queueRef.current.map((t) => t.id));
-                  const fresh = (res.tracks || []).filter((t) => !existingSet.has(t.id));
-                  setAutoplayRadioQueue((prev) => [...prev, ...fresh]);
-                  autoplayRadioQueueRef.current = [
-                    ...autoplayRadioQueueRef.current,
-                    ...fresh,
-                  ];
+                  const existingIds = new Set<string>([
+                    ...queueRef.current.map((t) => t.id),
+                    ...playedTrackIdsRef.current,
+                    ...autoplayRadioQueueRef.current.map((t) => t.id),
+                  ]);
+                  const existingKeys = new Set<string>([
+                    ...queueRef.current.map((t) => normalizeSongKey(t.title, t.artist)).filter(Boolean),
+                    ...playedSongKeysRef.current,
+                    ...autoplayRadioQueueRef.current
+                      .map((t) => normalizeSongKey(t.title, t.artist))
+                      .filter(Boolean),
+                  ]);
+                  const fresh = dedupeRadioCandidates(
+                    res.tracks || [],
+                    existingIds,
+                    existingKeys
+                  );
+                  if (fresh.length > 0) {
+                    const merged = [...autoplayRadioQueueRef.current, ...fresh];
+                    autoplayRadioQueueRef.current = merged;
+                    setAutoplayRadioQueue(merged);
+                  }
                 })
                 .catch(() => {});
             }

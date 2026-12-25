@@ -3393,92 +3393,49 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 0C: YouTube Cinema & Anime (works both via backend AND fast on-device InnerTube in Zero-Backend mode)
-            if (!disabledIds.contains("stremio-youtube-cinema") && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
+            // Wave 0C: Only accept server-verified official YouTube channels (never run unfiltered InnerTube searches for movies/series)
+            if (!disabledIds.contains("stremio-youtube-cinema") && !prefs.isZeroBackendMode() && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
                 launch {
                     val minDurSec = if (item.mediaType == MediaType.MOVIE) 2700 else 1200
-                    val ytSourcesFromServer = if (!prefs.isZeroBackendMode()) {
-                        val ytUrl = buildString {
-                            append("${baseUrl()}/api/youtube/streams")
-                            append("?title=${encode(item.title)}")
-                            append("&mediaType=${item.mediaType.value}")
-                            if (year.length == 4) append("&year=$year")
-                            if (item.originalLanguage.isNotBlank()) append("&lang=${encode(item.originalLanguage)}")
-                            if (isAnimeMedia) append("&isAnime=1")
-                            if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
-                        }
-                        val rawYt = getText(ytUrl, 4)
-                        if (!rawYt.isNullOrBlank()) {
-                            runCatching {
-                                val arr = JSONObject(rawYt).optJSONArray("sources") ?: return@runCatching emptyList<StreamSource>()
-                                buildList {
-                                    for (i in 0 until arr.length()) {
-                                        val s = arr.optJSONObject(i) ?: continue
-                                        val vid = s.optString("videoId").trim()
-                                        if (vid.length != 11) continue
-                                        val durSec = s.optInt("durationSec", 0)
-                                        if (durSec in 1 until minDurSec) continue
-                                        add(
-                                            StreamSource(
-                                                id = s.optString("id").ifBlank { "yt-cat-$vid" },
-                                                providerName = s.optString("providerName").ifBlank { "YouTube" },
-                                                label = s.optString("label").ifBlank { item.title },
-                                                quality = s.optString("quality").ifBlank { "1080p HD" },
-                                                url = "stremio-lazy://yt|$vid",
-                                                format = "hls",
-                                                audioLanguage = s.optString("audioLanguage").ifBlank { "Hindi" },
-                                                isDirectPlayable = true,
-                                                isVerified = s.optBoolean("isVerified", false),
-                                                note = s.optString("note").takeIf { it.isNotBlank() }
-                                            )
-                                        )
-                                    }
-                                }
-                            }.getOrDefault(emptyList())
-                        } else emptyList()
-                    } else emptyList()
-
-                    val ytSources = if (ytSourcesFromServer.isNotEmpty()) {
-                        ytSourcesFromServer
-                    } else {
-                        val searchQuery = buildString {
-                            append(item.title.trim())
-                            if (item.mediaType == MediaType.MOVIE) {
-                                if (year.length == 4) append(" $year")
-                                append(" full movie")
-                            } else {
-                                append(" episode $episode full episode")
-                            }
-                        }
-                        val langLabel = when (item.originalLanguage.lowercase()) {
-                            "hi" -> "Hindi"
-                            "ta" -> "Tamil"
-                            "te" -> "Telugu"
-                            "ml" -> "Malayalam"
-                            "kn" -> "Kannada"
-                            "bn" -> "Bengali"
-                            "ja" -> "Japanese"
-                            else -> if (isAnimeMedia) "Japanese" else "Original"
-                        }
+                    val ytUrl = buildString {
+                        append("${baseUrl()}/api/youtube/streams")
+                        append("?title=${encode(item.title)}")
+                        append("&mediaType=${item.mediaType.value}")
+                        if (year.length == 4) append("&year=$year")
+                        if (item.originalLanguage.isNotBlank()) append("&lang=${encode(item.originalLanguage)}")
+                        if (isAnimeMedia) append("&isAnime=1")
+                        if (item.mediaType == MediaType.TV) append("&season=$season&episode=$episode")
+                    }
+                    val rawYt = getText(ytUrl, 4)
+                    val ytSources = if (!rawYt.isNullOrBlank()) {
                         runCatching {
-                            YouTubePlayerExtractor.searchFullVideos(searchQuery, minDurationSec = minDurSec, maxResults = 4)
-                                .map { hit ->
-                                    val mins = hit.durationSec / 60
-                                    StreamSource(
-                                        id = "yt-direct-${hit.videoId}",
-                                        providerName = "YouTube",
-                                        label = hit.title.take(64),
-                                        quality = "1080p HD",
-                                        url = "stremio-lazy://yt|${hit.videoId}",
-                                        format = "hls",
-                                        audioLanguage = langLabel,
-                                        isDirectPlayable = true,
-                                        isVerified = hit.durationSec >= minDurSec,
-                                        note = "${hit.channel.ifBlank { "YouTube" }} · ${mins}m"
+                            val arr = JSONObject(rawYt).optJSONArray("sources") ?: return@runCatching emptyList<StreamSource>()
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    val s = arr.optJSONObject(i) ?: continue
+                                    if (!s.optBoolean("isVerified", false)) continue
+                                    val vid = s.optString("videoId").trim()
+                                    if (vid.length != 11) continue
+                                    val durSec = s.optInt("durationSec", 0)
+                                    if (durSec in 1 until minDurSec) continue
+                                    add(
+                                        StreamSource(
+                                            id = s.optString("id").ifBlank { "yt-cat-$vid" },
+                                            providerName = s.optString("providerName").ifBlank { "YouTube" },
+                                            label = s.optString("label").ifBlank { item.title },
+                                            quality = s.optString("quality").ifBlank { "720p HD" },
+                                            url = "stremio-lazy://yt|$vid",
+                                            format = "youtube",
+                                            audioLanguage = s.optString("audioLanguage").ifBlank { "Original" },
+                                            isDirectPlayable = true,
+                                            isVerified = true,
+                                            note = s.optString("note").takeIf { it.isNotBlank() }
+                                        )
                                     )
                                 }
+                            }
                         }.getOrDefault(emptyList())
-                    }
+                    } else emptyList()
                     if (ytSources.isNotEmpty()) {
                         emitBatch(ytSources, emptyList())
                     }

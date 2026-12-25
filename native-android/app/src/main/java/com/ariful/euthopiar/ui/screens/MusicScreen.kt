@@ -2550,9 +2550,27 @@ fun MusicMiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
-            .shadow(16.dp, RoundedCornerShape(50), ambientColor = Color.Black, spotColor = palette.seedColor.copy(alpha = 0.22f))
+            .shadow(22.dp, RoundedCornerShape(50), ambientColor = Color.Black.copy(alpha = 0.72f), spotColor = palette.seedColor.copy(alpha = 0.34f))
             .clip(RoundedCornerShape(50))
-            .background(pillSurfaceColor)
+            .background(pillSurfaceColor.copy(alpha = 0.80f))
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.18f),
+                    0.42f to Color(0xFFBAE6FD).copy(alpha = 0.04f),
+                    1f to Color.Black.copy(alpha = 0.16f)
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.56f),
+                    0.28f to Color(0xFF93E0FF).copy(alpha = 0.32f),
+                    0.54f to Color.White.copy(alpha = 0.09f),
+                    0.80f to Color(0xFFC4B5FD).copy(alpha = 0.28f),
+                    1f to Color.White.copy(alpha = 0.40f)
+                ),
+                shape = RoundedCornerShape(50)
+            )
             .pointerInput(track.id) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -2713,14 +2731,20 @@ fun MusicMiniPlayerBar(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(tonalBtnColor)
+                        .background(tonalBtnColor.copy(alpha = 0.76f))
+                        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)))
+                        .border(
+                            0.85.dp,
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.44f), Color.White.copy(alpha = 0.10f))),
+                            CircleShape
+                        )
                         .clickable { controller.playPrevious() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "Previous",
-                        tint = Color(0xFFE1E3EB),
+                        tint = Color(0xFFF1F5F9),
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -2728,8 +2752,15 @@ fun MusicMiniPlayerBar(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
+                        .shadow(10.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.45f))
                         .clip(CircleShape)
                         .background(activeWaveColor)
+                        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.26f), Color.Transparent)))
+                        .border(
+                            1.dp,
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.68f), Color.White.copy(alpha = 0.22f))),
+                            CircleShape
+                        )
                         .clickable { controller.togglePlayPause() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -2752,14 +2783,20 @@ fun MusicMiniPlayerBar(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(tonalBtnColor)
+                        .background(tonalBtnColor.copy(alpha = 0.76f))
+                        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)))
+                        .border(
+                            0.85.dp,
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.44f), Color.White.copy(alpha = 0.10f))),
+                            CircleShape
+                        )
                         .clickable { controller.playNext() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",
-                        tint = Color(0xFFE1E3EB),
+                        tint = Color(0xFFF1F5F9),
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -3856,8 +3893,19 @@ fun MusicNowPlayingSheet(
                             modifier = Modifier
                                 .weight(prevWeight)
                                 .height(68.dp)
+                                .shadow(12.dp, RoundedCornerShape(34.dp), spotColor = Color.Black.copy(alpha = 0.45f))
                                 .clip(RoundedCornerShape(34.dp))
-                                .background(palette.tonalContainer)
+                                .background(palette.tonalContainer.copy(alpha = 0.78f))
+                                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent)))
+                                .border(
+                                    0.95.dp,
+                                    Brush.linearGradient(
+                                        0f to Color.White.copy(alpha = 0.50f),
+                                        0.35f to Color(0xFF93E0FF).copy(alpha = 0.24f),
+                                        1f to Color.White.copy(alpha = 0.14f)
+                                    ),
+                                    RoundedCornerShape(34.dp)
+                                )
                                 .clickable(
                                     interactionSource = prevInteraction,
                                     indication = null
@@ -3879,8 +3927,15 @@ fun MusicNowPlayingSheet(
                             modifier = Modifier
                                 .weight(playWeight)
                                 .height(68.dp)
+                                .shadow(16.dp, RoundedCornerShape(centerCorner), spotColor = Color.Black.copy(alpha = 0.52f))
                                 .clip(RoundedCornerShape(centerCorner))
                                 .background(palette.accentContainer)
+                                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.Transparent)))
+                                .border(
+                                    1.dp,
+                                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.68f), Color.White.copy(alpha = 0.20f))),
+                                    RoundedCornerShape(centerCorner)
+                                )
                                 .clickable(
                                     interactionSource = playInteraction,
                                     indication = null
@@ -3927,8 +3982,19 @@ fun MusicNowPlayingSheet(
                             modifier = Modifier
                                 .weight(nextWeight)
                                 .height(68.dp)
+                                .shadow(12.dp, RoundedCornerShape(34.dp), spotColor = Color.Black.copy(alpha = 0.45f))
                                 .clip(RoundedCornerShape(34.dp))
-                                .background(palette.tonalContainer)
+                                .background(palette.tonalContainer.copy(alpha = 0.78f))
+                                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent)))
+                                .border(
+                                    0.95.dp,
+                                    Brush.linearGradient(
+                                        0f to Color.White.copy(alpha = 0.50f),
+                                        0.35f to Color(0xFF93E0FF).copy(alpha = 0.24f),
+                                        1f to Color.White.copy(alpha = 0.14f)
+                                    ),
+                                    RoundedCornerShape(34.dp)
+                                )
                                 .clickable(
                                     interactionSource = nextInteraction,
                                     indication = null

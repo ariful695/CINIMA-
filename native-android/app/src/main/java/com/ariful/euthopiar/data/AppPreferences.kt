@@ -357,7 +357,7 @@ class AppPreferences(context: Context) {
         prefs.getBoolean("setting_allow_p2p", false)
 
     fun getPreferredQuality(): String {
-        val raw = prefs.getString("preferred_quality", "Auto") ?: "Auto"
+        val raw = prefs.getString("preferred_quality", "720p") ?: "720p"
         return when {
             raw.equals("Auto", true) -> "Auto"
             raw.contains("4k", true) || raw.contains("2160", true) -> "4K"
@@ -365,7 +365,7 @@ class AppPreferences(context: Context) {
             raw.contains("720", true) -> "720p"
             raw.contains("480", true) -> "480p"
             raw.contains("360", true) -> "360p"
-            else -> "Auto"
+            else -> "720p"
         }
     }
 
@@ -1213,7 +1213,7 @@ class AppPreferences(context: Context) {
     }
 
     fun resetPlaybackDefaults() {
-        setPreferredQuality("Auto")
+        setPreferredQuality("720p")
         setPlayerBufferMb(50)
         setStartupPrebufferSeconds(1)
         setPlayerLoadingAnimationEnabled(true)

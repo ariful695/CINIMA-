@@ -383,16 +383,16 @@ export const MusicPlayerModal: React.FC = () => {
                 }
               }}
               aria-label={activeTab === 'player' ? 'Collapse player' : 'Back to player'}
-              style={{ backgroundColor: palette.tonalContainer }}
-              className="h-11 w-11 rounded-full flex items-center justify-center text-white transition-colors outline-none shrink-0"
+              style={{ backgroundColor: `${palette.tonalContainer}B8` }}
+              className="h-11 w-11 rounded-full border border-white/22 shadow-[inset_0_1px_0_rgba(255,255,255,0.44),0_8px_20px_rgba(0,0,0,0.34)] backdrop-blur-xl flex items-center justify-center text-white transition-[transform,filter] hover:brightness-110 outline-none shrink-0"
             >
               <ChevronDown className="h-5 w-5" />
             </motion.button>
 
             {/* Center Audio / Video 2-Segment Toggle Pill */}
             <div
-              style={{ backgroundColor: palette.pillSwitchTrack }}
-              className="flex items-center p-1 rounded-[18px] shadow-inner"
+              style={{ backgroundColor: `${palette.pillSwitchTrack}B8` }}
+              className="relative flex items-center p-1 rounded-[18px] border border-white/18 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.30),0_10px_26px_rgba(0,0,0,0.38)]"
             >
               <button
                 type="button"
@@ -403,17 +403,22 @@ export const MusicPlayerModal: React.FC = () => {
                 aria-label="Audio mode"
                 style={
                   mediaMode === 'audio'
-                    ? {
-                        backgroundColor: palette.accentContainer,
-                        color: palette.onAccentContent,
-                      }
+                    ? { color: palette.onAccentContent }
                     : undefined
                 }
-                className={`h-9 w-16 rounded-[14px] flex items-center justify-center transition-colors outline-none ${
+                className={`relative h-9 w-16 rounded-[14px] flex items-center justify-center transition-colors outline-none ${
                   mediaMode === 'audio' ? '' : 'text-white/75 hover:text-white'
                 }`}
               >
-                <Headphones className="h-[18px] w-[18px]" />
+                {mediaMode === 'audio' && (
+                  <motion.span
+                    layoutId="music-mode-liquid-lens"
+                    transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.72 }}
+                    style={{ backgroundColor: palette.accentContainer }}
+                    className="absolute inset-0 rounded-[14px] border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.68),0_6px_16px_rgba(0,0,0,0.32)]"
+                  />
+                )}
+                <Headphones className="relative z-10 h-[18px] w-[18px]" />
               </button>
 
               <button
@@ -425,17 +430,22 @@ export const MusicPlayerModal: React.FC = () => {
                 aria-label="Visualizer & Video mode"
                 style={
                   mediaMode === 'video'
-                    ? {
-                        backgroundColor: palette.accentContainer,
-                        color: palette.onAccentContent,
-                      }
+                    ? { color: palette.onAccentContent }
                     : undefined
                 }
-                className={`h-9 w-16 rounded-[14px] flex items-center justify-center transition-colors outline-none ${
+                className={`relative h-9 w-16 rounded-[14px] flex items-center justify-center transition-colors outline-none ${
                   mediaMode === 'video' ? '' : 'text-white/75 hover:text-white'
                 }`}
               >
-                <PlaySquare className="h-[18px] w-[18px]" />
+                {mediaMode === 'video' && (
+                  <motion.span
+                    layoutId="music-mode-liquid-lens"
+                    transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.72 }}
+                    style={{ backgroundColor: palette.accentContainer }}
+                    className="absolute inset-0 rounded-[14px] border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.68),0_6px_16px_rgba(0,0,0,0.32)]"
+                  />
+                )}
+                <PlaySquare className="relative z-10 h-[18px] w-[18px]" />
               </button>
             </div>
 
@@ -450,13 +460,13 @@ export const MusicPlayerModal: React.FC = () => {
                 backgroundColor:
                   activeTab === 'quality' || externalAudioConnected
                     ? palette.accentContainer
-                    : palette.tonalContainer,
+                    : `${palette.tonalContainer}B8`,
                 color:
                   activeTab === 'quality' || externalAudioConnected
                     ? palette.onAccentContent
                     : '#FFFFFF',
               }}
-              className="relative h-11 w-11 rounded-full flex items-center justify-center transition-colors outline-none shrink-0"
+              className="relative h-11 w-11 rounded-full border border-white/24 shadow-[inset_0_1px_0_rgba(255,255,255,0.46),0_8px_20px_rgba(0,0,0,0.34)] backdrop-blur-xl flex items-center justify-center transition-[transform,filter] hover:brightness-110 outline-none shrink-0"
             >
               {externalAudioConnected ? (
                 <OutputIcon category={activeAudioOutput.category} className="h-[18px] w-[18px]" />
@@ -967,8 +977,8 @@ export const MusicPlayerModal: React.FC = () => {
                         type="button"
                         onClick={handleShare}
                         aria-label="Share track"
-                        style={{ backgroundColor: palette.tonalContainer }}
-                        className="h-12 w-12 rounded-l-[18px] rounded-r-[4px] flex items-center justify-center text-white outline-none"
+                        style={{ backgroundColor: `${palette.tonalContainer}B8` }}
+                        className="h-12 w-12 rounded-l-[18px] rounded-r-[4px] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center text-white outline-none"
                       >
                         <Share2 className="h-[18px] w-[18px]" />
                       </motion.button>
@@ -984,9 +994,9 @@ export const MusicPlayerModal: React.FC = () => {
                                 backgroundColor: palette.accentContainer,
                                 color: palette.onAccentContent,
                               }
-                            : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
+                            : { backgroundColor: `${palette.tonalContainer}B8`, color: '#FFFFFF' }
                         }
-                        className="h-12 w-12 rounded-r-[18px] rounded-l-[4px] flex items-center justify-center transition-colors outline-none"
+                        className="h-12 w-12 rounded-r-[18px] rounded-l-[4px] border border-white/24 shadow-[inset_0_1px_0_rgba(255,255,255,0.48),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center transition-colors outline-none"
                       >
                         <Heart
                           className={`h-[18px] w-[18px] ${
@@ -1018,8 +1028,8 @@ export const MusicPlayerModal: React.FC = () => {
                         playPrevious();
                       }}
                       aria-label="Previous track"
-                      style={{ backgroundColor: palette.tonalContainer }}
-                      className="h-16 w-16 sm:h-[68px] sm:w-[68px] rounded-full flex items-center justify-center text-white shadow-lg transition-colors outline-none shrink-0"
+                      style={{ backgroundColor: `${palette.tonalContainer}C2` }}
+                      className="h-16 w-16 sm:h-[68px] sm:w-[68px] rounded-full border border-white/24 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.48),inset_0_-1px_0_rgba(147,224,255,0.16),0_12px_28px_rgba(0,0,0,0.42)] backdrop-blur-xl hover:brightness-110 flex items-center justify-center text-white transition-[transform,filter] outline-none shrink-0"
                     >
                       <SkipBack className="h-6 w-6 fill-current" />
                     </motion.button>
@@ -1035,7 +1045,7 @@ export const MusicPlayerModal: React.FC = () => {
                         backgroundColor: palette.accentContainer,
                         color: palette.onAccentContent,
                       }}
-                      className="h-16 sm:h-[68px] flex-1 max-w-[196px] font-bold text-lg flex items-center justify-center gap-2.5 shadow-xl transition-colors overflow-hidden outline-none"
+                      className="h-16 sm:h-[68px] flex-1 max-w-[196px] border border-white/50 shadow-[inset_0_2px_0_rgba(255,255,255,0.72),inset_0_-2px_0_rgba(0,0,0,0.14),0_16px_34px_rgba(0,0,0,0.46)] font-bold text-lg flex items-center justify-center gap-2.5 transition-[filter,colors] hover:brightness-105 overflow-hidden outline-none"
                     >
                       {isBuffering ? (
                         <Loader2 className="h-5 w-5 animate-spin" />
@@ -1055,8 +1065,8 @@ export const MusicPlayerModal: React.FC = () => {
                         playNext();
                       }}
                       aria-label="Next track"
-                      style={{ backgroundColor: palette.tonalContainer }}
-                      className="h-16 w-16 sm:h-[68px] sm:w-[68px] rounded-full flex items-center justify-center text-white shadow-lg transition-colors outline-none shrink-0"
+                      style={{ backgroundColor: `${palette.tonalContainer}C2` }}
+                      className="h-16 w-16 sm:h-[68px] sm:w-[68px] rounded-full border border-white/24 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.48),inset_0_-1px_0_rgba(147,224,255,0.16),0_12px_28px_rgba(0,0,0,0.42)] backdrop-blur-xl hover:brightness-110 flex items-center justify-center text-white transition-[transform,filter] outline-none shrink-0"
                     >
                       <SkipForward className="h-6 w-6 fill-current" />
                     </motion.button>
@@ -1071,8 +1081,8 @@ export const MusicPlayerModal: React.FC = () => {
                         type="button"
                         onClick={() => setActiveTab('queue')}
                         aria-label="Queue"
-                        style={{ backgroundColor: palette.tonalContainer }}
-                        className="h-12 w-12 rounded-2xl flex items-center justify-center text-white transition-colors outline-none"
+                        style={{ backgroundColor: `${palette.tonalContainer}B8` }}
+                        className="h-12 w-12 rounded-2xl border border-white/18 shadow-[inset_0_1px_0_rgba(255,255,255,0.40),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center text-white transition-[transform,filter] outline-none"
                       >
                         <ListMusic className="h-[18px] w-[18px]" />
                       </motion.button>
@@ -1089,9 +1099,9 @@ export const MusicPlayerModal: React.FC = () => {
                                 backgroundColor: palette.accentContainer,
                                 color: palette.onAccentContent,
                               }
-                            : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
+                            : { backgroundColor: `${palette.tonalContainer}B8`, color: '#FFFFFF' }
                         }
-                        className="h-12 min-w-[48px] px-2.5 rounded-2xl flex items-center justify-center gap-1 transition-colors outline-none"
+                        className="h-12 min-w-[48px] px-2.5 rounded-2xl border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center gap-1 transition-[transform,filter,colors] outline-none"
                       >
                         <Moon className="h-[18px] w-[18px]" />
                         {sleepActive && (
@@ -1115,9 +1125,9 @@ export const MusicPlayerModal: React.FC = () => {
                                 backgroundColor: palette.accentContainer,
                                 color: palette.onAccentContent,
                               }
-                            : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
+                            : { backgroundColor: `${palette.tonalContainer}B8`, color: '#FFFFFF' }
                         }
-                        className="h-12 w-12 rounded-2xl flex items-center justify-center transition-colors outline-none"
+                        className="h-12 w-12 rounded-2xl border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center transition-[transform,filter,colors] outline-none"
                       >
                         <Shuffle className="h-[18px] w-[18px]" />
                       </motion.button>
@@ -1136,9 +1146,9 @@ export const MusicPlayerModal: React.FC = () => {
                                 backgroundColor: palette.accentContainer,
                                 color: palette.onAccentContent,
                               }
-                            : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
+                            : { backgroundColor: `${palette.tonalContainer}B8`, color: '#FFFFFF' }
                         }
-                        className="h-12 w-12 rounded-full flex items-center justify-center transition-colors outline-none"
+                        className="h-12 w-12 rounded-full border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center transition-[transform,filter,colors] outline-none"
                       >
                         <MessageSquareText className="h-[18px] w-[18px]" />
                       </motion.button>
@@ -1155,9 +1165,9 @@ export const MusicPlayerModal: React.FC = () => {
                                 backgroundColor: palette.accentContainer,
                                 color: palette.onAccentContent,
                               }
-                            : { backgroundColor: palette.tonalContainer, color: '#FFFFFF' }
+                            : { backgroundColor: `${palette.tonalContainer}B8`, color: '#FFFFFF' }
                         }
-                        className="h-12 w-12 rounded-full flex items-center justify-center transition-colors outline-none"
+                        className="h-12 w-12 rounded-full border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center transition-[transform,filter,colors] outline-none"
                       >
                         {repeatMode === 'one' ? (
                           <Repeat1 className="h-[18px] w-[18px]" />
@@ -1173,8 +1183,8 @@ export const MusicPlayerModal: React.FC = () => {
                       type="button"
                       onClick={() => setShowMoreSheet(true)}
                       aria-label="More options"
-                      style={{ backgroundColor: palette.tonalContainer }}
-                      className="h-12 w-12 rounded-full flex items-center justify-center text-white transition-colors outline-none shrink-0"
+                      style={{ backgroundColor: `${palette.tonalContainer}B8` }}
+                      className="h-12 w-12 rounded-full border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_8px_18px_rgba(0,0,0,0.3)] backdrop-blur-lg hover:brightness-110 flex items-center justify-center text-white transition-[transform,filter] outline-none shrink-0"
                     >
                       <MoreVertical className="h-[18px] w-[18px]" />
                     </motion.button>

@@ -1371,17 +1371,32 @@ fun FloatingBottomDock(
 ) {
     val accent = LocalAccentColor.current
     val isDocked = navbarStyle.equals("docked", ignoreCase = true)
-    val dockShape = if (isDocked) RoundedCornerShape(0.dp) else RoundedCornerShape(22.dp)
+    val dockShape = if (isDocked) RoundedCornerShape(0.dp) else RoundedCornerShape(24.dp)
     val dockBg = when {
-        !uiBlurEnabled -> Color(0xFF0A0B10)
-        glassStyle.equals("frosted", ignoreCase = true) -> Color(0xE810131D)
-        else -> AvoColors.DockBg
-    }
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (glassStyle.equals("frosted", true)) 0.22f else 0.34f),
-            Color.White.copy(alpha = 0.08f)
+        !uiBlurEnabled -> Brush.verticalGradient(listOf(Color(0xFF0A0D16), Color(0xFF080A11)))
+        glassStyle.equals("frosted", ignoreCase = true) -> Brush.linearGradient(
+            listOf(Color(0xEB151A28), Color(0xDF0C101B), Color(0xEA090C15))
         )
+        else -> Brush.linearGradient(
+            listOf(
+                Color(0xC41A2236),
+                Color(0xB80E1422),
+                Color(0xCC090D18)
+            )
+        )
+    }
+    val dockSheenBrush = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = if (uiBlurEnabled) 0.16f else 0.06f),
+        0.38f to Color(0xFFBAE6FD).copy(alpha = if (uiBlurEnabled) 0.04f else 0.01f),
+        1f to Color.Transparent
+    )
+    // Subtle chromatic prism edge dispersion inspired by rust-glass
+    val borderBrush = Brush.linearGradient(
+        0f to Color.White.copy(alpha = if (glassStyle.equals("frosted", true)) 0.42f else 0.56f),
+        0.26f to Color(0xFF93E0FF).copy(alpha = 0.34f),
+        0.52f to Color.White.copy(alpha = 0.10f),
+        0.78f to Color(0xFFC4B5FD).copy(alpha = 0.30f),
+        1f to Color.White.copy(alpha = 0.38f)
     )
     AnimatedVisibility(
         visible = visible,
@@ -1400,11 +1415,17 @@ fun FloatingBottomDock(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = if (isDocked) 0.dp else 12.dp, vertical = if (isDocked) 0.dp else 10.dp)
-                .height(62.dp)
-                .shadow(if (isDocked) 10.dp else 24.dp, dockShape, spotColor = Color.Black)
+                .height(64.dp)
+                .shadow(
+                    elevation = if (isDocked) 10.dp else 26.dp,
+                    shape = dockShape,
+                    ambientColor = Color.Black.copy(alpha = 0.72f),
+                    spotColor = Color(0xFF1E293B).copy(alpha = 0.55f)
+                )
                 .clip(dockShape)
                 .background(dockBg)
-                .border(0.9.dp, borderBrush, dockShape)
+                .background(dockSheenBrush)
+                .border(1.dp, borderBrush, dockShape)
                 .padding(horizontal = if (isDocked) 12.dp else 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
@@ -1413,10 +1434,10 @@ fun FloatingBottomDock(
                 val isSelected = activeTab == entry.tab
                 val tapMod = rememberSpringTapModifier(
                     onClick = { onSelectTab(entry.tab) },
-                    scaleDown = 0.91f
+                    scaleDown = 0.90f
                 )
                 val iconScale by animateFloatAsState(
-                    targetValue = if (isSelected) 1.08f else 1f,
+                    targetValue = if (isSelected) 1.09f else 1f,
                     animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
                     label = "dockIconScale"
                 )
@@ -1426,8 +1447,10 @@ fun FloatingBottomDock(
                     label = "dockFgColor"
                 )
                 val pillBg = if (isSelected) {
-                    Brush.horizontalGradient(
-                        listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.12f))
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.32f),
+                        0.48f to Color(0xFFE0F2FE).copy(alpha = 0.16f),
+                        1f to Color.White.copy(alpha = 0.10f)
                     )
                 } else {
                     Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
@@ -1437,16 +1460,18 @@ fun FloatingBottomDock(
                     modifier = Modifier
                         .height(44.dp)
                         .then(tapMod)
-                        .clip(RoundedCornerShape(15.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(pillBg)
                         .then(
                             if (isSelected) {
                                 Modifier.border(
-                                    0.9.dp,
-                                    Brush.verticalGradient(
-                                        listOf(Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.18f))
+                                    0.95.dp,
+                                    Brush.linearGradient(
+                                        0f to Color.White.copy(alpha = 0.72f),
+                                        0.35f to Color(0xFFBAE6FD).copy(alpha = 0.38f),
+                                        1f to Color.White.copy(alpha = 0.20f)
                                     ),
-                                    RoundedCornerShape(15.dp)
+                                    RoundedCornerShape(16.dp)
                                 )
                             } else Modifier
                         )

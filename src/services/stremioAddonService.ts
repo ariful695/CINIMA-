@@ -301,7 +301,12 @@ function tokenizeForMatch(text: string): string[] {
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !STREMIO_NOISE_WORDS.has(w) && !/^\d+$/.test(w));
+    .filter((w) => {
+      if (!w || STREMIO_NOISE_WORDS.has(w)) return false;
+      // Preserve single/two-digit sequel numbers (e.g. "2", "3", "ii") so Dune 2 != Dune
+      if (/^[1-9]$|^1\d$/.test(w)) return true;
+      return w.length >= 2 && !/^\d+$/.test(w);
+    });
 }
 
 function isStremioStreamRelevant(
@@ -339,6 +344,16 @@ function isStremioStreamRelevant(
       )
     ) {
       return false;
+    }
+    // Reject movies with a mismatched release year (prevents remakes & wrong movies sharing title words)
+    if (params.releaseYear && params.releaseYear > 1900) {
+      const movieYearSource = filename ? `${filename} ${primaryText}` : primaryText;
+      const movieYears = Array.from(movieYearSource.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) =>
+        Number(m[1])
+      );
+      if (movieYears.length > 0 && !movieYears.some((y) => Math.abs(y - params.releaseYear!) <= 1)) {
+        return false;
+      }
     }
   } else if (params.mediaType === 'tv' && params.seasonNumber && params.episodeNumber) {
     if (
@@ -927,18 +942,7 @@ export const stremioAddonService = {
             }
 
             if (s.ytId && /^[a-zA-Z0-9_-]{6,}$/.test(s.ytId)) {
-              addonCollected.push({
-                id: `stremio-${addon.id}-yt-${idx}`,
-                providerName: addon.name,
-                label: (s.title || s.name || `${addon.name} Video`).split('\n')[0].slice(0, 64),
-                quality,
-                url: `https://www.youtube-nocookie.com/embed/${s.ytId}?autoplay=1&rel=0`,
-                format: 'youtube',
-                audioLanguage: languages[0] || 'Original',
-                note: `Stremio · ${addon.name}`,
-                isDefault: false,
-                isDirectPlayable: true,
-              });
+              // Ignore raw YouTube addon entries (frequently trailers/clips/wrong uploads)
               return;
             }
 
@@ -991,14 +995,14 @@ export const stremioAddonService = {
               ) {
                 return;
               }
-              // Reject wrong episodes or wrong seasons encoded inside signed download filenames
+              // Reject wrong episodes/seasons OR wrong movies encoded inside signed download filenames
+              let decodedUrlName = '';
+              try {
+                decodedUrlName = decodeURIComponent(resolvedHttpUrl);
+              } catch {
+                decodedUrlName = resolvedHttpUrl;
+              }
               if (params.mediaType === 'tv' && params.seasonNumber && params.episodeNumber) {
-                let decodedUrlName = '';
-                try {
-                  decodedUrlName = decodeURIComponent(resolvedHttpUrl);
-                } catch {
-                  decodedUrlName = resolvedHttpUrl;
-                }
                 if (
                   !doesTextMatchTargetEpisode({
                     filename: s.behaviorHints?.filename,
@@ -1012,6 +1016,14 @@ export const stremioAddonService = {
                     hasFileIdx: false,
                   })
                 ) {
+                  return;
+                }
+              } else if (params.mediaType === 'movie' && params.releaseYear && params.releaseYear > 1900) {
+                const urlTail = decodedUrlName.split('?')[0].split('/').pop() || '';
+                const urlYears = Array.from(urlTail.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) =>
+                  Number(m[1])
+                );
+                if (urlYears.length > 0 && !urlYears.some((y) => Math.abs(y - params.releaseYear!) <= 1)) {
                   return;
                 }
               }

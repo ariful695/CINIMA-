@@ -356,10 +356,10 @@ export const MusicMiniPlayer: React.FC = () => {
         }}
         aria-label={`Open player for ${currentTrack.title} by ${currentTrack.artist}`}
         style={{
-          backgroundColor: pillSurfaceColor,
+          backgroundColor: `${pillSurfaceColor}C8`,
           transform: dragOffset !== 0 ? `translate3d(${dragOffset}px, 0, 0)` : undefined,
         }}
-        className="relative overflow-hidden rounded-full shadow-[0_14px_38px_rgba(0,0,0,0.88)] cursor-pointer transition-[transform,background-color] duration-200 px-2.5 py-2 flex items-center justify-between gap-3 touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-white/40 [tap-highlight-color:transparent]"
+        className="rust-glass-surface overflow-hidden rounded-full cursor-pointer transition-[transform,background-color] duration-200 px-2.5 py-2 flex items-center justify-between gap-3 touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-white/40 [tap-highlight-color:transparent]"
       >
         {/* Left: Circular Wavy Progress Ring + Scalloped Cookie Artwork + Title & Artist */}
         <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
@@ -408,8 +408,8 @@ export const MusicMiniPlayer: React.FC = () => {
             type="button"
             onClick={playPrevious}
             aria-label="Previous track"
-            style={{ backgroundColor: tonalCircleColor }}
-            className="h-11 w-11 rounded-full hover:brightness-110 flex items-center justify-center text-[#E1E3EB] transition-[filter,transform] outline-none"
+            style={{ backgroundColor: `${tonalCircleColor}B8` }}
+            className="relative z-10 h-11 w-11 rounded-full border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_6px_16px_rgba(0,0,0,0.35)] backdrop-blur-md hover:brightness-115 flex items-center justify-center text-[#F1F5F9] transition-[filter,transform] outline-none"
           >
             <SkipBack className="h-[19px] w-[19px] fill-current" />
           </motion.button>
@@ -423,7 +423,7 @@ export const MusicMiniPlayer: React.FC = () => {
               backgroundColor: activeAccentColor,
               color: onActiveColor,
             }}
-            className="h-[46px] w-[46px] rounded-full flex items-center justify-center shadow-md hover:brightness-105 transition-[filter,transform] overflow-hidden outline-none"
+            className="relative z-10 h-[46px] w-[46px] rounded-full border border-white/45 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.72),0_8px_22px_rgba(0,0,0,0.42)] flex items-center justify-center hover:brightness-105 transition-[filter,transform] overflow-hidden outline-none"
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
@@ -448,8 +448,8 @@ export const MusicMiniPlayer: React.FC = () => {
             type="button"
             onClick={playNext}
             aria-label="Next track"
-            style={{ backgroundColor: tonalCircleColor }}
-            className="h-11 w-11 rounded-full hover:brightness-110 flex items-center justify-center text-[#E1E3EB] transition-[filter,transform] outline-none"
+            style={{ backgroundColor: `${tonalCircleColor}B8` }}
+            className="relative z-10 h-11 w-11 rounded-full border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_6px_16px_rgba(0,0,0,0.35)] backdrop-blur-md hover:brightness-115 flex items-center justify-center text-[#F1F5F9] transition-[filter,transform] outline-none"
           >
             <SkipForward className="h-[19px] w-[19px] fill-current" />
           </motion.button>

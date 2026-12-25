@@ -514,6 +514,9 @@ class NativePlayerActivity : AppCompatActivity() {
             return activeSeekPendingMs.coerceAtLeast(0L)
         }
         if (exo != null && (exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_ENDED) && exoPos >= 0L) {
+            if (exoPos < 2_000L && lastKnownPlaybackPosMs >= 10_000L && activeSeekPendingMs < 0L) {
+                return lastKnownPlaybackPosMs
+            }
             return exoPos
         }
         if (explicitSwitchResumePosMs >= 0L) return explicitSwitchResumePosMs
@@ -602,6 +605,9 @@ class NativePlayerActivity : AppCompatActivity() {
             // If this provider already played frames cleanly, reconnect the SAME provider in-place before switching
             if (!isLive && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
                 inPlaceReconnectCount++
+                if (activeUrl.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
+                    return@Runnable
+                }
                 startPlaybackUrl(activeUrl)
                 return@Runnable
             }
@@ -644,7 +650,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             return
                         } else if (seekElapsed >= 12_000L) {
                             activeSeekPendingMs = -1L
-                            if (livePos > 0L || pending < 2_000L) {
+                            if (livePos >= 2_000L || pending < 4_000L) {
                                 lastKnownPlaybackPosMs = livePos
                             }
                         }
@@ -2271,30 +2277,31 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun Modifier.frostedGlass(
         shape: Shape,
         baseTint: Color = PlayerGlassColors.GlassBase,
-        sheenTopAlpha: Float = 0.11f,
-        borderAlpha: Float = 0.22f,
+        sheenTopAlpha: Float = 0.14f,
+        borderAlpha: Float = 0.28f,
         highlighted: Boolean = false
     ): Modifier {
-        val topRimAlpha = if (highlighted) maxOf(borderAlpha, 0.38f) else borderAlpha
-        val bottomRimAlpha = if (highlighted) 0.12f else 0.05f
-        val borderBrush = Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = topRimAlpha),
-                Color.White.copy(alpha = bottomRimAlpha)
-            )
+        val topRimAlpha = if (highlighted) maxOf(borderAlpha, 0.56f) else maxOf(borderAlpha, 0.40f)
+        val bottomRimAlpha = if (highlighted) 0.26f else 0.14f
+        // Subtle chromatic prism edge dispersion inspired by rust-glass
+        val borderBrush = Brush.linearGradient(
+            0f to Color.White.copy(alpha = topRimAlpha),
+            0.28f to Color(0xFF93E0FF).copy(alpha = if (highlighted) 0.36f else 0.24f),
+            0.54f to Color.White.copy(alpha = bottomRimAlpha),
+            0.80f to Color(0xFFC4B5FD).copy(alpha = if (highlighted) 0.32f else 0.20f),
+            1f to Color.White.copy(alpha = if (highlighted) 0.42f else 0.26f)
         )
         return this
             .clip(shape)
             .background(baseTint)
             .background(
                 Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (highlighted) sheenTopAlpha + 0.07f else sheenTopAlpha),
-                        Color.Transparent
-                    )
+                    0f to Color.White.copy(alpha = if (highlighted) sheenTopAlpha + 0.08f else sheenTopAlpha),
+                    0.38f to Color(0xFFBAE6FD).copy(alpha = if (highlighted) 0.06f else 0.03f),
+                    1f to Color.Black.copy(alpha = 0.10f)
                 )
             )
-            .border(0.75.dp, borderBrush, shape)
+            .border(if (highlighted) 0.95.dp else 0.8.dp, borderBrush, shape)
     }
 
     @Composable
@@ -3890,18 +3897,33 @@ class NativePlayerActivity : AppCompatActivity() {
         highlighted: Boolean = false,
         onClick: () -> Unit
     ) {
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(
+            targetValue = if (pressed) 0.90f else 1f,
+            animationSpec = spring(stiffness = 440f, dampingRatio = 0.68f),
+            label = "glassOrbScale"
+        )
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(size)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .frostedGlass(
                     shape = CircleShape,
                     baseTint = if (highlighted) PlayerGlassColors.GlassElevated else PlayerGlassColors.GlassBase,
-                    sheenTopAlpha = 0.12f,
-                    borderAlpha = 0.22f,
+                    sheenTopAlpha = 0.16f,
+                    borderAlpha = 0.30f,
                     highlighted = highlighted
                 )
-                .clickable(onClick = onClick)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onClick
+                )
         ) {
             Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(iconSize))
         }
@@ -4826,6 +4848,7 @@ class NativePlayerActivity : AppCompatActivity() {
         // 1. Same active stream embedded video track (instant, zero reload)
         val matchingTrack = videoTracks.firstOrNull { tierMatchesVideoTrack(it, tier) }
         if (matchingTrack != null && uiTranscodeQuality == null) {
+            applyPreferredQualityCap(tier)
             selectTrackOption(C.TRACK_TYPE_VIDEO, matchingTrack)
             uiActiveQualityLabel = tier
             showFailoverPill("Quality: $tier")
@@ -4848,6 +4871,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val activeMatch = candidates.firstOrNull { it.first == currentFallbackIdx }
         if (activeMatch != null && uiTranscodeQuality == null) {
             applyPreferredQualityCap(tier)
+            uiActiveQualityLabel = tier
             showFailoverPill("Already playing $tier")
             return
         }
@@ -4855,6 +4879,8 @@ class NativePlayerActivity : AppCompatActivity() {
             it.first != currentFallbackIdx && normalizeProviderFamilyKey(it.second) == currentFamily
         }
         if (sameProviderMatch != null) {
+            uiActiveQualityLabel = tier
+            showFailoverPill("Switching to $tier...")
             switchToMirror(sameProviderMatch.first)
             return
         }
@@ -4862,6 +4888,8 @@ class NativePlayerActivity : AppCompatActivity() {
         // 3. Alternative provider with this quality (preserves exact position)
         val otherProviderMatch = candidates.firstOrNull { it.first != currentFallbackIdx }
         if (otherProviderMatch != null) {
+            uiActiveQualityLabel = tier
+            showFailoverPill("Switching to $tier...")
             switchToMirror(otherProviderMatch.first)
             return
         }
@@ -4875,13 +4903,17 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        // 5. Fallback adaptive cap on current provider
+        // 5. Fallback adaptive cap on current provider (only report cap when multiple video tracks exist)
         if (uiTranscodeQuality != null) {
             revertFromTranscodeQuality()
+            showFailoverPill("Quality: Auto")
+        } else if (videoTracks.size > 1) {
+            applyPreferredQualityCap(tier)
+            showFailoverPill("Quality capped to $tier")
         } else {
             applyPreferredQualityCap(tier)
+            showFailoverPill("Single-resolution stream · Saved $tier preference")
         }
-        showFailoverPill("Quality capped to $tier")
     }
 
     private fun collectDirectQualityMirrors(): List<DirectQualityMirrorUi> {
@@ -6173,7 +6205,13 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun handleRecoverableOrFailoverError(error: PlaybackException) {
-        if (uiTranscodeQuality != null || currentActiveUrl().contains("quality=", true)) {
+        val activeUrlForTranscodeCheck = currentActiveUrl()
+        val isProxyQualityTranscode =
+            uiTranscodeQuality != null ||
+                ((activeUrlForTranscodeCheck.contains("/api/stream-proxy", true) ||
+                    activeUrlForTranscodeCheck.contains("/api/torrent/stream", true)) &&
+                    activeUrlForTranscodeCheck.contains("quality=", true))
+        if (isProxyQualityTranscode) {
             revertFromTranscodeQuality()
             return
         }
@@ -6245,7 +6283,11 @@ class NativePlayerActivity : AppCompatActivity() {
         // If this provider was already playing smoothly mid-movie and hit a transient drop, retry IN-PLACE first
         if (!isLive && !isHardDeadHttp && !isHttpBlocked && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
             inPlaceReconnectCount++
-            startPlaybackUrl(currentActiveUrl())
+            val curActive = currentActiveUrl()
+            if (curActive.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
+                return
+            }
+            startPlaybackUrl(curActive)
             return
         }
 
@@ -6730,16 +6772,18 @@ class NativePlayerActivity : AppCompatActivity() {
             val urlSeekSec = if (parsedRemux != null && parsedRemux.isHierarchical) {
                 runCatching { parsedRemux.getQueryParameter("ss")?.toLongOrNull() ?: 0L }.getOrDefault(0L)
             } else 0L
-            if (urlSeekSec > 0L) {
-                remuxBaseOffsetMs = urlSeekSec * 1000L
-            } else if (preservedPos >= 1_500L) {
+            if (preservedPos >= 1_500L && (urlSeekSec == 0L || preservedPos > urlSeekSec * 1000L + 3_000L)) {
                 val targetSec = preservedPos / 1000L
                 val updated = buildProxyRemuxUrlWithSeek(effectiveUrl, targetSec)
                 if (updated != null) {
                     effectiveUrl = updated
                     activePlaybackUrlOverride = updated
                     remuxBaseOffsetMs = targetSec * 1000L
+                } else {
+                    remuxBaseOffsetMs = urlSeekSec * 1000L
                 }
+            } else if (urlSeekSec > 0L) {
+                remuxBaseOffsetMs = urlSeekSec * 1000L
             } else {
                 remuxBaseOffsetMs = 0L
             }

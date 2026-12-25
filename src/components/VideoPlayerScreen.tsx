@@ -75,14 +75,26 @@ import {
 } from '../utils/streamFilters';
 
 export const QUALITY_PRESETS = [
-  { id: 'auto', label: 'Auto (Original)', badge: 'Default' },
+  { id: 'auto', label: 'Auto (Original)', badge: 'Adaptive' },
   { id: '1080p', label: '1080p', badge: 'FHD' },
-  { id: '720p', label: '720p', badge: 'HD' },
+  { id: '720p', label: '720p', badge: 'Fast · Default' },
   { id: '480p', label: '480p', badge: 'SD' },
   { id: '360p', label: '360p', badge: 'Data Saver' },
   { id: '240p', label: '240p', badge: 'Low' },
   { id: '144p', label: '144p', badge: 'Ultra Low' },
 ] as const;
+
+function normalizeQualityPresetId(raw?: string | null): string {
+  const s = (raw || '').toLowerCase().trim();
+  if (!s || s.includes('720')) return '720p';
+  if (s === 'auto') return 'auto';
+  if (s.includes('1080')) return '1080p';
+  if (s.includes('480')) return '480p';
+  if (s.includes('360')) return '360p';
+  if (s.includes('240')) return '240p';
+  if (s.includes('144')) return '144p';
+  return '720p';
+}
 
 function cleanStreamTitle(label: string): string {
   return cleanStreamDisplayLabel(label, 'High Quality Stream');
@@ -420,15 +432,15 @@ function selectMostCompatibleSource(
       }
     }
 
-    // 1.5 Verified & PlavioHD priority bonus (PlavioHD always ranks #1 on top)
-    if (s.isVerified) {
+    // 1.5 Verified & PlavioHD priority bonus (never boost YouTube videos!)
+    if (s.isVerified && s.format !== 'youtube') {
       score += 600;
     }
     if (isPlavioHdSource(s)) {
       score += isServerRemuxUrl(s.url) ? 700 : 950;
     }
 
-    // 2. Browser playable format hierarchy (HLS > DASH > MP4 > embed > youtube)
+    // 2. Browser playable format hierarchy (HLS > DASH > MP4 > embed; YouTube strictly disqualified from auto-pick)
     if (s.format === 'hls' || url.includes('.m3u8')) {
       score += 300;
     } else if (s.format === 'dash' || url.includes('.mpd')) {
@@ -438,7 +450,7 @@ function selectMostCompatibleSource(
     } else if (s.format === 'embed') {
       score += 50;
     } else if (s.format === 'youtube') {
-      score += 10;
+      score -= 4000;
     }
 
     // 3. Direct HTTPS or same-origin proxy protocol (prefer instant CDN streams over slower P2P swarm startup, without excluding P2P fallbacks)
@@ -537,17 +549,20 @@ function selectBestPlayableSource(
   if (!allowHeavyFallback) {
     return null;
   }
+  const nonYtFallback = sourcesList.filter((s) => isNotFailed(s) && s.format !== 'youtube');
+  if (nonYtFallback.length === 0) {
+    return null;
+  }
   if (preferredSourceId) {
-    const exact = sourcesList.find((s) => s.id === preferredSourceId && isNotFailed(s));
+    const exact = nonYtFallback.find((s) => s.id === preferredSourceId);
     if (exact) return exact;
   }
   return (
-    selectMostCompatibleSource(sourcesList, failedSet, 'Hindi', true, failedUrlsSet) ||
-    selectMostCompatibleSource(sourcesList, failedSet, 'Hindi', false, failedUrlsSet) ||
-    selectMostCompatibleSource(sourcesList, failedSet, undefined, true, failedUrlsSet) ||
-    selectMostCompatibleSource(sourcesList, failedSet, undefined, false, failedUrlsSet) ||
-    sourcesList.find(isNotFailed) ||
-    sourcesList[0] ||
+    selectMostCompatibleSource(nonYtFallback, failedSet, 'Hindi', true, failedUrlsSet) ||
+    selectMostCompatibleSource(nonYtFallback, failedSet, 'Hindi', false, failedUrlsSet) ||
+    selectMostCompatibleSource(nonYtFallback, failedSet, undefined, true, failedUrlsSet) ||
+    selectMostCompatibleSource(nonYtFallback, failedSet, undefined, false, failedUrlsSet) ||
+    nonYtFallback[0] ||
     null
   );
 }
@@ -1043,7 +1058,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
   const [drawerTypeFilter, setDrawerTypeFilter] = useState<SourceTypeFilter>('all');
   const [drawerLanguageFilter, setDrawerLanguageFilter] = useState<string>('All');
   const [drawerQualityFilter, setDrawerQualityFilter] = useState<QualityFilter>('all');
-  const [selectedQualityOption, setSelectedQualityOption] = useState<string>('auto');
+  const [selectedQualityOption, setSelectedQualityOption] = useState<string>(() =>
+    normalizeQualityPresetId(storageService.getPreferredQuality())
+  );
 
   const sourcesRef = useRef<StreamSource[]>([]);
   useEffect(() => {
@@ -1777,7 +1794,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     setLiveSwitchToast(null);
     qualityBaseSourceRef.current = null;
     pendingQualityFallbackRef.current = null;
-    setSelectedQualityOption('auto');
+    setSelectedQualityOption(normalizeQualityPresetId(storageService.getPreferredQuality()));
     capturedProviderUsedRef.current = false;
     capturedSourceUrlRef.current = '';
     activeSourceRef.current = null;
@@ -2395,7 +2412,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       if (now - lastResumeAttemptAtRef.current < 300) {
         return false;
       }
-      if (resumeSeekAttemptsRef.current >= 10) {
+      if (resumeSeekAttemptsRef.current >= 30) {
+        if (video.seeking || video.readyState < 2) {
+          return false;
+        }
         pendingResumeTargetRef.current = 0;
         return false;
       }
@@ -2846,9 +2866,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         if (failedCanonical) {
           failedUrlsRef.current.add(failedCanonical);
         }
-        const pool = isBengaliSession
-          ? sourcesRef.current.filter((s) => s.format !== 'youtube')
-          : sourcesRef.current;
+        const pool = sourcesRef.current.filter((s) => s.format !== 'youtube');
         const maxAttempts = Math.min(24, Math.max(1, pool.length));
         if (failedSourceIdsRef.current.size < maxAttempts && pool.length > 0) {
           const untriedDirect = pool.filter((s) => {
@@ -3577,6 +3595,32 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
           }))
           .reverse();
         setHlsLevels(levels);
+        const prefQualId = normalizeQualityPresetId(storageService.getPreferredQuality());
+        if (prefQualId !== 'auto' && levels.length > 1) {
+          const matchedLevel = levels.find((l) => l.label.toLowerCase() === prefQualId);
+          if (matchedLevel) {
+            hls.currentLevel = matchedLevel.index;
+            hls.nextLevel = matchedLevel.index;
+            hls.loadLevel = matchedLevel.index;
+            setSelectedHlsLevel(matchedLevel.index);
+            setSelectedQualityOption(prefQualId);
+          } else {
+            const prefHeight = parseInt(prefQualId, 10);
+            const closest = Number.isFinite(prefHeight)
+              ? levels
+                  .map((l) => ({ ...l, h: parseInt(l.label, 10) || 0 }))
+                  .filter((l) => l.h > 0 && l.h <= prefHeight)
+                  .sort((a, b) => b.h - a.h)[0]
+              : undefined;
+            if (closest) {
+              hls.currentLevel = closest.index;
+              hls.nextLevel = closest.index;
+              hls.loadLevel = closest.index;
+              setSelectedHlsLevel(closest.index);
+              setSelectedQualityOption(`${closest.h}p`);
+            }
+          }
+        }
         syncHlsAudioTracks();
         handleLoadedMetadata();
       });
@@ -4175,21 +4219,26 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         const cur = getAbsolutePlaybackPosition();
         if (cur > 3) {
           resumePositionRef.current = cur;
-          pendingResumeTargetRef.current = cur;
         }
         if (hlsRef.current) {
           try {
-            hlsRef.current.startLoad();
+            hlsRef.current.startLoad(cur > 3 ? cur : undefined);
           } catch {}
         } else if (dashRef.current) {
           try {
             void video.play().catch(() => {});
           } catch {}
+        } else if (isServerRemuxUrl(activeSource?.url) && activeSource) {
+          // Always re-anchor remux stream with updated ?ss=<cur> so it never restarts from 0:00 or stale ss
+          setActiveSource(prepareSourceWithResume(activeSource, cur));
         } else if (video.src) {
-          try {
-            video.load();
-            void video.play().catch(() => {});
-          } catch {}
+          // Never call video.load() directly mid-movie (it resets currentTime to 0 and skips initialMetaHandled).
+          // Trigger clean remount via reloadTick so loadedmetadata seeks right back to `cur`.
+          if (cur > 3) {
+            pendingResumeTargetRef.current = cur;
+            resumeSeekAttemptsRef.current = 0;
+          }
+          setReloadTick((t) => t + 1);
         }
         showPlayerToast('Resuming playback...', 1800);
         setIsBuffering(false);
@@ -4534,6 +4583,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
   const handleSelectQuality = (qualId: string) => {
     setSelectedQualityOption(qualId);
+    storageService.setPreferredQuality(qualId === 'auto' ? 'Auto' : qualId);
     setOpenMenu('none');
 
     if (!activeSource) return;
@@ -4571,9 +4621,44 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       setStreamError(null);
       setIsBuffering(true);
       setActiveSource(prepared);
+      showPlayerToast('Quality: Auto (Original)', 2200);
       return;
     }
 
+    // 1. Prefer instant switch to another direct non-P2P mirror matching the requested quality
+    const currentAudioNorm = (activeSource.audioLanguage || '').toLowerCase().trim();
+    const matchesRequestedQual = (s: StreamSource) => {
+      const hay = `${s.quality || ''} ${s.label || ''} ${s.url || ''}`.toLowerCase();
+      return hay.includes(qualId.toLowerCase());
+    };
+    const directMirrors = sourcesRef.current.filter(
+      (s) =>
+        s.id !== activeSource.id &&
+        s.format !== 'embed' &&
+        s.format !== 'youtube' &&
+        !s.url.includes('/api/torrent/stream') &&
+        !s.url.includes('infoHash=') &&
+        matchesRequestedQual(s)
+    );
+    const mirrorMatch =
+      (currentAudioNorm
+        ? directMirrors.find((s) => (s.audioLanguage || '').toLowerCase().trim() === currentAudioNorm)
+        : undefined) || directMirrors[0];
+
+    if (mirrorMatch) {
+      pendingQualityFallbackRef.current = null;
+      qualityBaseSourceRef.current = null;
+      const prepared = prepareSourceWithResume(mirrorMatch, curPos);
+      setStreamError(null);
+      setIsBuffering(true);
+      setActiveSource(prepared);
+      showPlayerToast(`Switched to ${qualId.toUpperCase()}`, 2200);
+      return;
+    }
+
+    // 2. Otherwise transcode via server proxy while preserving the active audio language
+    const activeLang = (activeSource.audioLanguage || '').trim();
+    const shouldPassLang = Boolean(activeLang && !/^(original|multi|dual)$/i.test(activeLang));
     let targetUrl = base.url;
     if (!targetUrl.includes('/api/stream-proxy') && !targetUrl.includes('/api/torrent/stream')) {
       targetUrl = `/api/stream-proxy?url=${encodeURIComponent(targetUrl)}&remux=1&quality=${qualId}`;
@@ -4589,6 +4674,17 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         targetUrl = `${targetUrl}${sep}quality=${qualId}`;
       }
     }
+    if (shouldPassLang) {
+      if (/[?&]lang=/.test(targetUrl)) {
+        targetUrl = targetUrl.replace(/([?&]lang=)[^&]*/, `$1${encodeURIComponent(activeLang)}`);
+      } else {
+        const sep = targetUrl.includes('?') ? '&' : '?';
+        targetUrl = `${targetUrl}${sep}lang=${encodeURIComponent(activeLang)}`;
+      }
+    }
+    // Append cache-buster so <video> always reloads immediately on quality change
+    const qtSep = targetUrl.includes('?') ? '&' : '?';
+    targetUrl = `${targetUrl.replace(/([?&])qt=\d+(?=&|$)/g, '$1').replace(/[?&]$/, '')}${qtSep}qt=${Date.now()}`;
 
     if (targetUrl.includes('/api/torrent/stream')) {
       try {
@@ -4621,12 +4717,22 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     setStreamError(null);
     setIsBuffering(true);
     setActiveSource(prepared);
+    showPlayerToast(`Switching to ${qualId.toUpperCase()}...`, 2400);
   };
 
   const selectQualityLevel = (levelIndex: number) => {
     setSelectedHlsLevel(levelIndex);
+    const chosenLabel =
+      levelIndex === -1
+        ? 'Auto'
+        : hlsLevels.find((l) => l.index === levelIndex)?.label || '720p';
+    storageService.setPreferredQuality(chosenLabel);
+    setSelectedQualityOption(levelIndex === -1 ? 'auto' : normalizeQualityPresetId(chosenLabel));
     if (hlsRef.current) {
+      hlsRef.current.nextLevel = levelIndex;
+      hlsRef.current.loadLevel = levelIndex;
       hlsRef.current.currentLevel = levelIndex;
+      showPlayerToast(levelIndex === -1 ? 'Quality: Auto (Adaptive)' : `Quality: ${chosenLabel}`, 2000);
     } else if (dashRef.current) {
       try {
         dashRef.current.updateSettings({
@@ -4641,6 +4747,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         if (levelIndex >= 0) {
           dashRef.current.setRepresentationForTypeByIndex('video', levelIndex, true);
         }
+        showPlayerToast(levelIndex === -1 ? 'Quality: Auto (Adaptive)' : `Quality: ${chosenLabel}`, 2000);
       } catch {}
     }
     setOpenMenu('none');
@@ -5196,11 +5303,16 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 const cur = getAbsolutePlaybackPosition();
                 if (cur > 3) {
                   resumePositionRef.current = cur;
-                  pendingResumeTargetRef.current = cur;
                 }
                 setIsBuffering(true);
                 showPlayerToast('Connection dropped · Reconnecting stream...', 2000);
-                setReloadTick((t) => t + 1);
+                if (activeSource && isServerRemuxUrl(activeSource.url)) {
+                  setActiveSource(prepareSourceWithResume(activeSource, cur));
+                } else {
+                  pendingResumeTargetRef.current = cur;
+                  resumeSeekAttemptsRef.current = 0;
+                  setReloadTick((t) => t + 1);
+                }
                 return;
               }
 
@@ -5342,6 +5454,18 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 } else {
                   resumePositionRef.current = computedCurrent;
                 }
+              } else if (
+                !isLive &&
+                !pendingUser &&
+                resumePositionRef.current > 15 &&
+                computedCurrent < 3 &&
+                rawTime < 3
+              ) {
+                // Unexpected jump back to 0:00 mid-movie without a user seek — restore saved timestamp immediately
+                pendingResumeTargetRef.current = resumePositionRef.current;
+                resumeSeekAttemptsRef.current = 0;
+                tryApplyResumeSeek(video);
+                return;
               } else {
                 resumePositionRef.current = computedCurrent;
               }
@@ -5796,7 +5920,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 type="button"
                 onClick={handleClose}
                 aria-label="Close player"
-                className="ui-tactile h-11 w-11 flex items-center justify-center rounded-2xl bg-black/55 hover:bg-white/20 border border-white/20 text-white shadow-[0_8px_20px_rgba(0,0,0,0.45)] shrink-0"
+                className="rust-glass-orb h-11 w-11 flex items-center justify-center rounded-2xl text-white shrink-0"
               >
                 <ArrowLeft className="h-5 w-5" />
               </button>
@@ -5843,7 +5967,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                   type="button"
                   onClick={() => setVideoFit((prev) => (prev === 'contain' ? 'cover' : 'contain'))}
                   aria-label="Toggle video fit"
-                  className="ui-tactile h-10 px-3 rounded-xl bg-black/55 hover:bg-white/20 border border-white/20 text-xs font-medium text-white inline-flex items-center gap-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
+                  className="rust-glass-pill h-10 px-3 rounded-xl text-xs font-medium text-white inline-flex items-center gap-1.5"
                 >
                   <Maximize2 className="h-4 w-4" />
                   <span className="hidden sm:inline">{videoFit === 'cover' ? 'Fill' : 'Fit'}</span>
@@ -5853,10 +5977,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     type="button"
                     onClick={() => setOpenMenu(openMenu === 'sources' ? 'none' : 'sources')}
                     aria-label="Open stream sources"
-                    className={`ui-tactile h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border ${
+                    className={`h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
                       openMenu === 'sources'
-                        ? 'text-white border-transparent shadow-lg'
-                        : 'bg-black/55 hover:bg-white/20 border-white/20 text-white shadow-[0_8px_20px_rgba(0,0,0,0.45)]'
+                        ? 'text-white border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                        : 'rust-glass-pill text-white'
                     }`}
                     style={openMenu === 'sources' ? { backgroundColor: accent.hex } : undefined}
                   >
@@ -5887,10 +6011,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 setOpenMenu('none');
               }}
               aria-label={isLocked ? 'Unlock controls' : 'Lock controls'}
-              className={`ui-tactile h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border ${
+              className={`h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
                 isLocked
-                  ? 'text-white border-transparent shadow-lg'
-                  : 'bg-black/55 hover:bg-white/20 border-white/20 text-white shadow-[0_8px_20px_rgba(0,0,0,0.45)]'
+                  ? 'text-white border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                  : 'rust-glass-pill text-white'
               }`}
               style={isLocked ? { backgroundColor: accent.hex } : undefined}
             >
@@ -5908,7 +6032,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 type="button"
                 onClick={() => switchLiveChannel(-1)}
                 aria-label="Previous live channel"
-                className="ui-tactile h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full bg-black/55 hover:bg-white/20 border border-white/20 text-white shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+                className="rust-glass-orb h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full text-white"
               >
                 <SkipBack className="h-5 w-5" />
                 <span className="text-[10px] font-mono-tabular font-semibold mt-0.5">Prev</span>
@@ -5918,7 +6042,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 type="button"
                 onClick={() => seekBy(-10)}
                 aria-label="Rewind 10 seconds"
-                className="ui-tactile h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full bg-black/55 hover:bg-white/20 border border-white/20 text-white shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+                className="rust-glass-orb h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full text-white"
               >
                 <RotateCcw className="h-5 w-5" />
                 <span className="text-[10px] font-mono-tabular font-semibold mt-0.5">10s</span>
@@ -5929,16 +6053,16 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               type="button"
               onClick={togglePlayPause}
               aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="ui-tactile h-[74px] w-[74px] sm:h-[84px] sm:w-[84px] flex items-center justify-center rounded-full border-2 border-white/30 text-white hover:scale-105"
+              className="ui-tactile h-[76px] w-[76px] sm:h-[86px] sm:w-[86px] flex items-center justify-center rounded-full border border-white/50 text-white hover:scale-105 backdrop-blur-xl"
               style={{
-                background: `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.22) 0%, ${accent.hex} 62%, ${accent.hex} 100%)`,
-                boxShadow: `0 0 42px rgba(${accent.glowRgb}, 0.55), inset 0 1px 1px rgba(255,255,255,0.45)`,
+                background: `radial-gradient(circle at 30% 24%, rgba(255,255,255,0.42) 0%, ${accent.hex}D9 52%, ${accent.hex}F2 100%)`,
+                boxShadow: `0 0 46px rgba(${accent.glowRgb}, 0.52), inset 0 1.5px 1px rgba(255,255,255,0.72), inset 0 -2px 6px rgba(0,0,0,0.28)`,
               }}
             >
               {isPlaying ? (
-                <Pause className="h-8 w-8 sm:h-9 sm:w-9 fill-current" />
+                <Pause className="h-8 w-8 sm:h-9 sm:w-9 fill-current drop-shadow-sm" />
               ) : (
-                <Play className="h-8 w-8 sm:h-9 sm:w-9 fill-current ml-1" />
+                <Play className="h-8 w-8 sm:h-9 sm:w-9 fill-current ml-1 drop-shadow-sm" />
               )}
             </button>
 
@@ -5947,7 +6071,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 type="button"
                 onClick={() => switchLiveChannel(1)}
                 aria-label="Next live channel"
-                className="ui-tactile h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full bg-black/55 hover:bg-white/20 border border-white/20 text-white shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+                className="rust-glass-orb h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full text-white"
               >
                 <SkipForward className="h-5 w-5" />
                 <span className="text-[10px] font-mono-tabular font-semibold mt-0.5">Next</span>
@@ -5957,7 +6081,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 type="button"
                 onClick={() => seekBy(10)}
                 aria-label="Forward 10 seconds"
-                className="ui-tactile h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full bg-black/55 hover:bg-white/20 border border-white/20 text-white shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+                className="rust-glass-orb h-14 w-14 sm:h-16 sm:w-16 flex flex-col items-center justify-center rounded-full text-white"
               >
                 <RotateCw className="h-5 w-5" />
                 <span className="text-[10px] font-mono-tabular font-semibold mt-0.5">10s</span>
@@ -5979,7 +6103,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 <div className="group relative flex-1 flex items-center h-7">
                   {seekPreviewTime !== null && (
                     <div
-                      className="pointer-events-none absolute -top-9 -translate-x-1/2 px-2.5 py-1 rounded-lg bg-[#0E121C]/95 border border-white/20 text-[11px] font-mono-tabular font-bold text-white shadow-xl whitespace-nowrap"
+                      className="rust-glass-menu pointer-events-none absolute -top-9 -translate-x-1/2 px-2.5 py-1 rounded-lg text-[11px] font-mono-tabular font-bold text-white whitespace-nowrap"
                       style={{
                         left: `${Math.min(92, Math.max(8, progressPct))}%`,
                       }}
@@ -6119,7 +6243,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                   type="button"
                   onClick={toggleMute}
                   aria-label={isMuted ? 'Unmute' : 'Mute'}
-                  className="ui-tactile h-10 w-10 flex items-center justify-center rounded-xl bg-black/55 hover:bg-white/[0.18] border border-white/[0.16] text-white"
+                  className="rust-glass-pill h-10 w-10 flex items-center justify-center rounded-xl text-white"
                 >
                   {isMuted || volume === 0 ? (
                     <VolumeX className="h-4.5 w-4.5" />
@@ -6156,10 +6280,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     onClick={() =>
                       setOpenMenu(openMenu === 'speed' ? 'none' : 'speed')
                     }
-                    className={`ui-tactile h-10 px-3 rounded-xl border text-xs font-mono-tabular font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`h-10 px-3 rounded-xl text-xs font-mono-tabular font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       openMenu === 'speed'
-                        ? 'text-white border-transparent shadow-lg'
-                        : 'bg-black/55 hover:bg-white/[0.18] border-white/[0.16] text-white'
+                        ? 'text-white border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                        : 'rust-glass-pill text-white'
                     }`}
                     style={openMenu === 'speed' ? { backgroundColor: accent.hex } : undefined}
                   >
@@ -6174,10 +6298,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     onClick={() =>
                       setOpenMenu(openMenu === 'language' ? 'none' : 'language')
                     }
-                    className={`ui-tactile h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       openMenu === 'language'
-                        ? 'text-white border-transparent shadow-lg'
-                        : 'bg-black/55 hover:bg-white/[0.18] border-white/[0.16] text-white'
+                        ? 'text-white border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                        : 'rust-glass-pill text-white'
                     }`}
                     style={openMenu === 'language' ? { backgroundColor: accent.hex } : undefined}
                   >
@@ -6192,10 +6316,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     onClick={() =>
                       setOpenMenu(openMenu === 'subtitles' ? 'none' : 'subtitles')
                     }
-                    className={`ui-tactile h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeSubtitleId !== 'off'
-                        ? 'bg-[#3B82F6] border-transparent text-white shadow-lg'
-                        : 'bg-black/55 hover:bg-white/[0.18] border-white/[0.16] text-white'
+                        ? 'bg-[#3B82F6] border border-white/45 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                        : 'rust-glass-pill text-white'
                     }`}
                   >
                     <Captions className="h-4 w-4" />
@@ -6209,10 +6333,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     onClick={() =>
                       setOpenMenu(openMenu === 'feeds' ? 'none' : 'feeds')
                     }
-                    className={`ui-tactile h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       openMenu === 'feeds'
-                        ? 'text-white border-transparent shadow-lg'
-                        : 'bg-black/55 hover:bg-white/[0.18] border-white/[0.16] text-white'
+                        ? 'text-white border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                        : 'rust-glass-pill text-white'
                     }`}
                     style={openMenu === 'feeds' ? { backgroundColor: accent.hex } : undefined}
                   >
@@ -6227,10 +6351,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                     onClick={() =>
                       setOpenMenu(openMenu === 'sources' ? 'none' : 'sources')
                     }
-                    className={`ui-tactile h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       openMenu === 'sources'
-                        ? 'text-white border-transparent shadow-lg'
-                        : 'bg-black/55 hover:bg-white/[0.18] border-white/[0.16] text-white'
+                        ? 'text-white border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                        : 'rust-glass-pill text-white'
                     }`}
                     style={openMenu === 'sources' ? { backgroundColor: accent.hex } : undefined}
                   >
@@ -6257,10 +6381,10 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                   onClick={() =>
                     setOpenMenu(openMenu === 'quality' ? 'none' : 'quality')
                   }
-                  className={`ui-tactile h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  className={`h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     openMenu === 'quality'
-                      ? 'text-white border-transparent shadow-lg'
-                      : 'bg-black/55 hover:bg-white/[0.18] border-white/[0.16] text-white'
+                      ? 'text-white border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_rgba(0,0,0,0.5)]'
+                      : 'rust-glass-pill text-white'
                   }`}
                   style={openMenu === 'quality' ? { backgroundColor: accent.hex } : undefined}
                 >
@@ -6328,7 +6452,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                           }
                           aria-label="Download with Android DownloadManager"
                           title="Download with Android DownloadManager"
-                          className="ui-tactile h-10 w-10 flex items-center justify-center rounded-xl bg-black/55 hover:bg-white/[0.18] border border-white/[0.16] text-white shrink-0"
+                          className="rust-glass-pill h-10 w-10 flex items-center justify-center rounded-xl text-white shrink-0"
                         >
                           <Download className="h-4 w-4" />
                         </button>
@@ -6339,7 +6463,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                         onClick={() => void nativeAndroidBridge.enterPictureInPicture()}
                         aria-label="Picture in Picture"
                         title="Picture in Picture"
-                        className="ui-tactile h-10 w-10 flex items-center justify-center rounded-xl bg-black/55 hover:bg-white/[0.18] border border-white/[0.16] text-white shrink-0"
+                        className="rust-glass-pill h-10 w-10 flex items-center justify-center rounded-xl text-white shrink-0"
                       >
                         <PictureInPicture2 className="h-4 w-4" />
                       </button>
@@ -6350,7 +6474,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                   type="button"
                   onClick={() => void toggleFullscreen()}
                   aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                  className="ui-tactile h-10 w-10 flex items-center justify-center rounded-xl bg-black/55 hover:bg-white/[0.18] border border-white/[0.16] text-white shrink-0"
+                  className="rust-glass-pill h-10 w-10 flex items-center justify-center rounded-xl text-white shrink-0"
                 >
                   {isFullscreen ? (
                     <Minimize className="h-4 w-4" />
@@ -6362,7 +6486,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
               {/* Bounded Frosted Popover Menus */}
               {openMenu === 'feeds' && isLive && liveFeedsList.length > 1 && (
-                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-72 max-w-[calc(100vw-2rem)] rounded-2xl liquid-glass-strong p-2 space-y-1 shadow-2xl z-40 max-h-80 overflow-y-auto touch-auto">
+                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-72 max-w-[calc(100vw-2rem)] rounded-2xl rust-glass-menu p-2 space-y-1 shadow-2xl z-40 max-h-80 overflow-y-auto touch-auto">
                   <p className="px-3 py-1.5 text-xs font-semibold text-slate-300 border-b border-white/10">
                     Live Feeds ({liveFeedsList.length})
                   </p>
@@ -6403,7 +6527,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               )}
 
               {openMenu === 'language' && (
-                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-72 max-w-[calc(100vw-2rem)] rounded-2xl liquid-glass-strong p-2 space-y-1 shadow-2xl z-40 max-h-80 overflow-y-auto touch-auto">
+                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-72 max-w-[calc(100vw-2rem)] rounded-2xl rust-glass-menu p-2 space-y-1 shadow-2xl z-40 max-h-80 overflow-y-auto touch-auto">
                   <p className="px-3 py-1.5 text-xs font-semibold text-slate-300 border-b border-white/10">
                     Audio Language
                   </p>
@@ -6427,7 +6551,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               )}
 
               {openMenu === 'speed' && (
-                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-44 max-w-[calc(100vw-2rem)] rounded-2xl liquid-glass-strong p-2 space-y-1 shadow-2xl z-40 touch-auto">
+                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-44 max-w-[calc(100vw-2rem)] rounded-2xl rust-glass-menu p-2 space-y-1 shadow-2xl z-40 touch-auto">
                   <p className="px-3 py-1.5 text-xs font-semibold text-slate-300 border-b border-white/10">
                     Playback Speed
                   </p>
@@ -6457,7 +6581,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               )}
 
               {openMenu === 'subtitles' && (
-                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-60 max-w-[calc(100vw-2rem)] rounded-2xl liquid-glass-strong p-2 space-y-1 max-h-72 overflow-y-auto shadow-2xl z-40 touch-auto">
+                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-60 max-w-[calc(100vw-2rem)] rounded-2xl rust-glass-menu p-2 space-y-1 max-h-72 overflow-y-auto shadow-2xl z-40 touch-auto">
                   <p className="px-3 py-1.5 text-xs font-semibold text-slate-300 border-b border-white/10">
                     Subtitles
                   </p>
@@ -6508,7 +6632,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               )}
 
               {openMenu === 'quality' && (
-                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-72 max-w-[calc(100vw-2rem)] rounded-2xl liquid-glass-strong p-2 space-y-1 max-h-80 overflow-y-auto touch-auto shadow-2xl z-40">
+                <div className="ui-pop player-interactive absolute right-0 bottom-12 w-72 max-w-[calc(100vw-2rem)] rounded-2xl rust-glass-menu p-2 space-y-1 max-h-80 overflow-y-auto touch-auto shadow-2xl z-40">
                   <div className="px-3 py-1.5 border-b border-white/10 flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-300">
                       Video Quality

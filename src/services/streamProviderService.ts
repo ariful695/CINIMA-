@@ -514,19 +514,22 @@ function matchesEpisodeFilter(
 }
 
 function getQualityMatchDelta(qualityStr: string, preferredQuality: string): number {
-  const pref = (preferredQuality || 'Auto').toLowerCase().trim();
+  const pref = (preferredQuality || '720p').toLowerCase().trim();
   const q = (qualityStr || '').toLowerCase();
-  if (!pref || pref === 'auto') {
-    if (q.includes('1080') || q.includes('fhd')) return -1.5;
-    if (q.includes('720') || q === 'hd') return -0.8;
-    if (q.includes('2160') || q.includes('4k')) return -0.4;
+  // Always prioritize fast 720p HD when Auto or 720p is preferred
+  if (!pref || pref === 'auto' || pref.includes('720')) {
+    if (q.includes('720')) return -4.2;
+    if (q === 'hd') return -2.2;
+    if (q.includes('1080') || q.includes('fhd')) return -1.2;
+    if (q.includes('480')) return -0.8;
+    if (q.includes('2160') || q.includes('4k')) return 0.8;
     return 0;
   }
-  if ((pref.includes('4k') || pref.includes('2160')) && (q.includes('4k') || q.includes('2160'))) return -4.0;
-  if (pref.includes('1080') && q.includes('1080')) return -4.0;
-  if (pref.includes('720') && q.includes('720')) return -4.0;
-  if (pref.includes('480') && q.includes('480')) return -4.0;
-  if (pref.includes('360') && q.includes('360')) return -4.0;
+  if ((pref.includes('4k') || pref.includes('2160')) && (q.includes('4k') || q.includes('2160'))) return -4.2;
+  if (pref.includes('1080') && q.includes('1080')) return -4.2;
+  if (pref.includes('480') && q.includes('480')) return -4.2;
+  if (pref.includes('360') && q.includes('360')) return -4.2;
+  if (q.includes('720')) return -1.0;
   return 0.6;
 }
 
@@ -535,12 +538,13 @@ function rankSource(
   preferredRegex: RegExp | null,
   originalRegex: RegExp,
   mediaType?: MediaType,
-  preferredQuality = 'Auto'
+  preferredQuality = '720p'
 ): number {
-  if (s.format === 'youtube' && !s.isFullEpisode) return 50;
-  if (s.format === 'youtube' && s.isFullEpisode) return 1.5;
+  if (s.format === 'youtube' && !s.isFullEpisode) return 80;
+  if (s.format === 'youtube' && s.isFullEpisode) return 35;
   if (s.format === 'embed') return 20;
   const meta = `${s.audioLanguage || ''} ${s.label} ${s.note || ''}`;
+  const audioOnly = `${s.audioLanguage || ''} ${s.label || ''}`;
   const isP2P = s.url.includes('/api/torrent/stream');
   const isRemux = s.url.includes('remux=1');
   const isDirectInstant = !isP2P && !isRemux && s.isDirectPlayable !== false;
@@ -562,20 +566,24 @@ function rankSource(
     score -= 2.4;
   }
 
-  const isStrictHindi =
-    /(?<![a-z0-9])(hindi|hin)(?![a-z0-9])|🇮🇳|desiflix|desicinemas|hdhub|4khdhub|hindmoviez|vegamovies|moviesdrive|moviesmod|multimovies|bollywood|plavio|cncverse|playimdb|animesalt|toonstream|puretoons|animelok|animedekho/i.test(meta);
-  if (isStrictHindi) {
-    score -= isP2P ? 6.0 : 15.0;
-  } else if (preferredRegex && preferredRegex.test(meta)) {
-    score -= 2.0;
-  } else if (/(dual|multi)|\+/i.test(meta)) {
+  // Only detect Hindi from actual audio language / title tags — never blindly assume a provider's stream is Hindi!
+  const hasExplicitHindi =
+    /(?<![a-z0-9])(hindi|hin|bollywood|hindustani)(?![a-z0-9])|🇮🇳/i.test(audioOnly);
+  const matchesUserPref = Boolean(preferredRegex && preferredRegex.test(audioOnly));
+  if (matchesUserPref) {
+    score -= isP2P ? 7.0 : 16.0;
+  } else if (hasExplicitHindi && !preferredRegex) {
+    score -= isP2P ? 6.0 : 14.0;
+  } else if (hasExplicitHindi) {
+    score -= 4.0;
+  } else if (/(dual|multi)|\+/i.test(audioOnly)) {
     score -= 1.0;
-  } else if (originalRegex.test(meta)) {
+  } else if (originalRegex.test(audioOnly)) {
     score += 0.2;
-  } else if (/(english|eng)/i.test(meta)) {
+  } else if (/(english|eng)/i.test(audioOnly)) {
     score += 0.6;
-  } else if (/(bengali|tamil|telugu|malayalam|french|russian|spanish|german)/i.test(meta)) {
-    score += 3.0;
+  } else if (/(bengali|tamil|telugu|malayalam|kannada|french|russian|spanish|german)/i.test(audioOnly)) {
+    score += 3.5;
   } else {
     score += 1.0;
   }
@@ -888,8 +896,13 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
               .then((r) => (r.ok ? r.json() : null))
               .then((ytData) => {
                 if (Array.isArray(ytData?.sources) && ytData.sources.length > 0) {
-                  officialEpisodeSources = ytData.sources;
-                  emitProgress();
+                  const verifiedOnly = (ytData.sources as StreamSource[]).filter(
+                    (s) => Boolean(s?.isVerified)
+                  );
+                  if (verifiedOnly.length > 0) {
+                    officialEpisodeSources = verifiedOnly;
+                    emitProgress();
+                  }
                 }
               })
               .catch(() => {});
@@ -913,14 +926,8 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
     const finalResult = buildSnapshot();
 
     if (finalResult.sources.length === 0) {
-      if (isBengaliCandidate || isCustomBengaliOnly) {
-        return finalResult;
-      }
-      const trailerSources = await resolveTmdbTrailers(params);
-      return {
-        sources: mergeResults([trailerSources], params, episodeMapping),
-        subtitles: finalResult.subtitles,
-      };
+      // Never auto-play a YouTube trailer when no real movie/series streams were found
+      return finalResult;
     }
 
     return finalResult;

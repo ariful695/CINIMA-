@@ -144,7 +144,9 @@ internal object MetrolistAutoplayClient {
                         resolvedSeedVideoId = seedVideoId,
                         excludeIds = excludeIds,
                     )
-                    val combined = (firstPage.tracks + automixPage.tracks).distinctBy { it.id }
+                    val combined = (firstPage.tracks + automixPage.tracks)
+                        .distinctBy { it.id }
+                        .distinctBy { normalizeSongKey(it.title, it.artist).ifBlank { it.id } }
                     return NextMixPage(
                         tracks = combined,
                         continuation = automixPage.continuation ?: firstPage.continuation,
@@ -241,17 +243,17 @@ internal object MetrolistAutoplayClient {
         excludeIds: Set<String>,
     ): NextMixPage {
         val renderers = collectObjects(root, "playlistPanelVideoRenderer")
-        val seedTitleKey = normalizeTitleKey(seedTrack.title)
-        val seenTitleKeys = HashSet<String>().apply {
-            if (seedTitleKey.isNotBlank()) add(seedTitleKey)
+        val seedSongKey = normalizeSongKey(seedTrack.title, seedTrack.artist)
+        val seenSongKeys = HashSet<String>().apply {
+            if (seedSongKey.isNotBlank()) add(seedSongKey)
         }
         val parsed = LinkedHashMap<String, MusicTrack>()
 
         for (renderer in renderers) {
             val track = parsePanelVideoRenderer(renderer) ?: continue
             if (track.id == seedTrack.id || track.id == resolvedSeedVideoId || track.id in excludeIds) continue
-            val tKey = normalizeTitleKey(track.title)
-            if (tKey.isNotBlank() && !seenTitleKeys.add(tKey)) continue
+            val sKey = normalizeSongKey(track.title, track.artist)
+            if (sKey.isNotBlank() && !seenSongKeys.add(sKey)) continue
             parsed.putIfAbsent(track.id, track)
         }
 
@@ -392,10 +394,35 @@ internal object MetrolistAutoplayClient {
 
     private fun normalizeTitleKey(raw: String): String =
         raw.trim()
-            .replace(Regex("""\s*[\(\[]\s*(?:feat\.?|ft\.?|with)\s+[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[-–—]\s*(?:remaster(?:ed)?|radio edit|single version|live version|acoustic version)$""", RegexOption.IGNORE_CASE), "")
+            .replace(
+                Regex(
+                    """\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?|visualizer|mv)|lyric(?:s)?\s*(?:video)?|full\s*(?:song|video|audio)|hd|4k|8k|remaster(?:ed)?|feat\.?|ft\.?|with|from\s+["']?[^)\]]*)[^)\]]*[\)\]]""",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
+            .replace(
+                Regex(
+                    """\s*[-–—|]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?)|lyric(?:s)?\s*video|full\s*(?:song|video|audio)|from\s+.+|remaster(?:ed)?|radio\s*edit|single\s*version|live\s*version|acoustic\s*version).*$""",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
+            .replace(Regex("""\s+(?:feat\.?|ft\.?)\s+.+$""", RegexOption.IGNORE_CASE), "")
             .lowercase(Locale.ROOT)
             .replace(Regex("""[^a-z0-9]"""), "")
+
+    internal fun normalizeSongKey(title: String, artist: String): String {
+        val cleanTitle = normalizeTitleKey(title)
+        if (cleanTitle.isBlank()) return ""
+        val primaryArtist = artist
+            .split(Regex("""[,&|/]|feat\.?|ft\.?""", RegexOption.IGNORE_CASE))
+            .firstOrNull()
+            .orEmpty()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""[^a-z0-9]"""), "")
+        return "$cleanTitle::$primaryArtist"
+    }
 
     private fun text(obj: JSONObject?): String {
         if (obj == null) return ""

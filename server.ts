@@ -2810,10 +2810,10 @@ async function pipeStreamThroughFfmpegRemux(
       const r = await fetch(inputSource, {
         headers: {
           ...mergedHeaders,
-          Range: wantsSpecificMultiLang ? 'bytes=0-327679' : 'bytes=0-1023',
+          Range: wantsSpecificMultiLang ? 'bytes=0-524287' : 'bytes=0-1023',
         },
         redirect: 'follow',
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(wantsSpecificMultiLang ? 2000 : 1500),
       });
       const ct = (r.headers.get('content-type') || '').toLowerCase();
       if (
@@ -2850,12 +2850,12 @@ async function pipeStreamThroughFfmpegRemux(
                 '-v', 'error',
                 '-show_entries', 'stream=index,codec_type,codec_name:stream_tags=language,title:format=duration',
                 '-of', 'json',
-                '-probesize', '600000',
-                '-analyzeduration', '600000',
+                '-probesize', '1000000',
+                '-analyzeduration', '1000000',
                 '-',
               ],
               buf,
-              1200
+              1500
             );
             if (probed) containerProbeCache.set(inputSource, probed);
           }
@@ -2959,16 +2959,17 @@ async function pipeStreamThroughFfmpegRemux(
 
       if (probed) {
         const audioIdx = selectAudioTrackIndex(probed, preferredLang);
-        args.push('-map', `0:${probed.videoIndex}`, '-map', `0:${audioIdx}`);
+        args.push('-map', `0:${probed.videoIndex}`, '-map', `0:${audioIdx}`, '-disposition:a:0', 'default');
       } else {
         args.push('-map', '0:V:0?');
         const langCodes = resolveFfmpegLangCodes(preferredLang);
         if (langCodes.length > 0) {
-          for (const code of langCodes.slice(0, 3)) {
-            args.push('-map', `0:m:language:${code}?`);
-          }
+          // Put requested language first as default a:0, with 0:a:0? fallback so untagged containers never become silent
+          args.push('-map', `0:m:language:${langCodes[0]}:0?`, '-map', '0:a:0?');
+          args.push('-disposition:a:0', 'default', '-disposition:a:1', '0');
+        } else {
+          args.push('-map', '0:a:0?', '-disposition:a:0', 'default');
         }
-        args.push('-map', '0:a:0?');
       }
 
       // Render-tuned libx264 presets: strict thread cap (-threads 2) prevents cgroup CPU stall & OOM on 512MB RAM
@@ -9883,7 +9884,7 @@ async function startServer() {
   const TRUSTED_YT_CHANNEL_REGEX =
     /\b(goldmines|shemaroo|ultra\s*movie|rajshri|venus|pen\s*movies|rkd\s*studios|aditya\s*movies|yrf|t-series|dharma|muse\s*asia|muse\s*india|ani-?one|crunchyroll|set\s*india|sony\s*aath|ssoftoons|green\s*gold|sab\s*tv|colors|zee|hungama|disney|pogo|cartoon\s*network)\b/i;
   const YT_REJECT_NOISE_REGEX =
-    /\b(trailer|teaser|official\s*promo|promo|reaction|review|explained|ending\s*explained|recap|shorts|#shorts|status|ringtone|jukebox|making\s*of|behind\s*the\s*scenes|blooper|bloopers|best\s*scenes|comedy\s*scenes|climax\s*scene|fight\s*scene|deleted\s*scene)\b/i;
+    /\b(trailer|teaser|official\s*promo|promo|reaction|review|explained|ending\s*explained|movie\s*explanation|story\s*in\s*hindi|recap|summary|analysis|breakdown|essay|walkthrough|gameplay|podcast|interview|soundtrack|ost|playlist|compilation|fan\s*made|fan\s*edit|ai\s*movie|concept|parody|spoof|cover|live\s*stream|shorts|#shorts|status|ringtone|jukebox|making\s*of|behind\s*the\s*scenes|blooper|bloopers|best\s*scenes|comedy\s*scenes|climax\s*scene|fight\s*scene|deleted\s*scene|dubbed\s*clip)\b/i;
 
   const parseYtDurationSeconds = (raw: string): number => {
     const clean = (raw || '').trim();
@@ -10081,17 +10082,14 @@ async function startServer() {
       );
       const otherEpMatchRegex = /\b(?:ep|episode)\s*[.#:-]?\s*(\d{1,4})\b/gi;
 
-      const currentUtcYear = new Date().getUTCFullYear();
-      const isNewOrFutureMovie = mediaType === 'movie' && reqYearNum !== null && reqYearNum >= currentUtcYear;
-
       const scored = merged
         .filter((cand) => {
           if (cand.durationSec < minSec || cand.durationSec > maxSec) return false;
           if (!allowNoiseQuery && YT_REJECT_NOISE_REGEX.test(cand.title)) return false;
 
-          // Block random untrusted fake fan-edit uploads (e.g. "Avengers Doomsday Full Movie 2026") on new/upcoming movies
+          // Always require trusted official YouTube channels for catalog movie/TV/anime streams so random user uploads never play
           const hayCheck = `${cand.title} ${cand.channel}`;
-          if (isNewOrFutureMovie && !TRUSTED_YT_CHANNEL_REGEX.test(hayCheck)) {
+          if (!TRUSTED_YT_CHANNEL_REGEX.test(hayCheck)) {
             return false;
           }
 
@@ -10146,17 +10144,13 @@ async function startServer() {
           const isTrusted = TRUSTED_YT_CHANNEL_REGEX.test(hay);
           const hasEpMatch = mediaType === 'tv' && epExactRegex.test(cand.title);
           const hasFullKeyword = /\b(full\s*(?:movie|episode|hd)|hindi\s*dubbed|official|muse\s*asia|goldmines)\b/i.test(hay);
-          let langLabel = 'English';
+          let langLabel = 'Original';
           if (/\b(bengali|bangla|sony\s*aath|ssoftoons)\b/i.test(hay)) {
             langLabel = 'Bengali';
           } else if (/\b(hindi|hin|goldmines|shemaroo|set\s*india|sab\s*tv|muse\s*india|bollywood|south\s*movie)\b/i.test(hay)) {
             langLabel = 'Hindi';
           } else if (/\b(muse\s*asia|ani-?one|sub|english\s*sub)\b/i.test(hay)) {
             langLabel = 'English';
-          } else if (langParam === 'hi') {
-            langLabel = 'Hindi';
-          } else if (langParam === 'bn') {
-            langLabel = 'Bengali';
           }
 
           let score = 0;
@@ -10185,7 +10179,7 @@ async function startServer() {
         url: `https://www.youtube-nocookie.com/embed/${cand.videoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3`,
         watchUrl: `https://www.youtube.com/watch?v=${cand.videoId}`,
         format: 'youtube',
-        isFullEpisode: true,
+        isFullEpisode: isTrusted,
         audioLanguage: langLabel,
         note: `YouTube Full ${mediaType === 'movie' ? 'Movie' : isAnime ? 'Anime' : 'Episode'} · ${cand.channel} · ${cand.durationText}`,
         isDirectPlayable: true,

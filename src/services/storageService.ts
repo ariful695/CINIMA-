@@ -443,7 +443,7 @@ export const storageService = {
   },
 
   getPreferredQuality(): string {
-    return localStorage.getItem(KEYS.PREFERRED_QUALITY) || 'Auto';
+    return localStorage.getItem(KEYS.PREFERRED_QUALITY) || '720p';
   },
 
   setPreferredQuality(quality: string): void {

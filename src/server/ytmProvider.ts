@@ -1184,13 +1184,32 @@ export async function getYtmArtistDetails(id: string, nameHint = ''): Promise<Yt
   };
 }
 
+function normalizeYtmSongKey(title?: string, artist?: string): string {
+  const cleanTitle = (title || '')
+    .toLowerCase()
+    .replace(/\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?|visualizer|mv)|lyric(?:s)?\s*(?:video)?|full\s*(?:song|video|audio)|hd|4k|8k|remaster(?:ed)?|feat\.?|ft\.?|from\s+["']?[^)\]]*)[^)\]]*[\)\]]/gi, '')
+    .replace(/\s*(?:[-–—|]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?)|lyric(?:s)?\s*video|full\s*(?:song|video|audio)|from\s+.+|remaster(?:ed)?|radio\s*edit|single\s*version|live\s*version|acoustic\s*version).*)$/gi, '')
+    .replace(/\s+(?:feat\.?|ft\.?)\s+.+$/gi, '')
+    .replace(/[^a-z0-9]/g, '');
+  const primaryArtist = (artist || '')
+    .toLowerCase()
+    .split(/[,&|/]|feat\.?|ft\.?/i)[0]
+    ?.replace(/[^a-z0-9]/g, '') || '';
+  if (!cleanTitle) return '';
+  return `${cleanTitle}::${primaryArtist}`;
+}
+
 export async function getYtmAutomixRadio(params: {
   videoId?: string;
   title?: string;
   artist?: string;
   excludeIds?: string[];
+  excludeKeys?: string[];
 }): Promise<{ genre: string; mood: string; language: string; tracks: YtmTrack[] }> {
   const excludeSet = new Set(params.excludeIds || []);
+  const excludeKeySet = new Set((params.excludeKeys || []).filter(Boolean));
+  const seedKey = normalizeYtmSongKey(params.title, params.artist);
+  if (seedKey) excludeKeySet.add(seedKey);
   let seedVideoId = params.videoId && VIDEO_ID_RE.test(params.videoId) ? params.videoId : '';
 
   if (!seedVideoId && (params.title || params.artist)) {
@@ -1214,17 +1233,21 @@ export async function getYtmAutomixRadio(params: {
 
   const tracks: YtmTrack[] = [];
   const seen = new Set<string>();
+  const seenKeys = new Set<string>(excludeKeySet);
 
   const parsePanelRoot = (root: any) => {
     for (const r of collectObjects(root, 'playlistPanelVideoRenderer')) {
       const vid = String(r?.videoId || '').trim();
       if (!VIDEO_ID_RE.test(vid) || excludeSet.has(vid) || seen.has(vid)) continue;
-      seen.add(vid);
       const title = getRunsText(r?.title).trim();
       if (!title) continue;
       const byline = r?.longBylineText || r?.shortBylineText;
       const meta = extractRunsMeta(byline?.runs || []);
       const artist = meta.artist || extractArtistFromSubtitle(getRunsText(byline)) || 'YouTube Music';
+      const songKey = normalizeYtmSongKey(title, artist);
+      if (songKey && seenKeys.has(songKey)) continue;
+      seen.add(vid);
+      if (songKey) seenKeys.add(songKey);
       const dur = parseDurationText(getRunsText(r?.lengthText)) || 200;
       const { genre, mood, language } = inferYtmGenreMood(title, artist, meta.album);
       tracks.push({
