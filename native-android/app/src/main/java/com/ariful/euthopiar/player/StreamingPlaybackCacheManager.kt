@@ -45,7 +45,7 @@ object StreamingPlaybackCacheManager {
     private const val MAX_MOMENT_FOLDERS = 8
     private const val PROGRESSIVE_HEAD_TAIL_BYTES = 128 * 1024
     private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 768 * 1024
-    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 3_000_000L
+    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 4_500_000L
 
     @Volatile
     private var configuredMaxCacheSizeBytes: Long = DEFAULT_CACHE_SIZE_BYTES
@@ -368,16 +368,16 @@ object StreamingPlaybackCacheManager {
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
             isLive -> 6_000
-            isLowRam -> 18_000
-            else -> 25_000
+            isLowRam -> 20_000
+            else -> 30_000
         }
         val maxBufferMs = when {
-            isLive -> 22_000
-            else -> (bufferMbPref * 1_000).coerceIn(45_000, 90_000)
+            isLive -> 24_000
+            else -> (bufferMbPref * 1_200).coerceIn(60_000, 110_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 450 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 300 else startupMs
-        val rebufferMs = if (isLive) 950 else (playStartMs + 1_000).coerceIn(1_500, 3_000)
+        val startupMs = if (startupPrebufferSeconds <= 1) 320 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 250 else startupMs
+        val rebufferMs = if (isLive) 850 else (playStartMs + 880).coerceIn(1_200, 2_800)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)

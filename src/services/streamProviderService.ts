@@ -36,6 +36,7 @@ export interface StreamQueryParams {
   episodeTitle?: string;
   bengaliSerialSlug?: string;
   preferredVideoId?: string;
+  runtimeMinutes?: number;
 }
 
 export interface StreamResolveOptions {
@@ -288,16 +289,24 @@ async function resolvePdfDirectoryProviders(
 
   const tasks: Promise<void>[] = [];
 
-  // PDF #38: PeerTube decentralized direct MP4/HLS streams
+  // PDF #38: PeerTube decentralized direct MP4/HLS streams (strictly filtered by title/year/duration on server)
   if (params.title && params.title.trim().length >= 2) {
     const q =
       effectiveType === 'tv' && params.seasonNumber && params.episodeNumber
         ? `${params.title} S${String(params.seasonNumber).padStart(2, '0')}E${String(params.episodeNumber).padStart(2, '0')}`
         : params.title;
+    const ptParams = new URLSearchParams({
+      query: q,
+      mediaType: effectiveType,
+      ...(params.releaseYear ? { year: String(params.releaseYear) } : {}),
+      ...(params.runtimeMinutes && params.runtimeMinutes > 0
+        ? { runtime: String(Math.round(params.runtimeMinutes)) }
+        : {}),
+    });
     tasks.push(
-      fetch(`/api/providers/peertube?query=${encodeURIComponent(q)}`)
+      fetch(`/api/providers/peertube?${ptParams.toString()}`)
         .then((r) => (r.ok ? r.json() : null))
-        .then((data: { ok?: boolean; items?: Array<{ title: string; quality: string; language: string; format: 'hls' | 'mp4'; url: string }> } | null) => {
+        .then((data: { ok?: boolean; items?: Array<{ title: string; quality: string; language: string; format: 'hls' | 'mp4'; url: string; duration?: number }> } | null) => {
           if (!data?.ok || !Array.isArray(data.items)) return;
           data.items.forEach((it, idx) => {
             if (!it.url) return;
@@ -310,6 +319,7 @@ async function resolvePdfDirectoryProviders(
               format: it.format === 'hls' ? 'hls' : 'mp4',
               audioLanguage: it.language || 'English',
               isDirectPlayable: true,
+              durationSec: it.duration && it.duration > 0 ? Math.round(it.duration) : undefined,
             });
           });
         })
@@ -549,8 +559,17 @@ function rankSource(
   const isRemux = s.url.includes('remux=1');
   const isDirectInstant = !isP2P && !isRemux && s.isDirectPlayable !== false;
 
-  // Instant direct HTTP/HLS/MP4 streams from ANY fast provider outrank remux=1 and P2P torrents so playback starts immediately
-  let score = isDirectInstant ? (s.isVerified ? -12 : -9.5) : !isP2P ? 2 : 14;
+  // Instant direct HTTP/HLS/MP4 streams from ANY fast provider outrank remux=1 and P2P torrents so playback starts immediately.
+  // Keep community PeerTube uploads below verified catalog scrapers (still above P2P).
+  let score = isDirectInstant
+    ? s.providerName === 'PeerTube'
+      ? 0.5
+      : s.isVerified
+      ? -12
+      : -9.5
+    : !isP2P
+    ? 2
+    : 14;
   if (mediaType === 'tv') {
     const epSig = extractEpisodeSignals(s.label || '');
     const hasExplicitEpTag = Boolean(s.isVerified || epSig.pairs.length > 0 || epSig.episodesOnly.length > 0);
@@ -885,6 +904,9 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
               year: String(params.releaseYear || ''),
               lang: String(params.originalLanguage || ''),
               isAnime: isLikelyAnimeTitle(params) ? '1' : '0',
+              ...(params.runtimeMinutes && params.runtimeMinutes > 0
+                ? { runtime: String(Math.round(params.runtimeMinutes)) }
+                : {}),
               ...(effectiveType === 'tv'
                 ? {
                     season: String(params.seasonNumber || 1),

@@ -1849,11 +1849,13 @@ class AvoRepository(private val prefs: AppPreferences) {
         val urlExtractedFilename = extractDecodedUrlFilename(rawUrl)
         val combinedProbe = "$filename $urlExtractedFilename $title $name".replace(Regex("[._]+"), " ")
         val trailerClipRegex = Regex(
-            "\\b(?:trailer|teaser|official[-_\\s]*promo|promo|preview|sneak[-_\\s]?peek|featurette|tv[-_\\s]?spot|sample|behind[-_\\s]?the[-_\\s]?scenes|bts|trl|short|shorts|clip|clips|best[-_\\s]+scene|funny[-_\\s]+scene|comedy[-_\\s]+scene|highlights?|recap|precap|glimpse|whatsapp|status|reels?|mashup|full[-_\\s]+song|jukebox|dialogue|making|interview|reaction|explained|review|episode[-_\\s]+promo|next[-_\\s]+episode|upcoming[-_\\s]+episode)\\b",
+            "\\b(?:trailer|teaser|official[-_\\s]*promo|promo|preview|sneak[-_\\s]?peek|featurette|tv[-_\\s]?spot|sample|behind[-_\\s]?the[-_\\s]?scenes|bts|trl|short|shorts|clip|clips|best[-_\\s]+scene|funny[-_\\s]+scene|comedy[-_\\s]+scene|highlights?|recap|precap|glimpse|whatsapp|status|reels?|mashup|full[-_\\s]+song|jukebox|dialogue|making|making[-_\\s]+of|documentary|interview|reaction|explained|review|roast|parody|spoof|fan[-_\\s]*made|fan[-_\\s]*edit|episode[-_\\s]+promo|next[-_\\s]+episode|upcoming[-_\\s]+episode)\\b",
             RegexOption.IGNORE_CASE
         )
         val trailerUrlRegex = Regex("/(?:trailer|teaser|promo|preview|sample|trl)\\b", RegexOption.IGNORE_CASE)
-        if (trailerClipRegex.containsMatchIn(combinedProbe) || trailerUrlRegex.containsMatchIn(rawUrl)) {
+        if (!trailerClipRegex.containsMatchIn(target.item.title) &&
+            (trailerClipRegex.containsMatchIn(combinedProbe) || trailerUrlRegex.containsMatchIn(rawUrl))
+        ) {
             return false
         }
         val releaseMarkerRegex = Regex("\\(\\s*(?:19\\d{2}|20\\d{2})\\s*\\)|\\b(?:19\\d{2}|20\\d{2}|480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|brrip|bdrip|hdtc|hdts|hdcam|camrip|hevc|x264|x265|s\\d{1,2}\\s*e\\d{1,3}|season\\s*\\d+)\\b", RegexOption.IGNORE_CASE)
@@ -2075,7 +2077,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     ) {
                         val mbMatch = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(mb|mib)\\b", RegexOption.IGNORE_CASE).find(sizeLabelStr)
                         val parsedMb = mbMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-                        if (parsedMb != null && parsedMb > 0.0 && parsedMb < 140.0) {
+                        if (parsedMb != null && parsedMb > 0.0 && parsedMb < 190.0) {
                             continue
                         }
                     }
@@ -3396,7 +3398,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 0C: Only accept server-verified official YouTube channels (never run unfiltered InnerTube searches for movies/series)
             if (!disabledIds.contains("stremio-youtube-cinema") && !prefs.isZeroBackendMode() && item.title.isNotBlank() && !isTargetUnreleasedOrFuture(target)) {
                 launch {
-                    val minDurSec = if (item.mediaType == MediaType.MOVIE) 2700 else 1200
+                    val minDurSec = if (item.mediaType == MediaType.MOVIE) 3900 else 1200
                     val ytUrl = buildString {
                         append("${baseUrl()}/api/youtube/streams")
                         append("?title=${encode(item.title)}")
@@ -3950,24 +3952,62 @@ class AvoRepository(private val prefs: AppPreferences) {
             listOf(hindiEpQuery, epQuery, "$rawTitle Hindi").distinct()
         }
 
+        val titleStopWords = setOf(
+            "the", "and", "for", "with", "part", "movie", "film", "full", "series", "season", "episode",
+            "hindi", "english", "bengali", "tamil", "telugu", "malayalam", "kannada", "dual", "audio",
+            "multi", "dub", "dubbed", "sub", "subbed", "hevc", "x264", "x265", "bluray", "webdl", "webrip",
+            "hdrip", "hd", "fhd", "uhd", "4k", "mkv", "mp4"
+        )
         val titleTokens = rawTitle.lowercase()
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .split(Regex("\\s+"))
-            .filter { it.length >= 3 && it !in setOf("the", "and", "for", "with", "part") }
-        val minBytes = if (item.mediaType == MediaType.TV) 25_000_000L else 80_000_000L
-        val nonVideoRegex = Regex("\\b(soundtrack|ost|mp3|flac|discography|ebook|pdf|epub|apk|trailer|sample)\\b", RegexOption.IGNORE_CASE)
+            .filter { it.length >= 2 && it !in titleStopWords && !Regex("^\\d{4}$").matches(it) }
+        val targetYearInt = year.toIntOrNull()
+        val targetSeqNum = extractSequelNumber(rawTitle)
+        val isFutureMovieTarget = item.mediaType == MediaType.MOVIE &&
+            targetYearInt != null && targetYearInt > java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val minBytes = if (item.mediaType == MediaType.TV) 35_000_000L else 190_000_000L
+        val nonVideoRegex = Regex("\\b(soundtrack|ost|mp3|flac|discography|ebook|pdf|epub|apk|trailer|teaser|promo|sample|making[-_\\s]*of|behind[-_\\s]*the[-_\\s]*scenes|bts|documentary|interview|reaction|explained|recap|review|parody|spoof|fan[-_\\s]*made|short[-_\\s]*film)\\b", RegexOption.IGNORE_CASE)
         val epTagRegex = Regex("\\bS0*(\\d{1,2})\\s*E0*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
         val seasonOnlyRegex = Regex("\\b(?:S0*(\\d{1,2})|Season\\s*(\\d{1,2}))\\b", RegexOption.IGNORE_CASE)
+        val yearMatchRegex = Regex("\\b(19\\d{2}|20\\d{2})\\b(?!\\s*[x×]\\s*\\d)", RegexOption.IGNORE_CASE)
+        val prefixSplitRegex = Regex("\\(\\s*(?:19\\d{2}|20\\d{2})\\s*\\)|\\b(?:19\\d{2}|20\\d{2}|480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|brrip|bdrip|hdtc|hdts|hdcam|camrip|hevc|x264|x265|s\\d{1,2}\\s*e\\d{1,3}|season\\s*\\d+)\\b", RegexOption.IGNORE_CASE)
 
         fun matchesMediaResult(tTitle: String, bytes: Long): Boolean {
             if (tTitle.isBlank()) return false
-            if (nonVideoRegex.containsMatchIn(tTitle)) return false
+            if (!nonVideoRegex.containsMatchIn(rawTitle) && nonVideoRegex.containsMatchIn(tTitle)) return false
             if (bytes in 1L until minBytes) return false
             val normTitle = tTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ")
+            val candWordSet = normTitle.split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
             if (titleTokens.isNotEmpty()) {
-                val matchedCount = titleTokens.count { normTitle.contains(it) }
-                val required = if (titleTokens.size == 1) 1 else maxOf(1, (titleTokens.size * 2) / 3)
+                // Exact word-boundary match so "king" never matches "smoking", "cooking", "making", or "viking"
+                val matchedCount = titleTokens.count { it in candWordSet }
+                val required = if (titleTokens.size <= 2) titleTokens.size else maxOf(2, kotlin.math.ceil(titleTokens.size * 0.75).toInt())
                 if (matchedCount < required) return false
+            }
+            if (item.mediaType == MediaType.MOVIE) {
+                if (epTagRegex.containsMatchIn(tTitle)) return false
+                if (isFutureMovieTarget && Regex("\\b(hotstar|jiocinema|netflix|prime\\s*video|amzn|dsnp|zee5|sonyliv|web-?dl|webrip|bluray|hdrip|hdts|hdcam|camrip|predvd)\\b", RegexOption.IGNORE_CASE).containsMatchIn(tTitle)) {
+                    return false
+                }
+                if (targetYearInt != null) {
+                    val foundYears = yearMatchRegex.findAll(tTitle).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+                    if (foundYears.isNotEmpty() && foundYears.none { kotlin.math.abs(it - targetYearInt) <= 1 }) {
+                        return false
+                    }
+                    if (isFutureMovieTarget && foundYears.isEmpty()) return false
+                }
+                val prefixOnly = tTitle.replace(Regex("[._-]+"), " ").split(prefixSplitRegex).firstOrNull().orEmpty().trim()
+                val candSeq = extractSequelNumber(prefixOnly)
+                if (targetSeqNum != null && candSeq != null && candSeq != targetSeqNum) return false
+                if (targetSeqNum == null && candSeq != null && candSeq > 1) return false
+                if (titleTokens.size == 1) {
+                    val prefixTokens = prefixOnly.lowercase()
+                        .replace(Regex("[^a-z0-9\\s]"), " ")
+                        .split(Regex("\\s+"))
+                        .filter { it.length >= 2 && it !in titleStopWords && !Regex("^\\d+$").matches(it) }
+                    if (prefixTokens.any { it != titleTokens[0] }) return false
+                }
             }
             if (item.mediaType == MediaType.TV) {
                 val epTags = epTagRegex.findAll(tTitle).toList()

@@ -902,7 +902,7 @@ function isStreamTitleRelevant(
   const combinedCandidate = `${rawText} ${urlSlug}`.trim();
   const candidateTokens = tokenizeTitle(combinedCandidate);
 
-  // Reject fake OTT rips or cleartext IP proxies on unreleased future movies (e.g. Avengers: Doomsday claiming WEB-DL-Hotstar)
+  // Reject fake OTT rips, random full-movie claims, or cleartext IP proxies on unreleased future movies
   const isFutureUnreleasedMovie = (() => {
     if (mediaType !== 'movie') return false;
     if (meta.releaseDate && meta.releaseDate.length >= 10) {
@@ -913,9 +913,17 @@ function isStreamTitleRelevant(
   })();
   if (
     isFutureUnreleasedMovie &&
-    (/\b(hotstar|jiocinema|netflix|prime\s*video|amzn|dsnp|zee5|sonyliv)\b/i.test(combinedCandidate) ||
+    (/\b(hotstar|jiocinema|netflix|prime\s*video|amzn|dsnp|zee5|sonyliv|web-?dl|webrip|bluray|bdrip|brrip|hdrip|hdts|hdtc|hdcam|camrip|predvd|full\s*movie|hindi\s*dubbed)\b/i.test(combinedCandidate) ||
       /^http:\/\/\d+\.\d+\.\d+\.\d+/i.test(streamUrl))
   ) {
+    return false;
+  }
+
+  // Reject documentaries, making-of, behind-the-scenes, interviews, reviews, recaps, reactions, fan edits, and short films unless part of the requested title
+  const metaTitleLower = `${meta.title || ''} ${meta.originalTitle || ''}`.toLowerCase();
+  const nonFeatureNoiseRe =
+    /\b(making\s*of|behind\s*the\s*scenes|\bbts\b|interview|reaction|explained|ending\s*explained|recap|review|roast|parody|spoof|fan\s*made|fan\s*edit|concept\s*trailer|mashup|jukebox|full\s*song|dialogue\s*promo|short\s*film|featurette|documentary|special\s*look|sneak\s*peek|trailer|teaser|promo|preview)\b/i;
+  if (!nonFeatureNoiseRe.test(metaTitleLower) && nonFeatureNoiseRe.test(combinedCandidate)) {
     return false;
   }
 
@@ -988,6 +996,24 @@ function isStreamTitleRelevant(
       const minRequired = primaryList.length >= 2 ? 2 : 1;
       if (matchedPrimary < minRequired && matchedAny < minRequired && !joinedMatch) {
         return false;
+      }
+
+      // For 1-word movie titles (e.g. "King"), require a matching release year when the movie is new/upcoming so older unrelated films never match
+      if (
+        mediaType === 'movie' &&
+        primaryList.length === 1 &&
+        meta.year &&
+        meta.year >= new Date().getUTCFullYear() - 1
+      ) {
+        const explicitYears = Array.from(combinedCandidate.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) =>
+          Number(m[1])
+        );
+        if (explicitYears.length > 0 && !explicitYears.some((y) => Math.abs(y - meta.year!) <= 1)) {
+          return false;
+        }
+        if (isFutureUnreleasedMovie && explicitYears.length === 0) {
+          return false;
+        }
       }
 
       // Enforce word order for 2+ token titles across BOTH rawText AND decoded URL/disposition slug
@@ -7278,6 +7304,7 @@ async function startServer() {
         audioLanguage: string;
         note: string;
         isDirectPlayable: boolean;
+        durationSec?: number;
         _cleanName: string;
         _rawUrl: string;
         _rawHeaders?: Record<string, string>;
@@ -7738,31 +7765,42 @@ async function startServer() {
       const probedOk = new Set<string>();
       const rejectedUrls = new Set<string>();
       const timedOutFallbackOk = new Set<string>();
+      const isFutureMovieRelease =
+        mediaType === 'movie' &&
+        Boolean(
+          (tmdbMeta?.releaseDate &&
+            tmdbMeta.releaseDate.length >= 10 &&
+            Number.isFinite(Date.parse(tmdbMeta.releaseDate.slice(0, 10))) &&
+            Date.parse(tmdbMeta.releaseDate.slice(0, 10)) > Date.now() + 2 * 24 * 60 * 60 * 1000) ||
+            (tmdbMeta?.year && tmdbMeta.year > new Date().getUTCFullYear())
+        );
       const expectedRuntimeMins =
         mediaType === 'tv'
           ? tmdbMeta?.episodeRuntimeMinutes || tmdbMeta?.runtimeMinutes || (isAnimationOrAnime ? 22 : 45)
           : tmdbMeta?.runtimeMinutes || null;
 
+      // Feature movies without TMDB runtime (e.g. new/upcoming releases like "KING") must be >= 65 min
+      // so unrelated 52-minute videos/documentaries/TV specials are always rejected.
       const minExpectedSeconds =
         mediaType === 'movie'
-          ? expectedRuntimeMins && expectedRuntimeMins < 45
-            ? Math.max(4 * 60, Math.round(expectedRuntimeMins * 0.55 * 60))
+          ? expectedRuntimeMins && expectedRuntimeMins < 55
+            ? Math.max(4 * 60, Math.round(expectedRuntimeMins * 0.72 * 60))
             : expectedRuntimeMins
-            ? Math.max(32 * 60, Math.round(expectedRuntimeMins * 0.65 * 60))
-            : 28 * 60
+            ? Math.max(55 * 60, Math.round(expectedRuntimeMins * 0.78 * 60))
+            : 65 * 60
           : isAnimationOrAnime
-          ? Math.max(5 * 60, Math.round((expectedRuntimeMins || 22) * 0.38 * 60))
+          ? Math.max(6 * 60, Math.round((expectedRuntimeMins || 22) * 0.55 * 60))
           : expectedRuntimeMins && expectedRuntimeMins < 18
-          ? Math.max(3 * 60, Math.round(expectedRuntimeMins * 0.5 * 60))
+          ? Math.max(3 * 60, Math.round(expectedRuntimeMins * 0.58 * 60))
           : expectedRuntimeMins
-          ? Math.max(12 * 60, Math.round(expectedRuntimeMins * 0.52 * 60))
-          : 15 * 60;
+          ? Math.max(12 * 60, Math.round(expectedRuntimeMins * 0.62 * 60))
+          : 16 * 60;
 
       const maxExpectedTvSeconds =
         mediaType === 'tv'
           ? expectedRuntimeMins
-            ? Math.max(90 * 60, Math.round(expectedRuntimeMins * 2.5 * 60))
-            : 100 * 60
+            ? Math.max(60 * 60, Math.round(expectedRuntimeMins * 1.65 * 60))
+            : 95 * 60
           : 0;
 
       const isDurationMismatched = (totalSec: number): boolean => {
@@ -7773,8 +7811,15 @@ async function startServer() {
         }
         if (mediaType === 'movie' && tmdbMeta?.runtimeMinutes && tmdbMeta.runtimeMinutes >= 45) {
           const streamMins = totalSec / 60;
-          const maxDelta = Math.max(22, tmdbMeta.runtimeMinutes * 0.28);
+          const maxDelta = Math.max(15, tmdbMeta.runtimeMinutes * 0.18);
           if (Math.abs(streamMins - tmdbMeta.runtimeMinutes) > maxDelta) {
+            return true;
+          }
+        }
+        if (mediaType === 'tv' && expectedRuntimeMins && expectedRuntimeMins >= 15) {
+          const streamMins = totalSec / 60;
+          const maxDelta = Math.max(10, expectedRuntimeMins * 0.42);
+          if (Math.abs(streamMins - expectedRuntimeMins) > maxDelta && totalSec > maxExpectedTvSeconds) {
             return true;
           }
         }
@@ -7848,13 +7893,16 @@ async function startServer() {
             return;
           }
 
-          // Reject tiny non-HLS movie files (<140 MB) discovered via Content-Range or Content-Length (e.g. disguised 8MB-32MB trailers)
-          if (cand.format !== 'hls' && mediaType === 'movie' && (!tmdbMeta?.runtimeMinutes || tmdbMeta.runtimeMinutes >= 35)) {
+          // Reject tiny non-HLS movie files (<190 MB for standard/unknown-runtime feature films) discovered via Content-Range or Content-Length
+          if (cand.format !== 'hls' && mediaType === 'movie' && (!tmdbMeta?.runtimeMinutes || tmdbMeta.runtimeMinutes >= 55)) {
             const cr = probeRes.headers.get('content-range') || '';
             const totalCrBytes = cr.match(/\/(\d+)$/)?.[1] ? Number(cr.match(/\/(\d+)$/)![1]) : NaN;
             const clBytes = probeRes.status === 200 ? Number(probeRes.headers.get('content-length') || '') : NaN;
             const totalFileBytes = Number.isFinite(totalCrBytes) ? totalCrBytes : clBytes;
-            if (Number.isFinite(totalFileBytes) && totalFileBytes > 0 && totalFileBytes < 140 * 1024 * 1024) {
+            const minMovieBytes = (!tmdbMeta?.runtimeMinutes || tmdbMeta.runtimeMinutes >= 75)
+              ? 190 * 1024 * 1024
+              : 140 * 1024 * 1024;
+            if (Number.isFinite(totalFileBytes) && totalFileBytes > 0 && totalFileBytes < minMovieBytes) {
               void probeRes.body?.cancel().catch(() => {});
               rejectedUrls.add(cand.id);
               return;
@@ -7973,11 +8021,13 @@ async function startServer() {
               let variantPath = '';
               for (let i = 0; i < lines.length; i += 1) {
                 if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
-                  const nextLine = (lines[i + 1] || '').trim();
-                  if (nextLine && !nextLine.startsWith('#')) {
+                  for (let j = i + 1; j < lines.length; j += 1) {
+                    const nextLine = (lines[j] || '').trim();
+                    if (!nextLine || nextLine.startsWith('#')) continue;
                     variantPath = nextLine;
                     break;
                   }
+                  if (variantPath) break;
                 }
               }
               if (!variantPath) {
@@ -8063,32 +8113,44 @@ async function startServer() {
             const segMatches = Array.from(mediaText.matchAll(/#EXTINF:([\d.]+)/g));
             if (segMatches.length > 0) {
               const totalSec = segMatches.reduce((acc, m) => acc + parseFloat(m[1] || '0'), 0);
-              const isNetMirrorHls =
-                cand.id.toLowerCase().includes('netmirror') ||
-                cand._rawUrl.includes('imgcdn.kim') ||
-                cand._rawUrl.includes('freecdn4.top');
+              const isRollingTruncated =
+                (cand.id.toLowerCase().includes('netmirror') ||
+                  cand._rawUrl.includes('imgcdn.kim') ||
+                  cand._rawUrl.includes('freecdn4.top')) &&
+                totalSec < 120;
               if (totalSec > 0) {
-                if ((mediaType === 'movie' && totalSec < 480) || (!isNetMirrorHls && isDurationMismatched(totalSec))) {
+                if ((mediaType === 'movie' && totalSec < 480) || (!isRollingTruncated && isDurationMismatched(totalSec))) {
                   rejectedUrls.add(cand.id);
                   return;
                 }
-                if (!isNetMirrorHls || totalSec > 620) {
+                if (!isRollingTruncated) {
+                  cand.durationSec = Math.round(totalSec);
                   const mins = Math.round(totalSec / 60);
                   cand.label = `${cand.label} (${mins}m)`;
                 }
               }
             }
           } else if (
-            !isFastLane &&
-            (cand._isMkv || /\b(multi|dual[\s._-]?audio|multi[\s._-]?audio)\b/i.test(cand.label)) &&
-            Date.now() - probeStartTime < 2200
+            !isInstantLane &&
+            (cand._isMkv ||
+              /\b(multi|dual[\s._-]?audio|multi[\s._-]?audio)\b/i.test(cand.label) ||
+              mediaType === 'movie' ||
+              mediaType === 'tv') &&
+            Date.now() - probeStartTime < (isFastLane ? 1500 : 2800)
           ) {
-            // Probe actual MKV/MP4 audio tracks and duration with ffprobe only when needed on full lane
-            const probedInfo = await probeContainerInfoAsync(cand._rawUrl, cand._rawHeaders, 1200);
+            // Probe actual MKV/MP4 duration & audio tracks with ffprobe so wrong-length MP4s (e.g. 52m movie) are rejected before playback
+            const probedInfo = await probeContainerInfoAsync(
+              cand._rawUrl,
+              cand._rawHeaders,
+              isFastLane ? 950 : 1250
+            );
             if (probedInfo) {
-              if (probedInfo.durationSeconds && isDurationMismatched(probedInfo.durationSeconds)) {
-                rejectedUrls.add(cand.id);
-                return;
+              if (probedInfo.durationSeconds && probedInfo.durationSeconds > 0) {
+                if (isDurationMismatched(probedInfo.durationSeconds)) {
+                  rejectedUrls.add(cand.id);
+                  return;
+                }
+                cand.durationSec = Math.round(probedInfo.durationSeconds);
               }
               if (probedInfo.audioTracks.length > 0) {
                 cand._probedAudioCount = probedInfo.audioTracks.length;
@@ -8173,15 +8235,20 @@ async function startServer() {
             ]
           : unrejectedPool;
       const useFallbackUnverified =
-        probedOk.size === 0 && timedOutFallbackOk.size === 0 && preferredUnrejected.length > 0;
+        !isFutureMovieRelease &&
+        probedOk.size === 0 &&
+        timedOutFallbackOk.size === 0 &&
+        preferredUnrejected.length > 0;
       const unprobedHindiFallbackIds = new Set(
-        preferredUnrejected
-          .filter((c) => !attemptedProbeIds.has(c.id) && (isHindiSource(c) || isAnimationOrAnime))
-          .slice(0, 14)
-          .map((c) => c.id)
+        isFutureMovieRelease
+          ? []
+          : preferredUnrejected
+              .filter((c) => !attemptedProbeIds.has(c.id) && (isHindiSource(c) || isAnimationOrAnime))
+              .slice(0, 8)
+              .map((c) => c.id)
       );
       const poolToExpand = useFallbackUnverified
-        ? preferredUnrejected.slice(0, 14)
+        ? preferredUnrejected.slice(0, 8)
         : candidates.filter(
             (c) =>
               (probedOk.has(c.id) || timedOutFallbackOk.has(c.id) || unprobedHindiFallbackIds.has(c.id)) &&
@@ -9254,10 +9321,13 @@ async function startServer() {
   app.get('/api/providers/peertube', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const query = String(req.query.query || '').trim();
+    const mediaType = req.query.mediaType === 'tv' ? 'tv' : 'movie';
+    const yearNum = /^\d{4}$/.test(String(req.query.year || '')) ? Number(req.query.year) : null;
+    const expectedRuntimeMin = Number(req.query.runtime || 0);
     if (query.length < 2) {
       return res.json({ ok: false, items: [] });
     }
-    const cacheKey = query.toLowerCase();
+    const cacheKey = `${mediaType}:${query.toLowerCase()}:${yearNum || ''}:${expectedRuntimeMin || ''}`;
     const cached = peerTubeApiCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) {
       return res.json({ ok: true, items: cached.items });
@@ -9282,9 +9352,71 @@ async function startServer() {
           url?: string;
         }>;
       };
-      const hits = (searchData?.data || []).slice(0, 5);
+      const hits = (searchData?.data || []).slice(0, 6);
+      const wantsShort = /\b(short|trailer|teaser|clip|promo)\b/i.test(query);
+      const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'full', 'movie', 'film']);
+      const queryTokens = query
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !stopWords.has(t) && !/^(19|20)\d{2}$/.test(t));
+      const noiseRe =
+        /\b(trailer|teaser|promo|preview|review|reaction|explained|recap|interview|making\s*of|behind\s*the\s*scenes|parody|spoof|mashup|podcast|documentary|vlog|gameplay|unboxing|lesson|lecture|sermon|news)\b/i;
+
+      const minDurSec = wantsShort
+        ? 60
+        : mediaType === 'movie'
+        ? expectedRuntimeMin > 0 && expectedRuntimeMin < 55
+          ? Math.max(300, Math.round(expectedRuntimeMin * 0.72 * 60))
+          : expectedRuntimeMin >= 55
+          ? Math.max(55 * 60, Math.round(expectedRuntimeMin * 0.78 * 60))
+          : 65 * 60
+        : expectedRuntimeMin > 0
+        ? Math.max(300, Math.round(expectedRuntimeMin * 0.58 * 60))
+        : 1080;
+      const maxDurSec =
+        mediaType === 'movie' && expectedRuntimeMin >= 45
+          ? Math.round(expectedRuntimeMin * 1.25 * 60)
+          : mediaType === 'tv' && expectedRuntimeMin >= 15
+          ? Math.max(3600, Math.round(expectedRuntimeMin * 1.65 * 60))
+          : 18000;
+
+      const filteredHits = hits.filter((hit) => {
+        const titleStr = (hit.name || '').trim();
+        if (!titleStr) return false;
+        if (!wantsShort && !noiseRe.test(query) && noiseRe.test(titleStr)) return false;
+        const dur = Number(hit.duration || 0);
+        if (dur <= 0 || dur < minDurSec || dur > maxDurSec) return false;
+        const titleWords = titleStr
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter(Boolean);
+        if (queryTokens.length > 0) {
+          const exactHits = queryTokens.filter((t) => titleWords.includes(t)).length;
+          if (exactHits < queryTokens.length) return false;
+          // For single-word titles on PeerTube, reject unrelated multi-word videos unless year matches strictly
+          if (queryTokens.length === 1) {
+            const extraWords = titleWords.filter(
+              (w) =>
+                w !== queryTokens[0] &&
+                !stopWords.has(w) &&
+                !/^(19|20)\d{2}$/.test(w) &&
+                !/^(hd|4k|1080p|720p|480p|hindi|english|bengali|dubbed|subbed)$/.test(w)
+            );
+            if (extraWords.length > 0) return false;
+          }
+        }
+        if (mediaType === 'movie' && yearNum !== null) {
+          const years = Array.from(titleStr.matchAll(/\b(19\d{2}|20\d{2})\b/g)).map((m) => Number(m[1]));
+          if (years.length > 0 && !years.some((y) => Math.abs(y - yearNum) <= 1)) return false;
+          if (yearNum >= new Date().getUTCFullYear() && years.length === 0) return false;
+        }
+        return true;
+      });
+
       const resolved = await Promise.allSettled(
-        hits.map(async (hit) => {
+        filteredHits.map(async (hit) => {
           const host = hit.account?.host || (hit.url ? new URL(hit.url).hostname : '');
           if (!host || !hit.uuid) return null;
           const detailUrl = `https://${host}/api/v1/videos/${encodeURIComponent(hit.uuid)}`;
@@ -9321,13 +9453,6 @@ async function startServer() {
         })
       );
 
-      const wantsShort = /\b(short|trailer|teaser|clip|promo)\b/i.test(query);
-      const queryTokens = query
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter((t) => t.length >= 2 && !['the', 'and', 'for', 'with', 'from'].includes(t));
-
       type PeerTubeItem = {
         title: string;
         host: string;
@@ -9339,16 +9464,7 @@ async function startServer() {
       };
       const items = resolved
         .map((r) => (r.status === 'fulfilled' ? (r.value as PeerTubeItem | null) : null))
-        .filter((item): item is PeerTubeItem => Boolean(item))
-        .filter((item) => {
-          if (!wantsShort && item.duration > 0 && item.duration < 600) return false;
-          if (queryTokens.length > 0) {
-            const titleLow = item.title.toLowerCase();
-            const hitsCount = queryTokens.filter((t) => titleLow.includes(t)).length;
-            if (hitsCount < Math.min(2, queryTokens.length)) return false;
-          }
-          return true;
-        });
+        .filter((item): item is PeerTubeItem => Boolean(item));
 
       peerTubeApiCache.set(cacheKey, { items, expiresAt: Date.now() + 5 * 60 * 1000 });
       res.json({ ok: true, items });
@@ -10051,13 +10167,20 @@ async function startServer() {
 
       const minSec =
         mediaType === 'movie'
-          ? expectedRuntimeMin > 0 && expectedRuntimeMin < 50
-            ? 900
-            : 2700 // >= 45 min for full movies (blocks clips/summaries/extended trailers)
+          ? expectedRuntimeMin > 0 && expectedRuntimeMin < 55
+            ? Math.max(600, Math.round(expectedRuntimeMin * 0.72 * 60))
+            : expectedRuntimeMin >= 55
+            ? Math.max(55 * 60, Math.round(expectedRuntimeMin * 0.78 * 60))
+            : 3900 // >= 65 min for unknown-runtime full movies (blocks 52-minute wrong movies/clips/recaps)
           : isAnime
           ? 780 // >= 13 min for anime episodes (blocks 8m chopped clips)
           : 360; // >= 6 min for cartoon/TV series episodes (Gopal Bhar 10-20m)
-      const maxSec = mediaType === 'tv' ? 10800 : 18000;
+      const maxSec =
+        mediaType === 'movie' && expectedRuntimeMin >= 45
+          ? Math.round(expectedRuntimeMin * 1.25 * 60)
+          : mediaType === 'tv'
+          ? 7200
+          : 18000;
 
       const romanMap: Record<string, number> = { ii: 2, iii: 3, iv: 4, v: 5 };
       const extractSequelNum = (text: string): number | null => {

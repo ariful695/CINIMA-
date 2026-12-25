@@ -96,8 +96,11 @@ function openKeystoreDb(): Promise<IDBDatabase> {
   });
 }
 
+let cachedVaultDbPromise: Promise<IDBDatabase> | null = null;
+
 function openVaultDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedVaultDbPromise) return cachedVaultDbPromise;
+  cachedVaultDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(VAULT_DB_NAME, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -112,9 +115,23 @@ function openVaultDb(): Promise<IDBDatabase> {
         db.createObjectStore(VAULT_HLS_META_STORE, { keyPath: 'downloadId' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open offline media vault'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedVaultDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedVaultDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedVaultDbPromise = null;
+      reject(req.error || new Error('Failed to open offline media vault'));
+    };
   });
+  return cachedVaultDbPromise;
 }
 
 function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
@@ -232,28 +249,20 @@ async function encryptAndStoreUnit(
   };
 
   const db = await openVaultDb();
-  try {
-    const tx = db.transaction(VAULT_CHUNKS_STORE, 'readwrite');
-    tx.objectStore(VAULT_CHUNKS_STORE).put(rec);
-    await idbTxComplete(tx);
-  } finally {
-    db.close();
-  }
+  const tx = db.transaction(VAULT_CHUNKS_STORE, 'readwrite');
+  tx.objectStore(VAULT_CHUNKS_STORE).put(rec);
+  await idbTxComplete(tx);
 
   return ciphertext.byteLength;
 }
 
 async function getChunkRecord(downloadId: string, unitId: string): Promise<EncryptedChunkRecord | null> {
   const db = await openVaultDb();
-  try {
-    const tx = db.transaction(VAULT_CHUNKS_STORE, 'readonly');
-    const rec = await idbRequest<EncryptedChunkRecord | undefined>(
-      tx.objectStore(VAULT_CHUNKS_STORE).get(`${downloadId}::${unitId}`)
-    );
-    return rec || null;
-  } finally {
-    db.close();
-  }
+  const tx = db.transaction(VAULT_CHUNKS_STORE, 'readonly');
+  const rec = await idbRequest<EncryptedChunkRecord | undefined>(
+    tx.objectStore(VAULT_CHUNKS_STORE).get(`${downloadId}::${unitId}`)
+  );
+  return rec || null;
 }
 
 async function decryptStoredUnit(downloadId: string, unitId: string): Promise<ArrayBuffer> {
@@ -280,34 +289,77 @@ async function decryptStoredUnit(downloadId: string, unitId: string): Promise<Ar
 
 async function deleteDownloadUnitsFromDb(downloadId: string): Promise<void> {
   const db = await openVaultDb();
-  try {
-    const tx = db.transaction([VAULT_CHUNKS_STORE, VAULT_HLS_META_STORE], 'readwrite');
-    const chunksStore = tx.objectStore(VAULT_CHUNKS_STORE);
-    const idx = chunksStore.index('byDownloadId');
-    const keys = await idbRequest<IDBValidKey[]>(idx.getAllKeys(downloadId));
-    for (const key of keys) {
-      chunksStore.delete(key);
-    }
-    tx.objectStore(VAULT_HLS_META_STORE).delete(downloadId);
-    await idbTxComplete(tx);
-  } finally {
-    db.close();
+  const tx = db.transaction([VAULT_CHUNKS_STORE, VAULT_HLS_META_STORE], 'readwrite');
+  const chunksStore = tx.objectStore(VAULT_CHUNKS_STORE);
+  const idx = chunksStore.index('byDownloadId');
+  const keys = await idbRequest<IDBValidKey[]>(idx.getAllKeys(downloadId));
+  for (const key of keys) {
+    chunksStore.delete(key);
   }
+  tx.objectStore(VAULT_HLS_META_STORE).delete(downloadId);
+  await idbTxComplete(tx);
 }
 
-function buildFetchableStreamUrl(url: string, isSegment = false): string {
+function extractProxyHeaderParams(proxyUrl: string): URLSearchParams {
+  const params = new URLSearchParams();
+  try {
+    const parsed = new URL(proxyUrl, window.location.origin);
+    if (parsed.pathname === '/api/stream-proxy') {
+      for (const key of ['h', 'referer', 'origin', 'cookie', 'ua', 'userAgent', 'user-agent']) {
+        const val = parsed.searchParams.get(key);
+        if (val) params.set(key, val);
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return params;
+}
+
+function buildFetchableStreamUrl(
+  url: string,
+  isSegment = false,
+  parentProxyUrl?: string
+): string {
   const trimmed = (url || '').trim();
   if (!trimmed) return trimmed;
-  if (trimmed.startsWith('/api/') || trimmed.startsWith('blob:')) {
+  if (trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/api/stream-proxy')) {
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      if (isSegment && !parsed.searchParams.has('seg')) {
+        parsed.searchParams.set('seg', '1');
+      }
+      if (parentProxyUrl) {
+        const inherited = extractProxyHeaderParams(parentProxyUrl);
+        inherited.forEach((v, k) => {
+          if (!parsed.searchParams.has(k)) parsed.searchParams.set(k, v);
+        });
+      }
+      return `${parsed.pathname}${parsed.search}`;
+    } catch {
+      return trimmed;
+    }
+  }
+  if (trimmed.startsWith('/api/')) {
     return trimmed;
   }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    return `/api/stream-proxy?url=${encodeURIComponent(trimmed)}${isSegment ? '&seg=1' : ''}`;
+    const params = new URLSearchParams();
+    params.set('url', trimmed);
+    if (parentProxyUrl) {
+      const inherited = extractProxyHeaderParams(parentProxyUrl);
+      inherited.forEach((v, k) => params.set(k, v));
+    }
+    if (isSegment) params.set('seg', '1');
+    return `/api/stream-proxy?${params.toString()}`;
   }
   return trimmed;
 }
 
-function pickBestDownloadableSource(sources: StreamSource[]): StreamSource | null {
+function rankDownloadableSources(sources: StreamSource[]): StreamSource[] {
   const candidates = sources.filter(
     (s) =>
       s.format !== 'youtube' &&
@@ -315,7 +367,7 @@ function pickBestDownloadableSource(sources: StreamSource[]): StreamSource | nul
       Boolean(s.url) &&
       (s.format === 'mp4' || s.format === 'hls')
   );
-  if (candidates.length === 0) return null;
+  if (candidates.length === 0) return [];
 
   const scored = candidates.map((s) => {
     let score = 0;
@@ -324,18 +376,126 @@ function pickBestDownloadableSource(sources: StreamSource[]): StreamSource | nul
     if (s.isVerified) score += 400;
     if (s.isDirectPlayable !== false) score += 200;
     if (s.format === 'mp4' && !isRemux && !isP2P) score += 260;
-    if (s.format === 'hls' && !isRemux && !isP2P) score += 220;
-    if (isRemux) score -= 240;
-    if (isP2P) score -= 180;
+    if (s.format === 'hls' && !isRemux && !isP2P) score += 230;
+    if (isRemux) score -= 500;
+    if (isP2P) score -= 240;
     const q = (s.quality || '').toUpperCase();
-    if (q.includes('1080')) score += 40;
-    else if (q.includes('720')) score += 30;
-    else if (q.includes('4K') || q.includes('2160')) score += 20;
+    // Match 720p preference for fast, reliable offline downloads while keeping 1080p high
+    if (q.includes('720')) score += 45;
+    else if (q.includes('1080')) score += 35;
+    else if (q.includes('4K') || q.includes('2160')) score += 15;
     return { source: s, score };
   });
 
   scored.sort((a, b) => b.score - a.score);
-  return scored[0]?.source || null;
+  const seen = new Set<string>();
+  const deduped: StreamSource[] = [];
+  for (const entry of scored) {
+    const key = entry.source.url.split('#')[0].trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(entry.source);
+  }
+  return deduped;
+}
+
+function isHtmlOrJsonErrorText(text: string): boolean {
+  const head = text.replace(/^\uFEFF/, '').trimStart().slice(0, 256).toLowerCase();
+  return (
+    head.startsWith('<!doctype') ||
+    head.startsWith('<html') ||
+    head.startsWith('<head') ||
+    head.startsWith('<body') ||
+    head.startsWith('{"error"')
+  );
+}
+
+function isHtmlOrJsonErrorBuffer(buf: ArrayBuffer): boolean {
+  if (buf.byteLength === 0 || buf.byteLength > 64 * 1024) return false;
+  try {
+    const slice = new Uint8Array(buf, 0, Math.min(buf.byteLength, 256));
+    const head = new TextDecoder('utf-8', { fatal: false }).decode(slice);
+    return isHtmlOrJsonErrorText(head);
+  } catch {
+    return false;
+  }
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  options: { maxRetries?: number; timeoutMs?: number; callerSignal: AbortSignal }
+): Promise<Response> {
+  const maxRetries = options.maxRetries ?? 3;
+  const timeoutMs = options.timeoutMs ?? 20000;
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (options.callerSignal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => attemptController.abort();
+    options.callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      attemptController.abort();
+    }, timeoutMs);
+
+    try {
+      const res = await fetch(url, { ...init, signal: attemptController.signal });
+      window.clearTimeout(timer);
+      options.callerSignal.removeEventListener('abort', onCallerAbort);
+
+      if (res.ok || res.status === 206) {
+        return res;
+      }
+      const retryableStatus =
+        res.status === 408 || res.status === 429 || res.status >= 500 || (res.status === 403 && attempt === 0);
+      if (!retryableStatus || attempt === maxRetries) {
+        return res;
+      }
+      const retryAfterSec = parseInt(res.headers.get('retry-after') || '', 10);
+      const waitMs =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(10000, retryAfterSec * 1000)
+          : Math.min(8000, 600 * Math.pow(2, attempt)) + Math.floor(Math.random() * 350);
+      void res.body?.cancel();
+      await sleepAbortable(waitMs, options.callerSignal);
+    } catch (err) {
+      window.clearTimeout(timer);
+      options.callerSignal.removeEventListener('abort', onCallerAbort);
+      if (options.callerSignal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      lastErr = timedOut ? new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`) : err;
+      if (attempt === maxRetries) {
+        throw lastErr;
+      }
+      const waitMs = Math.min(8000, 600 * Math.pow(2, attempt)) + Math.floor(Math.random() * 350);
+      await sleepAbortable(waitMs, options.callerSignal);
+    }
+  }
+  throw lastErr || new Error('Network request failed');
 }
 
 function srtToVtt(raw: string): string {
@@ -345,14 +505,6 @@ function srtToVtt(raw: string): string {
   return normalized.trim().startsWith('WEBVTT')
     ? normalized
     : `WEBVTT\n\n${normalized}`;
-}
-
-function resolvePlaylistAbsoluteUrl(rawRef: string, baseUrl: string): string {
-  const trimmed = rawRef.trim();
-  if (trimmed.startsWith('/api/')) {
-    return new URL(trimmed, window.location.origin).toString();
-  }
-  return new URL(trimmed, new URL(baseUrl, window.location.origin)).toString();
 }
 
 function unwrapProxyUrl(url: string): string {
@@ -367,6 +519,20 @@ function unwrapProxyUrl(url: string): string {
   return url;
 }
 
+function resolvePlaylistAbsoluteUrl(rawRef: string, baseUrl: string): string {
+  const trimmed = rawRef.trim();
+  if (trimmed.startsWith('/api/')) {
+    return new URL(trimmed, window.location.origin).toString();
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  // Always resolve relative segment/key/variant paths against the unwrapped upstream base URL
+  // so proxied manifests never resolve relative URIs to http://origin/api/seg.ts (404).
+  const upstreamBase = unwrapProxyUrl(baseUrl);
+  return new URL(trimmed, new URL(upstreamBase, window.location.origin)).toString();
+}
+
 interface ParsedHlsDownloadPlan {
   rewrittenPlaylist: string;
   tasks: HlsSegmentTask[];
@@ -378,7 +544,7 @@ async function resolveHlsMediaPlaylistPlan(
   signal: AbortSignal
 ): Promise<ParsedHlsDownloadPlan> {
   let playlistFetchUrl = buildFetchableStreamUrl(initialUrl, false);
-  let res = await fetch(playlistFetchUrl, { signal });
+  let res = await fetchWithRetry(playlistFetchUrl, {}, { maxRetries: 3, timeoutMs: 18000, callerSignal: signal });
   if (!res.ok) {
     throw new Error(`Failed to fetch HLS manifest (HTTP ${res.status})`);
   }
@@ -387,15 +553,17 @@ async function resolveHlsMediaPlaylistPlan(
     throw new Error('Upstream stream did not return a valid HLS playlist');
   }
 
-  // If master playlist, select best media stream variant
+  // If master playlist, select preferred media stream variant (prefer <=720p for speed, fallback to best)
   if (text.includes('#EXT-X-STREAM-INF')) {
     const lines = text.split(/\r?\n/);
-    const variants: Array<{ bandwidth: number; url: string }> = [];
+    const variants: Array<{ bandwidth: number; height: number; url: string }> = [];
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i].trim();
       if (line.startsWith('#EXT-X-STREAM-INF')) {
         const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
         const bw = bwMatch ? parseInt(bwMatch[1], 10) : 0;
+        const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+        const height = resMatch ? parseInt(resMatch[1], 10) : 0;
         let nextUri = '';
         for (let j = i + 1; j < lines.length; j += 1) {
           const cand = lines[j].trim();
@@ -405,22 +573,26 @@ async function resolveHlsMediaPlaylistPlan(
           }
         }
         if (nextUri) {
+          const absVariant = resolvePlaylistAbsoluteUrl(nextUri, playlistFetchUrl);
           variants.push({
             bandwidth: bw,
-            url: resolvePlaylistAbsoluteUrl(nextUri, playlistFetchUrl),
+            height,
+            url: buildFetchableStreamUrl(absVariant, false, playlistFetchUrl),
           });
         }
       }
     }
     if (variants.length > 0) {
-      variants.sort((a, b) => b.bandwidth - a.bandwidth);
-      // Prefer <= 1080p high-efficiency variant when 4K is massive, or top variant
+      variants.sort((a, b) => {
+        const aPref = a.height >= 480 && a.height <= 720 ? 1 : 0;
+        const bPref = b.height >= 480 && b.height <= 720 ? 1 : 0;
+        if (aPref !== bPref) return bPref - aPref;
+        if (a.height && b.height && a.height !== b.height) return b.height - a.height;
+        return b.bandwidth - a.bandwidth;
+      });
       const chosen = variants[0];
-      playlistFetchUrl = buildFetchableStreamUrl(unwrapProxyUrl(chosen.url), false);
-      if (chosen.url.includes('/api/stream-proxy')) {
-        playlistFetchUrl = chosen.url;
-      }
-      res = await fetch(playlistFetchUrl, { signal });
+      playlistFetchUrl = chosen.url;
+      res = await fetchWithRetry(playlistFetchUrl, {}, { maxRetries: 3, timeoutMs: 18000, callerSignal: signal });
       if (!res.ok) {
         throw new Error(`Failed to fetch HLS media variant (HTTP ${res.status})`);
       }
@@ -467,7 +639,10 @@ async function resolveHlsMediaPlaylistPlan(
       const updated = rawLine.replace(/URI="([^"]+)"/i, (_m, uriVal: string) => {
         const unitId = `key-${keyCounter++}`;
         const abs = resolvePlaylistAbsoluteUrl(uriVal, playlistFetchUrl);
-        tasks.push({ unitId, url: buildFetchableStreamUrl(unwrapProxyUrl(abs), false) });
+        tasks.push({
+          unitId,
+          url: buildFetchableStreamUrl(abs, false, playlistFetchUrl),
+        });
         return `URI="offline-hls://${downloadId}/${unitId}"`;
       });
       rewrittenLines.push(updated);
@@ -478,7 +653,10 @@ async function resolveHlsMediaPlaylistPlan(
       const updated = rawLine.replace(/URI="([^"]+)"/i, (_m, uriVal: string) => {
         const unitId = `init-${mapCounter++}`;
         const abs = resolvePlaylistAbsoluteUrl(uriVal, playlistFetchUrl);
-        tasks.push({ unitId, url: buildFetchableStreamUrl(unwrapProxyUrl(abs), true) });
+        tasks.push({
+          unitId,
+          url: buildFetchableStreamUrl(abs, true, playlistFetchUrl),
+        });
         return `URI="offline-hls://${downloadId}/${unitId}"`;
       });
       rewrittenLines.push(updated);
@@ -497,13 +675,9 @@ async function resolveHlsMediaPlaylistPlan(
       : undefined;
     pendingByteRange = null;
 
-    const finalSegUrl = absSeg.includes('/api/stream-proxy')
-      ? absSeg
-      : buildFetchableStreamUrl(absSeg, true);
-
     tasks.push({
       unitId,
-      url: finalSegUrl,
+      url: buildFetchableStreamUrl(absSeg, true, playlistFetchUrl),
       rangeHeader,
     });
     rewrittenLines.push(`offline-hls://${downloadId}/${unitId}`);
@@ -549,9 +723,8 @@ class OfflineDownloadService {
 
   async getAllDownloads(): Promise<OfflineDownloadItem[]> {
     if (typeof indexedDB === 'undefined') return [];
-    let db: IDBDatabase | null = null;
     try {
-      db = await openVaultDb();
+      const db = await openVaultDb();
       const tx = db.transaction(VAULT_ITEMS_STORE, 'readonly');
       const items = await idbRequest<OfflineDownloadItem[]>(
         tx.objectStore(VAULT_ITEMS_STORE).getAll()
@@ -559,16 +732,13 @@ class OfflineDownloadService {
       return (items || []).sort((a, b) => b.updatedAt - a.updatedAt);
     } catch {
       return [];
-    } finally {
-      db?.close();
     }
   }
 
   async getDownloadById(id: string): Promise<OfflineDownloadItem | null> {
     if (typeof indexedDB === 'undefined') return null;
-    let db: IDBDatabase | null = null;
     try {
-      db = await openVaultDb();
+      const db = await openVaultDb();
       const tx = db.transaction(VAULT_ITEMS_STORE, 'readonly');
       const item = await idbRequest<OfflineDownloadItem | undefined>(
         tx.objectStore(VAULT_ITEMS_STORE).get(id)
@@ -576,21 +746,15 @@ class OfflineDownloadService {
       return item || null;
     } catch {
       return null;
-    } finally {
-      db?.close();
     }
   }
 
   private async saveItem(item: OfflineDownloadItem): Promise<OfflineDownloadItem> {
     const updated: OfflineDownloadItem = { ...item, updatedAt: Date.now() };
     const db = await openVaultDb();
-    try {
-      const tx = db.transaction(VAULT_ITEMS_STORE, 'readwrite');
-      tx.objectStore(VAULT_ITEMS_STORE).put(updated);
-      await idbTxComplete(tx);
-    } finally {
-      db.close();
-    }
+    const tx = db.transaction(VAULT_ITEMS_STORE, 'readwrite');
+    tx.objectStore(VAULT_ITEMS_STORE).put(updated);
+    await idbTxComplete(tx);
     await this.notifySubscribers();
     return updated;
   }
@@ -606,13 +770,9 @@ class OfflineDownloadService {
           item.updatedAt = Date.now();
           changed = true;
           const db = await openVaultDb();
-          try {
-            const tx = db.transaction(VAULT_ITEMS_STORE, 'readwrite');
-            tx.objectStore(VAULT_ITEMS_STORE).put(item);
-            await idbTxComplete(tx);
-          } finally {
-            db.close();
-          }
+          const tx = db.transaction(VAULT_ITEMS_STORE, 'readwrite');
+          tx.objectStore(VAULT_ITEMS_STORE).put(item);
+          await idbTxComplete(tx);
         }
       }
       if (changed) {
@@ -682,10 +842,14 @@ class OfflineDownloadService {
       resolvedSubtitles = res.subtitles || [];
     }
 
+    const rankedSources = rankDownloadableSources(resolvedSources);
     const chosenSource =
       (preferredSource && (preferredSource.format === 'mp4' || preferredSource.format === 'hls')
         ? preferredSource
-        : null) || pickBestDownloadableSource(resolvedSources);
+        : null) || rankedSources[0] || null;
+    const fallbackSources = rankedSources.filter(
+      (s) => s.url.split('#')[0].trim() !== chosenSource?.url.split('#')[0].trim()
+    ).slice(0, 6);
 
     const mediaKey = buildOfflineMediaKey(
       target.mediaType,
@@ -794,7 +958,7 @@ class OfflineDownloadService {
     };
 
     await this.saveItem(newItem);
-    void this.runDownloadJob(newItem, resolvedSubtitles);
+    void this.runDownloadJob(newItem, resolvedSubtitles, fallbackSources);
     return newItem;
   }
 
@@ -849,7 +1013,7 @@ class OfflineDownloadService {
       status: 'downloading',
       errorMessage: undefined,
     });
-    void this.runDownloadJob(updated, []);
+    void this.runDownloadJob(updated, [], []);
   }
 
   async deleteDownload(id: string): Promise<void> {
@@ -860,13 +1024,9 @@ class OfflineDownloadService {
     }
     await deleteDownloadUnitsFromDb(id);
     const db = await openVaultDb();
-    try {
-      const tx = db.transaction(VAULT_ITEMS_STORE, 'readwrite');
-      tx.objectStore(VAULT_ITEMS_STORE).delete(id);
-      await idbTxComplete(tx);
-    } finally {
-      db.close();
-    }
+    const tx = db.transaction(VAULT_ITEMS_STORE, 'readwrite');
+    tx.objectStore(VAULT_ITEMS_STORE).delete(id);
+    await idbTxComplete(tx);
     await this.notifySubscribers();
   }
 
@@ -876,46 +1036,109 @@ class OfflineDownloadService {
       controller.abort();
     }
     const db = await openVaultDb();
-    try {
-      const tx = db.transaction(
-        [VAULT_ITEMS_STORE, VAULT_CHUNKS_STORE, VAULT_HLS_META_STORE],
-        'readwrite'
-      );
-      tx.objectStore(VAULT_ITEMS_STORE).clear();
-      tx.objectStore(VAULT_CHUNKS_STORE).clear();
-      tx.objectStore(VAULT_HLS_META_STORE).clear();
-      await idbTxComplete(tx);
-    } finally {
-      db.close();
-    }
+    const tx = db.transaction(
+      [VAULT_ITEMS_STORE, VAULT_CHUNKS_STORE, VAULT_HLS_META_STORE],
+      'readwrite'
+    );
+    tx.objectStore(VAULT_ITEMS_STORE).clear();
+    tx.objectStore(VAULT_CHUNKS_STORE).clear();
+    tx.objectStore(VAULT_HLS_META_STORE).clear();
+    await idbTxComplete(tx);
     await this.notifySubscribers();
   }
 
   private async runDownloadJob(
     itemSnapshot: OfflineDownloadItem,
-    rawSubtitles: SubtitleTrack[]
+    rawSubtitles: SubtitleTrack[],
+    fallbackSources: StreamSource[] = []
   ): Promise<void> {
     let item = { ...itemSnapshot };
     const controller = new AbortController();
     this.abortControllers.set(item.id, controller);
     this.cancelReason.delete(item.id);
 
+    const attempts: Array<{ sourceUrl: string; format: 'mp4' | 'hls'; providerName: string; quality: string; sourceId: string; audioLanguage?: string }> = [
+      {
+        sourceUrl: item.sourceUrl,
+        format: item.format,
+        providerName: item.providerName,
+        quality: item.quality,
+        sourceId: item.sourceId,
+        audioLanguage: item.audioLanguage,
+      },
+      ...fallbackSources.map((s) => ({
+        sourceUrl: s.url,
+        format: (s.format === 'hls' || s.url.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4') as 'mp4' | 'hls',
+        providerName: s.providerName,
+        quality: s.quality || 'HD',
+        sourceId: s.id,
+        audioLanguage: s.audioLanguage,
+      })),
+    ];
+
     try {
-      if (item.sourceUrl.includes('/api/torrent/stream')) {
-        const urlObj = new URL(item.sourceUrl, window.location.origin);
-        const prepRes = await fetch(`/api/torrent/prepare?${urlObj.searchParams.toString()}`, {
-          method: 'POST',
-          signal: controller.signal,
-        });
-        if (!prepRes.ok) {
-          throw new Error('Could not initialize torrent swarm for offline download.');
+      let lastError: unknown = null;
+      let downloaded = false;
+
+      for (let i = 0; i < attempts.length; i += 1) {
+        if (controller.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const cand = attempts[i];
+        if (i > 0) {
+          await deleteDownloadUnitsFromDb(item.id);
+          item = {
+            ...item,
+            sourceUrl: cand.sourceUrl,
+            sourceId: cand.sourceId,
+            format: cand.format,
+            mimeType: cand.format === 'hls' ? 'application/vnd.apple.mpegurl' : 'video/mp4',
+            providerName: cand.providerName,
+            quality: cand.quality,
+            audioLanguage: cand.audioLanguage,
+            bytesDownloaded: 0,
+            totalBytes: 0,
+            completedUnits: 0,
+            totalUnits: 0,
+            progress: 0,
+            errorMessage: `Switching to backup mirror (${cand.providerName})...`,
+          };
+          await this.saveItem(item);
+        }
+
+        try {
+          if (item.sourceUrl.includes('/api/torrent/stream')) {
+            const urlObj = new URL(item.sourceUrl, window.location.origin);
+            const prepRes = await fetchWithRetry(
+              `/api/torrent/prepare?${urlObj.searchParams.toString()}`,
+              { method: 'POST' },
+              { maxRetries: 2, timeoutMs: 20000, callerSignal: controller.signal }
+            );
+            if (!prepRes.ok) {
+              throw new Error('Could not initialize torrent swarm for offline download.');
+            }
+          }
+
+          if (item.format === 'hls') {
+            item = await this.downloadAndEncryptHls(item, controller.signal);
+          } else {
+            item = await this.downloadAndEncryptMp4(item, controller.signal);
+          }
+          downloaded = true;
+          break;
+        } catch (attemptErr) {
+          if (
+            controller.signal.aborted ||
+            (attemptErr instanceof DOMException && attemptErr.name === 'AbortError')
+          ) {
+            throw attemptErr;
+          }
+          lastError = attemptErr;
         }
       }
 
-      if (item.format === 'hls') {
-        item = await this.downloadAndEncryptHls(item, controller.signal);
-      } else {
-        item = await this.downloadAndEncryptMp4(item, controller.signal);
+      if (!downloaded) {
+        throw lastError || new Error('All available mirrors failed to download.');
       }
 
       // Encrypt offline subtitle tracks if available and not yet stored
@@ -926,7 +1149,7 @@ class OfflineDownloadService {
           const sub = rawSubtitles[i];
           try {
             const subUrl = buildFetchableStreamUrl(sub.url, false);
-            const sRes = await fetch(subUrl, { signal: controller.signal });
+            const sRes = await fetchWithRetry(subUrl, {}, { maxRetries: 1, timeoutMs: 12000, callerSignal: controller.signal });
             if (!sRes.ok) continue;
             const rawText = await sRes.text();
             if (!rawText.trim()) continue;
@@ -990,16 +1213,22 @@ class OfflineDownloadService {
     signal: AbortSignal
   ): Promise<OfflineDownloadItem> {
     const fetchUrl = buildFetchableStreamUrl(item.sourceUrl, false);
-    const alignedCompleted = Math.max(0, item.completedUnits || 0);
+    const isRemux = item.sourceUrl.includes('remux=1') || fetchUrl.includes('remux=1');
+    const alignedCompleted = isRemux ? 0 : Math.max(0, item.completedUnits || 0);
     let resumeOffset = alignedCompleted * MP4_CHUNK_BYTES;
     let nextChunkIndex = alignedCompleted;
 
+    if (isRemux && (item.completedUnits || 0) > 0) {
+      await deleteDownloadUnitsFromDb(item.id);
+      item = { ...item, bytesDownloaded: 0, completedUnits: 0, totalUnits: 0, progress: 0 };
+    }
+
     const headers: Record<string, string> = {};
-    if (resumeOffset > 0) {
+    if (resumeOffset > 0 && !isRemux) {
       headers['Range'] = `bytes=${resumeOffset}-`;
     }
 
-    const res = await fetch(fetchUrl, { headers, signal });
+    const res = await fetchWithRetry(fetchUrl, { headers }, { maxRetries: 3, timeoutMs: 25000, callerSignal: signal });
     if (!res.ok) {
       throw new Error(`Stream server returned HTTP ${res.status}`);
     }
@@ -1007,6 +1236,10 @@ class OfflineDownloadService {
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (contentType.includes('mpegurl') || contentType.includes('m3u8')) {
       return this.downloadAndEncryptHls({ ...item, format: 'hls', mimeType: 'application/vnd.apple.mpegurl' }, signal);
+    }
+    if (contentType.includes('text/html') || contentType.includes('application/json')) {
+      void res.body?.cancel();
+      throw new Error('Stream server returned an HTML/JSON error page instead of video.');
     }
 
     if (resumeOffset > 0 && res.status !== 206) {
@@ -1040,6 +1273,9 @@ class OfflineDownloadService {
     const flushStaging = async () => {
       if (stagingOffset === 0) return;
       const chunkBuf = staging.slice(0, stagingOffset).buffer;
+      if (nextChunkIndex === 0 && isHtmlOrJsonErrorBuffer(chunkBuf)) {
+        throw new Error('Stream server returned an HTML/JSON error page instead of video.');
+      }
       await encryptAndStoreUnit(item.id, `chunk-${nextChunkIndex}`, chunkBuf);
       bytesDownloaded += stagingOffset;
       nextChunkIndex += 1;
@@ -1125,16 +1361,12 @@ class OfflineDownloadService {
     const existingManifestChunk = await getChunkRecord(item.id, 'manifest');
 
     const db = await openVaultDb();
-    try {
-      const tx = db.transaction(VAULT_HLS_META_STORE, 'readonly');
-      const existingMeta = await idbRequest<HlsMetaRecord | undefined>(
-        tx.objectStore(VAULT_HLS_META_STORE).get(item.id)
-      );
-      if (existingMeta?.tasks?.length && existingManifestChunk) {
-        tasks = existingMeta.tasks;
-      }
-    } finally {
-      db.close();
+    const tx = db.transaction(VAULT_HLS_META_STORE, 'readonly');
+    const existingMeta = await idbRequest<HlsMetaRecord | undefined>(
+      tx.objectStore(VAULT_HLS_META_STORE).get(item.id)
+    );
+    if (existingMeta?.tasks?.length && existingManifestChunk) {
+      tasks = existingMeta.tasks;
     }
 
     if (tasks.length === 0) {
@@ -1147,13 +1379,9 @@ class OfflineDownloadService {
       await encryptAndStoreUnit(item.id, 'manifest', manifestBuf);
 
       const metaDb = await openVaultDb();
-      try {
-        const tx = metaDb.transaction(VAULT_HLS_META_STORE, 'readwrite');
-        tx.objectStore(VAULT_HLS_META_STORE).put({ downloadId: item.id, tasks });
-        await idbTxComplete(tx);
-      } finally {
-        metaDb.close();
-      }
+      const metaTx = metaDb.transaction(VAULT_HLS_META_STORE, 'readwrite');
+      metaTx.objectStore(VAULT_HLS_META_STORE).put({ downloadId: item.id, tasks });
+      await idbTxComplete(metaTx);
     }
 
     let completedCount = 0;
@@ -1183,6 +1411,54 @@ class OfflineDownloadService {
     let cursor = 0;
     let lastSaveAt = Date.now();
     const concurrency = 3;
+    const failedTasks: HlsSegmentTask[] = [];
+    let firstSegError: Error | null = null;
+
+    const downloadOneTask = async (task: HlsSegmentTask): Promise<void> => {
+      const headers: Record<string, string> = {};
+      if (task.rangeHeader) headers['Range'] = task.rangeHeader;
+
+      const segRes = await fetchWithRetry(
+        task.url,
+        { headers },
+        { maxRetries: 3, timeoutMs: 20000, callerSignal: signal }
+      );
+      if (!segRes.ok) {
+        throw new Error(`HLS segment failed (HTTP ${segRes.status})`);
+      }
+      const segCt = (segRes.headers.get('content-type') || '').toLowerCase();
+      if (segCt.includes('text/html') || segCt.includes('application/json')) {
+        void segRes.body?.cancel();
+        throw new Error('HLS segment returned an HTML/JSON error page');
+      }
+      const buf = await segRes.arrayBuffer();
+      if (buf.byteLength === 0) {
+        throw new Error('HLS segment returned empty media data');
+      }
+      if (isHtmlOrJsonErrorBuffer(buf)) {
+        throw new Error('HLS segment returned an invalid error payload');
+      }
+      await encryptAndStoreUnit(item.id, task.unitId, buf);
+      completedCount += 1;
+      totalBytesDownloaded += buf.byteLength;
+
+      const avgBytes = completedCount > 0 ? totalBytesDownloaded / completedCount : 0;
+      const estimatedTotal = Math.round(avgBytes * totalUnits);
+
+      const now = Date.now();
+      if (now - lastSaveAt > 450 || completedCount === totalUnits) {
+        lastSaveAt = now;
+        item = {
+          ...item,
+          completedUnits: completedCount,
+          totalUnits,
+          bytesDownloaded: totalBytesDownloaded,
+          totalBytes: estimatedTotal,
+          progress: Math.min(99, Math.round((completedCount / totalUnits) * 100)),
+        };
+        await this.saveItem(item);
+      }
+    };
 
     const worker = async () => {
       while (cursor < pendingTasks.length) {
@@ -1192,36 +1468,16 @@ class OfflineDownloadService {
         const idx = cursor;
         cursor += 1;
         const task = pendingTasks[idx];
-        const headers: Record<string, string> = {};
-        if (task.rangeHeader) headers['Range'] = task.rangeHeader;
-
-        const segRes = await fetch(task.url, { headers, signal });
-        if (!segRes.ok) {
-          throw new Error(`HLS segment failed (HTTP ${segRes.status})`);
-        }
-        const buf = await segRes.arrayBuffer();
-        if (buf.byteLength === 0) {
-          throw new Error('HLS segment returned empty media data');
-        }
-        await encryptAndStoreUnit(item.id, task.unitId, buf);
-        completedCount += 1;
-        totalBytesDownloaded += buf.byteLength;
-
-        const avgBytes = completedCount > 0 ? totalBytesDownloaded / completedCount : 0;
-        const estimatedTotal = Math.round(avgBytes * totalUnits);
-
-        const now = Date.now();
-        if (now - lastSaveAt > 450 || completedCount === totalUnits) {
-          lastSaveAt = now;
-          item = {
-            ...item,
-            completedUnits: completedCount,
-            totalUnits,
-            bytesDownloaded: totalBytesDownloaded,
-            totalBytes: estimatedTotal,
-            progress: Math.min(99, Math.round((completedCount / totalUnits) * 100)),
-          };
-          await this.saveItem(item);
+        try {
+          await downloadOneTask(task);
+        } catch (err) {
+          if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+            throw err;
+          }
+          failedTasks.push(task);
+          if (!firstSegError && err instanceof Error) {
+            firstSegError = err;
+          }
         }
       }
     };
@@ -1229,6 +1485,17 @@ class OfflineDownloadService {
     await Promise.all(
       Array.from({ length: Math.min(concurrency, pendingTasks.length) }, () => worker())
     );
+
+    // Gentle second pass for any transiently failed segments before failing the mirror
+    if (failedTasks.length > 0 && failedTasks.length < totalUnits) {
+      await sleepAbortable(750, signal);
+      for (const task of failedTasks) {
+        if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        await downloadOneTask(task);
+      }
+    } else if (failedTasks.length > 0) {
+      throw firstSegError || new Error(`All ${failedTasks.length} HLS segments failed.`);
+    }
 
     return {
       ...item,

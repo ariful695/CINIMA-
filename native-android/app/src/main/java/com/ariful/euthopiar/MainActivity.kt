@@ -1574,6 +1574,15 @@ private fun AvoPlayNativeApp(
                     target.item.title
                 }
                 runCatching {
+                    val fallbacks = downloadPickerCandidates
+                        .filter {
+                            it.id != candidate.id &&
+                                it.url.substringBefore('#').trim() != candidate.url.substringBefore('#').trim() &&
+                                com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(it.url)
+                        }
+                        .distinctBy { it.url.substringBefore('#').trim() }
+                        .take(6)
+                        .map { com.ariful.euthopiar.downloads.DownloadFallbackSource(it.url, it.headers) }
                     downloadEngine.enqueueUrl(
                         url = candidate.url,
                         title = title,
@@ -1581,6 +1590,7 @@ private fun AvoPlayNativeApp(
                         turboMode = turbo,
                         selectedVariantId = candidate.selectedVariantId,
                         selectedVariantLabel = candidate.selectedVariantLabel,
+                        fallbackSources = fallbacks,
                         meta = DownloadMediaMeta(
                             mediaId = target.item.id,
                             mediaType = target.item.mediaType,

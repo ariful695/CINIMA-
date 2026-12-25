@@ -319,7 +319,11 @@ function isStremioStreamRelevant(
   mapping?: EpisodeMappingResult | null
 ): boolean {
   if (!rawText) return true;
-  if (/\b(sample|trailer|promo|teaser|camrip)\b/i.test(rawText)) {
+  if (
+    /\b(sample|trailer|teaser|promo|preview|camrip|making\s*of|behind\s*the\s*scenes|\bbts\b|interview|reaction|explained|recap|review|roast|parody|spoof|fan\s*made|fan\s*edit|short\s*film|featurette|documentary|mashup|jukebox|full\s*song)\b/i.test(
+      rawText
+    )
+  ) {
     return false;
   }
   if (params.mediaType === 'tv' && /\b(?:ncop|nced)\d*\b/i.test(rawText)) {
@@ -336,11 +340,22 @@ function isStremioStreamRelevant(
   const beforeCalendar = rawText.split('📅')[0] || rawText;
   const firstLine = beforeCalendar.split('\n')[0] || beforeCalendar;
   const primaryText = primaryTitleLine || firstLine;
+  const currentYear = new Date().getUTCFullYear();
+  const isFutureMovie =
+    params.mediaType === 'movie' && Boolean(params.releaseYear && params.releaseYear > currentYear);
 
   if (params.mediaType === 'movie') {
     if (
       /\b(s\d{1,2}[.\s_-]*e\d{1,3}|\d{1,2}x\d{2,3}|complete\s+series|season\s+\d+\s+complete)\b/i.test(
         primaryText
+      )
+    ) {
+      return false;
+    }
+    if (
+      isFutureMovie &&
+      /\b(hotstar|jiocinema|netflix|prime\s*video|amzn|dsnp|zee5|sonyliv|web-?dl|webrip|bluray|bdrip|brrip|hdrip|hdts|hdtc|hdcam|camrip|predvd|full\s*movie|hindi\s*dubbed)\b/i.test(
+        beforeCalendar
       )
     ) {
       return false;
@@ -352,6 +367,9 @@ function isStremioStreamRelevant(
         Number(m[1])
       );
       if (movieYears.length > 0 && !movieYears.some((y) => Math.abs(y - params.releaseYear!) <= 1)) {
+        return false;
+      }
+      if (isFutureMovie && movieYears.length === 0) {
         return false;
       }
     }
@@ -420,6 +438,9 @@ function isStremioStreamRelevant(
     const candidateTokens = tokenizeForMatch(titleInspectionLine).filter((t) => !addonTokens.has(t));
     const hasDescriptiveCandidateWord = candidateTokens.some((t) => /[a-z]{3,}/.test(t));
 
+    if (expectedTokens.length >= 1 && !hasDescriptiveCandidateWord && isFutureMovie) {
+      return false;
+    }
     if (expectedTokens.length >= 1 && hasDescriptiveCandidateWord) {
       const expectedJoined = expectedTokens.join('');
       const candidateJoined = candidateTokens.join('');
@@ -435,6 +456,16 @@ function isStremioStreamRelevant(
       const minNeeded = expectedTokens.length >= 2 ? 2 : 1;
       if (matchedCount < minNeeded && !joinedMatch) {
         return false;
+      }
+      // Guard 1-word titles (e.g. "King") against unrelated multi-word movies ("Lion King", "Scorpion King", "King Arthur")
+      if (params.mediaType === 'movie' && expectedTokens.length === 1) {
+        const prefixOnly = (filename || primaryText)
+          .split(/\n|\(\s*(?:19\d{2}|20\d{2})\s*\)|\[\s*(?:19\d{2}|20\d{2}|\d{3,4}p)|\b(?:480p|720p|1080p|2160p|4k|web-?dl|webrip|bluray|hdrip|hdtv|hdtc|hdts|hdcam|camrip|19\d{2}|20\d{2})\b/i)[0] || '';
+        const prefixToks = tokenizeForMatch(prefixOnly).filter((t) => !addonTokens.has(t));
+        const extraToks = prefixToks.filter((t) => t !== expectedTokens[0] && !/^\d+$/.test(t));
+        if (extraToks.length >= 1) {
+          return false;
+        }
       }
     }
   }
@@ -1213,7 +1244,7 @@ export const stremioAddonService = {
                   seeders,
                   note: `P2P${sizeLabel ? ` · ${sizeLabel}` : ''}${seeders !== undefined ? ` · ${seeders} seeders` : ''}`,
                   isDefault: false,
-                  isDirectPlayable: !needsRemux && isMp4 && !isHevc && (sizeGb === undefined || sizeGb <= 8),
+                  isDirectPlayable: false,
                 });
               });
             }

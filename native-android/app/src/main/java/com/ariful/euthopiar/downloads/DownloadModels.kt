@@ -110,11 +110,17 @@ data class DownloadMediaMeta(
     val quality: String = ""
 )
 
+data class DownloadFallbackSource(
+    val url: String,
+    val headers: Map<String, String> = emptyMap()
+)
+
 data class DownloadJob(
     val id: String,
     val sourceUrl: String,
     val resolvedUrl: String = sourceUrl,
     val headers: Map<String, String> = emptyMap(),
+    val fallbackSources: List<DownloadFallbackSource> = emptyList(),
     val type: DownloadSourceType = DownloadSourceType.UNKNOWN,
     val title: String,
     val state: DownloadState = DownloadState.QUEUED,

@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.os.StatFs
+import android.util.Base64
 import com.ariful.euthopiar.NativePlayerActivity
 import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
@@ -185,15 +186,71 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         val errorMessage: String? = null
     )
 
+    private fun strongEtagOrNull(etag: String): String? {
+        val clean = etag.trim()
+        if (clean.isBlank()) return null
+        if (clean.startsWith("W/", ignoreCase = true)) return null
+        return clean
+    }
+
+    private fun decodeProxyHeadersParam(rawParam: String?): Map<String, String> {
+        val param = rawParam?.trim().orEmpty()
+        if (param.isBlank()) return emptyMap()
+        return runCatching {
+            val normalized = param.replace('-', '+').replace('_', '/')
+            val padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4)
+            val json = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
+            val obj = JSONObject(json)
+            val out = linkedMapOf<String, String>()
+            obj.keys().forEach { key ->
+                val v = obj.optString(key, "").trim()
+                if (key.isNotBlank() && v.isNotBlank()) out[key.trim()] = v
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun unwrapProxyUrlAndHeaders(
+        rawUrl: String,
+        headers: Map<String, String>
+    ): Pair<String, Map<String, String>> {
+        val (parsedUrl, baseHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl.trim(), headers)
+        val mergedHeaders = linkedMapOf<String, String>().apply { putAll(baseHeaders) }
+        val cleanUrl = if (parsedUrl.contains("/api/stream-proxy", true)) {
+            val proxyUri = runCatching { Uri.parse(parsedUrl) }.getOrNull()
+            if (proxyUri != null) {
+                fun putIfMissing(headerName: String, value: String?) {
+                    val clean = value?.trim().orEmpty()
+                    if (clean.isNotBlank() && mergedHeaders.keys.none { it.equals(headerName, ignoreCase = true) }) {
+                        mergedHeaders[headerName] = clean
+                    }
+                }
+                decodeProxyHeadersParam(proxyUri.getQueryParameter("h")).forEach { (k, v) ->
+                    putIfMissing(k, v)
+                }
+                putIfMissing("Referer", proxyUri.getQueryParameter("referer"))
+                putIfMissing("Origin", proxyUri.getQueryParameter("origin"))
+                putIfMissing("Cookie", proxyUri.getQueryParameter("cookie"))
+                putIfMissing(
+                    "User-Agent",
+                    proxyUri.getQueryParameter("ua")
+                        ?: proxyUri.getQueryParameter("userAgent")
+                        ?: proxyUri.getQueryParameter("user-agent")
+                )
+            }
+            proxyUri?.getQueryParameter("url")?.takeIf { it.startsWith("http", true) } ?: parsedUrl
+        } else parsedUrl
+        return cleanUrl to PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+    }
+
     suspend fun probeSourceForQualityPicker(
         url: String,
         headers: Map<String, String>
     ): ProbedSourceInfo = withContext(Dispatchers.IO) {
-        val cleanUrl = url.trim()
+        val (cleanUrl, cleanHeaders) = unwrapProxyUrlAndHeaders(url, headers)
         if (cleanUrl.isBlank()) {
             return@withContext ProbedSourceInfo(DownloadSourceType.UNKNOWN, cleanUrl, -1L, false, emptyList(), "Invalid URL")
         }
-        val cleanHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers)
         val detection = runCatching { DownloadDetector.detect(httpClient, cleanUrl, cleanHeaders) }.getOrNull()
             ?: return@withContext ProbedSourceInfo(
                 type = DownloadDetector.quickDetectHint(cleanUrl),
@@ -318,31 +375,18 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         meta: DownloadMediaMeta = DownloadMediaMeta(),
         autoPickBestQuality: Boolean = false,
         selectedVariantId: String? = null,
-        selectedVariantLabel: String = ""
+        selectedVariantLabel: String = "",
+        fallbackSources: List<DownloadFallbackSource> = emptyList()
     ): String {
-        val (parsedUrl, baseHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(url.trim(), headers)
-        val mergedHeaders = linkedMapOf<String, String>().apply { putAll(baseHeaders) }
-        val cleanUrl = if (parsedUrl.contains("/api/stream-proxy", true)) {
-            val proxyUri = runCatching { Uri.parse(parsedUrl) }.getOrNull()
-            if (proxyUri != null) {
-                fun putIfMissing(headerName: String, value: String?) {
-                    val clean = value?.trim().orEmpty()
-                    if (clean.isNotBlank() && mergedHeaders.keys.none { it.equals(headerName, ignoreCase = true) }) {
-                        mergedHeaders[headerName] = clean
-                    }
-                }
-                putIfMissing("Referer", proxyUri.getQueryParameter("referer"))
-                putIfMissing("Origin", proxyUri.getQueryParameter("origin"))
-                putIfMissing("Cookie", proxyUri.getQueryParameter("cookie"))
-                putIfMissing(
-                    "User-Agent",
-                    proxyUri.getQueryParameter("ua")
-                        ?: proxyUri.getQueryParameter("userAgent")
-                        ?: proxyUri.getQueryParameter("user-agent")
-                )
+        val (cleanUrl, cleanHeaders) = unwrapProxyUrlAndHeaders(url, headers)
+        val cleanedFallbacks = fallbackSources
+            .map { fb ->
+                val (fbUrl, fbHeaders) = unwrapProxyUrlAndHeaders(fb.url, fb.headers)
+                DownloadFallbackSource(url = fbUrl, headers = fbHeaders)
             }
-            proxyUri?.getQueryParameter("url")?.takeIf { it.startsWith("http", true) } ?: parsedUrl
-        } else parsedUrl
+            .filter { it.url.startsWith("http", true) && it.url != cleanUrl }
+            .distinctBy { it.url.substringBefore('#').trim() }
+            .take(8)
         val id = "dl_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
         val jobDir = File(vaultRootDir, id).apply { mkdirs() }
         val guessedType = DownloadDetector.quickDetectHint(cleanUrl)
@@ -354,7 +398,6 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 .orEmpty()
                 .ifBlank { "Media Download" }
         }
-        val cleanHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
         val resolvedVariantId = when {
             !selectedVariantId.isNullOrBlank() -> selectedVariantId
             autoPickBestQuality -> "__auto_best__"
@@ -365,6 +408,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             sourceUrl = cleanUrl,
             resolvedUrl = cleanUrl,
             headers = cleanHeaders,
+            fallbackSources = cleanedFallbacks,
             type = guessedType,
             title = cleanTitle,
             state = DownloadState.QUEUED,
@@ -692,8 +736,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
             // Free space check strictly on app-private internal storage
             val freeBytes = runCatching { StatFs(appContext.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
-            if (job.bytesTotal > 0L) {
-                val multiplier = if (job.type == DownloadSourceType.HLS || job.type == DownloadSourceType.DASH) 2.5 else 1.2
+            if (job.bytesTotal >= 4096L) {
+                val multiplier = if (job.type == DownloadSourceType.HLS || job.type == DownloadSourceType.DASH) 1.35 else 1.15
                 val required = ((job.bytesTotal - job.bytesDone).coerceAtLeast(0L) * multiplier).toLong()
                 if (freeBytes < required) {
                     failJob(
@@ -997,7 +1041,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                     .header("Accept-Encoding", "identity")
                                     .header("Range", "bytes=$currentOffset-$currentEnd")
                                 applyHeaders(reqBuilder, job.headers)
-                                if (job.etag.isNotBlank()) reqBuilder.header("If-Range", job.etag)
+                                val strongTag = strongEtagOrNull(job.etag)
+                                if (strongTag != null) reqBuilder.header("If-Range", strongTag)
                                 else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
 
                                 httpClient.newCall(reqBuilder.build()).execute().use { res ->
@@ -1278,15 +1323,20 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         )
 
         var attempts = 0
+        var stripRefOrigin = false
         while (attempts <= MAX_RETRIES_PER_PIECE && currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
             val resumeFrom = if (partFile.exists()) partFile.length() else 0L
+            val activeHeaders = if (stripRefOrigin) {
+                job.headers.filterKeys { k -> !k.equals("Referer", true) && !k.equals("Origin", true) }
+            } else job.headers
             val reqBuilder = Request.Builder()
                 .url(job.resolvedUrl)
                 .header("Accept-Encoding", "identity")
-            applyHeaders(reqBuilder, job.headers)
+            applyHeaders(reqBuilder, activeHeaders)
             if (resumeFrom > 0L) {
                 reqBuilder.header("Range", "bytes=$resumeFrom-")
-                if (job.etag.isNotBlank()) reqBuilder.header("If-Range", job.etag)
+                val strongTag = strongEtagOrNull(job.etag)
+                if (strongTag != null) reqBuilder.header("If-Range", strongTag)
                 else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
             }
 
@@ -1320,8 +1370,21 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server rejected byte range (HTTP 416).", runToken)
                         return
                     }
-                    if (res.code == 401 || res.code == 403 || res.code == 404) {
+                    if (res.code == 401 || res.code == 404) {
                         failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
+                        return
+                    }
+                    if (res.code == 403) {
+                        attempts++
+                        val canStrip = !stripRefOrigin && job.headers.keys.any {
+                            it.equals("Referer", true) || it.equals("Origin", true)
+                        }
+                        if (canStrip || attempts <= 2) {
+                            if (canStrip && attempts >= 1) stripRefOrigin = true
+                            delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
+                            return@use
+                        }
+                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP 403.", runToken)
                         return
                     }
                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
@@ -1596,6 +1659,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         )
 
         val queue = java.util.concurrent.ConcurrentLinkedDeque(segments)
+        val failedList = java.util.concurrent.ConcurrentLinkedQueue<DownloadSegment>()
         val workers = (0 until concurrency).map {
             async(Dispatchers.IO) {
                 while (isActive && isCurrentRun(job.id, runToken)) {
@@ -1610,6 +1674,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     val bytes = downloadAndDecryptSegment(seg, job.headers)
                     if (!isActive || !isCurrentRun(job.id, runToken)) break
                     if (bytes == null || bytes.isEmpty()) {
+                        failedList.add(seg)
                         failedSegs.incrementAndGet()
                     } else {
                         val tmpSeg = File(segDir, "$targetName.tmp")
@@ -1644,8 +1709,53 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         workers.awaitAll()
 
         if (!isActive || !isCurrentRun(job.id, runToken)) return@coroutineScope
-        val curState = synchronized(jobsById) { jobsById[job.id]?.state }
+        var curState = synchronized(jobsById) { jobsById[job.id]?.state }
         if (curState == DownloadState.PAUSED || curState == DownloadState.CANCELED) return@coroutineScope
+
+        // Second recovery pass for transiently failed segments using gentle 2x concurrency
+        if (failedList.isNotEmpty() && failedList.size < totalSegs) {
+            delay(800L)
+            val retryQueue = java.util.concurrent.ConcurrentLinkedDeque(failedList)
+            failedList.clear()
+            failedSegs.set(0)
+            val retryWorkers = (0 until min(2, retryQueue.size)).map {
+                async(Dispatchers.IO) {
+                    while (isActive && isCurrentRun(job.id, runToken)) {
+                        val seg = retryQueue.pollFirst() ?: break
+                        val targetName = if (seg.isInit) "init.seg" else String.format(Locale.US, "seg_%05d.seg", seg.index)
+                        val segFile = File(segDir, targetName)
+                        if (segFile.exists() && segFile.length() > 0L) continue
+                        val bytes = downloadAndDecryptSegment(seg, job.headers)
+                        if (!isActive || !isCurrentRun(job.id, runToken)) break
+                        if (bytes == null || bytes.isEmpty()) {
+                            failedSegs.incrementAndGet()
+                        } else {
+                            val tmpSeg = File(segDir, "$targetName.tmp")
+                            tmpSeg.writeBytes(bytes)
+                            if (!tmpSeg.renameTo(segFile)) {
+                                segFile.writeBytes(bytes)
+                                tmpSeg.delete()
+                            }
+                            val dCount = doneSegs.incrementAndGet()
+                            val bTotal = totalBytesDone.addAndGet(bytes.size.toLong())
+                            val cur = synchronized(jobsById) { jobsById[job.id] } ?: job
+                            if (cur.state == DownloadState.PAUSED) break
+                            putJob(
+                                cur.copy(
+                                    bytesDone = bTotal,
+                                    segmentsDoneCount = dCount,
+                                    segmentsTotalCount = totalSegs,
+                                    activeConnections = 2
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            retryWorkers.awaitAll()
+            curState = synchronized(jobsById) { jobsById[job.id]?.state }
+            if (curState == DownloadState.PAUSED || curState == DownloadState.CANCELED) return@coroutineScope
+        }
 
         if (failedSegs.get() >= totalSegs || failedSegs.get() > max(1, (totalSegs * 0.05).toInt())) {
             failJob(job.id, DownloadErrorCode.SEGMENT_FAILED, "${failedSegs.get()} of $totalSegs segments failed.", runToken)
@@ -1846,6 +1956,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         }
         val queue = java.util.concurrent.ConcurrentLinkedDeque(track.segments)
         val failed = AtomicInteger(0)
+        val failedList = java.util.concurrent.ConcurrentLinkedQueue<DownloadSegment>()
         val workers = (0 until concurrency).map {
             async(Dispatchers.IO) {
                 while (isActive) {
@@ -1860,6 +1971,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     val data = downloadBytesWithRetry(seg.url, headers, seg.byteRangeStart, seg.byteRangeEnd)
                     if (!isActive) break
                     if (data == null || data.isEmpty()) {
+                        failedList.add(seg)
                         failed.incrementAndGet()
                     } else {
                         val tmpSeg = File(segDir, "$segName.tmp")
@@ -1892,6 +2004,37 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         }
         workers.awaitAll()
         if (!isActive) return@coroutineScope false
+        if (failedList.isNotEmpty() && failedList.size < track.segments.size) {
+            delay(800L)
+            val retryQueue = java.util.concurrent.ConcurrentLinkedDeque(failedList)
+            failed.set(0)
+            val retryWorkers = (0 until min(2, retryQueue.size)).map {
+                async(Dispatchers.IO) {
+                    while (isActive) {
+                        val seg = retryQueue.pollFirst() ?: break
+                        val segName = String.format(Locale.US, "s_%05d.seg", seg.index)
+                        val f = File(segDir, segName)
+                        if (f.exists() && f.length() > 0L) continue
+                        val data = downloadBytesWithRetry(seg.url, headers, seg.byteRangeStart, seg.byteRangeEnd)
+                        if (!isActive) break
+                        if (data == null || data.isEmpty()) {
+                            failed.incrementAndGet()
+                        } else {
+                            val tmpSeg = File(segDir, "$segName.tmp")
+                            tmpSeg.writeBytes(data)
+                            if (!tmpSeg.renameTo(f)) {
+                                f.writeBytes(data)
+                                tmpSeg.delete()
+                            }
+                            doneSegs.incrementAndGet()
+                            bytesDone.addAndGet(data.size.toLong())
+                        }
+                    }
+                }
+            }
+            retryWorkers.awaitAll()
+            if (!isActive) return@coroutineScope false
+        }
         if (failed.get() >= track.segments.size || failed.get() > max(1, (track.segments.size * 0.05).toInt())) return@coroutineScope false
         BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_BYTES).use { out ->
             if (initFile.exists()) FileInputStream(initFile).use { it.copyTo(out, IO_BUFFER_BYTES) }
@@ -2113,20 +2256,27 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         rangeEnd: Long
     ): ByteArray? {
         var attempt = 0
+        var stripRefOrigin = false
         while (attempt <= MAX_RETRIES_PER_PIECE && currentCoroutineContext().isActive) {
             try {
+                val activeHeaders = if (stripRefOrigin) {
+                    headers.filterKeys { k -> !k.equals("Referer", true) && !k.equals("Origin", true) }
+                } else headers
                 val reqBuilder = Request.Builder()
                     .url(url)
                     .header("Accept-Encoding", "identity")
-                applyHeaders(reqBuilder, headers)
+                applyHeaders(reqBuilder, activeHeaders)
                 if (rangeStart >= 0L && rangeEnd >= rangeStart) {
                     reqBuilder.header("Range", "bytes=$rangeStart-$rangeEnd")
                 }
                 httpClient.newCall(reqBuilder.build()).execute().use { res ->
                     if (res.code == 401 || res.code == 404) return null
                     if (res.code == 403) {
-                        // Allow one retry with backoff in case a CDN temporarily rate-limits parallel segment bursts.
-                        if (attempt == 0) {
+                        val canStrip = !stripRefOrigin && headers.keys.any {
+                            it.equals("Referer", true) || it.equals("Origin", true)
+                        }
+                        if (canStrip || attempt < 2) {
+                            if (canStrip && attempt >= 1) stripRefOrigin = true
                             attempt++
                             delay(parseRetryAfterMs(res.header("Retry-After"), attempt))
                             return@use
@@ -2139,8 +2289,21 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         return@use
                     }
                     if (!res.isSuccessful && res.code != 206) return null
+                    val ct = res.header("Content-Type").orEmpty().lowercase(Locale.US)
+                    if (ct.contains("text/html") || ct.contains("application/json")) return null
                     val bytes = res.body?.bytes() ?: return null
                     if (bytes.isEmpty()) return null
+                    if (bytes.size >= 8) {
+                        val headText = String(bytes, 0, min(bytes.size, 256), Charsets.UTF_8)
+                            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                            .lowercase(Locale.US)
+                        if (headText.startsWith("<!doctype") || headText.startsWith("<html") ||
+                            headText.startsWith("<head") || headText.startsWith("{\"error\"") ||
+                            headText.startsWith("#extm3u")
+                        ) {
+                            return null
+                        }
+                    }
                     applySpeedLimit(bytes.size)
                     return bytes
                 }
@@ -2197,13 +2360,14 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     }
 
     private fun verifyIfRangeMatches(job: DownloadJob): Boolean {
-        // Without a strong validator (ETag/Last-Modified), trust the existing chunk offsets directly
+        val strongTag = strongEtagOrNull(job.etag)
+        // Without a strong validator (strong ETag/Last-Modified), trust the existing chunk offsets directly
         // and let chunk workers handle HTTP 200/416 if the server actually changed.
-        if (job.etag.isBlank() && job.lastModified.isBlank()) return true
+        if (strongTag == null && job.lastModified.isBlank()) return true
         return runCatching {
             val reqBuilder = Request.Builder().url(job.resolvedUrl).header("Range", "bytes=0-0")
             applyHeaders(reqBuilder, job.headers)
-            if (job.etag.isNotBlank()) reqBuilder.header("If-Range", job.etag)
+            if (strongTag != null) reqBuilder.header("If-Range", strongTag)
             else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
             httpClient.newCall(reqBuilder.build()).execute().use { res ->
                 // Only discard saved chunks if server explicitly reports the resource changed / rejected range.
@@ -2353,6 +2517,54 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         if (cur.state == DownloadState.PAUSED || cur.state == DownloadState.CANCELED || cur.state == DownloadState.COMPLETED) {
             return
         }
+        val canFallback = code != DownloadErrorCode.NO_SPACE &&
+            code != DownloadErrorCode.STORAGE_DENIED &&
+            code != DownloadErrorCode.DRM_PROTECTED &&
+            code != DownloadErrorCode.CANCELED &&
+            cur.fallbackSources.isNotEmpty()
+        if (canFallback) {
+            val next = cur.fallbackSources.first()
+            val remaining = cur.fallbackSources.drop(1)
+            val jobDir = File(cur.tempDir.ifBlank { File(vaultRootDir, cur.id).absolutePath })
+            runCatching {
+                jobDir.listFiles()?.forEach { f ->
+                    if (f.isDirectory) f.deleteRecursively() else f.delete()
+                }
+            }
+            val switched = cur.copy(
+                sourceUrl = next.url,
+                resolvedUrl = next.url,
+                headers = next.headers,
+                fallbackSources = remaining,
+                type = DownloadDetector.quickDetectHint(next.url),
+                state = DownloadState.QUEUED,
+                bytesDone = 0L,
+                bytesTotal = -1L,
+                speedBps = 0L,
+                etaSec = -1L,
+                etag = "",
+                lastModified = "",
+                supportsRanges = false,
+                selectedVariantId = "__auto_best__",
+                selectedVariantLabel = "",
+                chunks = emptyList(),
+                segmentsDoneCount = 0,
+                segmentsTotalCount = 0,
+                errorCode = null,
+                errorMessage = "",
+                activeLimitReason = "Mirror failed — switching to backup (${remaining.size + 1} left)...",
+                updatedAt = System.currentTimeMillis()
+            )
+            putJob(switched, forcePersist = true, forceEmit = true)
+            scope.launch {
+                jobsLock.withLock {
+                    activeRunners.remove(jobId)
+                    activeRunTokens.remove(jobId)
+                }
+                scheduleQueue()
+            }
+            return
+        }
         putJob(
             cur.copy(
                 state = DownloadState.FAILED,
@@ -2443,6 +2655,14 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                             })
                         }
                         put("chunks", cArr)
+                        val fbArr = JSONArray()
+                        j.fallbackSources.forEach { fb ->
+                            fbArr.put(JSONObject().apply {
+                                put("u", fb.url)
+                                put("h", JSONObject(fb.headers))
+                            })
+                        }
+                        put("fallbacks", fbArr)
                     })
                 }
                 val tmp = File(vaultRootDir, "_jobs_state.json.tmp")
@@ -2491,11 +2711,27 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 if (recoveredState == DownloadState.COMPLETED && (outputPath.isBlank() || !File(outputPath).exists())) {
                     continue
                 }
+                val fbArr = o.optJSONArray("fallbacks")
+                val fallbackSources = buildList {
+                    if (fbArr != null) {
+                        for (fi in 0 until fbArr.length()) {
+                            val fo = fbArr.optJSONObject(fi) ?: continue
+                            val fu = fo.optString("u")
+                            if (fu.startsWith("http", true)) {
+                                val fhObj = fo.optJSONObject("h")
+                                val fh = linkedMapOf<String, String>()
+                                fhObj?.keys()?.forEach { k -> fh[k] = fhObj.optString(k) }
+                                add(DownloadFallbackSource(url = fu, headers = fh))
+                            }
+                        }
+                    }
+                }
                 val job = DownloadJob(
                     id = o.optString("id"),
                     sourceUrl = o.optString("sourceUrl"),
                     resolvedUrl = o.optString("resolvedUrl", o.optString("sourceUrl")),
                     headers = headers,
+                    fallbackSources = fallbackSources,
                     type = runCatching { DownloadSourceType.valueOf(o.optString("type")) }.getOrDefault(DownloadSourceType.UNKNOWN),
                     title = o.optString("title", "Media Download"),
                     state = recoveredState,

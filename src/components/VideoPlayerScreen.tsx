@@ -1420,6 +1420,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
   const durationRef = useRef(duration);
   const knownRuntimeRef = useRef(0);
+  const expectedTmdbRuntimeRef = useRef(
+    session.runtimeMinutes && session.runtimeMinutes > 0 ? session.runtimeMinutes * 60 : 0
+  );
   const activeSourceUrlRef = useRef(activeSource?.url || '');
 
   useEffect(() => {
@@ -1446,7 +1449,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
 
   useEffect(() => {
     knownRuntimeRef.current = knownRuntimeSeconds;
-  }, [knownRuntimeSeconds]);
+    expectedTmdbRuntimeRef.current = Math.max(initialRuntimeSeconds, tmdbRuntimeSeconds);
+  }, [knownRuntimeSeconds, initialRuntimeSeconds, tmdbRuntimeSeconds]);
 
   // Ensure TMDB runtime is resolved even when launched from Home / Continue Watching / Catalog without runtimeMinutes
   useEffect(() => {
@@ -2317,6 +2321,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         episodeNumber: session.episodeNumber,
         bengaliSerialSlug: session.bengaliSerialSlug,
         preferredVideoId: session.preferredVideoId,
+        runtimeMinutes: session.runtimeMinutes,
       },
       (result, isDone) => {
         applySnapshot(result.sources, result.subtitles, isDone);
@@ -3362,11 +3367,57 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       }
     };
 
+    const checkWrongDurationAndSkip = (rawDurSec: number): boolean => {
+      if (isLive || isServerRemuxUrl(activeSource.url) || !Number.isFinite(rawDurSec) || rawDurSec <= 0) {
+        return false;
+      }
+      // Ignore tiny rolling/init segments (< 90s)
+      if (rawDurSec < 90) return false;
+      const expectedSec = expectedTmdbRuntimeRef.current;
+      const isMovie = session.mediaType !== 'tv';
+      const isWrong = isMovie
+        ? expectedSec >= 45 * 60
+          ? Math.abs(rawDurSec - expectedSec) > Math.max(15 * 60, expectedSec * 0.18)
+          : expectedSec > 0 && expectedSec < 45 * 60
+          ? rawDurSec < expectedSec * 0.7 || rawDurSec > expectedSec * 1.4
+          : rawDurSec < 65 * 60
+        : expectedSec >= 15 * 60
+        ? rawDurSec < Math.max(5 * 60, expectedSec * 0.55) ||
+          rawDurSec > Math.max(60 * 60, expectedSec * 1.65)
+        : false;
+      if (!isWrong) return false;
+
+      const mins = Math.round(rawDurSec / 60);
+      const hasOtherMirror = sourcesRef.current.some(
+        (s) => s.id !== activeSource.id && !failedSourceIdsRef.current.has(s.id)
+      );
+      if (hasOtherMirror) {
+        clearStallTimer();
+        handlePlaybackFailure(
+          activeSource,
+          `Skipped wrong duration video (${mins}m). Switching server...`
+        );
+        return true;
+      }
+      if (isMovie && rawDurSec < 65 * 60 && expectedSec === 0) {
+        clearStallTimer();
+        setIsBuffering(false);
+        setStreamError(
+          `Returned video is only ${mins} min (likely a wrong movie). No full-length mirror available yet.`
+        );
+        return true;
+      }
+      return false;
+    };
+
     let initialMetaHandled = false;
     const handleLoadedMetadata = () => {
       if (cancelled) return;
       clearStallTimer();
       if (Number.isFinite(video.duration) && video.duration > 0) {
+        if (checkWrongDurationAndSkip(video.duration)) {
+          return;
+        }
         applyReportedDuration(video.duration, {
           isAbsoluteFullDuration: !isServerRemuxUrl(activeSource.url),
         });
@@ -3508,22 +3559,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         liveSyncDurationCount: isLive ? 2 : undefined,
         liveMaxLatencyDurationCount: isLive ? 6 : undefined,
         startFragPrefetch: true,
+        progressive: true,
         startPosition: !isLive && startTime > 3 ? startTime : -1,
         backBufferLength: isLive ? 12 : 60,
         maxBufferSize: isLive ? 16 * 1024 * 1024 : bufferMb * 1024 * 1024,
-        maxBufferLength: isLive ? 9 : hlsMaxLen,
-        maxMaxBufferLength: isLive ? 18 : hlsMaxMaxLen,
+        maxBufferLength: isLive ? 10 : Math.max(hlsMaxLen, 35),
+        maxMaxBufferLength: isLive ? 20 : Math.max(hlsMaxMaxLen, 75),
+        maxBufferHole: 0.5,
+        highBufferWatchdogPeriod: 2,
         maxAudioFramesDrift: 1,
         nudgeOffset: 0.1,
         nudgeMaxRetry: 5,
-        maxFragLookUpTolerance: 0.2,
+        maxFragLookUpTolerance: 0.15,
         manifestLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 8000 : 12000,
         levelLoadingTimeOut: isLive ? 10000 : hasAltVodMirrors ? 9500 : 14000,
         fragLoadingTimeOut: isLive ? 14000 : 20000,
         manifestLoadingMaxRetry: isLive ? 2 : 2,
         levelLoadingMaxRetry: isLive ? 2 : 2,
         fragLoadingMaxRetry: isLive ? 3 : 5,
-        fragLoadingRetryDelay: 500,
+        fragLoadingRetryDelay: 350,
       });
       hlsRef.current = hls;
       localHls = hls;
@@ -3629,6 +3683,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         if (cancelled || isLive) return;
         const totalDur = data.details?.totalduration;
         if (totalDur && Number.isFinite(totalDur) && totalDur > 0 && !data.details?.live) {
+          if (checkWrongDurationAndSkip(totalDur)) {
+            return;
+          }
           applyReportedDuration(totalDur, { isAbsoluteFullDuration: true });
         }
       });

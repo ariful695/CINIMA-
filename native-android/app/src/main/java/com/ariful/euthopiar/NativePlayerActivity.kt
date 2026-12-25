@@ -369,6 +369,8 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private var remuxBaseOffsetMs: Long = 0L
     private var knownStreamDurationMs: Long = 0L
+    @Volatile
+    private var expectedRuntimeMs: Long = 0L
     private var pendingInitialResumeMs: Long = 0L
     private var fallbacksWarmedUp: Boolean = false
     private var lastSeekInvocationAtMs: Long = 0L
@@ -915,6 +917,28 @@ class NativePlayerActivity : AppCompatActivity() {
         if (startPosMs > 0L && !isLive) {
             lastKnownPlaybackPosMs = startPosMs
             uiCurrentPosMs = startPosMs
+        }
+
+        if (mediaId > 0 && !isLive) {
+            val reqType = MediaType.from(mediaTypeRaw)
+            val reqMediaId = mediaId
+            val reqSeason = seasonNumber.coerceAtLeast(1)
+            val reqEp = episodeNumber.coerceAtLeast(1)
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching {
+                    var runtimeMin = 0
+                    if (reqType == MediaType.TV) {
+                        val seasonInfo = lazyLiveRepository.getSeasonDetails(reqMediaId, reqSeason)
+                        runtimeMin = seasonInfo.episodes.firstOrNull { it.episodeNumber == reqEp }?.runtime ?: 0
+                    }
+                    if (runtimeMin <= 0) {
+                        runtimeMin = lazyLiveRepository.getMediaDetails(reqMediaId, reqType)?.runtime ?: 0
+                    }
+                    if (runtimeMin > 0) {
+                        expectedRuntimeMs = runtimeMin * 60_000L
+                    }
+                }
+            }
         }
 
         intent.getBundleExtra("EXTRA_HEADERS")?.let { bundle ->
@@ -5603,6 +5627,15 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         try {
             val engine = com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(applicationContext)
+            val fallbacks = uiDownloadCandidates
+                .filter {
+                    it.id != candidate.id &&
+                        it.url.substringBefore('#').trim() != candidate.url.substringBefore('#').trim() &&
+                        com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(it.url)
+                }
+                .distinctBy { it.url.substringBefore('#').trim() }
+                .take(6)
+                .map { com.ariful.euthopiar.downloads.DownloadFallbackSource(it.url, it.headers) }
             engine.enqueueUrl(
                 url = candidate.url,
                 title = streamTitle.ifBlank { "AVOPLAY Media" },
@@ -5610,6 +5643,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 turboMode = turboMode,
                 selectedVariantId = candidate.selectedVariantId,
                 selectedVariantLabel = candidate.selectedVariantLabel,
+                fallbackSources = fallbacks,
                 meta = com.ariful.euthopiar.downloads.DownloadMediaMeta(
                     mediaId = mediaId,
                     mediaType = com.ariful.euthopiar.data.MediaType.from(mediaTypeRaw),
@@ -5893,17 +5927,38 @@ class NativePlayerActivity : AppCompatActivity() {
                         uiIsEnded = false
                         val rawExoDur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                         if (!isLive &&
-                            MediaType.from(mediaTypeRaw) == MediaType.MOVIE &&
                             remuxBaseOffsetMs == 0L &&
                             uiTranscodeQuality == null &&
                             exo.isCurrentMediaItemSeekable &&
-                            rawExoDur in 8_000L..480_000L &&
-                            currentFallbackIdx + 1 < fallbackUrls.size
+                            rawExoDur > 90_000L
                         ) {
-                            uiHandler.removeCallbacks(bufferingTimeout)
-                            recordServerResult(currentActiveUrl(), false)
-                            advanceToNextFallbackOrError("Skipped short trailer clip (${rawExoDur / 1000L}s)")
-                            return
+                            val isMovieTarget = MediaType.from(mediaTypeRaw) == MediaType.MOVIE
+                            val expMs = expectedRuntimeMs
+                            val isWrongDuration = if (isMovieTarget) {
+                                when {
+                                    expMs >= 45 * 60_000L -> kotlin.math.abs(rawExoDur - expMs) > maxOf(15 * 60_000L, (expMs * 0.18).toLong())
+                                    expMs > 0L -> rawExoDur < (expMs * 0.70).toLong() || rawExoDur > (expMs * 1.40).toLong()
+                                    else -> rawExoDur < 65 * 60_000L
+                                }
+                            } else {
+                                expMs >= 15 * 60_000L &&
+                                    (rawExoDur < maxOf(5 * 60_000L, (expMs * 0.55).toLong()) ||
+                                        rawExoDur > maxOf(60 * 60_000L, (expMs * 1.65).toLong()))
+                            }
+                            if (isWrongDuration && currentFallbackIdx + 1 < fallbackUrls.size) {
+                                uiHandler.removeCallbacks(bufferingTimeout)
+                                recordServerResult(currentActiveUrl(), false)
+                                advanceToNextFallbackOrError("Skipped wrong duration video (${rawExoDur / 60_000L}m)")
+                                return
+                            }
+                            if (isMovieTarget && isWrongDuration && expMs == 0L && rawExoDur < 65 * 60_000L) {
+                                uiHandler.removeCallbacks(bufferingTimeout)
+                                recordServerResult(currentActiveUrl(), false)
+                                uiIsBuffering = false
+                                uiErrorMsg = "Returned video is only ${rawExoDur / 60_000L}m (likely a wrong movie). No full-length mirror available yet."
+                                exo.stop()
+                                return
+                            }
                         }
                         if (rawExoDur > 0L) {
                             knownStreamDurationMs = rawExoDur

@@ -139,6 +139,8 @@ export interface StreamSource {
   headers?: Record<string, string>;
   drm?: LiveDrmConfig;
   bypassProxy?: boolean;
+  /** Optional server-verified duration in seconds */
+  durationSec?: number;
 }
 
 export interface StreamResolutionResult {

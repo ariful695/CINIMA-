@@ -237,65 +237,100 @@ object DownloadDetector {
             // Some CDNs reject Range: bytes=0-0 with 403/405/416/501 while allowing a normal GET
             if (httpCode in setOf(401, 403, 405, 416, 501) || (httpCode == 0 && mime.isBlank())) {
                 plainGetTried = true
-                try {
-                    val plainReq = buildRequest(finalUrl, safeHeaders, isHead = false)
-                    client.newCall(plainReq).execute().use { res ->
-                        httpCode = res.code
-                        finalUrl = res.request.url.toString()
-                        if (res.code == 401 || res.code == 403 || res.code == 404) {
-                            return DetectionResult(
-                                type = hintType,
-                                finalUrl = finalUrl,
-                                errorCode = DownloadErrorCode.HTTP_4XX,
-                                errorMessage = "Server returned HTTP ${res.code}."
-                            )
-                        }
-                        if (res.isSuccessful) {
-                            mime = res.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase(Locale.US)
-                            contentLength = res.header("Content-Length")?.toLongOrNull() ?: -1L
-                            supportsRanges = res.header("Accept-Ranges")?.contains("bytes", true) == true && contentLength > 0L
-                            etag = res.header("ETag").orEmpty().trim()
-                            lastModified = res.header("Last-Modified").orEmpty().trim()
-                            dispositionName = parseContentDispositionFilename(res.header("Content-Disposition").orEmpty())
-                            icyMetaInt = res.header("icy-metaint")?.toIntOrNull() ?: 0
-                            hasIcyHeader = res.headers.names().any { it.startsWith("icy-", ignoreCase = true) }
-                            val stream = res.body?.byteStream()
-                            if (stream != null) {
-                                val buf = ByteArray(2048)
-                                var totalRead = 0
-                                while (totalRead < buf.size) {
-                                    val r = stream.read(buf, totalRead, buf.size - totalRead)
-                                    if (r <= 0) break
-                                    totalRead += r
+                val strippedHeaders = safeHeaders.filterKeys { k ->
+                    !k.equals("Referer", true) && !k.equals("Origin", true)
+                }
+                val probeHeadersList = if ((httpCode == 401 || httpCode == 403) && strippedHeaders.size < safeHeaders.size) {
+                    listOf(safeHeaders, strippedHeaders)
+                } else {
+                    listOf(safeHeaders)
+                }
+                for ((attemptIdx, probeHeaders) in probeHeadersList.withIndex()) {
+                    try {
+                        val plainReq = buildRequest(finalUrl, probeHeaders, isHead = false)
+                        client.newCall(plainReq).execute().use { res ->
+                            httpCode = res.code
+                            finalUrl = res.request.url.toString()
+                            if (res.code == 401 || res.code == 403 || res.code == 404) {
+                                if (res.code != 404 && attemptIdx < probeHeadersList.lastIndex) {
+                                    return@use
                                 }
-                                if (totalRead > 0) {
-                                    val (sniffedType, ext) = sniffMagicBytes(buf.copyOf(totalRead))
-                                    if (sniffedType != DownloadSourceType.UNKNOWN && hintType == DownloadSourceType.UNKNOWN) {
-                                        hintType = sniffedType
-                                        if (ext.isNotBlank()) mime = mime.ifBlank { defaultMimeFor(sniffedType, ext) }
+                                return DetectionResult(
+                                    type = hintType,
+                                    finalUrl = finalUrl,
+                                    errorCode = DownloadErrorCode.HTTP_4XX,
+                                    errorMessage = "Server returned HTTP ${res.code}."
+                                )
+                            }
+                            if (res.isSuccessful) {
+                                mime = res.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase(Locale.US)
+                                contentLength = res.header("Content-Length")?.toLongOrNull() ?: -1L
+                                supportsRanges = res.header("Accept-Ranges")?.contains("bytes", true) == true && contentLength > 0L
+                                etag = res.header("ETag").orEmpty().trim()
+                                lastModified = res.header("Last-Modified").orEmpty().trim()
+                                dispositionName = parseContentDispositionFilename(res.header("Content-Disposition").orEmpty())
+                                icyMetaInt = res.header("icy-metaint")?.toIntOrNull() ?: 0
+                                hasIcyHeader = res.headers.names().any { it.startsWith("icy-", ignoreCase = true) }
+                                val stream = res.body?.byteStream()
+                                if (stream != null) {
+                                    val buf = ByteArray(2048)
+                                    var totalRead = 0
+                                    while (totalRead < buf.size) {
+                                        val r = stream.read(buf, totalRead, buf.size - totalRead)
+                                        if (r <= 0) break
+                                        totalRead += r
+                                    }
+                                    if (totalRead > 0) {
+                                        val bytes = buf.copyOf(totalRead)
+                                        val headText = String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8)
+                                            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                                            .lowercase(Locale.US)
+                                        if (headText.startsWith("<!doctype") || headText.startsWith("<html") ||
+                                            headText.startsWith("<head") || headText.startsWith("<body") ||
+                                            headText.startsWith("{\"error\"")
+                                        ) {
+                                            return DetectionResult(
+                                                type = DownloadSourceType.UNKNOWN,
+                                                finalUrl = finalUrl,
+                                                mimeType = mime,
+                                                errorCode = DownloadErrorCode.HTTP_4XX,
+                                                errorMessage = "Server returned an HTML/JSON error page instead of media."
+                                            )
+                                        }
+                                        val (sniffedType, ext) = sniffMagicBytes(bytes)
+                                        if (sniffedType != DownloadSourceType.UNKNOWN &&
+                                            (hintType == DownloadSourceType.UNKNOWN ||
+                                                sniffedType == DownloadSourceType.HLS ||
+                                                sniffedType == DownloadSourceType.DASH)
+                                        ) {
+                                            hintType = sniffedType
+                                            if (ext.isNotBlank()) mime = defaultMimeFor(sniffedType, ext)
+                                        }
                                     }
                                 }
+                                return@use
                             }
                         }
+                    } catch (e: IOException) {
+                        if (attemptIdx == probeHeadersList.lastIndex && hintType == DownloadSourceType.UNKNOWN) {
+                            return DetectionResult(
+                                type = DownloadSourceType.UNKNOWN,
+                                finalUrl = finalUrl,
+                                errorCode = DownloadErrorCode.NETWORK,
+                                errorMessage = e.localizedMessage ?: "Network probe failed."
+                            )
+                        }
+                    } catch (e: IllegalArgumentException) {
+                        if (hintType == DownloadSourceType.UNKNOWN) {
+                            return DetectionResult(
+                                type = DownloadSourceType.UNKNOWN,
+                                finalUrl = finalUrl,
+                                errorCode = DownloadErrorCode.UNSUPPORTED_SOURCE,
+                                errorMessage = e.localizedMessage ?: "Invalid URL or headers."
+                            )
+                        }
                     }
-                } catch (e: IOException) {
-                    if (hintType == DownloadSourceType.UNKNOWN) {
-                        return DetectionResult(
-                            type = DownloadSourceType.UNKNOWN,
-                            finalUrl = finalUrl,
-                            errorCode = DownloadErrorCode.NETWORK,
-                            errorMessage = e.localizedMessage ?: "Network probe failed."
-                        )
-                    }
-                } catch (e: IllegalArgumentException) {
-                    if (hintType == DownloadSourceType.UNKNOWN) {
-                        return DetectionResult(
-                            type = DownloadSourceType.UNKNOWN,
-                            finalUrl = finalUrl,
-                            errorCode = DownloadErrorCode.UNSUPPORTED_SOURCE,
-                            errorMessage = e.localizedMessage ?: "Invalid URL or headers."
-                        )
-                    }
+                    if (httpCode in 200..299) break
                 }
             } else if (httpCode == 401 || httpCode == 403) {
                 return DetectionResult(
@@ -305,6 +340,17 @@ object DownloadDetector {
                     errorMessage = "Server returned HTTP $httpCode."
                 )
             }
+        }
+
+        // Reject obvious HTML/JSON error responses before classifying as downloadable media
+        if (mime.contains("text/html") || mime.contains("application/json")) {
+            return DetectionResult(
+                type = DownloadSourceType.UNKNOWN,
+                finalUrl = finalUrl,
+                mimeType = mime,
+                errorCode = DownloadErrorCode.HTTP_4XX,
+                errorMessage = "Server returned an HTML/JSON page instead of a media stream."
+            )
         }
 
         // Classify from Content-Type / ICY headers
@@ -352,6 +398,21 @@ object DownloadDetector {
                         }
                         if (totalRead > 0) {
                             val bytes = buf.copyOf(totalRead)
+                            val headText = String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8)
+                                .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                                .lowercase(Locale.US)
+                            if (headText.startsWith("<!doctype") || headText.startsWith("<html") ||
+                                headText.startsWith("<head") || headText.startsWith("<body") ||
+                                headText.startsWith("{\"error\"")
+                            ) {
+                                return DetectionResult(
+                                    type = DownloadSourceType.UNKNOWN,
+                                    finalUrl = finalUrl,
+                                    mimeType = mime,
+                                    errorCode = DownloadErrorCode.HTTP_4XX,
+                                    errorMessage = "Server returned an HTML/JSON error page instead of media."
+                                )
+                            }
                             val (sniffedType, ext) = sniffMagicBytes(bytes)
                             if (sniffedType != DownloadSourceType.UNKNOWN) {
                                 hintType = sniffedType
@@ -376,7 +437,7 @@ object DownloadDetector {
 
         if (hintType == DownloadSourceType.UNKNOWN) {
             // If we got an HTTP 200 direct response with binary length, fall back cautiously to DIRECT
-            if (contentLength > 0L) {
+            if (contentLength > 0L && !mime.contains("text/") && !mime.contains("json") && !mime.contains("xml")) {
                 hintType = DownloadSourceType.DIRECT
             } else {
                 return DetectionResult(
