@@ -13,7 +13,6 @@ import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.swig.error_code
-import org.libtorrent4j.swig.session_handle
 import org.libtorrent4j.swig.settings_pack
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
@@ -194,7 +193,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 val params = AddTorrentParams.parseMagnetUri(magnet)
                 params.setSavePath(entry.saveDir.absolutePath)
                 val sm = sessionManager ?: return errorStatus(infoHash, "Torrent session unavailable")
-                val sha1 = Sha1Hash(infoHash)
+                val sha1 = Sha1Hash.fromBytes(hexToBytes(infoHash))
                 val existingHandle = runCatching { sm.find(sha1) }.getOrNull()
                 val handle = if (existingHandle != null && existingHandle.isValid) {
                     existingHandle
@@ -276,9 +275,9 @@ class InbuiltTorrentStreamEngine(context: Context) {
             entry.lastPiece = max(entry.firstPiece, (endByte / entry.pieceLength).toInt())
 
             // Ignore all other files inside multi-file packs so 100% of bandwidth feeds the active video
-            for (i in 0 until numFiles) {
-                handle.filePriority(i, if (i == chosenIdx) Priority.TOP_PRIORITY else Priority.IGNORE)
-            }
+            val priorities = Priority.array(Priority.IGNORE, numFiles)
+            priorities[chosenIdx] = Priority.TOP_PRIORITY
+            handle.prioritizeFiles(priorities)
             // Phase 1 (Focused Fast-Start): piece #0 urgent + piece #1 + single EOF moov piece for MP4
             handle.setPieceDeadline(entry.firstPiece, 0, TorrentHandle.ALERT_WHEN_AVAILABLE)
             if (entry.firstPiece + 1 <= entry.lastPiece) {
@@ -291,7 +290,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
             }
         }
 
-        if (!entry.expandedAfterHead && handle.havePiece(entry.firstPiece)) {
+        if (!entry.expandedAfterHead && hasPiece(handle, entry.firstPiece)) {
             entry.expandedAfterHead = true
             val aheadPieces = max(3, ceil((16.0 * 1024.0 * 1024.0) / entry.pieceLength).toInt())
             val endAhead = min(entry.lastPiece, entry.firstPiece + aheadPieces)
@@ -335,15 +334,15 @@ class InbuiltTorrentStreamEngine(context: Context) {
             )
         }
 
-        val headReady = handle.havePiece(entry.firstPiece)
+        val headReady = hasPiece(handle, entry.firstPiece)
         val needsTail = Regex("\\.(mp4|m4v|mov)$", RegexOption.IGNORE_CASE).containsMatchIn(entry.targetFileName) &&
             entry.targetFileLength > 3L * 1024L * 1024L
-        val tailReady = !needsTail || handle.havePiece(entry.lastPiece)
+        val tailReady = !needsTail || hasPiece(handle, entry.lastPiece)
 
         var contiguousPieces = 0
         val maxCheck = min(entry.lastPiece, entry.firstPiece + 16)
         for (p in entry.firstPiece..maxCheck) {
-            if (handle.havePiece(p)) contiguousPieces++ else break
+            if (hasPiece(handle, p)) contiguousPieces++ else break
         }
         val contiguousBytes = min(entry.targetFileLength, contiguousPieces.toLong() * entry.pieceLength.toLong())
         val totalDone = st.totalPayloadDownload().coerceAtLeast(0L)
@@ -486,7 +485,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 val firstNeededPiece = ((entry.targetFileOffset + start) / entry.pieceLength).toInt()
                     .coerceIn(entry.firstPiece, entry.lastPiece)
                 val waitStart = System.currentTimeMillis()
-                while (!handle.havePiece(firstNeededPiece) && System.currentTimeMillis() - waitStart < 25_000L && !sock.isClosed) {
+                while (!hasPiece(handle, firstNeededPiece) && System.currentTimeMillis() - waitStart < 25_000L && !sock.isClosed) {
                     Thread.sleep(60L)
                 }
                 if (!diskFile.exists()) return
@@ -503,10 +502,10 @@ class InbuiltTorrentStreamEngine(context: Context) {
                             boostPiecesForByteRange(entry, pos)
                         }
                         val pieceWaitStart = System.currentTimeMillis()
-                        while (!handle.havePiece(curPiece) && System.currentTimeMillis() - pieceWaitStart < 25_000L && !sock.isClosed) {
+                        while (!hasPiece(handle, curPiece) && System.currentTimeMillis() - pieceWaitStart < 25_000L && !sock.isClosed) {
                             Thread.sleep(60L)
                         }
-                        if (!handle.havePiece(curPiece)) break
+                        if (!hasPiece(handle, curPiece)) break
 
                         val pieceEndInFile = ((curPiece + 1L) * entry.pieceLength.toLong() - entry.targetFileOffset - 1L)
                             .coerceAtMost(end)
@@ -565,7 +564,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
             activeTorrents.remove(hash)
             runCatching {
                 entry.handle?.let { h ->
-                    if (h.isValid) sessionManager?.remove(h, session_handle.delete_files)
+                    if (h.isValid) sessionManager?.remove(h)
                 }
             }
             runCatching { entry.saveDir.deleteRecursively() }
@@ -577,11 +576,26 @@ class InbuiltTorrentStreamEngine(context: Context) {
             activeTorrents.remove(oldest.key)
             runCatching {
                 oldest.value.handle?.let { h ->
-                    if (h.isValid) sessionManager?.remove(h, session_handle.delete_files)
+                    if (h.isValid) sessionManager?.remove(h)
                 }
             }
             runCatching { oldest.value.saveDir.deleteRecursively() }
         }
+    }
+
+    private fun hasPiece(handle: TorrentHandle, pieceIndex: Int): Boolean {
+        return runCatching { handle.swig().have_piece(pieceIndex) }.getOrDefault(false)
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.trim()
+        val out = ByteArray(clean.length / 2)
+        for (i in out.indices) {
+            val hi = Character.digit(clean[i * 2], 16)
+            val lo = Character.digit(clean[i * 2 + 1], 16)
+            out[i] = (((hi shl 4) or lo) and 0xFF).toByte()
+        }
+        return out
     }
 
     fun shutdown() {

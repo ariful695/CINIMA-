@@ -173,7 +173,7 @@ jobs:
               echo "=== KOTLIN / BUILD ERRORS ==="
               ERR_LINES="$(grep -nE "^e: |Unresolved reference|No parameter|Type mismatch|Too many arguments|None of the following|Cannot infer|expecting|Compilation error|Lint found|FAILURE:" /tmp/gradle-build.log | head -n 40 || true)"
               echo "$ERR_LINES"
-              ERR_SUMMARY="$(grep -E "^e: |Could not |incompatible version|Unresolved reference|No parameter|Compilation error|Lint found" /tmp/gradle-build.log | head -n 5 | tr '\n' ' ' || true)"
+              ERR_SUMMARY="$(grep -E "^e: |Could not |incompatible version|Unresolved reference|No parameter|Argument type mismatch|None of the following|Cannot infer|expecting|Compilation error|Lint found|Execution failed for task" /tmp/gradle-build.log | head -n 6 | tr '\n' ' ' || true)"
               if [[ -n "$ERR_SUMMARY" ]]; then
                 echo "::error::Gradle release build failed: $ERR_SUMMARY"
               else
