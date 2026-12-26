@@ -242,7 +242,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
                     }
                     runCatching { h.resume() }
                     runCatching { h.forceReannounce(0) }
-                    runCatching { h.forceDhtAnnounce() }
+                    runCatching { h.swig().force_dht_announce() }
                 }
             } else {
                 entry.handle?.let { h ->
@@ -252,7 +252,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
                         }
                         runCatching { h.resume() }
                         runCatching { h.forceReannounce(0) }
-                        runCatching { h.forceDhtAnnounce() }
+                        runCatching { h.swig().force_dht_announce() }
                     }
                 }
             }
