@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
-import org.libtorrent4j.ErrorCode
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
@@ -202,10 +201,10 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 } else {
                     val ec = error_code()
                     val nativeHandle = sm.swig().add_torrent(params.swig(), ec)
-                    if (ErrorCode(ec).isError) {
+                    if (ec.value() != 0) {
                         return errorStatus(infoHash, ec.message() ?: "Failed to add magnet to libtorrent")
                     }
-                    if (nativeHandle != null && nativeHandle.is_valid) TorrentHandle(nativeHandle) else runCatching { sm.find(sha1) }.getOrNull()
+                    if (nativeHandle != null && nativeHandle.is_valid()) TorrentHandle(nativeHandle) else runCatching { sm.find(sha1) }.getOrNull()
                 }
                 entry.handle = handle
                 handle?.resume()
@@ -566,7 +565,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
             activeTorrents.remove(hash)
             runCatching {
                 entry.handle?.let { h ->
-                    if (h.isValid) sessionManager?.swig()?.remove_torrent(h.swig(), session_handle.remove_delete_files)
+                    if (h.isValid) sessionManager?.remove(h, session_handle.delete_files)
                 }
             }
             runCatching { entry.saveDir.deleteRecursively() }
@@ -578,7 +577,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
             activeTorrents.remove(oldest.key)
             runCatching {
                 oldest.value.handle?.let { h ->
-                    if (h.isValid) sessionManager?.swig()?.remove_torrent(h.swig(), session_handle.remove_delete_files)
+                    if (h.isValid) sessionManager?.remove(h, session_handle.delete_files)
                 }
             }
             runCatching { oldest.value.saveDir.deleteRecursively() }

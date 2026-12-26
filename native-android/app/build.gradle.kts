@@ -112,8 +112,8 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.1")
 
     // Inbuilt on-device JavaScript scraper engine (replaces Node.js backend /api/nuvio/streams)
-    implementation("io.github.dokar3:quickjs-kt-android:1.1.2")
-    implementation("org.jsoup:jsoup:1.24.1")
+    implementation("io.github.dokar3:quickjs-kt-android:1.0.0-alpha13")
+    implementation("org.jsoup:jsoup:1.18.3")
 
     // Inbuilt on-device BitTorrent P2P streaming engine (replaces backend /api/torrent/*)
     implementation("org.libtorrent4j:libtorrent4j:2.1.0-38")

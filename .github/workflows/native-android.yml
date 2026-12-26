@@ -173,11 +173,12 @@ jobs:
               echo "=== KOTLIN / BUILD ERRORS ==="
               ERR_LINES="$(grep -nE "^e: |Unresolved reference|No parameter|Type mismatch|Too many arguments|None of the following|Cannot infer|expecting|Compilation error|Lint found|FAILURE:" /tmp/gradle-build.log | head -n 40 || true)"
               echo "$ERR_LINES"
-              ERR_SUMMARY="$(grep -E "^e: " /tmp/gradle-build.log | head -n 5 | tr '\n' ' ' || true)"
+              ERR_SUMMARY="$(grep -E "^e: |Could not |incompatible version|Unresolved reference|No parameter|Compilation error|Lint found" /tmp/gradle-build.log | head -n 5 | tr '\n' ' ' || true)"
               if [[ -n "$ERR_SUMMARY" ]]; then
                 echo "::error::Gradle release build failed: $ERR_SUMMARY"
               else
-                echo "::error::Gradle release build failed. See KOTLIN / BUILD ERRORS at bottom of step log."
+                FALLBACK_ERR="$(grep -A 4 -E "^\* What went wrong:|^FAILURE:" /tmp/gradle-build.log | head -n 8 | tr '\n' ' ' || true)"
+                echo "::error::Gradle release build failed: ${FALLBACK_ERR:-See KOTLIN / BUILD ERRORS at bottom of step log.}"
               fi
               exit 1
             }

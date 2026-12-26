@@ -679,7 +679,6 @@ class InbuiltNuvioJsEngine(
                     val sub = sa.optJSONObject(si) ?: continue
                     val subUrl = sub.optString("url").ifBlank { sub.optString("file") }.trim()
                     if (!subUrl.startsWith("http", true)) continue
-                    val fmt = if (subUrl.contains(".srt", true)) "srt" else "vtt"
                     val sLang = sub.optString("lang").ifBlank { sub.optString("language").ifBlank { "en" } }
                     val sLabel = sub.optString("label").ifBlank { sub.optString("language").ifBlank { "Subtitle" } }
                     subs.add(
@@ -687,8 +686,7 @@ class InbuiltNuvioJsEngine(
                             id = "nuvio-local-sub-${scraper.id}-$i-$si",
                             label = sLabel,
                             language = sLang,
-                            url = subUrl,
-                            format = fmt
+                            url = subUrl
                         )
                     )
                 }
