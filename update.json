@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.403",
-  "latestVersionCode": 403,
+  "latestVersion": "1.2.405",
+  "latestVersionCode": 405,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.403-403/AVOPLAY.apk",
-  "sha256": "e6284b5cad8acfd26a92c608328a0f6d5b9c1f5e14e35717021e7b40c82040c2",
-  "fileSizeBytes": 57199250,
-  "releaseNotes": "• fix(engine): update libtorrent mixed-mode algorithm setting\n• fix(engine): correct torrent hash parsing and file priorities\n• fix(android): resolve library compilation and dependency issues\n• feat(native-android): integrate on-device JavaScript scraper and torrent engines",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.405-405/AVOPLAY.apk",
+  "sha256": "b1fadb955bc40e741d018eec4a3facd79a40c8a864475589dcb60ade0f5055f6",
+  "fileSizeBytes": 57200566,
+  "releaseNotes": "• fix(torrent): use SWIG binding for force_dht_announce\n• feat(player): add offline playback support and optimize stream timeouts\n• fix(engine): update libtorrent mixed-mode algorithm setting\n• fix(engine): correct torrent hash parsing and file priorities",
   "forceUpdate": false,
-  "updatedAt": "2026-12-26T15:40:33.549Z"
+  "updatedAt": "2026-12-26T16:37:37.230Z"
 }
