@@ -859,6 +859,15 @@ function isStreamTitleRelevant(
   }
 
   if (
+    mediaType === 'tv' &&
+    meta?.title &&
+    !/\b(ova|ona|special|recap|movie)\b/i.test(`${meta.title} ${mapping?.episodeTitle || ''}`) &&
+    /\b(?:ova|ona|special|recap)\b/i.test(rawText)
+  ) {
+    return false;
+  }
+
+  if (
     mediaType === 'movie' &&
     meta?.title &&
     !/\bS\d{1,2}\s*E\d{1,3}\b/i.test(meta.title) &&
@@ -7056,11 +7065,12 @@ async function startServer() {
     }
   });
 
-  // Guard Render Free (512MB RAM / 0.1 CPU) against concurrent uncached Nuvio scraper runs crashing with HTTP 502
+  // Allow concurrent multi-wave Nuvio execution (instant, fast, deep, CloudStream) without dropping waves as busy
+  const MAX_CONCURRENT_NUVIO_RUNS = 4;
   let activeNuvioRuns = 0;
   const nuvioWaitQueue: Array<() => void> = [];
   const acquireNuvioSlot = async (maxWaitMs: number): Promise<boolean> => {
-    if (activeNuvioRuns < 1) {
+    if (activeNuvioRuns < MAX_CONCURRENT_NUVIO_RUNS) {
       activeNuvioRuns += 1;
       return true;
     }
@@ -7113,6 +7123,8 @@ async function startServer() {
     const isFastLane = isInstantLane || req.query.lane === 'fast';
     const excludeFast = !isFastLane && req.query.excludeFast === '1';
     const skipCb = req.query.skipCb === '1';
+    const animeHint = req.query.anime === '1' || req.query.anime === 'true';
+    const runtimeHintMin = req.query.runtime ? Number(req.query.runtime) : NaN;
     const idsParam = (req.query.ids as string) || '';
     const requestedIds = idsParam
       ? new Set(idsParam.split(',').map((s) => s.trim()).filter(Boolean))
@@ -7129,7 +7141,7 @@ async function startServer() {
       return res.json({ sources: [], subtitles: [], scraperResults: [] });
     }
 
-    const cacheKey = `v19::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::lang=${langPref}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
+    const cacheKey = `v20::${isInstantLane ? 'instant' : isFastLane ? 'fast' : excludeFast ? 'rest' : 'full'}::${skipCb ? 'nocb' : 'cb'}::anime=${animeHint ? 1 : 0}::lang=${langPref}::${manifestUrlList.join('|')}::${claimedRepoUrls.join('|')}::${tmdbId}::${mediaType}::${season}::${episode}::${idsParam}::${disabledIdsParam}`;
     if (!refresh) {
       const cachedStreamRes = streamsResultCache.get(cacheKey);
       if (cachedStreamRes && Date.now() - cachedStreamRes.fetchedAt < 4 * 60 * 1000) {
@@ -7137,7 +7149,7 @@ async function startServer() {
       }
     }
 
-    const gotSlot = await acquireNuvioSlot(isInstantLane ? 1200 : 2500);
+    const gotSlot = await acquireNuvioSlot(isInstantLane ? 1800 : 3800);
     if (!gotSlot) {
       const cachedLate = streamsResultCache.get(cacheKey);
       if (cachedLate && Date.now() - cachedLate.fetchedAt < 10 * 60 * 1000) {
@@ -7183,7 +7195,7 @@ async function startServer() {
         isInstantLane && fallbackTitle
           ? Promise.race([
               fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
-              new Promise<TmdbTitleMeta | null>((resolve) => setTimeout(() => resolve(null), 900)),
+              new Promise<TmdbTitleMeta | null>((resolve) => setTimeout(() => resolve(null), 1300)),
             ])
           : fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
         shouldFetchCb ? fetchNuvioManifest(CB_PROVIDERS_MANIFEST).catch(() => null) : Promise.resolve(null),
@@ -7206,18 +7218,24 @@ async function startServer() {
               year: Number.isFinite(fallbackYear) ? fallbackYear : null,
               lastAirYear: null,
               episodeAirYear: null,
-              runtimeMinutes: null,
-              episodeRuntimeMinutes: null,
-              genreIds: [],
+              runtimeMinutes: Number.isFinite(runtimeHintMin) && runtimeHintMin > 0 ? runtimeHintMin : null,
+              episodeRuntimeMinutes: Number.isFinite(runtimeHintMin) && runtimeHintMin > 0 ? runtimeHintMin : null,
+              genreIds: animeHint ? [16] : [],
               originalLanguage: '',
             }
           : null);
       const baseUrl = manifestUrl.replace(/\/manifest\.json.*$/, '');
 
+      const hasKnownAnimeTitleKeyword =
+        !tmdbMeta &&
+        /\b(doraemon|shinchan|naruto|boruto|one\s*piece|bleach|dragon\s*ball|jujutsu\s*kaisen|demon\s*slayer|kimetsu|attack\s*on\s*titan|solo\s*leveling|chainsaw\s*man|my\s*hero\s*academia|hunter\s*x\s*hunter|death\s*note|spy\s*x\s*family|tokyo\s*ghoul|pokemon|ben\s*10|anime)\b/i.test(
+          fallbackTitle
+        );
       const isAnimationOrAnime = Boolean(
-        !tmdbMeta ||
-          tmdbMeta.genreIds.includes(16) ||
-          tmdbMeta.originalLanguage === 'ja'
+        animeHint ||
+          hasKnownAnimeTitleKeyword ||
+          tmdbMeta?.genreIds.includes(16) ||
+          tmdbMeta?.originalLanguage === 'ja'
       );
 
       const isLiveTvNuvioScraper = (s: NuvioScraperMeta): boolean => {
@@ -7382,6 +7400,16 @@ async function startServer() {
         'cb-kurage',
         'reanime',
         'cb-reanime',
+        'hianime',
+        'cb-hianime',
+        'animekai',
+        'cb-animekai',
+        'animepahe',
+        'cb-animepahe',
+        'allanime',
+        'cb-allanime',
+        'animetsu',
+        'anizone',
         'zinkmovies',
         'xdmovies',
         'dooflix',
@@ -7433,17 +7461,47 @@ async function startServer() {
         'cb-anikoto',
         'reanime',
         'cb-reanime',
+        'hianime',
+        'cb-hianime',
+        'animekai',
+        'cb-animekai',
+        'animepahe',
+        'cb-animepahe',
+        'allanime',
+        'cb-allanime',
+        'animeworld',
+        'cb-animeworld',
+        'animesalt',
+        'cb-animesalt',
+        'toonhub',
+        'animelok',
       ]);
 
       const combinedScrapers = [...primaryScrapers, ...extraCbScrapers];
-      const rawScrapersToRun = isInstantLane
+      const filteredScrapers = isInstantLane
         ? combinedScrapers.filter((s) => INSTANT_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
         : isFastLane
         ? combinedScrapers.filter((s) => FAST_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
         : excludeFast
         ? combinedScrapers.filter((s) => !FAST_LANE_SCRAPER_IDS.has(s.id.toLowerCase()))
         : combinedScrapers;
-      const scraperBatchCap = isInstantLane ? 4 : isFastLane ? 7 : 8;
+      const isAnimeFocusedScraper = (s: NuvioScraperMeta): boolean => {
+        const sid = s.id.toLowerCase();
+        const bare = sid.replace(/^(?:cb|nuvio)-/, '');
+        return (
+          ANIME_CARTOON_SCRAPER_IDS.has(sid) ||
+          ANIME_CARTOON_SCRAPER_IDS.has(bare) ||
+          /anime|toon|ani|kurage|hianime|pahe/i.test(`${sid} ${s.name || ''}`) ||
+          Boolean(s.supportedTypes?.some((t) => t.toLowerCase() === 'anime'))
+        );
+      };
+      // For anime titles, always push anime/cartoon scrapers FIRST so live-action batch slicing never drops them
+      const rawScrapersToRun = isAnimationOrAnime
+        ? [...filteredScrapers].sort((a, b) => (isAnimeFocusedScraper(a) ? 0 : 1) - (isAnimeFocusedScraper(b) ? 0 : 1))
+        : filteredScrapers;
+      const scraperBatchCap = isAnimationOrAnime
+        ? isInstantLane ? 7 : isFastLane ? 12 : 16
+        : isInstantLane ? 6 : isFastLane ? 10 : 14;
       const scrapersToRun = rawScrapersToRun.slice(0, scraperBatchCap);
 
       interface CandidateSource {
@@ -8036,11 +8094,10 @@ async function startServer() {
 
           const ct = (probeRes.headers.get('content-type') || '').toLowerCase();
           const isSlowValidCdnHost =
-            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fcxmb\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.|flixcloud\.|bakayaro\.|satella\.|anikage\.|anikoto\.|reanime\.|anilight\.|megacloud\.|rabbitstream\.)/i.test(
+            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fcxmb\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.|flixcloud\.|bakayaro\.|satella\.|anikage\.|anikoto\.|reanime\.|anilight\.|megacloud\.|rabbitstream\.|vidwish\.|kwik\.|owocdn\.)/i.test(
               cand._rawUrl
             ) ||
-            isHindiSource(cand) ||
-            isAnimationOrAnime;
+            isHindiSource(cand);
           if (probeRes.status >= 400 || ct.includes('text/html') || ct.includes('application/json')) {
             void probeRes.body?.cancel().catch(() => {});
             // Server-IP 403/429 WAF challenges on known direct/anime CDNs still work from mobile client IPs with headers
@@ -8295,13 +8352,13 @@ async function startServer() {
               /\b(multi|dual[\s._-]?audio|multi[\s._-]?audio)\b/i.test(cand.label) ||
               mediaType === 'movie' ||
               mediaType === 'tv') &&
-            Date.now() - probeStartTime < (isFastLane ? 1500 : 2800)
+            Date.now() - probeStartTime < (isFastLane ? 2200 : 3800)
           ) {
             // Probe actual MKV/MP4 duration & audio tracks with ffprobe so wrong-length MP4s (e.g. 52m movie) are rejected before playback
             const probedInfo = await probeContainerInfoAsync(
               cand._rawUrl,
               cand._rawHeaders,
-              isFastLane ? 950 : 1250
+              isFastLane ? 1300 : 1750
             );
             if (probedInfo) {
               if (probedInfo.durationSeconds && probedInfo.durationSeconds > 0) {
@@ -8337,13 +8394,12 @@ async function startServer() {
             (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
             /timeout|aborted|terminated|econnreset|etimedout/i.test(errMsg);
           const isSlowValidCdn =
-            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fcxmb\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.|flixcloud\.|bakayaro\.|satella\.|anikage\.|anikoto\.|reanime\.|anilight\.|megacloud\.|rabbitstream\.)/i.test(
+            /(?:googleusercontent\.com|r2\.cloudflarestorage\.com|\.hf\.space|pixeldrain\.|hubcloud\.|gdflix\.|fsl\.|gdboka\.|driveleech\.|workers\.dev|hakunaymatata\.|sssrr\.org|hscow\.com|fcxmb\.com|fyvio\.|desiflix|crystaldrift\.|nexabloom\.|flixcloud\.|bakayaro\.|satella\.|anikage\.|anikoto\.|reanime\.|anilight\.|megacloud\.|rabbitstream\.|vidwish\.|kwik\.|owocdn\.)/i.test(
               cand._rawUrl
             ) ||
-            isHindiSource(cand) ||
-            isAnimationOrAnime;
+            isHindiSource(cand);
           if (isTimeoutErr && isSlowValidCdn) {
-            // Slow-TTFB Hindi/anime direct CDNs can exceed probe window under batch concurrency; do not drop them on timeout
+            // Slow-TTFB Hindi/known direct CDNs can exceed probe window under batch concurrency; do not drop them on timeout
             timedOutFallbackOk.add(cand.id);
           } else {
             rejectedUrls.add(cand.id);
@@ -8660,9 +8716,11 @@ async function startServer() {
         'https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json',
         'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json',
       ];
+      const animeFlag = req.query.anime === '1' || req.query.anime === 'true';
       const nuvioInternalUrl =
         `http://127.0.0.1:${PORT}/api/nuvio/streams?tmdbId=${encodeURIComponent(tmdbId)}` +
         `&mediaType=${mediaType}&title=${encodeURIComponent(rawTitle)}` +
+        (animeFlag ? '&anime=1' : '') +
         (rawYear ? `&year=${encodeURIComponent(rawYear)}` : '') +
         (mediaType === 'tv' ? `&season=${season}&episode=${episode}` : '') +
         `&manifestUrls=${encodeURIComponent(manifestsForBackedExecution.join(','))}`;
@@ -8689,6 +8747,7 @@ async function startServer() {
                 format: string;
                 audioLanguage: string;
                 sizeLabel?: string;
+                durationSec?: number;
                 isDirectPlayable?: boolean;
                 isVerified?: boolean;
                 headers?: Record<string, string>;

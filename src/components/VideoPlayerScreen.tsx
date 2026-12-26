@@ -1513,6 +1513,33 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     session.episodeNumber,
   ]);
 
+  const isAnimeSession = Boolean(
+    session.genreIds?.includes(16) || session.originalLanguage === 'ja'
+  );
+
+  const isStreamDurationMismatch = useCallback(
+    (rawDurSec: number, expectedSec: number): boolean => {
+      if (isLive || !Number.isFinite(rawDurSec) || rawDurSec < 90) return false;
+      const isMovie = session.mediaType !== 'tv';
+      if (isMovie) {
+        if (expectedSec >= 45 * 60) {
+          return Math.abs(rawDurSec - expectedSec) > Math.max(15 * 60, expectedSec * 0.18);
+        }
+        if (expectedSec > 0 && expectedSec < 45 * 60) {
+          return rawDurSec < expectedSec * 0.7 || rawDurSec > expectedSec * 1.4;
+        }
+        return rawDurSec < 65 * 60;
+      }
+      if (expectedSec >= 10 * 60) {
+        const minEpSec = Math.max(4 * 60, expectedSec * 0.5);
+        const maxEpSec = Math.max(isAnimeSession ? 42 * 60 : 52 * 60, expectedSec * 1.7);
+        return rawDurSec < minEpSec || rawDurSec > maxEpSec;
+      }
+      return rawDurSec < 5 * 60 || rawDurSec > 90 * 60;
+    },
+    [isLive, session.mediaType, isAnimeSession]
+  );
+
   const applyReportedDuration = useCallback(
     (rawDur: number, opts?: { isAbsoluteFullDuration?: boolean; isSeekableRange?: boolean }) => {
       if (!Number.isFinite(rawDur) || rawDur <= 0) return;
@@ -2023,13 +2050,25 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         ? nextSources.map((s) => (s.id === preferredOverride.id ? preferredOverride : s))
         : nextSources;
 
-      const baseAllowed = mergedIncoming.filter(
-        (s) =>
-          s.format !== 'youtube' &&
-          !/(?:youtube\.com|youtu\.be|youtube-nocookie\.com|peertube|joinpeertube)/i.test(
+      const baseAllowed = mergedIncoming.filter((s) => {
+        if (
+          s.format === 'youtube' ||
+          /(?:youtube\.com|youtu\.be|youtube-nocookie\.com|peertube|joinpeertube)/i.test(
             `${s.providerName || ''} ${s.id || ''} ${s.url || ''}`
           )
-      );
+        ) {
+          return false;
+        }
+        if (
+          !isLive &&
+          typeof s.durationSec === 'number' &&
+          s.durationSec >= 90 &&
+          isStreamDurationMismatch(s.durationSec, expectedTmdbRuntimeRef.current)
+        ) {
+          return false;
+        }
+        return true;
+      });
 
       const allowedSources =
         capturedEntry?.source?.url &&
@@ -3060,6 +3099,47 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
     ]
   );
 
+  // Re-verify already-loaded duration when async TMDB runtime finishes resolving
+  useEffect(() => {
+    const video = videoRef.current;
+    const curSrc = activeSourceRef.current;
+    if (
+      isLive ||
+      !video ||
+      !curSrc ||
+      isServerRemuxUrl(curSrc.url) ||
+      curSrc.format === 'youtube' ||
+      curSrc.format === 'embed'
+    ) {
+      return;
+    }
+    const rawDurSec = video.duration;
+    const expectedSec = expectedTmdbRuntimeRef.current;
+    if (!Number.isFinite(rawDurSec) || rawDurSec < 90 || expectedSec <= 0) return;
+    if (!isStreamDurationMismatch(rawDurSec, expectedSec)) return;
+
+    const mins = Math.round(rawDurSec / 60);
+    const hasOtherMirror = sourcesRef.current.some(
+      (s) => s.id !== curSrc.id && !failedSourceIdsRef.current.has(s.id)
+    );
+    if (hasOtherMirror) {
+      handlePlaybackFailure(
+        curSrc,
+        `Skipped wrong duration video (${mins}m). Switching server...`
+      );
+    } else {
+      try {
+        video.pause();
+      } catch {
+        // Ignore pause error
+      }
+      setIsBuffering(false);
+      setStreamError(
+        `Returned video is ${mins} min (expected ~${Math.round(expectedSec / 60)} min). No matching mirror available yet.`
+      );
+    }
+  }, [tmdbRuntimeSeconds, activeSource?.id, isLive, isStreamDurationMismatch, handlePlaybackFailure]);
+
   // P2P Torrent preparation + sequential pre-buffering status polling before attaching <video>
   useEffect(() => {
     if (!activeSource || !isActiveP2PTorrent) {
@@ -3378,17 +3458,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       // Ignore tiny rolling/init segments (< 90s)
       if (rawDurSec < 90) return false;
       const expectedSec = expectedTmdbRuntimeRef.current;
-      const isMovie = session.mediaType !== 'tv';
-      const isWrong = isMovie
-        ? expectedSec >= 45 * 60
-          ? Math.abs(rawDurSec - expectedSec) > Math.max(15 * 60, expectedSec * 0.18)
-          : expectedSec > 0 && expectedSec < 45 * 60
-          ? rawDurSec < expectedSec * 0.7 || rawDurSec > expectedSec * 1.4
-          : rawDurSec < 65 * 60
-        : expectedSec >= 15 * 60
-        ? rawDurSec < Math.max(5 * 60, expectedSec * 0.55) ||
-          rawDurSec > Math.max(60 * 60, expectedSec * 1.65)
-        : false;
+      const isWrong = isStreamDurationMismatch(rawDurSec, expectedSec);
       if (!isWrong) return false;
 
       const mins = Math.round(rawDurSec / 60);
@@ -3403,15 +3473,19 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         );
         return true;
       }
-      if (isMovie && rawDurSec < 65 * 60 && expectedSec === 0) {
-        clearStallTimer();
-        setIsBuffering(false);
-        setStreamError(
-          `Returned video is only ${mins} min (likely a wrong movie). No full-length mirror available yet.`
-        );
-        return true;
+      clearStallTimer();
+      try {
+        video.pause();
+      } catch {
+        // Ignore pause error
       }
-      return false;
+      setIsBuffering(false);
+      setStreamError(
+        expectedSec > 0
+          ? `Returned video is ${mins} min (expected ~${Math.round(expectedSec / 60)} min). No matching mirror available.`
+          : `Returned video is only ${mins} min (likely wrong title/clip). No matching mirror available.`
+      );
+      return true;
     };
 
     let initialMetaHandled = false;

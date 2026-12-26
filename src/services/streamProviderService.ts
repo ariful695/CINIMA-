@@ -763,6 +763,10 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
                 releaseYear: params.releaseYear,
                 seasonNumber: params.seasonNumber,
                 episodeNumber: params.episodeNumber,
+                genreIds: params.genreIds,
+                originalLanguage: params.originalLanguage,
+                runtimeMinutes: params.runtimeMinutes,
+                episodeMappingPromise,
                 isArchiveItem: Boolean(params.archiveIdentifier || params.dejavuId),
               },
               (batch) => {

@@ -574,7 +574,7 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 140L,
-    initialSourceTimeoutMs: Long = 3_500L
+    initialSourceTimeoutMs: Long = 10_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -746,7 +746,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 3_200L
+    initialSourceTimeoutMs: Long = 10_500L
 ): AutoplayStreamSelection? = coroutineScope {
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val probeCache = ConcurrentHashMap<String, StreamSource>()
@@ -755,10 +755,22 @@ private suspend fun resolveBestAutoplayStreamUncached(
     val discoveryDone = CompletableDeferred<Unit>()
     val probeJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
     val isMovie = target.item.mediaType == MediaType.MOVIE
-    val isAnimeTarget = target.item.genreIds.contains(16) || target.item.originalLanguage.equals("ja", ignoreCase = true)
+    val isAnimeTarget = AvoRepository.isLikelyAnimeTarget(
+        target.item.genreIds,
+        target.item.originalLanguage,
+        target.item.title
+    )
+
+    fun isBlockedTubeSource(src: StreamSource): Boolean =
+        src.format.equals("youtube", true) ||
+            src.id.startsWith("yt-", true) ||
+            src.id.startsWith("peertube-", true) ||
+            Regex("youtube\\.com|youtu\\.be|youtube-nocookie\\.com|peertube|joinpeertube", RegexOption.IGNORE_CASE)
+                .containsMatchIn("${src.providerName} ${src.url}")
 
     fun isRealDirectHttp(src: StreamSource): Boolean =
-        AvoRepository.isAllowedStreamLanguage(src, isAnimeTarget, target.item.originalLanguage) &&
+        !isBlockedTubeSource(src) &&
+            AvoRepository.isAllowedStreamLanguage(src, isAnimeTarget, target.item.originalLanguage) &&
             !isP2pSource(src) &&
             src.isDirectPlayable &&
             src.url.startsWith("http", ignoreCase = true) &&
@@ -839,7 +851,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val watcherB = launch {
                 discoveryDone.await()
                 val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
-                withTimeoutOrNull(1_150L) {
+                withTimeoutOrNull(1_800L) {
                     snapshotJobs.forEach { it.join() }
                 }
                 if (!winnerSignal.isCompleted) {
@@ -863,13 +875,13 @@ private suspend fun resolveBestAutoplayStreamUncached(
         .distinctBy { it.url.trim().lowercase() }
         .map { probeCache[it.url.trim()] ?: it }
 
-    // Only fall back to lazy YouTube streams if NO real direct HTTP stream was found at all
     val candidatePool = if (realDirectAll.isNotEmpty()) {
         realDirectAll
     } else {
         latest.sources
             .filter {
-                AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
+                !isBlockedTubeSource(it) &&
+                    AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
                     !isP2pSource(it) &&
                     it.isDirectPlayable
             }
@@ -922,7 +934,11 @@ fun ServerPickerSheet(
             sources = emptyList()
             subtitles = emptyList()
         }
-        val isAnimeSheetTarget = target.item.genreIds.contains(16) || target.item.originalLanguage.equals("ja", ignoreCase = true)
+        val isAnimeSheetTarget = AvoRepository.isLikelyAnimeTarget(
+            target.item.genreIds,
+            target.item.originalLanguage,
+            target.item.title
+        )
         var prewarmedTop = false
         try {
             repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->

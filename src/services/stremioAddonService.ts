@@ -743,17 +743,39 @@ export const stremioAddonService = {
         fetch(`/api/resolve-imdb?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}${titleQ}${yearQ}`)
           .then((r) => (r.ok ? r.json() : null))
           .then((j: { imdbId?: string | null } | null) => (j?.imdbId && /^tt\d+$/i.test(j.imdbId) ? j.imdbId : undefined)),
-        params.title
-          ? fetch(`https://v3-cinemeta.strem.io/catalog/${cinemetaType}/top/search=${encodeURIComponent(params.title)}.json`)
-              .then((r) => (r.ok ? r.json() : null))
-              .then((cJson: { metas?: Array<{ id?: string; imdb_id?: string }> } | null) => {
-                const foundId = cJson?.metas?.[0]?.imdb_id || cJson?.metas?.[0]?.id;
-                return foundId && /^tt\d+$/i.test(foundId) ? foundId : undefined;
-              })
-          : Promise.resolve(undefined),
       ]);
       if (racedImdb) {
         targetImdbId = racedImdb;
+      } else if (params.title) {
+        try {
+          const cRes = await fetch(
+            `https://v3-cinemeta.strem.io/catalog/${cinemetaType}/top/search=${encodeURIComponent(params.title)}.json`
+          );
+          if (cRes.ok) {
+            const cJson = (await cRes.json()) as {
+              metas?: Array<{ id?: string; imdb_id?: string; name?: string; releaseInfo?: string }>;
+            };
+            const targetNorm = params.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const isValidYear = (releaseInfo?: string): boolean => {
+              if (!params.releaseYear) return true;
+              if (!releaseInfo) return false;
+              const yr = parseInt(String(releaseInfo).slice(0, 4), 10);
+              return Number.isFinite(yr) && Math.abs(yr - params.releaseYear) <= 1;
+            };
+            const matchedMeta = (cJson?.metas || []).find((m) => {
+              const mId = m.imdb_id || m.id || '';
+              if (!/^tt\d+$/i.test(mId)) return false;
+              const mNorm = (m.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+              return mNorm === targetNorm && isValidYear(m.releaseInfo);
+            });
+            const foundId = matchedMeta?.imdb_id || matchedMeta?.id;
+            if (foundId && /^tt\d+$/i.test(foundId)) {
+              targetImdbId = foundId;
+            }
+          }
+        } catch {
+          // Ignore Cinemeta fallback error
+        }
       }
     }
 

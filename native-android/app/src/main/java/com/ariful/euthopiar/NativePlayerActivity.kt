@@ -919,6 +919,11 @@ class NativePlayerActivity : AppCompatActivity() {
             uiCurrentPosMs = startPosMs
         }
 
+        val extraRuntimeMin = intent.getIntExtra("EXTRA_RUNTIME_MINUTES", 0)
+        if (extraRuntimeMin > 0 && !isLive) {
+            expectedRuntimeMs = extraRuntimeMin * 60_000L
+        }
+
         if (mediaId > 0 && !isLive) {
             val reqType = MediaType.from(mediaTypeRaw)
             val reqMediaId = mediaId
@@ -936,6 +941,14 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     if (runtimeMin > 0) {
                         expectedRuntimeMs = runtimeMin * 60_000L
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                val activeExo = player
+                                if (activeExo != null && activeExo.playbackState == Player.STATE_READY) {
+                                    checkWrongDurationOrFailover(activeExo)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1121,7 +1134,11 @@ class NativePlayerActivity : AppCompatActivity() {
         val target = explicitTarget ?: buildCurrentDiscoveryTarget() ?: return
         liveMirrorDiscoveryJob?.cancel()
         val allowP2p = prefs.isAllowP2pEnabled()
-        val isAnimeDiscoveryTarget = target.item.genreIds.contains(16) || target.item.originalLanguage.equals("ja", ignoreCase = true)
+        val isAnimeDiscoveryTarget = AvoRepository.isLikelyAnimeTarget(
+            target.item.genreIds,
+            target.item.originalLanguage,
+            target.item.title
+        )
         liveMirrorDiscoveryJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 withTimeoutOrNull(16_000L) {
@@ -5794,6 +5811,57 @@ class NativePlayerActivity : AppCompatActivity() {
         return builder.build()
     }
 
+    private fun checkWrongDurationOrFailover(exo: ExoPlayer): Boolean {
+        val rawExoDur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        if (isLive ||
+            remuxBaseOffsetMs != 0L ||
+            uiTranscodeQuality != null ||
+            !exo.isCurrentMediaItemSeekable ||
+            rawExoDur <= 90_000L
+        ) {
+            return false
+        }
+        val isMovieTarget = MediaType.from(mediaTypeRaw) == MediaType.MOVIE
+        val isAnimeTarget = AvoRepository.isLikelyAnimeTarget(
+            intent.getIntegerArrayListExtra("EXTRA_GENRE_IDS")?.toList().orEmpty(),
+            intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE"),
+            mediaTitle.ifBlank { streamTitle }
+        )
+        val expMs = expectedRuntimeMs
+        val isWrongDuration = if (isMovieTarget) {
+            when {
+                expMs >= 45 * 60_000L -> kotlin.math.abs(rawExoDur - expMs) > maxOf(15 * 60_000L, (expMs * 0.18).toLong())
+                expMs > 0L -> rawExoDur < (expMs * 0.70).toLong() || rawExoDur > (expMs * 1.40).toLong()
+                else -> rawExoDur < 65 * 60_000L
+            }
+        } else {
+            when {
+                expMs >= 10 * 60_000L ->
+                    rawExoDur < maxOf(4 * 60_000L, (expMs * 0.50).toLong()) ||
+                        rawExoDur > maxOf(if (isAnimeTarget) 42 * 60_000L else 52 * 60_000L, (expMs * 1.70).toLong())
+                else ->
+                    rawExoDur < 5 * 60_000L || rawExoDur > 90 * 60_000L
+            }
+        }
+        if (!isWrongDuration) return false
+
+        uiHandler.removeCallbacks(bufferingTimeout)
+        recordServerResult(currentActiveUrl(), false)
+        if (currentFallbackIdx + 1 < fallbackUrls.size) {
+            advanceToNextFallbackOrError("Skipped wrong duration video (${rawExoDur / 60_000L}m)")
+            return true
+        }
+        uiIsBuffering = false
+        val expectedSuffix = if (expMs > 0L) " (expected ~${expMs / 60_000L}m)" else ""
+        uiErrorMsg = if (isMovieTarget) {
+            "Returned video is ${rawExoDur / 60_000L}m$expectedSuffix — wrong movie mirror. Switch servers."
+        } else {
+            "Returned episode is ${rawExoDur / 60_000L}m$expectedSuffix — wrong episode/movie mirror. Switch servers."
+        }
+        exo.stop()
+        return true
+    }
+
     private fun ensurePlayerInitialized(): ExoPlayer {
         player?.let { return it }
 
@@ -5926,39 +5994,8 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_READY -> {
                         uiIsEnded = false
                         val rawExoDur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-                        if (!isLive &&
-                            remuxBaseOffsetMs == 0L &&
-                            uiTranscodeQuality == null &&
-                            exo.isCurrentMediaItemSeekable &&
-                            rawExoDur > 90_000L
-                        ) {
-                            val isMovieTarget = MediaType.from(mediaTypeRaw) == MediaType.MOVIE
-                            val expMs = expectedRuntimeMs
-                            val isWrongDuration = if (isMovieTarget) {
-                                when {
-                                    expMs >= 45 * 60_000L -> kotlin.math.abs(rawExoDur - expMs) > maxOf(15 * 60_000L, (expMs * 0.18).toLong())
-                                    expMs > 0L -> rawExoDur < (expMs * 0.70).toLong() || rawExoDur > (expMs * 1.40).toLong()
-                                    else -> rawExoDur < 65 * 60_000L
-                                }
-                            } else {
-                                expMs >= 15 * 60_000L &&
-                                    (rawExoDur < maxOf(5 * 60_000L, (expMs * 0.55).toLong()) ||
-                                        rawExoDur > maxOf(60 * 60_000L, (expMs * 1.65).toLong()))
-                            }
-                            if (isWrongDuration && currentFallbackIdx + 1 < fallbackUrls.size) {
-                                uiHandler.removeCallbacks(bufferingTimeout)
-                                recordServerResult(currentActiveUrl(), false)
-                                advanceToNextFallbackOrError("Skipped wrong duration video (${rawExoDur / 60_000L}m)")
-                                return
-                            }
-                            if (isMovieTarget && isWrongDuration && expMs == 0L && rawExoDur < 65 * 60_000L) {
-                                uiHandler.removeCallbacks(bufferingTimeout)
-                                recordServerResult(currentActiveUrl(), false)
-                                uiIsBuffering = false
-                                uiErrorMsg = "Returned video is only ${rawExoDur / 60_000L}m (likely a wrong movie). No full-length mirror available yet."
-                                exo.stop()
-                                return
-                            }
+                        if (checkWrongDurationOrFailover(exo)) {
+                            return
                         }
                         if (rawExoDur > 0L) {
                             knownStreamDurationMs = rawExoDur
@@ -5967,9 +6004,16 @@ class NativePlayerActivity : AppCompatActivity() {
                             uiDurationMs = knownStreamDurationMs
                         }
                         val actualPos = currentPlaybackPositionMs()
-                        val expectedResume = pendingInitialResumeMs
+                        val rawExpectedResume = pendingInitialResumeMs
+                        val expectedResume = if (rawExoDur >= 10_000L && rawExpectedResume >= rawExoDur - 3_000L) {
+                            startPosMs = 0L
+                            explicitSwitchResumePosMs = -1L
+                            0L
+                        } else {
+                            rawExpectedResume
+                        }
+                        pendingInitialResumeMs = 0L
                         if (expectedResume >= 1_000L) {
-                            pendingInitialResumeMs = 0L
                             if (!isLive && abs(actualPos - expectedResume) > 2_500L) {
                                 if (!exo.isCurrentMediaItemSeekable) {
                                     if (performServerRemuxSeek(expectedResume, allowSeekRescue = true)) return

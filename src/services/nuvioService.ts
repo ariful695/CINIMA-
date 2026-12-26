@@ -409,6 +409,10 @@ export const nuvioService = {
       releaseYear?: number;
       seasonNumber?: number;
       episodeNumber?: number;
+      genreIds?: number[];
+      originalLanguage?: string;
+      runtimeMinutes?: number;
+      episodeMappingPromise?: Promise<import('../utils/episodeMapping').EpisodeMappingResult | null>;
       isArchiveItem?: boolean;
     },
     onBatch?: (batch: StreamResolutionResult) => void
@@ -431,6 +435,13 @@ export const nuvioService = {
       const disabled = this.getDisabledScraperIds();
       const season = params.seasonNumber || 1;
       const episode = params.episodeNumber || 1;
+      const isAnime = Boolean(
+        params.genreIds?.includes(16) ||
+          params.originalLanguage === 'ja' ||
+          /\b(anime|doraemon|shinchan|naruto|boruto|one\s*piece|bleach|dragon\s*ball|jujutsu|demon\s*slayer|solo\s*leveling)\b/i.test(
+            params.title || ''
+          )
+      );
 
       const allSources: StreamSource[] = [];
       const seenSourceKeys = new Set<string>();
@@ -443,14 +454,24 @@ export const nuvioService = {
         disabled.size > 0 ? `&disabledIds=${encodeURIComponent(Array.from(disabled).join(','))}` : '';
       const titleParam = params.title ? `&title=${encodeURIComponent(params.title)}` : '';
       const yearParam = params.releaseYear ? `&year=${params.releaseYear}` : '';
+      const animeParam = isAnime ? '&anime=1' : '';
+      const runtimeParam =
+        params.runtimeMinutes && params.runtimeMinutes > 0 ? `&runtime=${params.runtimeMinutes}` : '';
 
-      const matchesNuvioEpisode = (src: StreamSource): boolean => {
+      const matchesNuvioEpisode = (
+        src: StreamSource,
+        epMap: import('../utils/episodeMapping').EpisodeMappingResult | null
+      ): boolean => {
         if (params.mediaType !== 'tv' || !params.seasonNumber || !params.episodeNumber) return true;
         return doesTextMatchTargetEpisode({
           primaryText: src.label,
           fullText: `${src.label || ''} ${src.note || ''}`,
           season: params.seasonNumber,
           episode: params.episodeNumber,
+          absoluteEpisode: epMap?.absoluteEpisode,
+          alternatePairs: epMap?.alternatePairs,
+          episodeTitle: epMap?.episodeTitle,
+          conflictingEpisodeTitles: epMap?.conflictingEpisodeTitles,
           hasFileIdx: false,
         });
       };
@@ -475,11 +496,15 @@ export const nuvioService = {
             scraperResults?: NuvioScraperRunResult[];
           };
 
+          const resolvedMapping = params.episodeMappingPromise
+            ? await params.episodeMappingPromise.catch(() => null)
+            : null;
+
           const batchSources: StreamSource[] = [];
           const batchSubtitles: SubtitleTrack[] = [];
 
           for (const src of data.sources || []) {
-            if (!matchesNuvioEpisode(src)) continue;
+            if (!matchesNuvioEpisode(src, resolvedMapping)) continue;
             const dedupeKey = `${src.url}::${src.audioLanguage || ''}`;
             if (src.url && !seenSourceKeys.has(dedupeKey)) {
               seenSourceKeys.add(dedupeKey);
@@ -523,8 +548,17 @@ export const nuvioService = {
         }
       };
 
-      // Order repos with Hindi-priority sources first so deduplication preserves working CB/Hindi forks over generic mirrors
+      // Order repos so anime queries put anime-rich repos (Yoru, Phisher, All-in-One) at front, otherwise Hindi-priority repos first
       const repoPriority = (url: string): number => {
+        if (isAnime) {
+          if (/yoruix/i.test(url)) return 1;
+          if (/cb-providers/i.test(url)) return 2;
+          if (/phisher98/i.test(url)) return 3;
+          if (/all-in-one-nuvio/i.test(url)) return 4;
+          if (/hindi-nuvio/i.test(url)) return 5;
+          if (/michat88/i.test(url)) return 6;
+          return 0;
+        }
         if (/cb-providers/i.test(url)) return 1;
         if (/hindi-nuvio/i.test(url)) return 2;
         if (/michat88/i.test(url)) return 3;
@@ -535,25 +569,25 @@ export const nuvioService = {
       };
       const prioritizedUrls = [...manifestUrls].sort((a, b) => repoPriority(a) - repoPriority(b));
 
-      const isHindiPriorityRepo = (u: string) =>
-        repoPriority(u) <= 3;
+      const isPriorityFastRepo = (u: string) =>
+        isAnime ? repoPriority(u) <= 4 : repoPriority(u) <= 3;
 
-      const hindiFastGroup = prioritizedUrls.filter(isHindiPriorityRepo);
-      const generalFastGroup = prioritizedUrls.filter((u) => !isHindiPriorityRepo(u));
+      const hindiFastGroup = prioritizedUrls.filter(isPriorityFastRepo);
+      const generalFastGroup = prioritizedUrls.filter((u) => !isPriorityFastRepo(u));
 
       const jobs: Promise<void>[] = [];
 
-      // Wave 0 (Instant Lane): top 3 Hindi/Direct repos running only instant scrapers (~0.7s–1.5s)
+      // Wave 0 (Instant Lane): top priority repos running instant scrapers (~0.7s–1.5s)
       const instantGroup = hindiFastGroup.slice(0, 3);
       if (instantGroup.length > 0) {
-        const ep0 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=instant&manifestUrls=${encodeURIComponent(instantGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep0, 0, 5000));
+        const ep0 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=instant&manifestUrls=${encodeURIComponent(instantGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}${animeParam}${runtimeParam}`;
+        jobs.push(processEndpoint(ep0, 0, 5500));
       }
 
-      // Wave 1A (Hindi-Priority Fast-Lane): runs CB-Providers, Hindi-Nuvio, Michat88 & custom repos first
+      // Wave 1A (Priority Fast-Lane)
       if (hindiFastGroup.length > 0) {
-        const ep1A = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(hindiFastGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1A, 1, 10000));
+        const ep1A = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(hindiFastGroup.join(','))}${disabledIdsParam}${titleParam}${yearParam}${animeParam}${runtimeParam}`;
+        jobs.push(processEndpoint(ep1A, 1, 10500));
       }
 
       // Wave 1B (Remaining Fast-Lane): skips scrapers already claimed by Wave 1A so no scraper executes twice
@@ -562,13 +596,13 @@ export const nuvioService = {
           hindiFastGroup.length > 0
             ? `&claimedRepos=${encodeURIComponent(hindiFastGroup.join(','))}`
             : '';
-        const ep1B = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(generalFastGroup.join(','))}${claimedParam}${disabledIdsParam}${titleParam}${yearParam}`;
-        jobs.push(processEndpoint(ep1B, 2, 10000));
+        const ep1B = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&lane=fast&manifestUrls=${encodeURIComponent(generalFastGroup.join(','))}${claimedParam}${disabledIdsParam}${titleParam}${yearParam}${animeParam}${runtimeParam}`;
+        jobs.push(processEndpoint(ep1B, 2, 10500));
       }
 
       // Wave 2 (Deep / Multi-hop Scrapers): runs moviesdrive, moviebox, toonstream, moviesmod, uhdmovies, hianime, animekai, etc.
       if (prioritizedUrls.length > 0) {
-        const ep2 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&excludeFast=1&manifestUrls=${encodeURIComponent(prioritizedUrls.join(','))}${disabledIdsParam}${titleParam}${yearParam}`;
+        const ep2 = `/api/nuvio/streams?tmdbId=${params.tmdbId}&mediaType=${params.mediaType}&season=${season}&episode=${episode}&excludeFast=1&manifestUrls=${encodeURIComponent(prioritizedUrls.join(','))}${disabledIdsParam}${titleParam}${yearParam}${animeParam}${runtimeParam}`;
         jobs.push(processEndpoint(ep2, 3, 14000));
       }
 
