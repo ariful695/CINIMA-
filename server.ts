@@ -2388,15 +2388,19 @@ function prepareTorrentFile(
           file.deselect();
         } catch {}
       }
-      // Phase 1 (Parallel Fast-Start): Pin piece #0 critically AND fetch initial lookahead + EOF MP4 moov / MKV Cues tail simultaneously
-      const initialFocusEnd = Math.min(fileEndPiece, fileStartPiece + Math.max(2, Math.min(4, Math.ceil((2 * 1024 * 1024) / pieceLength))));
+      // Phase 1 (Focused Fast-Start): dedicate top priority to piece #0 alone so headReady completes 2-4x faster
+      // instead of splitting bandwidth across 4-6 pieces + full tail range simultaneously.
       engine.critical?.(fileStartPiece, 1);
-      engine.select(fileStartPiece, initialFocusEnd, 24);
-      const needsTailIndex = /\.(mp4|m4v|mov|mkv|webm)$/i.test(file.name);
-      if (needsTailIndex && tailStartPiece > initialFocusEnd) {
-        engine.critical?.(fileEndPiece, 1);
-        engine.select(tailStartPiece, fileEndPiece, 22);
+      engine.select(fileStartPiece, fileStartPiece, 30);
+      if (fileStartPiece + 1 <= fileEndPiece) {
+        engine.select(fileStartPiece + 1, Math.min(fileEndPiece, fileStartPiece + 1), 16);
       }
+      // For non-faststart MP4/M4V/MOV, only grab the single final piece (moov atom) concurrently at lower priority.
+      const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(file.name) && fileLength > 3 * 1024 * 1024;
+      if (needsTailMoov && fileEndPiece > fileStartPiece + 1) {
+        engine.select(fileEndPiece, fileEndPiece, 20);
+      }
+      (engine as unknown as { flood?: () => void }).flood?.();
 
       if (headAlreadyReady) {
         expandTorrentPrebufferWindow(entry, state);
@@ -2468,15 +2472,16 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   }
   const speedKbps = Math.round((speedBps / 1024) * 10) / 10;
 
-  // Fast-start smooth startup: unlock as soon as piece #0 is ready with >=256 KB contiguous (+ tail moov for MP4)
-  const minRequiredBytes = Math.min(state.targetBytes, 256 * 1024);
+  // Fast-start smooth startup: unlock as soon as piece #0 verifies with >=128 KB contiguous
+  const minRequiredBytes = Math.min(state.targetBytes, 128 * 1024);
   const rawSwarmDownloaded = Number(
     (entry.engine.swarm as { downloaded?: number } | undefined)?.downloaded || 0
   );
+  // Cap unverified byte estimate at 72% so the UI never jumps prematurely to 92% and stalls before piece #0 verifies
   const prebufferedBytes =
     verifiedPrebufferedBytes > 0
       ? verifiedPrebufferedBytes
-      : Math.min(Math.floor(minRequiredBytes * 0.92), Math.max(0, rawSwarmDownloaded));
+      : Math.min(Math.floor(minRequiredBytes * 0.72), Math.max(0, rawSwarmDownloaded));
 
   const progressPct =
     state.targetBytes > 0
@@ -2485,7 +2490,7 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
 
   const readyToPlay =
     headReady &&
-    (tailReady || contiguousBufferedBytes >= 2 * 1024 * 1024) &&
+    (tailReady || contiguousBufferedBytes >= 1024 * 1024 || verifiedPrebufferedBytes >= minRequiredBytes) &&
     (contiguousBufferedBytes >= minRequiredBytes ||
       verifiedPrebufferedBytes >= minRequiredBytes ||
       completedPrePieces >= totalPrePieces);
@@ -2493,9 +2498,9 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
   const launchProgressPct = readyToPlay
     ? 100
     : headReady && !tailReady
-    ? 92
+    ? 90
     : minRequiredBytes > 0
-    ? Math.min(90, Math.round((prebufferedBytes / minRequiredBytes) * 100))
+    ? Math.min(72, Math.round((prebufferedBytes / minRequiredBytes) * 100))
     : 100;
 
   return {
@@ -5367,7 +5372,7 @@ async function startServer() {
       return res.status(400).json({ error: 'Invalid or disallowed target url parameter' });
     }
     const isStremioAddonTarget =
-      /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|ytztvio|bollywood|cncverse|hdhub|plavio|desitvhub|desiflix|einthusan|comet|knaben|solidtorrents|bitsearch|fancode|iptv-org|codiv|hianime|raghav-sources/i.test(
+      /torrentio|strem\.fun|torrentsdb|peerflix|meteor|mediafusion|elfhosted|stremio|torz|stremthru|filtorrent|torrentclaw|pipe\.|ytztvio|bollywood|cncverse|hdhub|plavio|desitvhub|desiflix|einthusan|comet|knaben|solidtorrents|bitsearch|fancode|iptv-org|codiv|hianime|raghav-sources|aniscraper|kitsu\.io|anime-kitsu|api\.jikan\.moe/i.test(
         targetUrl
       );
     const isCncVerseTarget = /cncverse/i.test(targetUrl);
@@ -6849,13 +6854,13 @@ async function startServer() {
           releaseActiveStream();
           return res.status(200).end();
         }
-        // Wait briefly (up to 3.5s) for header piece if not yet verified before launching ffmpeg
+        // Wait briefly (up to 5s) for header piece if not yet verified before launching ffmpeg
         if (!entry.engine.bitfield?.get(state.fileStartPiece)) {
           await new Promise<void>((resolve) => {
             const maxWait = setTimeout(() => {
               entry.engine.off?.('verify', onVerify);
               resolve();
-            }, 3500);
+            }, 5000);
             const onVerify = (pieceIdx: unknown) => {
               if (pieceIdx === state.fileStartPiece) {
                 clearTimeout(maxWait);
@@ -7065,12 +7070,15 @@ async function startServer() {
     }
   });
 
-  // Allow concurrent multi-wave Nuvio execution (instant, fast, deep, CloudStream) without dropping waves as busy
-  const MAX_CONCURRENT_NUVIO_RUNS = 4;
+  // Allow concurrent multi-wave Nuvio execution with extra reserved headroom for Instant Lane so fast hits never queue behind deep waves
+  const MAX_CONCURRENT_NUVIO_RUNS = 8;
+  const INSTANT_LANE_EXTRA_SLOTS = 4;
   let activeNuvioRuns = 0;
   const nuvioWaitQueue: Array<() => void> = [];
-  const acquireNuvioSlot = async (maxWaitMs: number): Promise<boolean> => {
-    if (activeNuvioRuns < MAX_CONCURRENT_NUVIO_RUNS) {
+  const scraperRawResultCache = new Map<string, { fetchedAt: number; streams: NuvioRawStream[] }>();
+  const acquireNuvioSlot = async (maxWaitMs: number, priority = false): Promise<boolean> => {
+    const cap = priority ? MAX_CONCURRENT_NUVIO_RUNS + INSTANT_LANE_EXTRA_SLOTS : MAX_CONCURRENT_NUVIO_RUNS;
+    if (activeNuvioRuns < cap) {
       activeNuvioRuns += 1;
       return true;
     }
@@ -7090,7 +7098,11 @@ async function startServer() {
         activeNuvioRuns += 1;
         resolve(true);
       };
-      nuvioWaitQueue.push(grant);
+      if (priority) {
+        nuvioWaitQueue.unshift(grant);
+      } else {
+        nuvioWaitQueue.push(grant);
+      }
     });
   };
   const releaseNuvioSlot = () => {
@@ -7149,7 +7161,7 @@ async function startServer() {
       }
     }
 
-    const gotSlot = await acquireNuvioSlot(isInstantLane ? 1800 : 3800);
+    const gotSlot = await acquireNuvioSlot(isInstantLane ? 1600 : 3600, isInstantLane);
     if (!gotSlot) {
       const cachedLate = streamsResultCache.get(cacheKey);
       if (cachedLate && Date.now() - cachedLate.fetchedAt < 10 * 60 * 1000) {
@@ -7192,15 +7204,27 @@ async function startServer() {
             }
           })
         ),
-        isInstantLane && fallbackTitle
+        (isInstantLane || isFastLane) && fallbackTitle
           ? Promise.race([
               fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
-              new Promise<TmdbTitleMeta | null>((resolve) => setTimeout(() => resolve(null), 1300)),
+              new Promise<TmdbTitleMeta | null>((resolve) => setTimeout(() => resolve(null), isInstantLane ? 850 : 1400)),
             ])
           : fetchTmdbTitleMeta(tmdbId, mediaType, undefined, season, episode),
-        shouldFetchCb ? fetchNuvioManifest(CB_PROVIDERS_MANIFEST).catch(() => null) : Promise.resolve(null),
+        shouldFetchCb
+          ? isInstantLane || isFastLane
+            ? Promise.race([
+                fetchNuvioManifest(CB_PROVIDERS_MANIFEST).catch(() => null),
+                new Promise<NuvioManifest | null>((resolve) => setTimeout(() => resolve(null), isInstantLane ? 850 : 1400)),
+              ])
+            : fetchNuvioManifest(CB_PROVIDERS_MANIFEST).catch(() => null)
+          : Promise.resolve(null),
         mediaType === 'tv'
-          ? resolveServerEpisodeMapping({ tmdbId: Number(tmdbId), season, episode }).catch(() => null)
+          ? isInstantLane || isFastLane
+            ? Promise.race([
+                resolveServerEpisodeMapping({ tmdbId: Number(tmdbId), season, episode }).catch(() => null),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), isInstantLane ? 850 : 1400)),
+              ])
+            : resolveServerEpisodeMapping({ tmdbId: Number(tmdbId), season, episode }).catch(() => null)
           : Promise.resolve(null),
       ]);
       const validManifests = manifestEntries.filter(
@@ -7391,8 +7415,11 @@ async function startServer() {
         'anikage',
         'cb-anikage',
         'anikototv',
+        'cb-anikototv',
         'anikoto',
         'cb-anikoto',
+        'allwish',
+        'cb-allwish',
         'vidnest-anime',
         'anizen',
         'cb-anizen',
@@ -7457,8 +7484,17 @@ async function startServer() {
         'cb-puretoons',
         'anikage',
         'cb-anikage',
+        'anikototv',
+        'cb-anikototv',
         'anikoto',
         'cb-anikoto',
+        'allwish',
+        'cb-allwish',
+        'vidnest-anime',
+        'anizone',
+        'animetsu',
+        'kurage',
+        'cb-kurage',
         'reanime',
         'cb-reanime',
         'hianime',
@@ -7593,12 +7629,26 @@ async function startServer() {
             const effectiveSeason = useImdbSplit && episodeMapping ? episodeMapping.imdbSeason : season;
             const effectiveEpisode = useImdbSplit && episodeMapping ? episodeMapping.imdbEpisode : episode;
 
-            const rawStreams = await Promise.race([
-              getStreams(tmdbId, mediaType, effectiveSeason, effectiveEpisode),
-              new Promise<NuvioRawStream[]>((_, reject) =>
-                setTimeout(() => reject(new Error('timeout')), scraperExecTimeout)
-              ),
-            ]);
+            const scraperExecKey = `${scriptUrl}::${tmdbId}::${mediaType}::${effectiveSeason || 0}::${effectiveEpisode || 0}`;
+            const cachedRawEntry = !refresh ? scraperRawResultCache.get(scraperExecKey) : undefined;
+            let rawStreams: NuvioRawStream[];
+            if (cachedRawEntry && Date.now() - cachedRawEntry.fetchedAt < 3 * 60 * 1000) {
+              rawStreams = cachedRawEntry.streams;
+            } else {
+              rawStreams = await Promise.race([
+                getStreams(tmdbId, mediaType, effectiveSeason, effectiveEpisode),
+                new Promise<NuvioRawStream[]>((_, reject) =>
+                  setTimeout(() => reject(new Error('timeout')), scraperExecTimeout)
+                ),
+              ]);
+              if (Array.isArray(rawStreams) && rawStreams.length > 0) {
+                scraperRawResultCache.set(scraperExecKey, { fetchedAt: Date.now(), streams: rawStreams });
+                if (scraperRawResultCache.size > 400) {
+                  const oldest = scraperRawResultCache.keys().next().value;
+                  if (oldest) scraperRawResultCache.delete(oldest);
+                }
+              }
+            }
             scraperCooldownCache.delete(cooldownKey);
 
             if (!Array.isArray(rawStreams) || rawStreams.length === 0) {
@@ -7850,18 +7900,22 @@ async function startServer() {
               status: playableCount > 0 ? 'ok' : 'empty',
               count: playableCount,
             });
-          } catch {
-            scraperCooldownCache.set(cooldownKey, Date.now() + 3 * 60 * 1000);
+          } catch (scraperErr) {
+            const isTimeoutErr = scraperErr instanceof Error && scraperErr.message === 'timeout';
+            // Never blacklist a proven fast/instant scraper just because it missed the tight instant-lane timeout
+            if (!(isInstantLane && isTimeoutErr)) {
+              scraperCooldownCache.set(cooldownKey, Date.now() + 60 * 1000);
+            }
             scraperResults.push({ id: scraper.id, name: scraper.name, status: 'error', count: 0 });
           }
         })
       );
 
       if (scrapersToRun.length > 0) {
-        const softDeadlineMs = isInstantLane ? 600 : isFastLane ? 2000 : 4800;
-        const hardDeadlineMs = isInstantLane ? 1050 : isFastLane ? 3400 : 6800;
-        const minWaitMs = isInstantLane ? 90 : isFastLane ? 650 : 2000;
-        const pollMs = isInstantLane ? 40 : 140;
+        const softDeadlineMs = isInstantLane ? 550 : isFastLane ? 1850 : 4200;
+        const hardDeadlineMs = isInstantLane ? 1900 : isFastLane ? 3400 : 6200;
+        const minWaitMs = isInstantLane ? 80 : isFastLane ? 550 : 1800;
+        const pollMs = isInstantLane ? 40 : 120;
         const batchStart = Date.now();
         await Promise.race([
           batchPromise,
@@ -8711,12 +8765,22 @@ async function startServer() {
     };
 
     try {
-      const manifestsForBackedExecution = [
-        CB_PROVIDERS_MANIFEST,
-        'https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json',
-        'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json',
-      ];
       const animeFlag = req.query.anime === '1' || req.query.anime === 'true';
+      const manifestsForBackedExecution = animeFlag
+        ? [
+            'https://raw.githubusercontent.com/D3adlyRocket/Anime-Nuvio/refs/heads/main/manifest.json',
+            'https://raw.githubusercontent.com/tapframe/nuvio-providers/main/manifest.json',
+            'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json',
+            DEFAULT_NUVIO_MANIFEST,
+            CB_PROVIDERS_MANIFEST,
+            'https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json',
+          ]
+        : [
+            CB_PROVIDERS_MANIFEST,
+            'https://raw.githubusercontent.com/D3adlyRocket/Hindi-Nuvio/refs/heads/main/manifest.json',
+            'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json',
+            'https://raw.githubusercontent.com/tapframe/nuvio-providers/main/manifest.json',
+          ];
       const nuvioInternalUrl =
         `http://127.0.0.1:${PORT}/api/nuvio/streams?tmdbId=${encodeURIComponent(tmdbId)}` +
         `&mediaType=${mediaType}&title=${encodeURIComponent(rawTitle)}` +
@@ -8793,11 +8857,15 @@ async function startServer() {
       };
 
       const isHindiPlugin = (name: string) =>
-        /hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|animesalt|animedekho|animeworld|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|plavio/i.test(
+        /hindi|desi|bolly|hdhub|multimovies|hindmovie|moviesmod|4khdhub|fourkhd|filmy|movies4u|allmovieland|moviebox|vegamovies|netmirror|mkvcinemas|cinestream|moviesdrive|xdmovies|toonhub|toonstream|toonworld|toonplay|animesalt|animedekho|animeworld|animedubhindi|watchanimeworld|rareanimes|floxanime|alldubz|themoviesflix|hdplay4u|cinedoz|hindidrama|dooflix|castle|streamflix|mp4moviez|movipk|uhdmovies|cinevood|einthusan|plavio/i.test(
+          name
+        );
+      const isAnimePlugin = (name: string) =>
+        /anime|ani|toon|reanime|anilight|anikoto|anisuge|anichan|anidap|anihosts|anipm|aniwaves|gotaku|nineanime|raghav|animetsu|anivortex|ohli24|anizone|subdub|anikage|sorastream|hicine/i.test(
           name
         );
       const isBengaliPlugin = (name: string) =>
-        /bangla|bengali|bdix|redowan/i.test(name);
+        /bangla|bengali|bdix|redowan|joya9/i.test(name);
 
       const allowedRawCandidates = rawCandidates.filter((c) =>
         isAllowedServerStreamLangs([c.audioLanguage || ''], c.label || '', isAnime)
@@ -8838,8 +8906,8 @@ async function startServer() {
             ? pickCandidate((s) => /bengali|bangla|hindi|dual/i.test(`${s.audioLanguage} ${s.label}`))
             : isHindiPlugin(pLow)
             ? pickCandidate((s) => /hindi|dual/i.test(`${s.audioLanguage} ${s.label}`))
-            : /anime|ani|toon/i.test(pLow)
-            ? pickCandidate((s) => /hindi|bengali|english|anime|dub/i.test(`${s.audioLanguage} ${s.label}`))
+            : isAnimePlugin(pLow)
+            ? pickCandidate((s) => /hindi|bengali|english|japanese|anime|sub|dub/i.test(`${s.audioLanguage} ${s.label}`))
             : pickCandidate((s) => s.isDirectPlayable !== false && !s.url.includes('remux=1'));
           if (!cand) continue;
           repoMappedCount += 1;

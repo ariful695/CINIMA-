@@ -66,9 +66,14 @@ const DISALLOWED_STREAM_LANGS = new Set([
 /**
  * Allows Hindi, Bengali, Dual/Multi containing Hindi or Bengali, pure English,
  * or untagged Original streams from allowed Hindi/Bengali/English providers.
- * Rejects other-language streams and Dual/Multi streams without Hindi or Bengali.
+ * When allowJapanese is true (anime titles), also permits Japanese subbed and
+ * Japanese+English dual-audio streams.
  */
-export function isAllowedStreamLanguage(audioLanguage?: string, label?: string): boolean {
+export function isAllowedStreamLanguage(
+  audioLanguage?: string,
+  label?: string,
+  allowJapanese = false
+): boolean {
   const combined = `${audioLanguage || ''} ${label || ''}`.trim();
   const tags = extractLanguageTags(audioLanguage).map((t) => t.toLowerCase());
   const labelTags = label ? extractLanguageTags(label).map((t) => t.toLowerCase()) : [];
@@ -76,18 +81,28 @@ export function isAllowedStreamLanguage(audioLanguage?: string, label?: string):
 
   const hasHindi = allTags.includes('hindi');
   const hasBengali = allTags.includes('bengali');
-  if (hasHindi || hasBengali) {
-    return true;
-  }
+  const hasJapanese = allTags.includes('japanese');
+  const hasEnglish = allTags.includes('english');
 
-  const hasDisallowed = allTags.some((t) => DISALLOWED_STREAM_LANGS.has(t));
+  const hasDisallowed = allTags.some((t) => {
+    if (!DISALLOWED_STREAM_LANGS.has(t)) return false;
+    if (allowJapanese && t === 'japanese') return false;
+    return true;
+  });
   if (hasDisallowed) {
     return false;
   }
 
-  // Dual / Multi audio MUST include Hindi or Bengali
+  if (hasHindi || hasBengali) {
+    return true;
+  }
+  if (allowJapanese && hasJapanese) {
+    return true;
+  }
+
+  // Dual / Multi audio MUST include Hindi/Bengali (or Japanese/English when anime)
   if (/(?<![a-z0-9])(dual|multi)[\s_-]?(audio)?(?![a-z0-9])|\+/i.test(combined)) {
-    return false;
+    return allowJapanese && (hasJapanese || hasEnglish);
   }
 
   // Pure English or untagged Original without disallowed markers

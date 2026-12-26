@@ -568,7 +568,7 @@ function mergeResults(
         continue;
       }
       if (!p2pEnabled && s.url.includes('/api/torrent/stream')) continue;
-      if (!isAllowedStreamLanguage(s.audioLanguage, s.label)) continue;
+      if (!isAllowedStreamLanguage(s.audioLanguage, s.label, isLikelyAnimeTitle(params))) continue;
       if (
         isLiveTvProviderMetadata({
           id: s.id,
@@ -796,6 +796,8 @@ class DecoupledStreamProviderService implements IFullStreamProviderService {
                 releaseYear: params.releaseYear,
                 seasonNumber: params.seasonNumber,
                 episodeNumber: params.episodeNumber,
+                genreIds: params.genreIds,
+                originalLanguage: params.originalLanguage,
               },
               (batch) => {
                 if (batch.length > 0) {

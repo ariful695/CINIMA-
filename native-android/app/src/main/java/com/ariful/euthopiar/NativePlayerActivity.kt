@@ -1145,7 +1145,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     lazyLiveRepository.resolveStreamsProgressive(target).collect { batch ->
                         val candidates = batch.sources.filter { src ->
                             src.url.isNotBlank() &&
-                                (allowP2p || (!src.isP2P && !src.url.contains("/api/torrent/stream", true) && !src.url.contains("infoHash=", true))) &&
+                                (allowP2p || (!src.isP2P && !src.url.startsWith("inbuilt-torrent://", true) && !src.url.contains("/api/torrent/stream", true) && !src.url.contains("infoHash=", true))) &&
                                 AvoRepository.isAllowedStreamLanguage(src, isAnimeDiscoveryTarget, target.item.originalLanguage)
                         }
                         if (candidates.isEmpty() && batch.subtitles.isEmpty()) return@collect
@@ -4824,7 +4824,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
             }
         }.filterNot { (_, _, url) ->
-            url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+            url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
         }
 
         val activeTier = uiTranscodeQuality ?: normalizeQualityTierLabel(uiActiveQualityLabel)
@@ -4906,7 +4906,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
             }
         }.filterNot { (_, _, url) ->
-            url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+            url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
         }
         val candidates = allMirrors.filter { normalizeQualityTierLabel("${it.second} ${it.third}") == tier }
         val activeMatch = candidates.firstOrNull { it.first == currentFallbackIdx }
@@ -4938,6 +4938,7 @@ class NativePlayerActivity : AppCompatActivity() {
         // 4. Optional cloud transcode only when backend mode is active
         if (!isLive && !prefs.isZeroBackendMode() && tier != "4K" &&
             !currentActiveUrl().startsWith("stremio-lazy://", true) &&
+            !currentActiveUrl().startsWith("inbuilt-torrent://", true) &&
             !currentActiveUrl().contains("/api/torrent/stream", true)
         ) {
             switchToServerTranscodeQuality(tier)
@@ -4966,7 +4967,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
             }
         }.filterNot { (_, _, url) ->
-            url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+            url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
         }
 
         val tierOrder = listOf("4K", "1080p", "720p", "480p", "360p")
@@ -5380,7 +5381,7 @@ class NativePlayerActivity : AppCompatActivity() {
         url.contains(".mpd", true) -> "DASH"
         url.contains(".mp4", true) -> "MP4"
         url.contains(".mkv", true) -> "MKV"
-        url.contains("/api/torrent/stream", true) -> "P2P"
+        url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) -> "P2P"
         else -> ""
     }
 
@@ -5427,7 +5428,7 @@ class NativePlayerActivity : AppCompatActivity() {
             return rebuilt.build().toString()
         }
 
-        if (cleanUrl.contains("/api/torrent/stream", true) ||
+        if (cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("/api/torrent/stream", true) ||
             PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
             cleanUrl.startsWith(serverBase, true)
         ) {
@@ -6308,6 +6309,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val isProxyQualityTranscode =
             uiTranscodeQuality != null ||
                 ((activeUrlForTranscodeCheck.contains("/api/stream-proxy", true) ||
+                    activeUrlForTranscodeCheck.startsWith("inbuilt-torrent://", true) ||
                     activeUrlForTranscodeCheck.contains("/api/torrent/stream", true)) &&
                     activeUrlForTranscodeCheck.contains("quality=", true))
         if (isProxyQualityTranscode) {
@@ -6610,7 +6612,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         if (prefs.isZeroBackendMode() || serverBase.isBlank()) return false
-        if (cleanUrl.contains("/api/torrent/stream", true) ||
+        if (cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("/api/torrent/stream", true) ||
             PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
             cleanUrl.startsWith(serverBase, true)
         ) {
@@ -6718,7 +6720,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         bundleHeaders.keySet().forEach { key -> bundleHeaders.getString(key)?.let { headerMap[key] = it } }
                         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawCandidateUrl, headerMap)
                         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
-                        val isP2P = cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("infoHash=", true)
+                        val isP2P = cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("infoHash=", true)
 
                         val started = System.nanoTime()
                         var reachable = isP2P
@@ -6849,7 +6851,7 @@ class NativePlayerActivity : AppCompatActivity() {
         prebufferCancelFlag?.set(true)
         if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
             resolveLazyMirrorAndPlay(url)
-        } else if (url.contains("/api/torrent/stream", ignoreCase = true) || url.contains("infoHash=", ignoreCase = true)) {
+        } else if (url.startsWith("inbuilt-torrent://", ignoreCase = true) || url.contains("/api/torrent/stream", ignoreCase = true) || url.contains("infoHash=", ignoreCase = true)) {
             startP2PPrebufferAndPlay(url)
         } else {
             uiP2pVisible = false
@@ -6916,7 +6918,7 @@ class NativePlayerActivity : AppCompatActivity() {
             activeServerStartedAt = System.currentTimeMillis()
 
             val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)
-            val isRemuxOrP2P = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("/api/torrent/stream", true)
+            val isRemuxOrP2P = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("/api/torrent/stream", true) || effectiveUrl.contains("127.0.0.1:", true)
             val lowerTarget = effectiveUrl.substringBefore("#").substringBefore("?").lowercase()
             val isDisguisedSegmented = lowerTarget.endsWith("/master.txt") ||
                 lowerTarget.endsWith("/playlist.txt") ||
@@ -6986,11 +6988,20 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun startP2PPrebufferAndPlay(torrentStreamUrl: String) {
-        val uri = Uri.parse(torrentStreamUrl)
-        val rawQuery = uri.encodedQuery.orEmpty()
-        val authorityBase = "${uri.scheme ?: "https"}://${uri.authority ?: return}"
-        val prepareUrl = "$authorityBase/api/torrent/prepare?$rawQuery"
-        val statusUrl = "$authorityBase/api/torrent/status?$rawQuery"
+        val engine = com.ariful.euthopiar.data.AvoRepository.torrentEngine(this)
+        val parsed = engine.parseInbuiltTorrentUrl(torrentStreamUrl)
+        if (parsed == null) {
+            advanceToNextFallbackOrError("Invalid inbuilt torrent stream link.")
+            return
+        }
+        val infoHash = parsed.first
+        val fileIdx = parsed.second
+        val season = parsed.third.first
+        val episode = parsed.third.second
+        val trackers = parsed.third.third
+        val prebufferMb = runCatching {
+            Uri.parse(torrentStreamUrl).getQueryParameter("prebufferMb")?.toIntOrNull()
+        }.getOrNull() ?: 4
 
         val cancelled = AtomicBoolean(false)
         prebufferCancelFlag = cancelled
@@ -7002,23 +7013,31 @@ class NativePlayerActivity : AppCompatActivity() {
         uiP2pPeers = 0
         uiP2pSeeders = 0
         uiP2pSpeed = "0 KB/s"
-        uiP2pBufferMb = "0.0 / 4.0 MB"
-        uiP2pStatus = "Connecting to BitTorrent swarm & peers..."
-        uiP2pStats = "Discovering DHT & tracker peers..."
+        uiP2pBufferMb = "0.0 / $prebufferMb.0 MB"
+        uiP2pStatus = "Starting inbuilt BitTorrent engine..."
+        uiP2pStats = "Discovering DHT & tracker peers on-device..."
 
-        // Trigger /api/torrent/prepare asynchronously so the status poll loop immediately surfaces live peer discovery & swarm speed
         val prepareCompleted = AtomicBoolean(false)
         val prepareError = AtomicBoolean(false)
+        val prepareErrMsg = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
         prebufferExecutor.execute {
             try {
-                val emptyBody = "{}".toRequestBody("application/json; charset=utf-8".toMediaType())
-                val req = Request.Builder().url(prepareUrl).post(emptyBody).build()
-                PlayerPlaybackNetworking.probeHttpClient.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful && res.code in 400..499) {
-                        prepareError.set(true)
-                    }
+                val initStatus = engine.startPrepare(
+                    rawInfoHash = infoHash,
+                    extraTrackers = trackers,
+                    fileIdxParam = fileIdx,
+                    season = season,
+                    episode = episode,
+                    prebufferMb = prebufferMb
+                )
+                if (!initStatus.errorMessage.isNullOrBlank() && initStatus.infoHash.isBlank()) {
+                    prepareErrMsg.set(initStatus.errorMessage)
+                    prepareError.set(true)
                 }
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                prepareErrMsg.set(t.message ?: "Failed to start inbuilt BitTorrent engine.")
+                prepareError.set(true)
             } finally {
                 prepareCompleted.set(true)
             }
@@ -7028,49 +7047,21 @@ class NativePlayerActivity : AppCompatActivity() {
             val startedAt = System.currentTimeMillis()
             while (!cancelled.get() && !isDestroyed && !isFinishing) {
                 val elapsed = System.currentTimeMillis() - startedAt
-                var readyToPlay = false
-                var peers = 0
-                var seeders = 0
-                var speedKbps = 0L
-                var prebufferedMb = 0.0
-                var targetMb = 4.0
-                var displayBytes = 0L
-                var minReady = 256L * 1024L
-                var pct = 4
-                var headReady = false
-                var tailReady = true
-                var metadataReady = false
-
-                try {
-                    val statusReq = Request.Builder().url(statusUrl).get().build()
-                    PlayerPlaybackNetworking.probeHttpClient.newCall(statusReq).execute().use { res ->
-                        if (res.isSuccessful) {
-                            val bodyStr = res.body?.string()
-                            if (!bodyStr.isNullOrBlank()) {
-                                val j = JSONObject(bodyStr)
-                                metadataReady = j.optBoolean("ready", false)
-                                headReady = j.optBoolean("headReady", false)
-                                tailReady = j.optBoolean("tailReady", true)
-                                readyToPlay = j.optBoolean("readyToPlay", false)
-                                peers = j.optInt("peers", 0)
-                                seeders = j.optInt("seeders", 0)
-                                speedKbps = j.optLong("speedKbps", 0L)
-                                val bytes = j.optLong("prebufferedBytes", 0L)
-                                val contiguous = j.optLong("contiguousBufferedBytes", bytes)
-                                displayBytes = maxOf(bytes, contiguous)
-                                val targetBytes = j.optLong("targetBytes", 4L * 1024L * 1024L).coerceAtLeast(1L)
-                                minReady = j.optLong("minReadyBytes", 256L * 1024L).coerceAtLeast(128L * 1024L)
-                                prebufferedMb = displayBytes / (1024.0 * 1024.0)
-                                targetMb = targetBytes / (1024.0 * 1024.0)
-                                pct = j.optInt("launchProgressPct", ((displayBytes * 100) / minReady).toInt()).coerceIn(4, 100)
-                                if (metadataReady && headReady && tailReady && displayBytes >= minReady) {
-                                    readyToPlay = true
-                                }
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                }
+                val st = runCatching { engine.getStatus(infoHash, fileIdx, season, episode) }.getOrNull()
+                val metadataReady = st?.ready == true
+                val headReady = st?.headReady == true
+                val tailReady = st?.tailReady ?: true
+                val readyToPlay = st?.readyToPlay == true
+                val peers = st?.peers ?: 0
+                val seeders = st?.seeders ?: 0
+                val speedKbps = st?.speedKbps ?: 0L
+                val displayBytes = st?.prebufferedBytes ?: 0L
+                val targetBytes = (st?.targetBytes ?: (prebufferMb.toLong() * 1024L * 1024L)).coerceAtLeast(1L)
+                val minReady = (st?.minReadyBytes ?: (128L * 1024L)).coerceAtLeast(64L * 1024L)
+                val prebufferedMb = displayBytes / (1024.0 * 1024.0)
+                val targetMb = targetBytes / (1024.0 * 1024.0)
+                val pct = (st?.launchProgressPct ?: 4).coerceIn(4, 100)
+                val localStreamUrl = st?.localStreamUrl.orEmpty()
 
                 runOnUiThread {
                     if (!cancelled.get() && !isDestroyed) {
@@ -7094,7 +7085,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                         uiP2pStats = String.format(
                             Locale.US,
-                            "Peers: %d · Seeds: %d · %s · %.2f / %.1f MB",
+                            "Inbuilt P2P · Peers: %d · Seeds: %d · %s · %.2f / %.1f MB",
                             peers,
                             seeders,
                             speedLabel,
@@ -7104,24 +7095,28 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                 }
 
-                val isP2pReady = readyToPlay ||
-                    (metadataReady && headReady && (displayBytes >= minReady || (elapsed >= 1_500L && displayBytes >= 256 * 1024L))) ||
-                    (elapsed >= 18_000L && displayBytes >= 64 * 1024L)
+                val isP2pReady = localStreamUrl.isNotBlank() && (
+                    readyToPlay ||
+                        (metadataReady && headReady && (tailReady || elapsed >= 2_500L) && displayBytes >= minReady) ||
+                        (elapsed >= 16_000L && headReady && displayBytes >= 64 * 1024L)
+                    )
 
                 if (isP2pReady) {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
                             uiP2pVisible = false
-                            startPlaybackUrl(torrentStreamUrl)
+                            uiIsBuffering = true
+                            startPlaybackUrl(localStreamUrl)
                         }
                     }
                     break
                 }
-                if (prepareCompleted.get() && prepareError.get() && currentFallbackIdx + 1 < fallbackUrls.size) {
+                if (prepareCompleted.get() && prepareError.get()) {
                     cancelled.set(true)
+                    val msg = prepareErrMsg.get() ?: "Inbuilt BitTorrent engine failed to initialize."
                     runOnUiThread {
-                        advanceToNextFallbackOrError("No matching video episode found inside torrent.")
+                        advanceToNextFallbackOrError(msg)
                     }
                     break
                 }
@@ -7134,7 +7129,6 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     break
                 }
-
                 if (elapsed >= 14_000L && peers == 0 && speedKbps == 0L && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
                     cancelled.set(true)
                     runOnUiThread {
@@ -7144,7 +7138,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
 
                 try {
-                    Thread.sleep(if (elapsed < 3_000L) 80L else 180L)
+                    Thread.sleep(if (elapsed < 3_000L) 100L else 200L)
                 } catch (_: InterruptedException) {
                     break
                 }
@@ -7178,6 +7172,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val untriedDirect = untriedIndices.filter { i ->
             val u = fallbackUrls[i]
             !u.startsWith("stremio-lazy://", ignoreCase = true) &&
+                !u.startsWith("inbuilt-torrent://", true) &&
                 !u.contains("/api/torrent/stream", true) &&
                 !u.contains("infoHash=", true) &&
                 u.startsWith("http", true)

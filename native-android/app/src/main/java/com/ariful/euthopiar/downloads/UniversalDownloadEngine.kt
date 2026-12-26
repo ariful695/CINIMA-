@@ -1007,13 +1007,17 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         }
 
         // Launch worker pool scaled up to maxLimit; extra workers sleep when > targetConns
+        // CRITICAL: Idle workers must exit once all chunks are done or aborted so workers.join() never deadlocks at 100%.
         val workers = (0 until maxLimit).map { workerId ->
             launch(Dispatchers.IO) {
                 val buf = ByteArray(IO_BUFFER_BYTES)
                 val byteBuf = ByteBuffer.wrap(buf)
                 while (isActive && fatalError.get() == null && !fallbackToSingleStream.get()) {
+                    if (totalDone.get() >= totalBytes || (pendingQueue.isEmpty() && inFlight.isEmpty())) {
+                        break
+                    }
                     if (workerId >= targetConns.get()) {
-                        delay(200L)
+                        delay(150L)
                         continue
                     }
                     val chunkId = claimNextOrSteal() ?: break
@@ -1233,7 +1237,12 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         } finally {
             monitorJob.cancel()
             activeChunkSnapshots.remove(job.id)
-            runCatching { channel.force(true) }
+            runCatching {
+                if (fatalError.get() == null && !fallbackToSingleStream.get() && totalDone.get() >= totalBytes && totalBytes > 0L) {
+                    channel.truncate(totalBytes)
+                }
+            }
+            runCatching { channel.force(false) }
             runCatching { channel.close() }
             runCatching { raf.close() }
             withContext(NonCancellable) {
@@ -1436,7 +1445,13 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     BufferedOutputStream(FileOutputStream(partFile, appendMode), IO_BUFFER_BYTES).use { out ->
                         try {
                             while (currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
-                                val r = stream.read(buf)
+                                if (total > 0L && done >= total) break
+                                val maxToRead = if (total > 0L) {
+                                    min(buf.size.toLong(), (total - done).coerceAtLeast(1L)).toInt()
+                                } else {
+                                    buf.size
+                                }
+                                val r = stream.read(buf, 0, maxToRead)
                                 if (r <= 0) break
                                 if (done == 0L && isSoftErrorOrZipMagic(buf, r)) {
                                     failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML/JSON/ZIP payload instead of media.", runToken)
@@ -1445,8 +1460,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                 applySpeedLimit(r)
                                 out.write(buf, 0, r)
                                 done += r
+                                val reachedExpectedEnd = total > 0L && done >= total
                                 val now = System.currentTimeMillis()
-                                if (now - lastEmit >= UI_EMIT_INTERVAL_MS) {
+                                if (reachedExpectedEnd || now - lastEmit >= UI_EMIT_INTERVAL_MS) {
                                     val ns = System.nanoTime()
                                     val dt = ((ns - lastNs) / 1_000_000_000.0).coerceAtLeast(0.1)
                                     val bps = ((done - lastBytes) / dt).toLong().coerceAtLeast(0L)
@@ -1465,6 +1481,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                         )
                                     )
                                 }
+                                if (reachedExpectedEnd) break
                             }
                         } finally {
                             runCatching { out.flush() }
@@ -1678,9 +1695,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         val workers = (0 until maxConcurrency).map { workerId ->
             async(Dispatchers.IO) {
                 while (isActive && isCurrentRun(job.id, runToken)) {
+                    if (doneSegs.get() + failedSegs.get() >= totalSegs) break
                     if (workerId >= activeCap.get()) {
                         if (queue.isEmpty()) break
-                        delay(200L)
+                        delay(150L)
                         continue
                     }
                     val waitMs = cooldownUntilMs.get() - System.currentTimeMillis()
@@ -2131,7 +2149,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     MediaCodec.BUFFER_FLAG_KEY_FRAME
                 } else 0
                 muxer.writeSampleData(outV, buffer, info)
-                vExt.advance()
+                if (!vExt.advance()) break
             }
 
             if (outA >= 0) {
@@ -2144,7 +2162,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     info.presentationTimeUs = aExt.sampleTime
                     info.flags = 0
                     muxer.writeSampleData(outA, buffer, info)
-                    aExt.advance()
+                    if (!aExt.advance()) break
                 }
             }
             true

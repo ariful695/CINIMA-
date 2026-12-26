@@ -1232,33 +1232,37 @@ class OfflineDownloadService {
         throw lastError || new Error('All available mirrors failed to download.');
       }
 
-      // Encrypt offline subtitle tracks if available and not yet stored
+      // Encrypt offline subtitle tracks concurrently with a short timeout so dead subtitle URLs never stall completion at 99-100%
       if (rawSubtitles.length > 0 && (!item.subtitles || item.subtitles.length === 0)) {
-        const storedSubs: OfflineSubtitleTrack[] = [];
-        for (let i = 0; i < Math.min(3, rawSubtitles.length); i += 1) {
-          if (controller.signal.aborted) break;
-          const sub = rawSubtitles[i];
-          try {
+        const subTargets = rawSubtitles.slice(0, 3);
+        const subResults = await Promise.allSettled(
+          subTargets.map(async (sub, subIdx) => {
+            if (controller.signal.aborted) return null;
             const subUrl = buildFetchableStreamUrl(sub.url, false);
-            const sRes = await fetchWithRetry(subUrl, {}, { maxRetries: 1, timeoutMs: 12000, callerSignal: controller.signal });
-            if (!sRes.ok) continue;
+            const sRes = await fetchWithRetry(
+              subUrl,
+              {},
+              { maxRetries: 0, timeoutMs: 4000, callerSignal: controller.signal }
+            );
+            if (!sRes.ok) return null;
             const rawText = await sRes.text();
-            if (!rawText.trim()) continue;
+            if (!rawText.trim()) return null;
             const vttText = sub.format === 'srt' ? srtToVtt(rawText) : rawText;
             const encoded = new TextEncoder().encode(vttText);
             const buf = new ArrayBuffer(encoded.byteLength);
             new Uint8Array(buf).set(encoded);
-            await encryptAndStoreUnit(item.id, `sub-${storedSubs.length}`, buf);
-            storedSubs.push({
-              id: sub.id || `offline-sub-${storedSubs.length}`,
+            await encryptAndStoreUnit(item.id, `sub-${subIdx}`, buf);
+            return {
+              id: sub.id || `offline-sub-${subIdx}`,
               label: sub.label,
               language: sub.language,
-            });
-          } catch {
-            // Skip unreachable subtitle track
-          }
-        }
-        item.subtitles = storedSubs;
+            } as OfflineSubtitleTrack;
+          })
+        );
+        item.subtitles = subResults
+          .filter((r): r is PromiseFulfilledResult<OfflineSubtitleTrack | null> => r.status === 'fulfilled')
+          .map((r) => r.value)
+          .filter((t): t is OfflineSubtitleTrack => Boolean(t));
       }
 
       item.status = 'completed';
@@ -1591,10 +1595,15 @@ class OfflineDownloadService {
           }
         }
 
+        const liveBytes = bytesDownloaded + stagingOffset;
+        if (totalBytes > 0 && liveBytes >= totalBytes) {
+          void reader.cancel().catch(() => {});
+          break;
+        }
+
         const now = Date.now();
         if (now - lastUiUpdateAt > 550) {
           lastUiUpdateAt = now;
-          const liveBytes = bytesDownloaded + stagingOffset;
           item = {
             ...item,
             totalBytes,

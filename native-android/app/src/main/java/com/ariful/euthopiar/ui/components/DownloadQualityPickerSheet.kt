@@ -101,7 +101,7 @@ fun isDownloadableHttpUrl(url: String, isP2P: Boolean = false): Boolean {
     val clean = url.trim()
     if (clean.isBlank() || isP2P) return false
     if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) return false
-    if (clean.contains("/api/torrent/stream", true)) return false
+    if (clean.contains("/api/torrent/stream", true) || clean.startsWith("inbuilt-torrent://", true)) return false
     if (clean.contains("/embed", true)) return false
     if (clean.contains("youtube.com/watch", true)) return false
     if (Regex("fyvio\\.[^/]+\\.qzz\\.io|songoku\\.qzz\\.io", RegexOption.IGNORE_CASE).containsMatchIn(clean)) return false

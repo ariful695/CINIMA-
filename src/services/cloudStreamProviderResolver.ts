@@ -18,14 +18,24 @@ export const cloudStreamProviderResolver = {
     }
 
     const repos = cloudStreamRepoService.getRepositories();
+    const isAnimeQuery = Boolean(params.genreIds?.includes(16)) || params.originalLanguage === 'ja';
+    const animeRepoIds = new Set(['raghav', 'allforu', 'desi', 'plaviohd']);
     const hindiRepoIds = new Set(['phisher', 'megix', 'cncverse', 'netmirror', 'redowan']);
     const englishDefaultIds = new Set(['cspr']);
-    // Prioritize custom/user repos and Hindi/Bengali/Indian repositories ahead of general English defaults
-    const orderedRepos = [
-      ...repos.filter((r) => !hindiRepoIds.has(r.id) && !englishDefaultIds.has(r.id)),
-      ...repos.filter((r) => hindiRepoIds.has(r.id)),
-      ...repos.filter((r) => englishDefaultIds.has(r.id)),
-    ];
+    // Prioritize custom/user repos and anime-rich repos on anime queries, Hindi/Bengali/Indian repositories otherwise
+    const orderedRepos = isAnimeQuery
+      ? [
+          ...repos.filter((r) => !animeRepoIds.has(r.id) && !hindiRepoIds.has(r.id) && !englishDefaultIds.has(r.id)),
+          ...repos.filter((r) => animeRepoIds.has(r.id)),
+          ...repos.filter((r) => hindiRepoIds.has(r.id)),
+          ...repos.filter((r) => englishDefaultIds.has(r.id)),
+        ]
+      : [
+          ...repos.filter((r) => !animeRepoIds.has(r.id) && !hindiRepoIds.has(r.id) && !englishDefaultIds.has(r.id)),
+          ...repos.filter((r) => hindiRepoIds.has(r.id)),
+          ...repos.filter((r) => animeRepoIds.has(r.id)),
+          ...repos.filter((r) => englishDefaultIds.has(r.id)),
+        ];
 
     const isAnimeMedia =
       Boolean(params.genreIds?.includes(16)) || params.originalLanguage === 'ja';
@@ -258,9 +268,27 @@ export const cloudStreamProviderResolver = {
         lower.includes('hianime') ||
         lower.includes('aniwatch') ||
         lower.includes('animezone') ||
-        lower.includes('animekai')
+        lower.includes('anizone') ||
+        lower.includes('animekai') ||
+        lower.includes('reanime') ||
+        lower.includes('re:anime') ||
+        lower.includes('anilight') ||
+        lower.includes('anikoto') ||
+        lower.includes('anikage') ||
+        lower.includes('anisuge') ||
+        lower.includes('anichan') ||
+        lower.includes('anidap') ||
+        lower.includes('gotaku') ||
+        lower.includes('animetsu') ||
+        lower.includes('animegg') ||
+        lower.includes('animesky') ||
+        lower.includes('animevilla') ||
+        lower.includes('justanime') ||
+        lower.includes('animevillage') ||
+        lower.includes('watchanimeworld') ||
+        lower.includes('nineanime')
       ) {
-        matchedCandidate = pickCandidate(isAnime);
+        matchedCandidate = pickCandidate(isAnime) || pickCandidate((s) => isHls(s) && !isP2P(s));
       } else {
         matchedCandidate =
           pickCandidate((s) => isHls(s) && !isP2P(s)) ||

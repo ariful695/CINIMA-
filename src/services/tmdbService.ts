@@ -48,16 +48,35 @@ interface TmdbRawMedia {
   media_type?: 'movie' | 'tv' | 'person';
   title?: string;
   name?: string;
+  original_title?: string;
+  original_name?: string;
   overview?: string;
   poster_path?: string | null;
   backdrop_path?: string | null;
   release_date?: string;
   first_air_date?: string;
   vote_average?: number;
+  vote_count?: number;
+  adult?: boolean;
   genre_ids?: number[];
   genres?: Genre[];
   original_language?: string;
   popularity?: number;
+}
+
+const ADULT_SPAM_TITLE_REGEX =
+  /\b(?:creampie|porno|xxx|brazzers|bangbros|onlyfans|naughty\s*america|jav|gangbang|blowjob|anal\s*sex|fuckfest|sex\s*tape)\b/i;
+
+function shouldIncludeSearchResult(raw: TmdbRawMedia): boolean {
+  if (!raw.adult) return true;
+  const label = `${raw.title || raw.name || ''} ${raw.original_title || raw.original_name || ''}`.trim();
+  const isAnimeGenre =
+    Array.isArray(raw.genre_ids) && raw.genre_ids.includes(16) ||
+    Array.isArray(raw.genres) && raw.genres.some((g) => g.id === 16);
+  const votes = raw.vote_count || 0;
+  if (ADULT_SPAM_TITLE_REGEX.test(label) && !isAnimeGenre) return false;
+  if (isAnimeGenre) return votes >= 1 || (raw.popularity || 0) >= 0.5 || raw.original_language === 'ja';
+  return votes >= 3;
 }
 
 function mapRawMedia(raw: TmdbRawMedia, forcedType?: MediaType): MediaItem {
@@ -877,14 +896,14 @@ export const tmdbService = {
     try {
       const movieParamsP1: Record<string, string | number> = {
         query: baseTitle,
-        include_adult: 'false',
+        include_adult: 'true',
         page: 1,
       };
       if (extractedYear) movieParamsP1.year = extractedYear;
 
       const tvParams: Record<string, string | number> = {
         query: baseTitle,
-        include_adult: 'false',
+        include_adult: 'true',
         page: 1,
       };
       if (extractedYear) tvParams.first_air_date_year = extractedYear;
@@ -899,11 +918,11 @@ export const tmdbService = {
           () => null
         );
 
-      const [multiRes, movieP1, movieP2, movieIn, tvRes] = await Promise.all([
+      const [multiRes, movieP1, movieP2, movieIn, tvRes, tvP2] = await Promise.all([
         trackOk(
           tmdbFetch<{ results: MultiResultItem[] }>('/search/multi', {
             query: baseTitle,
-            include_adult: 'false',
+            include_adult: 'true',
           })
         ),
         trackOk(tmdbFetch<{ results: TmdbRawMedia[] }>('/search/movie', movieParamsP1)),
@@ -911,7 +930,7 @@ export const tmdbService = {
           ? trackOk(
               tmdbFetch<{ results: TmdbRawMedia[] }>('/search/movie', {
                 query: baseTitle,
-                include_adult: 'false',
+                include_adult: 'true',
                 page: 2,
               })
             )
@@ -923,6 +942,15 @@ export const tmdbService = {
           })
         ),
         trackOk(tmdbFetch<{ results: TmdbRawMedia[] }>('/search/tv', tvParams)),
+        !extractedYear
+          ? trackOk(
+              tmdbFetch<{ results: TmdbRawMedia[] }>('/search/tv', {
+                query: baseTitle,
+                include_adult: 'true',
+                page: 2,
+              })
+            )
+          : Promise.resolve(null),
       ]);
 
       if (!anyLiveOk) {
@@ -930,7 +958,9 @@ export const tmdbService = {
       }
 
       const dedupedMedia = new Map<string, MediaItem>();
-      const addMedia = (item: MediaItem) => {
+      const addRawMedia = (raw: TmdbRawMedia, forcedType: MediaType) => {
+        if (!shouldIncludeSearchResult(raw)) return;
+        const item = mapRawMedia(raw, forcedType);
         const key = `${item.mediaType}:${item.id}`;
         if (!dedupedMedia.has(key)) {
           dedupedMedia.set(key, item);
@@ -940,7 +970,7 @@ export const tmdbService = {
       const people: PersonSearchResult[] = [];
       for (const item of multiRes?.results || []) {
         if (item.media_type === 'movie' || item.media_type === 'tv') {
-          addMedia(mapRawMedia(item, item.media_type));
+          addRawMedia(item, item.media_type);
         } else if (item.media_type === 'person') {
           people.push({
             id: item.id,
@@ -955,12 +985,99 @@ export const tmdbService = {
         }
       }
 
-      for (const r of movieP1?.results || []) addMedia(mapRawMedia(r, 'movie'));
-      for (const r of movieIn?.results || []) addMedia(mapRawMedia(r, 'movie'));
-      for (const r of movieP2?.results || []) addMedia(mapRawMedia(r, 'movie'));
-      for (const r of tvRes?.results || []) addMedia(mapRawMedia(r, 'tv'));
+      for (const r of movieP1?.results || []) addRawMedia(r, 'movie');
+      for (const r of movieIn?.results || []) addRawMedia(r, 'movie');
+      for (const r of movieP2?.results || []) addRawMedia(r, 'movie');
+      for (const r of tvRes?.results || []) addRawMedia(r, 'tv');
+      for (const r of tvP2?.results || []) addRawMedia(r, 'tv');
 
       const normQuery = baseTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const hasExactMatch =
+        normQuery.length >= 2 &&
+        Array.from(dedupedMedia.values()).some(
+          (m) => m.title.toLowerCase().replace(/[^a-z0-9]/g, '') === normQuery
+        );
+
+      // Alias fallback via Kitsu & Jikan when TMDB search yields sparse hits or no exact title match (helps romaji/alternate anime names)
+      if (dedupedMedia.size < 4 || !hasExactMatch) {
+        const fetchAliasJson = async <T,>(url: string): Promise<T | null> => {
+          const ctrl = new AbortController();
+          const timer = window.setTimeout(() => ctrl.abort(), 3200);
+          try {
+            const r = await fetch(`/api/proxy?url=${encodeURIComponent(url)}`, { signal: ctrl.signal });
+            if (!r.ok) return null;
+            return (await r.json()) as T;
+          } catch {
+            return null;
+          } finally {
+            window.clearTimeout(timer);
+          }
+        };
+
+        type KitsuSearchRes = {
+          data?: Array<{
+            attributes?: { canonicalTitle?: string; titles?: { en?: string; en_jp?: string } };
+          }>;
+        };
+        type JikanSearchRes = {
+          data?: Array<{ title?: string; title_english?: string }>;
+        };
+
+        const [kitsuAliases, jikanAliases] = await Promise.all([
+          fetchAliasJson<KitsuSearchRes>(
+            `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(baseTitle)}&page[limit]=3`
+          ),
+          fetchAliasJson<JikanSearchRes>(
+            `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(baseTitle)}&limit=3`
+          ),
+        ]);
+
+        const candidateAliases = Array.from(
+          new Set(
+            [
+              ...(kitsuAliases?.data || []).flatMap((d) => [
+                d.attributes?.titles?.en || '',
+                d.attributes?.canonicalTitle || '',
+                d.attributes?.titles?.en_jp || '',
+              ]),
+              ...(jikanAliases?.data || []).flatMap((d) => [d.title_english || '', d.title || '']),
+            ]
+              .map((t) => t.trim())
+              .filter(
+                (t) =>
+                  t.length >= 2 &&
+                  t.toLowerCase().replace(/[^a-z0-9]/g, '') !== normQuery &&
+                  !/[^\x00-\x7F]/.test(t)
+              )
+          )
+        ).slice(0, 3);
+
+        if (candidateAliases.length > 0) {
+          await Promise.all(
+            candidateAliases.map(async (alias) => {
+              const [aTv, aMovie] = await Promise.all([
+                trackOk(
+                  tmdbFetch<{ results: TmdbRawMedia[] }>('/search/tv', {
+                    query: alias,
+                    include_adult: 'true',
+                    page: 1,
+                  })
+                ),
+                trackOk(
+                  tmdbFetch<{ results: TmdbRawMedia[] }>('/search/movie', {
+                    query: alias,
+                    include_adult: 'true',
+                    page: 1,
+                  })
+                ),
+              ]);
+              for (const r of aTv?.results || []) addRawMedia(r, 'tv');
+              for (const r of aMovie?.results || []) addRawMedia(r, 'movie');
+            })
+          );
+        }
+      }
+
       const indianLangs = new Set(['hi', 'te', 'ta', 'ml', 'kn', 'bn', 'mr', 'pa']);
       const targetYearNum = extractedYear ? Number(extractedYear) : null;
 
@@ -981,6 +1098,9 @@ export const tmdbService = {
         if (indianLangs.has(origLang) && (normTitle === normQuery || (normQuery && normTitle.includes(normQuery)))) {
           score += 180;
         }
+        if ((item.genreIds?.includes(16) || origLang === 'ja') && (normTitle === normQuery || (normQuery && normTitle.startsWith(normQuery)))) {
+          score += 90;
+        }
 
         score += Math.min(180, Math.log1p(item.popularity || 0) * 32);
         if (item.posterPath) score += 35;
@@ -995,7 +1115,7 @@ export const tmdbService = {
     } catch {
       const q = baseTitle.toLowerCase();
       const moviesAndShows = tagCuratedFallback(
-        [...CURATED_MOVIES, ...CURATED_SERIES].filter(
+        [...CURATED_MOVIES, ...CURATED_SERIES, ...CURATED_ANIME].filter(
           (m) =>
             m.title.toLowerCase().includes(q) ||
             m.overview.toLowerCase().includes(q)

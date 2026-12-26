@@ -375,9 +375,9 @@ object StreamingPlaybackCacheManager {
             isLive -> 24_000
             else -> (bufferMbPref * 1_200).coerceIn(60_000, 110_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 320 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 250 else startupMs
-        val rebufferMs = if (isLive) 850 else (playStartMs + 880).coerceIn(1_200, 2_800)
+        val startupMs = if (startupPrebufferSeconds <= 1) 220 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 200 else startupMs
+        val rebufferMs = if (isLive) 750 else (playStartMs + 750).coerceIn(950, 2_400)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
@@ -502,7 +502,7 @@ object StreamingPlaybackCacheManager {
         if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return
         val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
         if (!cleanUrl.startsWith("http", true)) return
-        if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("remux=1", true)) return
+        if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("127.0.0.1:", true) || cleanUrl.contains("remux=1", true)) return
 
         val urlKey = canonicalMomentKey(cleanUrl)
         val now = System.currentTimeMillis()
@@ -700,7 +700,7 @@ object StreamingPlaybackCacheManager {
         if (shouldDeferBackgroundWarmup()) return
         val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
         if (!cleanUrl.startsWith("http", true)) return
-        if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("remux=1", true)) return
+        if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("127.0.0.1:", true) || cleanUrl.contains("remux=1", true)) return
 
         val now = System.currentTimeMillis()
         val prev = recentPrewarms[cleanUrl]
@@ -730,7 +730,8 @@ object StreamingPlaybackCacheManager {
     fun prewarmTorrentAsync(torrentStreamUrl: String) {
         if (shouldDeferBackgroundWarmup()) return
         val cleanUrl = torrentStreamUrl.trim()
-        if (!cleanUrl.contains("/api/torrent/stream", true)) return
+        val isInbuilt = cleanUrl.startsWith("inbuilt-torrent://", true)
+        if (!isInbuilt && !cleanUrl.contains("infoHash=", true)) return
         val now = System.currentTimeMillis()
         val prev = recentPrewarms[cleanUrl]
         if (prev != null && now - prev < PREWARM_DEDUP_MS) return
@@ -739,16 +740,16 @@ object StreamingPlaybackCacheManager {
         prebufferWarmExecutor.execute {
             if (shouldDeferBackgroundWarmup()) return@execute
             runCatching {
-                val uri = Uri.parse(cleanUrl)
-                val auth = uri.authority ?: return@runCatching
-                val scheme = uri.scheme ?: "https"
-                val q = uri.encodedQuery.orEmpty()
-                val prepareUrl = "$scheme://$auth/api/torrent/prepare?$q"
-                val req = Request.Builder()
-                    .url(prepareUrl)
-                    .get()
-                    .build()
-                PlayerPlaybackNetworking.probeHttpClient.newCall(req).execute().close()
+                val engine = com.ariful.euthopiar.data.AvoRepository.peekTorrentEngine() ?: return@runCatching
+                val parsed = engine.parseInbuiltTorrentUrl(cleanUrl) ?: return@runCatching
+                engine.startPrepare(
+                    rawInfoHash = parsed.first,
+                    extraTrackers = parsed.third.third,
+                    fileIdxParam = parsed.second,
+                    season = parsed.third.first,
+                    episode = parsed.third.second,
+                    prebufferMb = 4
+                )
             }
         }
     }

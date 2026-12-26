@@ -53,13 +53,13 @@ export const DEFAULT_JSON_ENDPOINTS: JsonStreamEndpoint[] = [];
 
 export const DEFAULT_TORRENTIO_ADDON: StremioAddonConfig = {
   id: 'stremio-torrentio',
-  name: 'Torrentio (Hindi & Multi)',
+  name: 'Torrentio (Hindi, Anime & Multi)',
   manifestUrl:
-    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|language=hindi|sort=seeders/manifest.json',
+    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl,nyaasi,tokyotosho,anidex|language=hindi|sort=seeders/manifest.json',
   baseUrl:
-    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|language=hindi|sort=seeders',
+    'https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl,nyaasi,tokyotosho,anidex|language=hindi|sort=seeders',
   enabled: true,
-  description: 'Hindi, Dual-Audio & multi-resolution BitTorrent streams for movies, series and anime',
+  description: 'Hindi, Dual-Audio & multi-resolution BitTorrent streams for movies, series and anime (including NyaaSi, TokyoTosho & AniDex)',
   version: '0.0.15',
 };
 
@@ -830,6 +830,43 @@ export const storageService = {
         if (reordered.some((item, idx) => item.id !== nextList[idx]?.id)) {
           nextList = reordered;
           changed = true;
+        }
+      }
+
+      const animeStremioMigrationV1 = 'kinostream_anime_stremio_v1';
+      if (localStorage.getItem(animeStremioMigrationV1) !== '1') {
+        localStorage.setItem(animeStremioMigrationV1, '1');
+        nextList = nextList.map((addon) => {
+          const normM = normUrl(addon.manifestUrl);
+          if (addon.id === 'stremio-torrentio' && !normM.includes('nyaasi')) {
+            changed = true;
+            return {
+              ...addon,
+              name: DEFAULT_TORRENTIO_ADDON.name,
+              manifestUrl: DEFAULT_TORRENTIO_ADDON.manifestUrl,
+              baseUrl: DEFAULT_TORRENTIO_ADDON.baseUrl,
+              description: DEFAULT_TORRENTIO_ADDON.description,
+            };
+          }
+          return addon;
+        });
+        const existingIds = new Set(nextList.map((a) => a.id));
+        const existingUrls = new Set(nextList.map((a) => normUrl(a.manifestUrl)));
+        const animeDefs = DEFAULT_VERIFIED_STREAM_ADDONS.filter((d) =>
+          ['stremio-raghav-sources', 'stremio-aniscraper'].includes(d.id)
+        );
+        const toInsert: StremioAddonConfig[] = [];
+        for (const defAddon of animeDefs) {
+          const n = normUrl(defAddon.manifestUrl);
+          if (!existingIds.has(defAddon.id) && !existingUrls.has(n)) {
+            toInsert.push({ ...defAddon, enabled: true, addedAt: Date.now() });
+            existingIds.add(defAddon.id);
+            existingUrls.add(n);
+            changed = true;
+          }
+        }
+        if (toInsert.length > 0) {
+          nextList = [...toInsert, ...nextList];
         }
       }
 

@@ -728,5 +728,165 @@ export const CLOUDSTREAM_DIRECTORY_REPOS: RawCloudStreamRepo[] = [
         "name": "Twitch"
       }
     ]
+  },
+  {
+    "id": "raghav",
+    "name": "Raghav Anime & OTT Repo",
+    "icon": "⛩️",
+    "iconBg": "rgba(244,63,94,0.16)",
+    "badge": "Anime & Hindi",
+    "tags": [
+      "anime",
+      "hindi",
+      "english",
+      "multilang"
+    ],
+    "shortcodes": [
+      "raghav",
+      "raghavanime"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/KSHITIJ8473/raghav/builds/repo.json",
+    "webpage": "https://github.com/KSHITIJ8473/raghav",
+    "description": "Dedicated anime and multi-audio CloudStream repository (ReAnime, AniLight, AniKotoAnime, AniSuge, AniChan, Anidap, GoTaku, AnimeWorldIndia).",
+    "plugins": [
+      { "name": "ReAnime", "featured": true },
+      { "name": "AniLight", "featured": true },
+      { "name": "AniKotoAnime", "featured": true },
+      { "name": "AniSuge", "featured": true },
+      { "name": "AniChan" },
+      { "name": "Anidap" },
+      { "name": "AniHosts" },
+      { "name": "AnimeStream" },
+      { "name": "AnimeWorldIndia" },
+      { "name": "AniPM" },
+      { "name": "AniWaves" },
+      { "name": "GoTaku" },
+      { "name": "NineAnime" },
+      { "name": "RaghavAnime" },
+      { "name": "RaghavAnimeKitsu" },
+      { "name": "RareAnimesIndia" },
+      { "name": "HiCine" },
+      { "name": "HDHub4u" },
+      { "name": "Multimovies" },
+      { "name": "TheMoviesFlix" },
+      { "name": "VegaMovies" },
+      { "name": "Toonix" }
+    ]
+  },
+  {
+    "id": "allforu",
+    "name": "AllForU Anime & VOD Repo",
+    "icon": "🌊",
+    "iconBg": "rgba(56,189,248,0.16)",
+    "badge": "Anime & Dual Audio",
+    "tags": [
+      "anime",
+      "hindi",
+      "english",
+      "multilang"
+    ],
+    "shortcodes": [
+      "allforu",
+      "all4u"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/repo.json",
+    "webpage": "https://github.com/RVRBEAST76/allforu-repo",
+    "description": "CloudStream anime & OTT pack featuring Re:ANIME, Animetsu, WatchAnimeWorld, AnimeVillage, AniVortex, OHLI24, and MovieBox.",
+    "plugins": [
+      { "name": "Re:ANIME", "featured": true },
+      { "name": "Animetsu", "featured": true },
+      { "name": "WatchAnimeWorld", "featured": true },
+      { "name": "AnimeVillage", "featured": true },
+      { "name": "AniVortex" },
+      { "name": "OHLI24" },
+      { "name": "AllDubz" },
+      { "name": "PiratexPlay" },
+      { "name": "MovieBox" },
+      { "name": "1Waves" },
+      { "name": "AllOtt" },
+      { "name": "NoirX" },
+      { "name": "HindiDrama" }
+    ]
+  },
+  {
+    "id": "desi",
+    "name": "Desi Hindi & Anime Repo",
+    "icon": "🎬",
+    "iconBg": "rgba(249,115,22,0.16)",
+    "badge": "Hindi, Bengali & Anime",
+    "tags": [
+      "anime",
+      "hindi",
+      "bengali",
+      "english"
+    ],
+    "shortcodes": [
+      "desi",
+      "desics"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/Faisal0786/Desi/main/repo.json",
+    "webpage": "https://github.com/Faisal0786/Desi",
+    "description": "Hindi dubbed & sub anime, Bengali VOD, and Bollywood CloudStream plugins (AnimeDubHindi, AnimeGG, AnimeSky, AnimeVilla, Anizone, JustAnime, Cinedoz).",
+    "plugins": [
+      { "name": "AnimeDubHindi", "featured": true },
+      { "name": "AnimeGG", "featured": true },
+      { "name": "Anizone", "featured": true },
+      { "name": "JustAnime", "featured": true },
+      { "name": "AnimePlay" },
+      { "name": "AnimeSky" },
+      { "name": "AnimeVilla" },
+      { "name": "AniStream" },
+      { "name": "FloxAnimeIndia" },
+      { "name": "SubDubAnime" },
+      { "name": "ToonPlay" },
+      { "name": "ToonWorldForAll" },
+      { "name": "Cinedoz" },
+      { "name": "Joya9" },
+      { "name": "4khdHub" },
+      { "name": "Hdhub4u" },
+      { "name": "HDPlay4u" },
+      { "name": "Movies4u" },
+      { "name": "MoviesDrive" },
+      { "name": "MoviesMod" },
+      { "name": "MovieBox" },
+      { "name": "vegamovies" }
+    ]
+  },
+  {
+    "id": "plaviohd",
+    "name": "PlavioHD CloudStream Repo",
+    "icon": "⚡",
+    "iconBg": "rgba(168,85,247,0.16)",
+    "badge": "Anime & HD VOD",
+    "tags": [
+      "anime",
+      "hindi",
+      "english"
+    ],
+    "shortcodes": [
+      "plaviohd",
+      "plaviocs"
+    ],
+    "directInstall": "https://raw.githubusercontent.com/kotlinsyd/plaviohd/builds/repo.json",
+    "webpage": "https://github.com/kotlinsyd/plaviohd",
+    "description": "High-speed HD CloudStream plugins (AniKage, AniZone, ToonWorld4All, 4KHDHub, Castle, NetMirror, MoviesDrive, UHDMovies).",
+    "plugins": [
+      { "name": "AniKage", "featured": true },
+      { "name": "AniZone", "featured": true },
+      { "name": "ToonWorld4All" },
+      { "name": "4KHDHub" },
+      { "name": "Castle" },
+      { "name": "Einthusan" },
+      { "name": "HDHub4u" },
+      { "name": "MovieBox" },
+      { "name": "Movies4u" },
+      { "name": "MoviesDrive" },
+      { "name": "MoviesMod" },
+      { "name": "MultiMovies" },
+      { "name": "NetMirror" },
+      { "name": "SoraStream" },
+      { "name": "UHDMovies" },
+      { "name": "VegaMovies" }
+    ]
   }
 ];

@@ -1906,6 +1906,164 @@ export const NUVIO_PLUGIN_REPOS: NuvioDirectoryRepo[] = [
         "icon": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/movieblast.png"
       }
     ]
+  },
+  {
+    "id": "nuvio-anime-d3adlyrocket",
+    "name": "Anime-Nuvio",
+    "author": "D3adlyRocket",
+    "description": "Dedicated anime Nuvio repository featuring Hindi dubbed, Dual-Audio & English Sub scrapers (AllWish, AnikotoTV, AnimeKai, AnimeSalt, AnimeWorld, AnimePahe).",
+    "tags": [
+      "Anime",
+      "Hindi",
+      "English",
+      "Dual Audio"
+    ],
+    "types": [
+      "movie",
+      "tv",
+      "anime"
+    ],
+    "languages": [
+      "hi",
+      "en",
+      "ja"
+    ],
+    "manifestUrl": "https://raw.githubusercontent.com/D3adlyRocket/Anime-Nuvio/refs/heads/main/manifest.json",
+    "plugins": [
+      {
+        "id": "allwish",
+        "name": "All-Wish",
+        "description": "Multi-mirror anime streaming in English Sub/Dub and Japanese.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en", "ja"],
+        "icon": "https://i.postimg.cc/WpFW45WQ/allwish.png"
+      },
+      {
+        "id": "anikototv",
+        "name": "AnikotoTV",
+        "description": "Fast direct HLS anime scraper with Sub & Dub options.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en", "ja"],
+        "icon": "https://i.postimg.cc/JhL3HBR4/anikototv.png"
+      },
+      {
+        "id": "animekai",
+        "name": "AnimeKai",
+        "description": "High-speed HD anime streams with softsub & dub support.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en"],
+        "icon": "https://i.postimg.cc/MKJd7fy7/animekai.png"
+      },
+      {
+        "id": "animesalt",
+        "name": "AnimeSalt",
+        "description": "Hindi dubbed, English & Dual-Audio anime episodes and movies.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["hi", "en", "ja"],
+        "icon": "https://i.postimg.cc/1X24MYhg/animesalt.png"
+      },
+      {
+        "id": "animeworld",
+        "name": "AnimeWorld",
+        "description": "Hindi dubbed & multi-audio anime series and movies.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["hi", "en", "ja"],
+        "icon": "https://i.postimg.cc/wxD6rVKX/animeworld.png"
+      },
+      {
+        "id": "animepahe",
+        "name": "AnimePahe",
+        "description": "Compact fast-loading MP4/HLS anime streams.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en", "ja"],
+        "icon": "https://i.postimg.cc/c4ZBGNNs/animepahe.png"
+      }
+    ]
+  },
+  {
+    "id": "nuvio-tapframe",
+    "name": "Tapframe Nuvio",
+    "author": "tapframe",
+    "description": "Upstream Nuvio repository with HiAnime, Kurage, AniZone, AnimePahe, VidnestAnime plus Hindi & 4K movie/series scrapers.",
+    "tags": [
+      "Anime",
+      "Hindi",
+      "English"
+    ],
+    "types": [
+      "movie",
+      "tv",
+      "anime"
+    ],
+    "languages": [
+      "en",
+      "hi",
+      "ja"
+    ],
+    "manifestUrl": "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/manifest.json",
+    "plugins": [
+      {
+        "id": "hianime",
+        "name": "HiAnime",
+        "description": "HD anime Sub & Dub HLS streams from HiAnime.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en"],
+        "icon": "https://www.google.com/s2/favicons?domain=hianime.to&sz=128"
+      },
+      {
+        "id": "kurage",
+        "name": "Kurage",
+        "description": "Fast direct anime streaming scraper.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en"],
+        "icon": "https://kurage.live/favicon.ico"
+      },
+      {
+        "id": "anizone",
+        "name": "AniZone",
+        "description": "High-bitrate anime HLS & multi-sub mirrors.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en"],
+        "icon": "https://anizone.to/favicon.ico"
+      },
+      {
+        "id": "animepahe",
+        "name": "AnimePahe",
+        "description": "Fast lightweight anime mirrors.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en"],
+        "icon": "https://www.google.com/s2/favicons?domain=animepahe.ru&sz=128"
+      },
+      {
+        "id": "vidnest-anime",
+        "name": "VidnestAnime",
+        "description": "Hindi, English & Japanese anime streams via Vidnest.",
+        "types": ["movie", "tv", "anime"],
+        "languages": ["en", "hi", "ja"],
+        "icon": "https://vidnest.fun/favicon.ico"
+      },
+      {
+        "id": "hdhub4u",
+        "name": "HDHub4u",
+        "description": "Hindi & Dual-Audio direct links.",
+        "types": ["movie", "tv"],
+        "languages": ["en", "hin"]
+      },
+      {
+        "id": "moviesdrive",
+        "name": "MoviesDrive",
+        "description": "Hindi & Dual-Audio multi-resolution streams.",
+        "types": ["movie", "tv"],
+        "languages": ["en", "hin"]
+      },
+      {
+        "id": "castle",
+        "name": "Castle",
+        "description": "Hindi & English OTT direct mirrors.",
+        "types": ["movie", "tv"],
+        "languages": ["en", "hi"]
+      }
+    ]
   }
 ];
 
@@ -2758,9 +2916,9 @@ export const STREMIO_ADDONS_NET_DIRECTORY: StremioNetDirectoryAddon[] = [
   {
     "id": "stremionet-torrentio",
     "slug": "torrentio",
-    "name": "Torrentio (Hindi & Multi)",
-    "manifestUrl": "https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl|language=hindi|sort=seeders/manifest.json",
-    "description": "Hindi, Dual-Audio & multi-resolution torrent streams for movies, series and anime (YTS, EZTV, 1337x, TPB, NyaaSi).",
+    "name": "Torrentio (Hindi, Anime & Multi)",
+    "manifestUrl": "https://torrentio.strem.fun/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl,nyaasi,tokyotosho,anidex|language=hindi|sort=seeders/manifest.json",
+    "description": "Hindi, Dual-Audio & multi-resolution torrent streams for movies, series and anime (YTS, EZTV, 1337x, TPB, NyaaSi, TokyoTosho, AniDex).",
     "logo": "https://torrentio.strem.fun/images/logo_v1.png",
     "category": "Streams"
   },

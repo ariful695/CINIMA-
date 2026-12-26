@@ -118,6 +118,133 @@ export interface StremioResolveParams {
   releaseYear?: number;
   seasonNumber?: number;
   episodeNumber?: number;
+  genreIds?: number[];
+  originalLanguage?: string;
+}
+
+const kitsuIdCache = new Map<string, string>();
+
+function isLikelyAnimeRequest(params: StremioResolveParams): boolean {
+  if (params.genreIds?.includes(16)) return true;
+  if ((params.originalLanguage || '').toLowerCase() === 'ja') return true;
+  return /\b(?:anime|doraemon|shinchan|naruto|boruto|one\s*piece|bleach|dragon\s*ball|jujutsu|demon\s*slayer|kimetsu|attack\s*on\s*titan|solo\s*leveling|chainsaw\s*man|spy\s*x\s*family|death\s*note|overflow)\b/i.test(
+    params.title || ''
+  );
+}
+
+async function fetchJsonWithProxyFallback<T>(url: string, timeoutMs = 5500): Promise<T | null> {
+  const tryFetch = async (target: string, ms: number): Promise<T | null> => {
+    const controller = new AbortController();
+    const timerFn = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
+    const clearTimerFn = typeof window !== 'undefined' ? window.clearTimeout : clearTimeout;
+    const timer = timerFn(() => controller.abort(), ms);
+    try {
+      const res = await fetch(target, { signal: controller.signal });
+      if (!res.ok) return null;
+      const text = await res.text();
+      return text.trim().startsWith('{') ? (JSON.parse(text) as T) : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimerFn(timer);
+    }
+  };
+  const proxied = await tryFetch(`/api/proxy?url=${encodeURIComponent(url)}`, timeoutMs);
+  if (proxied) return proxied;
+  return tryFetch(url, timeoutMs);
+}
+
+async function resolveAnimeKitsuId(
+  params: StremioResolveParams,
+  imdbId?: string
+): Promise<string | undefined> {
+  const cacheKey = `${params.mediaType}:${params.tmdbId || params.title.toLowerCase()}`;
+  const cached = kitsuIdCache.get(cacheKey);
+  if (cached) return cached;
+
+  const cleanTitle = (params.title || '')
+    .replace(/[:\-–—/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleanTitle) return undefined;
+
+  const targetTokens = cleanTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !new Set(['the', 'and', 'no', 'wa', 'ni', 'wo']).has(t));
+
+  const matchesEntry = (name?: string, metaImdb?: string, yearStr?: string): boolean => {
+    if (imdbId && metaImdb && imdbId.toLowerCase() === metaImdb.toLowerCase()) return true;
+    const n = (name || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+    if (!n || targetTokens.length === 0) return false;
+    const hitCount = targetTokens.filter((tok) => n.includes(tok)).length;
+    if (hitCount < Math.max(1, Math.floor((targetTokens.length * 2) / 3))) return false;
+    if (params.releaseYear && yearStr) {
+      const mYear = parseInt(String(yearStr).slice(0, 4), 10);
+      if (Number.isFinite(mYear) && Math.abs(mYear - params.releaseYear) > 2) return false;
+    }
+    return true;
+  };
+
+  type KitsuCatalogResp = {
+    metas?: Array<{
+      id?: string;
+      kitsu_id?: string;
+      imdb_id?: string;
+      name?: string;
+      aliases?: string[];
+      releaseInfo?: string;
+    }>;
+  };
+  type KitsuEdgeResp = {
+    data?: Array<{
+      id?: string;
+      attributes?: {
+        canonicalTitle?: string;
+        startDate?: string;
+        titles?: { en?: string; en_jp?: string; ja_jp?: string };
+      };
+    }>;
+  };
+
+  const [catalogListJson, edgeJson] = await Promise.all([
+    fetchJsonWithProxyFallback<KitsuCatalogResp>(
+      `https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-list/search=${encodeURIComponent(cleanTitle)}.json`,
+      5000
+    ),
+    fetchJsonWithProxyFallback<KitsuEdgeResp>(
+      `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(cleanTitle)}&page[limit]=5`,
+      5000
+    ),
+  ]);
+
+  for (const m of catalogListJson?.metas || []) {
+    const rawId = String(m.kitsu_id || m.id || '').replace(/^kitsu:/i, '').trim();
+    if (!/^\d+$/.test(rawId)) continue;
+    const aliasHit = (m.aliases || []).some((al) => matchesEntry(al, m.imdb_id, m.releaseInfo));
+    if (aliasHit || matchesEntry(m.name, m.imdb_id, m.releaseInfo)) {
+      kitsuIdCache.set(cacheKey, rawId);
+      return rawId;
+    }
+  }
+
+  for (const d of edgeJson?.data || []) {
+    const rawId = String(d.id || '').trim();
+    if (!/^\d+$/.test(rawId)) continue;
+    const attrs = d.attributes;
+    if (!attrs) continue;
+    if (
+      matchesEntry(attrs.canonicalTitle, undefined, attrs.startDate) ||
+      matchesEntry(attrs.titles?.en, undefined, attrs.startDate) ||
+      matchesEntry(attrs.titles?.en_jp, undefined, attrs.startDate)
+    ) {
+      kitsuIdCache.set(cacheKey, rawId);
+      return rawId;
+    }
+  }
+
+  return undefined;
 }
 
 export function normalizeStremioUrlKey(rawUrl: string): string {
@@ -433,6 +560,13 @@ function isStremioStreamRelevant(
       'ytztvio',
       'cncverse',
       'bollywood',
+      'raghav',
+      'anilight',
+      'reanime',
+      'anikoto',
+      'aniscraper',
+      'nyaa',
+      'animetosho',
     ]);
     const titleInspectionLine = filename ? `${filename} ${primaryText}` : primaryText;
     const candidateTokens = tokenizeForMatch(titleInspectionLine).filter((t) => !addonTokens.has(t));
@@ -637,6 +771,7 @@ export const stremioAddonService = {
         manifestLower.includes('torrentclaw') ||
         manifestLower.includes('peerflix.mov') ||
         manifestLower.includes('bollywood-streams') ||
+        manifestLower.includes('aniscraper') ||
         /\bp2p\b|\btorrent\b/i.test(`${addonId} ${addonName}`)
       );
     };
@@ -779,15 +914,22 @@ export const stremioAddonService = {
       }
     }
 
-    const episodeMapping =
+    const isAnimeMedia = isLikelyAnimeRequest(params);
+    const kitsuPromise = isAnimeMedia
+      ? resolveAnimeKitsuId(params, targetImdbId).catch(() => undefined)
+      : Promise.resolve(undefined);
+
+    const episodeMappingPromise =
       params.mediaType === 'tv' && params.tmdbId && params.seasonNumber && params.episodeNumber
-        ? await fetchClientEpisodeMapping({
+        ? fetchClientEpisodeMapping({
             tmdbId: params.tmdbId,
             imdbId: targetImdbId,
             season: params.seasonNumber,
             episode: params.episodeNumber,
           })
-        : null;
+        : Promise.resolve(null);
+
+    const [episodeMapping, resolvedKitsuId] = await Promise.all([episodeMappingPromise, kitsuPromise]);
 
     if (!targetImdbId && episodeMapping?.imdbId) {
       targetImdbId = episodeMapping.imdbId;
@@ -799,20 +941,6 @@ export const stremioAddonService = {
         : params.tmdbId
         ? `tmdb:${params.tmdbId}`
         : '';
-
-    if (!baseId) {
-      return [];
-    }
-
-    const stremioType = params.mediaType === 'tv' ? 'series' : 'movie';
-    const tmdbSegment =
-      params.mediaType === 'tv'
-        ? `${baseId}:${params.seasonNumber || 1}:${params.episodeNumber || 1}`
-        : baseId;
-    const imdbSegment =
-      params.mediaType === 'tv' && episodeMapping?.differsFromTmdb
-        ? `${baseId}:${episodeMapping.imdbSeason}:${episodeMapping.imdbEpisode}`
-        : tmdbSegment;
 
     const sources: StreamSource[] = [];
 
@@ -865,74 +993,193 @@ export const stremioAddonService = {
       return direct.data;
     };
 
+    const queryCatalogSearchStremioAddon = async (cleanBase: string, manifestQuery?: string): Promise<StremioStream[]> => {
+      const qTitle = (params.title || '').trim();
+      if (!qTitle) return [];
+      const catUrl = `${cleanBase}/catalog/${stremioType}/raghav-search/search=${encodeURIComponent(qTitle)}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
+      type CatResp = { metas?: Array<{ id?: string; name?: string; releaseInfo?: string }> };
+      const catJson = (await fetchAddonJson(catUrl, false)) as unknown as CatResp | null;
+      const metas = catJson?.metas || [];
+      if (metas.length === 0) return [];
+
+      const qTokens = tokenizeForMatch(qTitle);
+      const qJoined = qTokens.join('');
+      const hasSequelHint = /\b(2|3|4|5|ii|iii|iv|part|season|shippuden|brotherhood|next)\b/i.test(qTitle);
+
+      let bestMeta: { id: string; score: number } | null = null;
+      for (const meta of metas) {
+        const metaId = String(meta.id || '').trim();
+        const metaName = String(meta.name || '').trim();
+        if (!metaId || !metaName) continue;
+        const mTokens = tokenizeForMatch(metaName);
+        const mJoined = mTokens.join('');
+        let score = 0;
+        if (mJoined && mJoined === qJoined) {
+          score += 500;
+        } else if (qTokens.length > 0) {
+          const hits = qTokens.filter((t) => mTokens.includes(t)).length;
+          if (hits < Math.max(1, Math.ceil((qTokens.length * 2) / 3))) continue;
+          score += hits * 40 - Math.abs(mTokens.length - qTokens.length) * 15;
+          if (!hasSequelHint && /\b(2|3|ii|iii|season\s*2|part\s*2|shippuden)\b/i.test(metaName)) {
+            score -= 220;
+          }
+        }
+        if (params.releaseYear && meta.releaseInfo) {
+          const my = parseInt(String(meta.releaseInfo).slice(0, 4), 10);
+          if (Number.isFinite(my) && Math.abs(my - params.releaseYear) > 2) {
+            score -= 180;
+          } else if (Number.isFinite(my)) {
+            score += 40;
+          }
+        }
+        if (!bestMeta || score > bestMeta.score) {
+          bestMeta = { id: metaId, score };
+        }
+      }
+      if (!bestMeta || bestMeta.score < 20) return [];
+
+      let targetVideoId = bestMeta.id;
+      if (params.mediaType === 'tv') {
+        const metaUrl = `${cleanBase}/meta/${stremioType}/${encodeURIComponent(bestMeta.id)}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
+        type MetaResp = {
+          meta?: {
+            videos?: Array<{ id?: string; season?: number; episode?: number }>;
+          };
+        };
+        const metaJson = (await fetchAddonJson(metaUrl, false)) as unknown as MetaResp | null;
+        const videos = metaJson?.meta?.videos || [];
+        const targetSeason = params.seasonNumber || 1;
+        const targetEp = params.episodeNumber || 1;
+        const absEp = episodeMapping?.absoluteEpisode;
+        const matchedVideo =
+          videos.find((v) => v.season === targetSeason && v.episode === targetEp) ||
+          (absEp ? videos.find((v) => v.episode === absEp) : undefined) ||
+          videos.find((v) => (v.season == null || v.season <= 1) && v.episode === targetEp);
+        if (!matchedVideo?.id) return [];
+        targetVideoId = matchedVideo.id;
+      }
+
+      const streamUrl = `${cleanBase}/stream/${stremioType}/${encodeURIComponent(targetVideoId)}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
+      const streamData = await fetchAddonJson(streamUrl, false);
+      return streamData?.streams || [];
+    };
+
+    const stremioType = params.mediaType === 'tv' ? 'series' : 'movie';
+    const tmdbSegment =
+      baseId && params.mediaType === 'tv'
+        ? `${baseId}:${params.seasonNumber || 1}:${params.episodeNumber || 1}`
+        : baseId;
+    const imdbSegment =
+      baseId && params.mediaType === 'tv' && episodeMapping?.differsFromTmdb
+        ? `${baseId}:${episodeMapping.imdbSeason}:${episodeMapping.imdbEpisode}`
+        : tmdbSegment;
+
     await Promise.allSettled(
       orderedAddons.map(async (addon) => {
         try {
           const [, manifestQuery] = (addon.manifestUrl || '').split('?');
           const cleanBase = addon.baseUrl.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/+$/, '');
           const addonHint = `${addon.manifestUrl || ''} ${addon.name || ''}`;
-          const isPlavio = /plavio/i.test(addonHint);
-          const isPlavioOrCnc = isPlavio || /cncverse/i.test(addonHint);
-          const usesImdb = isPlavio || shouldUseImdbNumberingForStremioAddon(addonHint);
-          const tmdbFallbackSeg =
-            params.mediaType === 'tv' && params.tmdbId
-              ? `tmdb:${params.tmdbId}:${params.seasonNumber || 1}:${params.episodeNumber || 1}`
-              : params.tmdbId
-              ? `tmdb:${params.tmdbId}`
-              : tmdbSegment;
-          const primarySegment =
-            params.mediaType === 'tv' && episodeMapping?.differsFromTmdb && usesImdb
-              ? imdbSegment
-              : tmdbSegment;
-          const buildEndpoint = (seg: string) =>
-            `${cleanBase}/stream/${stremioType}/${seg}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
-
-          const altSeg = isPlavioOrCnc
-            ? primarySegment.startsWith('tt') && tmdbFallbackSeg && primarySegment !== tmdbFallbackSeg
-              ? tmdbFallbackSeg
-              : baseId.startsWith('tt') && primarySegment !== baseId
-              ? (params.mediaType === 'tv' ? imdbSegment : baseId)
-              : ''
-            : '';
-
-          // Race primary + alternate segment in parallel for hybrid addons instead of waiting sequentially
-          const [primaryData, altData] = altSeg
-            ? await Promise.all([
-                fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc),
-                fetchAddonJson(buildEndpoint(altSeg), true),
-              ])
-            : [await fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc), null];
+          const isRaghavAddon = /raghav-sources/i.test(addonHint);
+          const isAniscraperAddon = /aniscraper/i.test(addonHint);
+          const supportsKitsuAnime =
+            isAnimeMedia &&
+            Boolean(resolvedKitsuId) &&
+            /torrentio|meteor|stremthru|torrentclaw|aniscraper/i.test(addonHint) &&
+            !/torrentsdb\.com/i.test(addonHint);
 
           let streams: StremioStream[] = [];
           const seenUrls = new Set<string>();
-          for (const st of [...(primaryData?.streams || []), ...(altData?.streams || [])]) {
-            if (st.url && seenUrls.has(st.url)) continue;
-            if (st.url) seenUrls.add(st.url);
-            streams.push(st);
-          }
 
-          // Hybrid addons (PlavioHD / HdHub / CNCVerse) mix IMDb-indexed BluRay sources with TMDB mirrors:
-          // if IMDb segment yielded fewer than 2 explicit episode-verified streams and TMDB wasn't already queried, fetch it
-          if (
-            params.mediaType === 'tv' &&
-            episodeMapping?.differsFromTmdb &&
-            /plavio|hdhub|cncverse/i.test(addonHint) &&
-            altSeg !== tmdbSegment &&
-            primarySegment !== tmdbSegment
-          ) {
-            const explicitImdbCount = streams.filter((st) => {
-              const fn = st.behaviorHints?.filename || '';
-              const tt = (st.title || st.name || '').split('📅')[0];
-              const sig = extractEpisodeSignals(`${fn} ${tt}`);
-              return sig.pairs.length > 0 || sig.episodesOnly.length > 0;
-            }).length;
-            if (explicitImdbCount < 2) {
-              const tmdbFallbackData = await fetchAddonJson(buildEndpoint(tmdbSegment), isPlavioOrCnc);
-              if (tmdbFallbackData?.streams?.length) {
-                for (const st of tmdbFallbackData.streams) {
-                  if (st.url && seenUrls.has(st.url)) continue;
-                  if (st.url) seenUrls.add(st.url);
-                  streams.push(st);
+          if (isRaghavAddon) {
+            const raghavStreams = await queryCatalogSearchStremioAddon(cleanBase, manifestQuery);
+            for (const st of raghavStreams) {
+              if (st.url && seenUrls.has(st.url)) continue;
+              if (st.url) seenUrls.add(st.url);
+              streams.push(st);
+            }
+          } else if (isAniscraperAddon) {
+            if (!resolvedKitsuId) return;
+            const kEp = episodeMapping?.absoluteEpisode || params.episodeNumber || 1;
+            const kitsuSeg =
+              params.mediaType === 'tv' ? `kitsu:${resolvedKitsuId}:${kEp}` : `kitsu:${resolvedKitsuId}`;
+            const kitsuUrl = `${cleanBase}/stream/anime/${kitsuSeg}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
+            const kData = await fetchAddonJson(kitsuUrl, true);
+            for (const st of kData?.streams || []) {
+              if (st.url && seenUrls.has(st.url)) continue;
+              if (st.url) seenUrls.add(st.url);
+              streams.push(st);
+            }
+          } else {
+            if (!baseId) return;
+            const isPlavio = /plavio/i.test(addonHint);
+            const isPlavioOrCnc = isPlavio || /cncverse/i.test(addonHint);
+            const usesImdb = isPlavio || shouldUseImdbNumberingForStremioAddon(addonHint);
+            const tmdbFallbackSeg =
+              params.mediaType === 'tv' && params.tmdbId
+                ? `tmdb:${params.tmdbId}:${params.seasonNumber || 1}:${params.episodeNumber || 1}`
+                : params.tmdbId
+                ? `tmdb:${params.tmdbId}`
+                : tmdbSegment;
+            const primarySegment =
+              params.mediaType === 'tv' && episodeMapping?.differsFromTmdb && usesImdb
+                ? imdbSegment
+                : tmdbSegment;
+            const buildEndpoint = (seg: string) =>
+              `${cleanBase}/stream/${stremioType}/${seg}.json${manifestQuery ? `?${manifestQuery}` : ''}`;
+
+            const altSeg = isPlavioOrCnc
+              ? primarySegment.startsWith('tt') && tmdbFallbackSeg && primarySegment !== tmdbFallbackSeg
+                ? tmdbFallbackSeg
+                : baseId.startsWith('tt') && primarySegment !== baseId
+                ? (params.mediaType === 'tv' ? imdbSegment : baseId)
+                : ''
+              : '';
+
+            const kitsuAnimeUrl =
+              supportsKitsuAnime && resolvedKitsuId
+                ? `${cleanBase}/stream/anime/kitsu:${resolvedKitsuId}${
+                    params.mediaType === 'tv'
+                      ? `:${episodeMapping?.absoluteEpisode || params.episodeNumber || 1}`
+                      : ''
+                  }.json${manifestQuery ? `?${manifestQuery}` : ''}`
+                : '';
+
+            const [primaryData, altData, kitsuData] = await Promise.all([
+              fetchAddonJson(buildEndpoint(primarySegment), isPlavioOrCnc),
+              altSeg ? fetchAddonJson(buildEndpoint(altSeg), true) : Promise.resolve(null),
+              kitsuAnimeUrl ? fetchAddonJson(kitsuAnimeUrl, false) : Promise.resolve(null),
+            ]);
+
+            for (const st of [...(primaryData?.streams || []), ...(altData?.streams || []), ...(kitsuData?.streams || [])]) {
+              if (st.url && seenUrls.has(st.url)) continue;
+              if (st.url) seenUrls.add(st.url);
+              streams.push(st);
+            }
+
+            // Hybrid addons (PlavioHD / HdHub / CNCVerse) mix IMDb-indexed BluRay sources with TMDB mirrors:
+            // if IMDb segment yielded fewer than 2 explicit episode-verified streams and TMDB wasn't already queried, fetch it
+            if (
+              params.mediaType === 'tv' &&
+              episodeMapping?.differsFromTmdb &&
+              /plavio|hdhub|cncverse/i.test(addonHint) &&
+              altSeg !== tmdbSegment &&
+              primarySegment !== tmdbSegment
+            ) {
+              const explicitImdbCount = streams.filter((st) => {
+                const fn = st.behaviorHints?.filename || '';
+                const tt = (st.title || st.name || '').split('📅')[0];
+                const sig = extractEpisodeSignals(`${fn} ${tt}`);
+                return sig.pairs.length > 0 || sig.episodesOnly.length > 0;
+              }).length;
+              if (explicitImdbCount < 2) {
+                const tmdbFallbackData = await fetchAddonJson(buildEndpoint(tmdbSegment), isPlavioOrCnc);
+                if (tmdbFallbackData?.streams?.length) {
+                  for (const st of tmdbFallbackData.streams) {
+                    if (st.url && seenUrls.has(st.url)) continue;
+                    if (st.url) seenUrls.add(st.url);
+                    streams.push(st);
+                  }
                 }
               }
             }
@@ -1281,7 +1528,7 @@ export const stremioAddonService = {
           };
 
           const filteredByLang = addonCollected.filter((item) =>
-            isAllowedStreamLanguage(item.audioLanguage, item.label)
+            isAllowedStreamLanguage(item.audioLanguage, item.label, isAnimeMedia)
           );
 
           const hasLighter = filteredByLang.some((item) => {

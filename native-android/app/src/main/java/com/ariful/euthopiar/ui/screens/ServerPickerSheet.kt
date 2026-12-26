@@ -128,6 +128,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
     val probeIndices = sources.mapIndexedNotNull { idx, source ->
         val clean = source.url.trim()
         val isP2P = source.isP2P ||
+            clean.startsWith("inbuilt-torrent://", true) ||
             clean.contains("/api/torrent/stream", true) ||
             clean.contains("infoHash=", true)
         if (!isP2P && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
@@ -255,7 +256,7 @@ private fun websiteQualityRank(value: String): Int {
     return when { q.contains("4K") || q.contains("2160") -> 4; q.contains("1080") || q.contains("FHD") -> 3; q.contains("720") -> 2; q.contains("480") || q.contains("360") -> 1; else -> 2 }
 }
 private fun websiteSourceType(source: StreamSource): String {
-    if (source.isP2P || source.url.contains("/api/torrent/stream", true)) return "P2P"
+    if (source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true)) return "P2P"
     if (source.id.startsWith("yt-", true) || source.url.startsWith("stremio-lazy://yt|", true) || source.providerName.contains("(YouTube)", true)) return "YouTube"
     if (source.id.startsWith("cs-", true)) return "CloudStream"
     if (source.id.startsWith("nuvio-", true)) return "Nuvio"
@@ -277,7 +278,7 @@ private fun parseSizeGb(sizeLabel: String?): Double? {
 }
 
 private fun isDirectMp4Source(source: StreamSource): Boolean {
-    val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true) || source.url.contains("infoHash=", true)
+    val p2p = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true) || source.url.contains("infoHash=", true)
     if (p2p || source.url.startsWith("stremio-lazy://", true)) return false
     val lowUrl = source.url.lowercase()
     val fmt = source.format.lowercase()
@@ -324,7 +325,7 @@ private fun scoreServerChoice(
     preferredLanguage: String,
     preferredQuality: String
 ): Int {
-    val p2p = source.isP2P || source.url.contains("/api/torrent/stream", true)
+    val p2p = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true)
     val remux = source.url.contains("remux=1", true)
     val hls = source.format.equals("hls", true) || source.url.contains(".m3u8", true)
     val directMp4 = isDirectMp4Source(source)
@@ -363,6 +364,7 @@ private fun scoreServerChoice(
 
 private fun isP2pSource(source: StreamSource): Boolean =
     source.isP2P ||
+        source.url.startsWith("inbuilt-torrent://", ignoreCase = true) ||
         source.url.contains("/api/torrent/stream", ignoreCase = true) ||
         source.url.contains("infoHash=", ignoreCase = true)
 
@@ -952,7 +954,7 @@ fun ServerPickerSheet(
                     isFastLoading = false
                     if (!prewarmedTop && sorted.isNotEmpty()) {
                         prewarmedTop = true
-                        sorted.filter { !it.isP2P && !it.url.contains("/api/torrent/stream", true) }
+                        sorted.filter { !it.isP2P && !it.url.startsWith("inbuilt-torrent://", true) && !it.url.contains("/api/torrent/stream", true) }
                             .take(1)
                             .forEach { StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers) }
                     }
@@ -963,7 +965,7 @@ fun ServerPickerSheet(
         isFastLoading = false
         isFullScanning = false
         val needsBenchmark = sources.filter {
-            !it.isP2P && !it.url.contains("/api/torrent/stream", true) && it.url.startsWith("http", true)
+            !it.isP2P && !it.url.startsWith("inbuilt-torrent://", true) && !it.url.contains("/api/torrent/stream", true) && it.url.startsWith("http", true)
         }.take(6).any { it.isReachable == null }
         if (sources.isNotEmpty() && needsBenchmark) {
             isBenchmarking = true
@@ -1310,7 +1312,7 @@ private fun ServerSourceCard(
 ) {
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.975f)
-    val isP2P = source.isP2P || source.url.contains("/api/torrent/stream", true)
+    val isP2P = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true)
     val providerDisplayName = if (isPlavioHdSource(source)) "PALVIO HD" else source.providerName
     val qColor = when {
         source.quality.contains("4K", true) || source.quality.contains("2160", true) -> Color(0xFFF59E0B)

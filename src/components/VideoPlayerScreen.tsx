@@ -3249,8 +3249,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         );
         if (
           data.readyToPlay ||
-          data.headReady ||
-          (data.ready && data.prebufferedBytes >= 256 * 1024 && (data.peers > 0 || elapsedMs >= 3500))
+          (data.headReady && (data.tailReady !== false || elapsedMs >= 3000)) ||
+          (data.ready && data.prebufferedBytes >= 128 * 1024 && (data.peers > 0 || elapsedMs >= 2500))
         ) {
           readyTorrentHashesRef.current.add(infoHash);
           stopTimers();
@@ -3315,8 +3315,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         const elapsedMs = Date.now() - startTimeMs;
         if (
           data.readyToPlay ||
-          data.headReady ||
-          (data.ready && (data.prebufferedBytes >= 256 * 1024 || elapsedMs >= 1000))
+          (data.headReady && (data.tailReady !== false || elapsedMs >= 3000)) ||
+          (data.ready && (data.prebufferedBytes >= 128 * 1024 || elapsedMs >= 1500))
         ) {
           readyTorrentHashesRef.current.add(infoHash);
           stopTimers();
@@ -3537,8 +3537,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       ? 26000
       : isActiveP2PTorrent
       ? isRemuxSrc
-        ? 26000
-        : 18000
+        ? 34000
+        : 24000
       : hasAltVodMirrors
       ? isRemuxSrc
         ? 18000
@@ -4159,6 +4159,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
       video.addEventListener('canplay', handleLoadedMetadata, { once: true });
       video.addEventListener('error', onDirectVideoError, { once: true });
       video.load();
+      // Immediately trigger play() (with muted fallback inside safePlay) so handoff after P2P prebuffering never stalls paused
+      void safePlay(video);
       if (video.readyState >= 1) {
         handleLoadedMetadata();
       }

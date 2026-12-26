@@ -19,10 +19,13 @@ android {
 
         versionCode = ciVersionCode ?: 3
         versionName = ciVersionName ?: "1.2.0"
-        buildConfigField("String", "API_BASE_URL", "\"https://cinima-latest.onrender.com\"")
+        buildConfigField("String", "API_BASE_URL", "\"\"")
         buildConfigField("String", "TMDB_API_KEY", "\"7ba2b8ccdcabf66f03d2c5ed45d4e2e6\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$ciUpdateUrl\"")
         buildConfigField("String", "UPDATE_RELEASE_URL", "\"$ciUpdateReleaseUrl\"")
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
 
     signingConfigs {
@@ -58,6 +61,13 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts += listOf("**/libjlibtorrent*.so", "**/libtorrent4j*.so", "**/libquickjs*.so")
+        }
     }
 
     compileOptions {
@@ -100,4 +110,14 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
+
+    // Inbuilt on-device JavaScript scraper engine (replaces Node.js backend /api/nuvio/streams)
+    implementation("io.github.dokar3:quickjs-kt-android:1.1.2")
+    implementation("org.jsoup:jsoup:1.24.1")
+
+    // Inbuilt on-device BitTorrent P2P streaming engine (replaces backend /api/torrent/*)
+    implementation("org.libtorrent4j:libtorrent4j:2.1.0-38")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-38")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-38")
+    implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-38")
 }

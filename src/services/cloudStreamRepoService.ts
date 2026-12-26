@@ -21,14 +21,25 @@ function inferPluginType(
     name.includes('kisskh') ||
     name.includes('toon') ||
     name.includes('anichi') ||
+    name.includes('anichan') ||
+    name.includes('anidap') ||
+    name.includes('anihosts') ||
+    name.includes('anipm') ||
+    name.includes('anisuge') ||
+    name.includes('aniwaves') ||
+    name.includes('anistream') ||
+    name.includes('anizone') ||
+    name.includes('animetsu') ||
     name.includes('anikoto') ||
     name.includes('anikage') ||
     name.includes('anilight') ||
     name.includes('anivortex') ||
+    name.includes('gotaku') ||
+    name.includes('ohli24') ||
+    name.includes('alldubz') ||
     name.includes('dorabash') ||
     name.includes('kartoons') ||
-    name.includes('piratexplay') ||
-    name.includes('gotaku')
+    name.includes('piratexplay')
   ) {
     return 'Anime';
   }
@@ -208,6 +219,20 @@ function convertRawToRepository(
         'animedekho',
         'animepahe',
         'hianime',
+        'reanime',
+        're:anime',
+        'anilight',
+        'anikotoanime',
+        'anisuge',
+        'anizone',
+        'anikage',
+        'animetsu',
+        'animedubhindi',
+        'animegg',
+        'justanime',
+        'gotaku',
+        'watchanimeworld',
+        'animevillage',
         'invidious',
         'dailymotion',
         'twitch',
@@ -362,9 +387,19 @@ export function deduplicateCloudStreamRepos(repos: CloudStreamRepository[]): Clo
   return result;
 }
 
-// Generate the initial default repositories focused on Hindi & Dual-Audio (Hindi+Eng/Anime) from cloudstreamrepo.com
+// Generate the initial default repositories focused on Hindi, Bengali, Anime & Dual-Audio
 export function getInitialDefaultRepositories(): CloudStreamRepository[] {
-  const defaultIds = ['phisher', 'megix', 'cncverse', 'netmirror', 'redowan'];
+  const defaultIds = [
+    'phisher',
+    'raghav',
+    'allforu',
+    'desi',
+    'plaviohd',
+    'megix',
+    'cncverse',
+    'netmirror',
+    'redowan',
+  ];
   return deduplicateCloudStreamRepos(
     CLOUDSTREAM_DIRECTORY_REPOS.filter((r) => defaultIds.includes(r.id)).map((r) =>
       convertRawToRepository(r, false)
@@ -476,6 +511,20 @@ export const cloudStreamRepoService = {
             }
           }
 
+          const animeMigrationKey = 'kinostream_cs_anime_migrated_v1';
+          if (localStorage.getItem(animeMigrationKey) !== '1') {
+            localStorage.setItem(animeMigrationKey, '1');
+            const existingIds = new Set(migratedRaw.map((r) => r.id.toLowerCase()));
+            for (const reqId of ['plaviohd', 'desi', 'allforu', 'raghav']) {
+              const dirRepo = byId.get(reqId);
+              if (dirRepo && !existingIds.has(dirRepo.id.toLowerCase())) {
+                migratedRaw = [convertRawToRepository(dirRepo, false), ...migratedRaw];
+                existingIds.add(dirRepo.id.toLowerCase());
+                changed = true;
+              }
+            }
+          }
+
           const deduplicated = deduplicateCloudStreamRepos(migratedRaw);
           if (deduplicated.length !== parsed.length) {
             changed = true;
@@ -488,6 +537,7 @@ export const cloudStreamRepoService = {
     localStorage.setItem('kinostream_cs_hindi_migrated_v3', '1');
     localStorage.setItem(hindiMigrationKey, '1');
     localStorage.setItem(langCleanupMigrationKey, '1');
+    localStorage.setItem('kinostream_cs_anime_migrated_v1', '1');
     const defaults = getInitialDefaultRepositories();
     this.saveRepositories(defaults);
     return defaults;

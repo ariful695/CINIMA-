@@ -483,6 +483,28 @@ object DefaultProviders {
             tags = listOf("Hindi", "English", "Anime"),
             pluginCount = 29,
             category = "Nuvio"
+        ),
+        ProviderConfig(
+            id = "nuvio-anime-d3adlyrocket",
+            name = "Anime Nuvio (HiAnime · AnimeKai · AllWish · AnimePahe)",
+            author = "D3adlyRocket",
+            description = "Dedicated Anime Nuvio repository with Hindi, Japanese Sub & English Dub sources (AllWish, AniKotoTV, AnimeKai, AnimeSalt, AnimeWorld, AnimePahe).",
+            manifestUrl = "https://raw.githubusercontent.com/D3adlyRocket/Anime-Nuvio/refs/heads/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Hindi", "Sub", "Dub"),
+            pluginCount = 6,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-tapframe",
+            name = "Tapframe Nuvio (HiAnime · Kurage · AniZone · HDHub4u)",
+            author = "Tapframe",
+            description = "High-speed curated Nuvio Anime (HiAnime, Kurage, AniZone, AnimePahe, VidNest-Anime) and Hindi/English HD sources (HDHub4u, MoviesDrive, Castle).",
+            manifestUrl = "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Hindi", "English", "HLS"),
+            pluginCount = 8,
+            category = "Nuvio"
         )
     )
 
@@ -551,6 +573,50 @@ object DefaultProviders {
             kind = ProviderKind.CLOUDSTREAM,
             tags = listOf("official", "english"),
             pluginCount = 3,
+            category = "CloudStream"
+        ),
+        ProviderConfig(
+            id = "cs-raghav",
+            name = "Raghav Anime & Hindi Repo",
+            author = "Raghav",
+            description = "ReAnime, AniLight, AniKoto, AniSuge, AnimeWorldIndia, RareAnimesIndia, HDHub4u, MultiMovies & VegaMovies.",
+            manifestUrl = "https://raw.githubusercontent.com/KSHITIJ8473/raghav/builds/repo.json",
+            kind = ProviderKind.CLOUDSTREAM,
+            tags = listOf("anime", "hindi", "english", "sub", "dub"),
+            pluginCount = 22,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "cs-allforu",
+            name = "AllForU Anime & Movies Repo",
+            author = "AllForU",
+            description = "Re:ANIME, Animetsu, WatchAnimeWorld, AnimeVillage, AniVortex, OHLI24, AllDubz, MovieBox & AllOtt.",
+            manifestUrl = "https://raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/repo.json",
+            kind = ProviderKind.CLOUDSTREAM,
+            tags = listOf("anime", "hindi", "english", "dual"),
+            pluginCount = 13,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "cs-desi",
+            name = "Desi Anime & Movies Repo",
+            author = "Desi",
+            description = "AnimeDubHindi, AnimeGG, Anizone, JustAnime, AniStream, ToonWorldForAll, HDHub4u, MoviesMod, VegaMovies & Joya9.",
+            manifestUrl = "https://raw.githubusercontent.com/Faisal0786/Desi/main/repo.json",
+            kind = ProviderKind.CLOUDSTREAM,
+            tags = listOf("anime", "hindi", "bengali", "dual"),
+            pluginCount = 22,
+            category = "CloudStream"
+        ),
+        ProviderConfig(
+            id = "cs-plaviohd",
+            name = "PlavioHD Community Repo",
+            author = "Kotlinsyd",
+            description = "AniKage, AniZone, ToonWorld4All, 4KHDHub, Castle, Einthusan, HDHub4u, MoviesDrive, NetMirror & SoraStream.",
+            manifestUrl = "https://raw.githubusercontent.com/kotlinsyd/plaviohd/builds/repo.json",
+            kind = ProviderKind.CLOUDSTREAM,
+            tags = listOf("anime", "hindi", "english", "dual"),
+            pluginCount = 16,
             category = "CloudStream"
         )
     )
