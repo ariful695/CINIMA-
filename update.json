@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.399",
-  "latestVersionCode": 399,
+  "latestVersion": "1.2.403",
+  "latestVersionCode": 403,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.399-399/AVOPLAY.apk",
-  "sha256": "005b86167f03c27806e010befe6a6d1713773508b7d27078835874ecf2229e00",
-  "fileSizeBytes": 37876962,
-  "releaseNotes": "• feat: enhance anime detection and stream timeout reliability\n• feat: filter out YouTube streams and update error handling\n• feat(downloads): add download fallback sources and improve runtime handling",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.403-403/AVOPLAY.apk",
+  "sha256": "e6284b5cad8acfd26a92c608328a0f6d5b9c1f5e14e35717021e7b40c82040c2",
+  "fileSizeBytes": 57199250,
+  "releaseNotes": "• fix(engine): update libtorrent mixed-mode algorithm setting\n• fix(engine): correct torrent hash parsing and file priorities\n• fix(android): resolve library compilation and dependency issues\n• feat(native-android): integrate on-device JavaScript scraper and torrent engines",
   "forceUpdate": false,
-  "updatedAt": "2026-12-26T09:34:32.423Z"
+  "updatedAt": "2026-12-26T15:40:33.549Z"
 }
