@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.398",
-  "latestVersionCode": 398,
+  "latestVersion": "1.2.399",
+  "latestVersionCode": 399,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.398-398/AVOPLAY.apk",
-  "sha256": "49f84777cfc6b0707b4ee5bb4af4d5906a61246a31387ee4eaadb476db9ce233",
-  "fileSizeBytes": 37876966,
-  "releaseNotes": "• feat: filter out YouTube streams and update error handling\n• feat(downloads): add download fallback sources and improve runtime handling\n• fix(player): improve stream seeking and default quality preferences",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.399-399/AVOPLAY.apk",
+  "sha256": "005b86167f03c27806e010befe6a6d1713773508b7d27078835874ecf2229e00",
+  "fileSizeBytes": 37876962,
+  "releaseNotes": "• feat: enhance anime detection and stream timeout reliability\n• feat: filter out YouTube streams and update error handling\n• feat(downloads): add download fallback sources and improve runtime handling",
   "forceUpdate": false,
-  "updatedAt": "2026-12-25T16:24:59.883Z"
+  "updatedAt": "2026-12-26T09:34:32.423Z"
 }
