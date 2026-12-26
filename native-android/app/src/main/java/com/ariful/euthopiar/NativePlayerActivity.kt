@@ -172,6 +172,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.datasource.HttpDataSource
@@ -308,6 +309,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var primaryProviderLanguage: String = ""
     private var respectUserSelection: Boolean = true
     private var skipBgDiscovery: Boolean = false
+    private var isOfflinePlayback: Boolean = false
     private var isLive: Boolean = false
     private var startPosMs: Long = 0L
     private var activeServerStartedAt: Long = 0L
@@ -323,6 +325,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var currentFallbackIdx: Int = -1
 
     private var okHttpSourceFactory: OkHttpDataSource.Factory? = null
+    private var localFileDataSourceFactory: DataSource.Factory? = null
     private var disguisedHlsFactory: DisguisedHlsDataSource.Factory? = null
     private var cachedDataSourceFactory: DataSource.Factory? = null
     private var progressiveMomentFactory: DataSource.Factory? = null
@@ -601,11 +604,16 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             val preserved = capturePreservedPositionMs()
             if (preserved > 0L) startPosMs = preserved
+            if (isOfflinePlayback || isLocalOfflineUrl(activeUrl)) {
+                showPlaybackError("Unable to read this offline file. It may be incomplete or corrupted.")
+                return@Runnable
+            }
             if (!isLive && !active.isCurrentMediaItemSeekable && activeSeekPendingMs >= 4_000L && !activeUrl.contains("remux=1", true)) {
                 if (performServerRemuxSeek(preserved, allowSeekRescue = true)) return@Runnable
             }
-            // If this provider already played frames cleanly, reconnect the SAME provider in-place before switching
-            if (!isLive && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
+            // If this provider already played frames cleanly (or is the local inbuilt torrent server), reconnect in-place before switching
+            val isLocalTorrent = activeUrl.contains("127.0.0.1:", true)
+            if (!isLive && (hasPlayedCurrentServer || isLocalTorrent) && inPlaceReconnectCount < 2) {
                 inPlaceReconnectCount++
                 if (activeUrl.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
                     return@Runnable
@@ -843,8 +851,9 @@ class NativePlayerActivity : AppCompatActivity() {
         primaryFormatHint = streamFormatHint
         primaryProviderName = intent.getStringExtra("EXTRA_PROVIDER_NAME").orEmpty()
         primaryProviderLanguage = intent.getStringExtra("EXTRA_PRIMARY_SERVER_LANGUAGE").orEmpty()
-        respectUserSelection = intent.getBooleanExtra("EXTRA_RESPECT_USER_SELECTION", true)
-        skipBgDiscovery = intent.getBooleanExtra("EXTRA_SKIP_BG_DISCOVERY", false)
+        isOfflinePlayback = intent.getBooleanExtra("EXTRA_IS_OFFLINE", false) || isLocalOfflineUrl(streamUrl)
+        respectUserSelection = isOfflinePlayback || intent.getBooleanExtra("EXTRA_RESPECT_USER_SELECTION", true)
+        skipBgDiscovery = isOfflinePlayback || intent.getBooleanExtra("EXTRA_SKIP_BG_DISCOVERY", false)
         val rawFallbackFormats = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
         val rawFallbackProviderNames = intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
         val rawFallbackProviderLanguages = intent.getStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES") ?: emptyList()
@@ -882,12 +891,21 @@ class NativePlayerActivity : AppCompatActivity() {
                 alignedDrms.add(rawFallbackDrms.getOrNull(idx))
             }
         }
-        fallbackUrls = alignedUrls
-        fallbackFormatHints = alignedFormats
-        fallbackProviderNames = alignedNames
-        fallbackProviderLanguages = alignedLangs
-        fallbackHeaderBundles = alignedHeaders
-        fallbackDrms = alignedDrms
+        if (isOfflinePlayback) {
+            fallbackUrls = emptyList()
+            fallbackFormatHints = emptyList()
+            fallbackProviderNames = emptyList()
+            fallbackProviderLanguages = emptyList()
+            fallbackHeaderBundles = arrayListOf()
+            fallbackDrms = emptyList()
+        } else {
+            fallbackUrls = alignedUrls
+            fallbackFormatHints = alignedFormats
+            fallbackProviderNames = alignedNames
+            fallbackProviderLanguages = alignedLangs
+            fallbackHeaderBundles = alignedHeaders
+            fallbackDrms = alignedDrms
+        }
 
         mediaId = intent.getIntExtra("EXTRA_MEDIA_ID", 0)
         mediaTypeRaw = intent.getStringExtra("EXTRA_MEDIA_TYPE") ?: "movie"
@@ -924,7 +942,7 @@ class NativePlayerActivity : AppCompatActivity() {
             expectedRuntimeMs = extraRuntimeMin * 60_000L
         }
 
-        if (mediaId > 0 && !isLive) {
+        if (mediaId > 0 && !isLive && !isOfflinePlayback) {
             val reqType = MediaType.from(mediaTypeRaw)
             val reqMediaId = mediaId
             val reqSeason = seasonNumber.coerceAtLeast(1)
@@ -1130,7 +1148,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun startBackgroundMirrorDiscovery(explicitTarget: ServerPickerTarget? = null) {
-        if (isLive) return
+        if (isLive || isOfflinePlayback || isLocalOfflineUrl(streamUrl)) return
         val target = explicitTarget ?: buildCurrentDiscoveryTarget() ?: return
         liveMirrorDiscoveryJob?.cancel()
         val allowP2p = prefs.isAllowP2pEnabled()
@@ -4824,7 +4842,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
             }
         }.filterNot { (_, _, url) ->
-            url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+            isP2pStreamUrl(url)
         }
 
         val activeTier = uiTranscodeQuality ?: normalizeQualityTierLabel(uiActiveQualityLabel)
@@ -4906,7 +4924,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
             }
         }.filterNot { (_, _, url) ->
-            url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+            isP2pStreamUrl(url)
         }
         val candidates = allMirrors.filter { normalizeQualityTierLabel("${it.second} ${it.third}") == tier }
         val activeMatch = candidates.firstOrNull { it.first == currentFallbackIdx }
@@ -4967,7 +4985,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(Triple(idx, fallbackProviderNames.getOrNull(idx).orEmpty().ifBlank { "Server ${idx + 2}" }, url))
             }
         }.filterNot { (_, _, url) ->
-            url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) || url.contains("infoHash=", true)
+            isP2pStreamUrl(url)
         }
 
         val tierOrder = listOf("4K", "1080p", "720p", "480p", "360p")
@@ -5645,15 +5663,6 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         try {
             val engine = com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(applicationContext)
-            val fallbacks = uiDownloadCandidates
-                .filter {
-                    it.id != candidate.id &&
-                        it.url.substringBefore('#').trim() != candidate.url.substringBefore('#').trim() &&
-                        com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(it.url)
-                }
-                .distinctBy { it.url.substringBefore('#').trim() }
-                .take(6)
-                .map { com.ariful.euthopiar.downloads.DownloadFallbackSource(it.url, it.headers) }
             engine.enqueueUrl(
                 url = candidate.url,
                 title = streamTitle.ifBlank { "AVOPLAY Media" },
@@ -5661,7 +5670,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 turboMode = turboMode,
                 selectedVariantId = candidate.selectedVariantId,
                 selectedVariantLabel = candidate.selectedVariantLabel,
-                fallbackSources = fallbacks,
+                fallbackSources = emptyList(),
                 meta = com.ariful.euthopiar.downloads.DownloadMediaMeta(
                     mediaId = mediaId,
                     mediaType = com.ariful.euthopiar.data.MediaType.from(mediaTypeRaw),
@@ -5814,7 +5823,11 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun checkWrongDurationOrFailover(exo: ExoPlayer): Boolean {
         val rawExoDur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        val activeNowForDur = currentActiveUrl()
         if (isLive ||
+            isOfflinePlayback ||
+            isLocalOfflineUrl(activeNowForDur) ||
+            activeNowForDur.contains("127.0.0.1:", true) ||
             remuxBaseOffsetMs != 0L ||
             uiTranscodeQuality != null ||
             !exo.isCurrentMediaItemSeekable ||
@@ -5884,6 +5897,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val masqueradedFactory = MasqueradedMimeDataSource.Factory(okHttpFactory, isMasqueradingEnabled = true)
         val disguisedFactory = DisguisedHlsDataSource.Factory(masqueradedFactory)
         disguisedHlsFactory = disguisedFactory
+        localFileDataSourceFactory = DefaultDataSource.Factory(this)
 
         sharedExtractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
@@ -5973,12 +5987,14 @@ class NativePlayerActivity : AppCompatActivity() {
                         bufferingExtensionCount = 0
                         val hasBackup = !proxyRelayAttempted || currentFallbackIdx + 1 < fallbackUrls.size
                         val activeNow = currentActiveUrl()
-                        val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true)
+                        val isLocalTorrent = activeNow.contains("127.0.0.1:", true)
+                        val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true) || isLocalTorrent
                         val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
                         val isSeekingOrResuming = !isLive && (pendingInitialResumeMs >= 4_000L || activeSeekPendingMs >= 4_000L)
                         val stallTimeoutMs = when {
                             isLive && isProxyOrRemux -> 14_000L
                             isLive -> 8_500L
+                            isLocalTorrent -> 28_000L
                             isCloudTranscode -> 26_000L
                             !isLive && hasPlayedCurrentServer -> 22_000L
                             isSeekingOrResuming -> 18_000L
@@ -6064,7 +6080,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             posOverrideMs = if (pendingSeek >= 0L) pendingSeek else actualPos,
                             triggerMomentDownload = false
                         )
-                        if (!isLive && mediaId > 0 && !skipBgDiscovery && fallbackUrls.isEmpty() && liveMirrorDiscoveryJob?.isActive != true) {
+                        if (!isLive && !isOfflinePlayback && mediaId > 0 && !skipBgDiscovery && fallbackUrls.isEmpty() && liveMirrorDiscoveryJob?.isActive != true) {
                             startBackgroundMirrorDiscovery()
                         }
                         uiHandler.removeCallbacks(progressTicker)
@@ -6306,6 +6322,10 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun handleRecoverableOrFailoverError(error: PlaybackException) {
         val activeUrlForTranscodeCheck = currentActiveUrl()
+        if (isOfflinePlayback || isLocalOfflineUrl(activeUrlForTranscodeCheck)) {
+            showPlaybackError("Unable to play this offline video. ${formatPlaybackErrorDetail(error)}")
+            return
+        }
         val isProxyQualityTranscode =
             uiTranscodeQuality != null ||
                 ((activeUrlForTranscodeCheck.contains("/api/stream-proxy", true) ||
@@ -6382,14 +6402,15 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         val isHttpBlocked = httpCode in listOf(403, 454, 457, 461, 475)
-        // If this provider was already playing smoothly mid-movie and hit a transient drop, retry IN-PLACE first
-        if (!isLive && !isHardDeadHttp && !isHttpBlocked && httpCode != 429 && hasPlayedCurrentServer && inPlaceReconnectCount < 2) {
+        val curActiveForRetry = currentActiveUrl()
+        val isLocalTorrentRetry = curActiveForRetry.contains("127.0.0.1:", true)
+        // If this provider was already playing smoothly mid-movie (or is our local prebuffered torrent engine) and hit a transient drop, retry IN-PLACE first
+        if (!isLive && !isHardDeadHttp && !isHttpBlocked && httpCode != 429 && (hasPlayedCurrentServer || isLocalTorrentRetry) && inPlaceReconnectCount < 2) {
             inPlaceReconnectCount++
-            val curActive = currentActiveUrl()
-            if (curActive.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
+            if (curActiveForRetry.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
                 return
             }
-            startPlaybackUrl(curActive)
+            startPlaybackUrl(curActiveForRetry)
             return
         }
 
@@ -6702,9 +6723,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val probeTargets = candidates.take(10)
         val probeTail = candidates.drop(10)
         val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-            .connectTimeout(1_000, TimeUnit.MILLISECONDS)
-            .readTimeout(1_000, TimeUnit.MILLISECONDS)
-            .callTimeout(1_300, TimeUnit.MILLISECONDS)
+            .connectTimeout(2_400, TimeUnit.MILLISECONDS)
+            .readTimeout(2_400, TimeUnit.MILLISECONDS)
+            .callTimeout(3_000, TimeUnit.MILLISECONDS)
             .build()
         lifecycleScope.launch(Dispatchers.IO) {
             val results = java.util.concurrent.ConcurrentHashMap<Int, Triple<Pair<String, Bundle>, Long, Boolean>>()
@@ -6720,7 +6741,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         bundleHeaders.keySet().forEach { key -> bundleHeaders.getString(key)?.let { headerMap[key] = it } }
                         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawCandidateUrl, headerMap)
                         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
-                        val isP2P = cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.contains("infoHash=", true)
+                        val isP2P = isP2pStreamUrl(cleanUrl)
 
                         val started = System.nanoTime()
                         var reachable = isP2P
@@ -6762,7 +6783,9 @@ class NativePlayerActivity : AppCompatActivity() {
                                         val errCt = response.header("Content-Type").orEmpty().lowercase()
                                         val softOk = !errCt.contains("text/html") && response.code in listOf(405, 416, 501)
                                         reachable = softOk
-                                        if (!softOk && response.code in listOf(401, 403, 404, 410, 451)) {
+                                        // Only blacklist genuinely gone URLs (404/410/451). Never drop 401/403 during fast Range probing
+                                        // so ExoPlayer still tries direct HTTPS mirrors before falling back to P2P.
+                                        if (!softOk && response.code in listOf(404, 410, 451)) {
                                             deadUrls.add(rawCandidateUrl)
                                         }
                                     }
@@ -6788,10 +6811,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
             try {
-                // Exit early as soon as ANY direct mirror responds reachable (plus brief 180ms grace to pick an even faster CDN)
-                val gotWinner = firstWinnerLatch.await(1_350, TimeUnit.MILLISECONDS)
+                // Wait long enough for mobile TLS handshakes on direct HTTPS mirrors, exiting early as soon as one responds reachable
+                val gotWinner = firstWinnerLatch.await(2_600, TimeUnit.MILLISECONDS)
                 if (gotWinner) {
-                    latch.await(180, TimeUnit.MILLISECONDS)
+                    latch.await(250, TimeUnit.MILLISECONDS)
                 }
             } catch (_: InterruptedException) {
             }
@@ -6835,7 +6858,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun recordServerResult(url: String, success: Boolean, latencyMs: Long = 0L) {
-        if (url.isBlank()) return
+        if (url.isBlank() || isOfflinePlayback || isLocalOfflineUrl(url)) return
         val key = "server_" + url.hashCode()
         val editor = streamHealthPrefs.edit()
         if (success) {
@@ -6847,11 +6870,20 @@ class NativePlayerActivity : AppCompatActivity() {
         editor.apply()
     }
 
+    private fun isLocalOfflineUrl(url: String): Boolean =
+        url.startsWith("file://", ignoreCase = true) ||
+            url.startsWith("content://", ignoreCase = true)
+
+    private fun isP2pStreamUrl(url: String): Boolean =
+        url.startsWith("inbuilt-torrent://", ignoreCase = true) ||
+            url.startsWith("magnet:", ignoreCase = true) ||
+            url.contains("/api/torrent/stream", ignoreCase = true)
+
     private fun beginLoadUrl(url: String) {
         prebufferCancelFlag?.set(true)
         if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
             resolveLazyMirrorAndPlay(url)
-        } else if (url.startsWith("inbuilt-torrent://", ignoreCase = true) || url.contains("/api/torrent/stream", ignoreCase = true) || url.contains("infoHash=", ignoreCase = true)) {
+        } else if (isP2pStreamUrl(url)) {
             startP2PPrebufferAndPlay(url)
         } else {
             uiP2pVisible = false
@@ -6932,9 +6964,12 @@ class NativePlayerActivity : AppCompatActivity() {
                 streamFormatHint.equals("hls", true) ||
                 streamFormatHint.equals("dash", true) ||
                 clearKeyKids.isNotEmpty()
-            // Progressive VOD files (.mkv/.mp4/pixeldrain) use lock-free Resume Moment slice cache while live/remux/P2P go direct
+            val isLocalOfflineFile = isOfflinePlayback || isLocalOfflineUrl(effectiveUrl)
+            // Progressive VOD files (.mkv/.mp4/pixeldrain) use lock-free Resume Moment slice cache while live/remux/P2P go direct,
+            // and offline file:// / content:// downloads MUST use DefaultDataSource (never OkHttpDataSource).
             val useDirectNetworkOnly = isLive || isRemuxOrP2P
             val dsFactory: DataSource.Factory? = when {
+                isLocalOfflineFile -> localFileDataSourceFactory ?: DefaultDataSource.Factory(this)
                 useDirectNetworkOnly -> disguisedHlsFactory
                 isSegmentedStream -> cachedDataSourceFactory
                 else -> progressiveMomentFactory ?: disguisedHlsFactory
@@ -6975,6 +7010,10 @@ class NativePlayerActivity : AppCompatActivity() {
             exo.prepare()
             exo.playWhenReady = true
         } catch (t: Throwable) {
+            if (isOfflinePlayback || isLocalOfflineUrl(effectiveUrl)) {
+                showPlaybackError(t.message ?: "Unable to open this offline file.")
+                return
+            }
             recordServerResult(rawUrl, false)
             if (!proxyRelayAttempted && tryProxyRelayForCurrentServer("Stream init error")) {
                 return
@@ -7107,6 +7146,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         runOnUiThread {
                             uiP2pVisible = false
                             uiIsBuffering = true
+                            activePlaybackUrlOverride = localStreamUrl
                             startPlaybackUrl(localStreamUrl)
                         }
                     }
@@ -7120,7 +7160,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     break
                 }
-                if (elapsed >= 32_000L && !readyToPlay && prebufferedMb <= 0.05) {
+                if (elapsed >= 38_000L && !readyToPlay && prebufferedMb <= 0.05) {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
@@ -7129,7 +7169,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     break
                 }
-                if (elapsed >= 14_000L && peers == 0 && speedKbps == 0L && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
+                if (elapsed >= 28_000L && peers == 0 && speedKbps == 0L && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
                     cancelled.set(true)
                     runOnUiThread {
                         advanceToNextFallbackOrError("No P2P swarm peers available.")
@@ -7147,6 +7187,10 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun advanceToNextFallbackOrError(errorMsg: String) {
+        if (isOfflinePlayback || isLocalOfflineUrl(streamUrl)) {
+            showPlaybackError(errorMsg)
+            return
+        }
         prebufferCancelFlag?.set(true)
         uiP2pVisible = false
         val preserved = capturePreservedPositionMs()
@@ -7172,9 +7216,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val untriedDirect = untriedIndices.filter { i ->
             val u = fallbackUrls[i]
             !u.startsWith("stremio-lazy://", ignoreCase = true) &&
-                !u.startsWith("inbuilt-torrent://", true) &&
-                !u.contains("/api/torrent/stream", true) &&
-                !u.contains("infoHash=", true) &&
+                !isP2pStreamUrl(u) &&
                 u.startsWith("http", true)
         }
         fun launchMirrorAtIndex(targetIdx: Int) {
@@ -7397,7 +7439,7 @@ class NativePlayerActivity : AppCompatActivity() {
         posOverrideMs: Long? = null,
         triggerMomentDownload: Boolean = false
     ) {
-        if (isLive || mediaId <= 0 || !hasPlayedCurrentServer) return
+        if (isLive || isOfflinePlayback || isLocalOfflineUrl(currentActiveUrl()) || mediaId <= 0 || !hasPlayedCurrentServer) return
         val rawActiveUrl = currentActiveUrl().trim()
         if (!rawActiveUrl.startsWith("http", ignoreCase = true)) return
         val cleanCaptureUrl = stripTransientSeekParam(rawActiveUrl)

@@ -3695,7 +3695,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime repos)
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(120L) { instantDone.await() }
+                    withTimeoutOrNull(40L) { instantDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
@@ -3726,7 +3726,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos
             if (generalUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(180L) { instantDone.await() }
+                    withTimeoutOrNull(60L) { instantDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
@@ -3753,7 +3753,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave CS: On-device CloudStream repo plugin metadata mapping (zero backend)
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(300L) { fastDone.await() }
+                    withTimeoutOrNull(120L) { fastDone.await() }
                     val csGate = Semaphore(6)
                     val reposWithPlugins = enabledCloudStream.map { repo ->
                         async {
@@ -3771,7 +3771,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(350L) { fastDone.await() }
+                    withTimeoutOrNull(80L) { fastDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,

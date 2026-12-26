@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
+import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
@@ -99,13 +100,31 @@ class InbuiltTorrentStreamEngine(context: Context) {
         "udp://open.demonii.com:1337/announce",
         "udp://exodus.desync.com:6969/announce",
         "udp://tracker.openbittorrent.com:6969/announce",
+        "udp://explodie.org:6969/announce",
+        "udp://tracker.dler.org:6969/announce",
         "udp://tracker.moeking.me:6969/announce",
         "udp://tracker.cyberia.is:6969/announce",
         "udp://p4p.arenabg.com:1337/announce",
         "udp://tracker.tiny-vps.com:6969/announce",
+        "udp://movies.zsw.ca:6969/announce",
+        "udp://tracker.bitsearch.to:1337/announce",
+        "udp://open.tracker.cl:1337/announce",
+        "udp://retracker01-msk-virt.corbina.net:80/announce",
+        "http://nyaa.tracker.wf:7777/announce",
+        "http://open.acgnxtracker.com:80/announce",
+        "https://tracker.tamersunion.org:443/announce",
         "http://tracker.mywaifu.best:6969/announce",
-        "https://tracker.tamersunion.org:443/announce"
+        "https://tracker.nanoha.org:443/announce",
+        "https://tracker.loligirl.cn:443/announce"
     )
+
+    private val dhtBootstrapNodes = listOf(
+        "router.bittorrent.com:6881",
+        "router.utorrent.com:6881",
+        "dht.transmissionbt.com:6881",
+        "dht.aelitis.com:6881",
+        "dht.libtorrent.org:25401"
+    ).joinToString(",")
 
     fun ensureStarted() {
         if (started.get()) return
@@ -117,16 +136,27 @@ class InbuiltTorrentStreamEngine(context: Context) {
             localPort = sock.localPort
             serverExecutor.execute { acceptLoop(sock) }
 
-            // Start libtorrent4j 2.x session tuned for fast streaming prebuffering (per architecture spec)
+            // Start libtorrent4j 2.x session tuned for fast streaming & rapid swarm discovery
             val sp = SettingsPack().apply {
                 setBoolean(settings_pack.bool_types.enable_dht.swigValue(), true)
                 setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), true)
                 setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true)
                 setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true)
                 setBoolean(settings_pack.bool_types.prefer_udp_trackers.swigValue(), true)
+                setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+                setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
+                setBoolean(settings_pack.bool_types.enable_outgoing_tcp.swigValue(), true)
+                setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), true)
+                setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), true)
+                setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), true)
                 setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(), true)
                 setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), true)
-                setInteger(settings_pack.int_types.connections_limit.swigValue(), 220)
+                setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), dhtBootstrapNodes)
+                setInteger(settings_pack.int_types.connections_limit.swigValue(), 280)
+                setInteger(settings_pack.int_types.connection_speed.swigValue(), 120)
+                setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)
+                setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 4000)
+                setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 500)
                 setInteger(settings_pack.int_types.active_downloads.swigValue(), 4)
                 setInteger(settings_pack.int_types.active_limit.swigValue(), 6)
                 // Prefer TCP over uTP (libtorrent settings_pack::prefer_tcp = 0; peer_proportional = 1)
@@ -182,8 +212,8 @@ class InbuiltTorrentStreamEngine(context: Context) {
             entry.lastUsedAtMs = System.currentTimeMillis()
             entry.prebufferTargetBytes = prebufferMb.coerceIn(2, 24).toLong() * 1024L * 1024L
 
+            val trackers = (extraTrackers + defaultTrackers).distinct().take(32)
             if (entry.handle == null || entry.handle?.isValid != true) {
-                val trackers = (extraTrackers + defaultTrackers).distinct().take(24)
                 val magnet = buildString {
                     append("magnet:?xt=urn:btih:$infoHash")
                     trackers.forEach { t ->
@@ -206,7 +236,25 @@ class InbuiltTorrentStreamEngine(context: Context) {
                     if (nativeHandle != null && nativeHandle.is_valid()) TorrentHandle(nativeHandle) else runCatching { sm.find(sha1) }.getOrNull()
                 }
                 entry.handle = handle
-                handle?.resume()
+                handle?.let { h ->
+                    trackers.forEach { tr ->
+                        runCatching { h.addTracker(AnnounceEntry(tr)) }
+                    }
+                    runCatching { h.resume() }
+                    runCatching { h.forceReannounce(0) }
+                    runCatching { h.forceDhtAnnounce() }
+                }
+            } else {
+                entry.handle?.let { h ->
+                    if (h.isValid) {
+                        trackers.forEach { tr ->
+                            runCatching { h.addTracker(AnnounceEntry(tr)) }
+                        }
+                        runCatching { h.resume() }
+                        runCatching { h.forceReannounce(0) }
+                        runCatching { h.forceDhtAnnounce() }
+                    }
+                }
             }
 
             syncMetadataAndPriorities(entry, fileIdxParam, season, episode)
@@ -349,10 +397,14 @@ class InbuiltTorrentStreamEngine(context: Context) {
         val minReady = min(entry.targetFileLength.coerceAtLeast(1L), 128L * 1024L)
         val displayBytes = if (contiguousBytes > 0L) contiguousBytes else min((minReady * 72L) / 100L, totalDone)
 
-        val readyToPlay = headReady && (tailReady || contiguousBytes >= 1024L * 1024L) &&
+        val diskFile = resolveTargetDiskFile(handle, entry)
+        val diskFlushed = diskFile != null && diskFile.exists() && diskFile.length() > 0L
+
+        val readyToPlay = headReady && diskFlushed && (tailReady || contiguousBytes >= 1024L * 1024L) &&
             (contiguousBytes >= minReady || displayBytes >= minReady)
         val launchPct = when {
             readyToPlay -> 100
+            headReady && !diskFlushed -> 94
             headReady && !tailReady -> 90
             minReady > 0L -> ((displayBytes * 100L) / minReady).toInt().coerceIn(4, 72)
             else -> 100
@@ -435,9 +487,6 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 }
                 entry.lastUsedAtMs = System.currentTimeMillis()
                 val handle = entry.handle!!
-                val ti = handle.torrentFile() ?: return
-                val filePath = ti.files().filePath(entry.targetFileIdx)
-                val diskFile = File(entry.saveDir, filePath)
                 val fileLen = entry.targetFileLength
                 val mime = detectMimeType(entry.targetFileName)
 
@@ -468,6 +517,45 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 }
 
                 boostPiecesForByteRange(entry, start)
+                if (method == "HEAD") {
+                    val contentLength = (end - start + 1L)
+                    val header = buildString {
+                        append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+                        append("Content-Type: $mime\r\n")
+                        append("Accept-Ranges: bytes\r\n")
+                        if (isPartial) append("Content-Range: bytes $start-$end/$fileLen\r\n")
+                        append("Content-Length: $contentLength\r\n")
+                        append("Connection: close\r\n\r\n")
+                    }
+                    out.write(header.toByteArray(StandardCharsets.US_ASCII))
+                    out.flush()
+                    return
+                }
+
+                // Wait for the first requested piece AND disk file flush BEFORE writing HTTP 200/206 headers
+                // so ExoPlayer never receives an empty body/EOF that triggers false server failover.
+                val firstNeededPiece = ((entry.targetFileOffset + start) / entry.pieceLength).toInt()
+                    .coerceIn(entry.firstPiece, entry.lastPiece)
+                val waitStart = System.currentTimeMillis()
+                while (!hasPiece(handle, firstNeededPiece) && System.currentTimeMillis() - waitStart < 35_000L && !sock.isClosed) {
+                    Thread.sleep(60L)
+                }
+                var diskFile = resolveTargetDiskFile(handle, entry)
+                val flushWaitStart = System.currentTimeMillis()
+                while ((diskFile == null || !diskFile.exists() || diskFile.length() <= 0L) &&
+                    System.currentTimeMillis() - flushWaitStart < 8_000L && !sock.isClosed
+                ) {
+                    Thread.sleep(80L)
+                    diskFile = resolveTargetDiskFile(handle, entry)
+                }
+                if (diskFile == null || !diskFile.exists() || diskFile.length() <= 0L) {
+                    val msg = "Video file still flushing to cache".toByteArray(StandardCharsets.UTF_8)
+                    out.write("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: ${msg.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.write(msg)
+                    out.flush()
+                    return
+                }
+
                 val contentLength = (end - start + 1L)
                 val header = buildString {
                     append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
@@ -479,16 +567,6 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 }
                 out.write(header.toByteArray(StandardCharsets.US_ASCII))
                 out.flush()
-                if (method == "HEAD") return
-
-                // Wait briefly for the first requested piece to exist on disk
-                val firstNeededPiece = ((entry.targetFileOffset + start) / entry.pieceLength).toInt()
-                    .coerceIn(entry.firstPiece, entry.lastPiece)
-                val waitStart = System.currentTimeMillis()
-                while (!hasPiece(handle, firstNeededPiece) && System.currentTimeMillis() - waitStart < 25_000L && !sock.isClosed) {
-                    Thread.sleep(60L)
-                }
-                if (!diskFile.exists()) return
 
                 RandomAccessFile(diskFile, "r").use { raf ->
                     val buf = ByteArray(64 * 1024)
@@ -502,7 +580,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
                             boostPiecesForByteRange(entry, pos)
                         }
                         val pieceWaitStart = System.currentTimeMillis()
-                        while (!hasPiece(handle, curPiece) && System.currentTimeMillis() - pieceWaitStart < 25_000L && !sock.isClosed) {
+                        while (!hasPiece(handle, curPiece) && System.currentTimeMillis() - pieceWaitStart < 45_000L && !sock.isClosed) {
                             Thread.sleep(60L)
                         }
                         if (!hasPiece(handle, curPiece)) break
@@ -511,10 +589,19 @@ class InbuiltTorrentStreamEngine(context: Context) {
                             .coerceAtMost(end)
                         val chunkEnd = max(pos, pieceEndInFile)
                         raf.seek(pos)
+                        var readWaitAttempts = 0
                         while (pos <= chunkEnd && pos <= end && !sock.isClosed) {
                             val toRead = min(buf.size.toLong(), (min(chunkEnd, end) - pos + 1L)).toInt()
                             val n = raf.read(buf, 0, toRead)
-                            if (n <= 0) break
+                            if (n <= 0) {
+                                if (readWaitAttempts < 10) {
+                                    readWaitAttempts++
+                                    Thread.sleep(50L)
+                                    continue
+                                }
+                                break
+                            }
+                            readWaitAttempts = 0
                             out.write(buf, 0, n)
                             pos += n
                         }
@@ -523,6 +610,25 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 }
             }
         }
+    }
+
+    private fun resolveTargetDiskFile(handle: TorrentHandle, entry: ActiveTorrent): File? {
+        if (entry.targetFileIdx < 0) return null
+        val ti = runCatching { handle.torrentFile() }.getOrNull()
+        val relPath = ti?.let { runCatching { it.files().filePath(entry.targetFileIdx) }.getOrNull() }
+        if (!relPath.isNullOrBlank()) {
+            val direct = File(entry.saveDir, relPath)
+            if (direct.exists()) return direct
+        }
+        val targetName = entry.targetFileName
+        if (targetName.isNotBlank()) {
+            val walked = runCatching {
+                entry.saveDir.walkTopDown()
+                    .firstOrNull { it.isFile && it.name.equals(targetName, ignoreCase = true) }
+            }.getOrNull()
+            if (walked != null) return walked
+        }
+        return if (!relPath.isNullOrBlank()) File(entry.saveDir, relPath) else null
     }
 
     private fun pickTargetVideoFile(

@@ -7,7 +7,9 @@ import com.ariful.euthopiar.data.SubtitleTrack
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +30,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -69,7 +72,23 @@ class InbuiltNuvioJsEngine(
             .build()
     }
 
+    private val textClientsByTimeout = ConcurrentHashMap<Long, OkHttpClient>()
+
+    // Dedicated bounded thread pool so QuickJS VMs never starve Dispatchers.Default / UI / ExoPlayer
+    private val jsThreadSeq = AtomicInteger(1)
+    private val jsDispatcher = Executors.newFixedThreadPool(5) { r ->
+        Thread(r, "InbuiltQuickJS-${jsThreadSeq.getAndIncrement()}").apply {
+            isDaemon = true
+            priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
+        }
+    }.asCoroutineDispatcher()
+
+    // Shared global concurrency gate across all waves (Wave 0B / 1A / 1B / 2)
+    private val globalRunGate = Semaphore(6)
+    private val globalManifestGate = Semaphore(6)
+
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
+    private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
     private val scriptCache = ConcurrentHashMap<String, CachedEntry<String>>()
     private val rawResultCache = ConcurrentHashMap<String, CachedEntry<String>>()
     private val cooldownCache = ConcurrentHashMap<String, Long>()
@@ -132,10 +151,27 @@ class InbuiltNuvioJsEngine(
                     if (now - cached.fetchedAtMs < manifestTtlMs) return@withContext cached.value
                 }
             }
-            val body = httpGetText(cleanUrl, timeoutSec = 7) ?: return@withContext null
-            val parsed = parseManifestJson(cleanUrl, body) ?: return@withContext null
-            manifestCache[cleanUrl] = CachedEntry(now, parsed)
-            parsed
+            val newDeferred = CompletableDeferred<ManifestPayload?>()
+            val existing = if (forceRefresh) null else manifestInFlight.putIfAbsent(cleanUrl, newDeferred)
+            if (existing != null) {
+                return@withContext existing.await()
+            }
+            try {
+                val parsed = globalManifestGate.withPermit {
+                    val body = httpGetText(cleanUrl, timeoutSec = 6) ?: return@withPermit null
+                    parseManifestJson(cleanUrl, body)
+                }
+                if (parsed != null) {
+                    manifestCache[cleanUrl] = CachedEntry(System.currentTimeMillis(), parsed)
+                }
+                newDeferred.complete(parsed)
+                parsed
+            } catch (t: Throwable) {
+                newDeferred.complete(null)
+                null
+            } finally {
+                manifestInFlight.remove(cleanUrl, newDeferred)
+            }
         }
 
     suspend fun resolveStreams(
@@ -156,13 +192,10 @@ class InbuiltNuvioJsEngine(
         }
 
         val uniqueManifests = manifestUrls.map { it.trim() }.filter { it.startsWith("http", true) }.distinct()
-        val manifestGate = Semaphore(6)
         val manifests = uniqueManifests.map { url ->
             async(Dispatchers.IO) {
-                manifestGate.withPermit {
-                    withTimeoutOrNull(if (lane == "instant") 2_200L else 4_000L) {
-                        fetchManifest(url)
-                    }
+                withTimeoutOrNull(if (lane == "instant") 3_500L else 6_000L) {
+                    fetchManifest(url)
                 }
             }
         }.awaitAll().filterNotNull()
@@ -190,7 +223,7 @@ class InbuiltNuvioJsEngine(
                 if (lane == "instant" && sid !in instantScraperIds) continue
                 if (lane == "fast" && sid !in fastScraperIds) continue
                 if (lane == "deep" && sid in fastScraperIds) continue
-                if (claimedScriptKeys != null && !claimedScriptKeys.add("$lane::$scriptKey")) continue
+                if (claimedScriptKeys != null && !claimedScriptKeys.add(scriptKey)) continue
                 if (seenIds.add(scriptKey)) {
                     candidates.add(s)
                 }
@@ -207,12 +240,12 @@ class InbuiltNuvioJsEngine(
         }
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 7
-            isAnime && lane == "fast" -> 12
-            isAnime -> 14
-            lane == "instant" -> 6
-            lane == "fast" -> 10
-            else -> 12
+            isAnime && lane == "instant" -> 16
+            isAnime && lane == "fast" -> 28
+            isAnime -> 36
+            lane == "instant" -> 14
+            lane == "fast" -> 24
+            else -> 32
         }
         val toRun = ordered.take(maxBatch)
         if (toRun.isEmpty()) {
@@ -220,11 +253,10 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 4_500L
-            "fast" -> 6_500L
-            else -> 9_500L
+            "instant" -> 4_000L
+            "fast" -> 5_500L
+            else -> 7_500L
         }
-        val runGate = Semaphore(if (lane == "instant") 4 else 5)
         val collectedSources = mutableListOf<StreamSource>()
         val collectedSubs = mutableListOf<SubtitleTrack>()
         val seenUrls = hashSetOf<String>()
@@ -233,7 +265,7 @@ class InbuiltNuvioJsEngine(
 
         val jobs = toRun.map { scraper ->
             async(Dispatchers.IO) {
-                runGate.withPermit {
+                globalRunGate.withPermit {
                     val res = runSingleScraper(
                         scraper = scraper,
                         tmdbId = tmdbId,
@@ -357,7 +389,7 @@ class InbuiltNuvioJsEngine(
         val nextId = AtomicInteger(1)
         val logs = mutableListOf<String>()
 
-        val quickJs = QuickJs.create(Dispatchers.Default)
+        val quickJs = QuickJs.create(jsDispatcher)
         try {
             // Host HTTP bridge backed by Android OkHttp (runs directly on user IP!)
             quickJs.asyncFunction("__native_fetch") { args ->
@@ -631,6 +663,14 @@ class InbuiltNuvioJsEngine(
             val lang = extractAudioLanguage(combinedText, scraper.contentLanguage)
 
             val headersMap = linkedMapOf<String, String>()
+            hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { ho ->
+                val ks = ho.keys()
+                while (ks.hasNext()) {
+                    val k = ks.next()
+                    val v = ho.optString(k)
+                    if (k.isNotBlank() && v.isNotBlank()) headersMap[k] = v
+                }
+            }
             raw.optJSONObject("headers")?.let { ho ->
                 val ks = ho.keys()
                 while (ks.hasNext()) {
@@ -650,26 +690,19 @@ class InbuiltNuvioJsEngine(
 
             val isMkv = !isHls && Regex("\\.(mkv|avi|flv|wmv)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl)
 
-            // Attach inline headers if present using existing |key=val convention recognized by PlayerPlaybackNetworking
-            val finalUrl = if (headersMap.isNotEmpty()) {
-                val pipeParts = headersMap.entries.joinToString("&") { (k, v) -> "$k=$v" }
-                "$streamUrl|$pipeParts"
-            } else {
-                streamUrl
-            }
-
             sources.add(
                 StreamSource(
                     id = "nuvio-local-${scraper.id}-$i-${streamUrl.hashCode()}",
                     providerName = "$cleanName (Inbuilt)",
                     label = displayLabel.take(108),
                     quality = quality,
-                    url = finalUrl,
+                    url = streamUrl,
                     format = if (isHls) "hls" else if (isMkv) "mkv" else "mp4",
                     audioLanguage = lang,
                     isDirectPlayable = true,
                     isVerified = true,
                     note = "Inbuilt QuickJS · $cleanName · $lang · $quality",
+                    headers = headersMap,
                     isP2P = false
                 )
             )
@@ -761,10 +794,12 @@ class InbuiltNuvioJsEngine(
 
     private fun httpGetText(url: String, timeoutSec: Long): String? {
         return try {
-            val c = httpClient.newBuilder()
-                .callTimeout(timeoutSec, TimeUnit.SECONDS)
-                .readTimeout(timeoutSec, TimeUnit.SECONDS)
-                .build()
+            val c = textClientsByTimeout.getOrPut(timeoutSec) {
+                httpClient.newBuilder()
+                    .callTimeout(timeoutSec, TimeUnit.SECONDS)
+                    .readTimeout(timeoutSec, TimeUnit.SECONDS)
+                    .build()
+            }
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", defaultUa)

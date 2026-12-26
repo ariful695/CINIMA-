@@ -609,6 +609,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             putExtra("EXTRA_FORMAT", format)
             putExtra("EXTRA_TITLE", title)
             putExtra("EXTRA_IS_LIVE", false)
+            putExtra("EXTRA_IS_OFFLINE", true)
+            putExtra("EXTRA_SKIP_BG_DISCOVERY", true)
+            putExtra("EXTRA_RESPECT_USER_SELECTION", true)
+            putExtra("EXTRA_PROVIDER_NAME", "Offline Vault")
             putExtra("EXTRA_MEDIA_ID", job.meta.mediaId)
             putExtra("EXTRA_MEDIA_TYPE", job.meta.mediaType.value)
             putExtra("EXTRA_MEDIA_TITLE", job.title)
@@ -2599,11 +2603,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         if (cur.state == DownloadState.PAUSED || cur.state == DownloadState.CANCELED || cur.state == DownloadState.COMPLETED) {
             return
         }
-        val canFallback = code != DownloadErrorCode.NO_SPACE &&
-            code != DownloadErrorCode.STORAGE_DENIED &&
-            code != DownloadErrorCode.DRM_PROTECTED &&
-            code != DownloadErrorCode.CANCELED &&
-            cur.fallbackSources.isNotEmpty()
+        // Never silently wipe downloaded bytes and switch to another server/quality behind the user's back.
+        // Keep the job on the exact server the user chose so they can retry or manually pick another server.
+        val canFallback = false
         if (canFallback) {
             val next = cur.fallbackSources.first()
             val remaining = cur.fallbackSources.drop(1)

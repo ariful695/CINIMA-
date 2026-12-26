@@ -805,6 +805,10 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_FORMAT", "progressive")
             putExtra("EXTRA_TITLE", title)
             putExtra("EXTRA_IS_LIVE", false)
+            putExtra("EXTRA_IS_OFFLINE", true)
+            putExtra("EXTRA_SKIP_BG_DISCOVERY", true)
+            putExtra("EXTRA_RESPECT_USER_SELECTION", true)
+            putExtra("EXTRA_PROVIDER_NAME", "Offline Download")
             putExtra("EXTRA_MEDIA_ID", item.mediaId)
             putExtra("EXTRA_MEDIA_TYPE", item.mediaType.value)
             putExtra("EXTRA_MEDIA_TITLE", item.title)
@@ -1574,15 +1578,6 @@ private fun AvoPlayNativeApp(
                     target.item.title
                 }
                 runCatching {
-                    val fallbacks = downloadPickerCandidates
-                        .filter {
-                            it.id != candidate.id &&
-                                it.url.substringBefore('#').trim() != candidate.url.substringBefore('#').trim() &&
-                                com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(it.url)
-                        }
-                        .distinctBy { it.url.substringBefore('#').trim() }
-                        .take(6)
-                        .map { com.ariful.euthopiar.downloads.DownloadFallbackSource(it.url, it.headers) }
                     downloadEngine.enqueueUrl(
                         url = candidate.url,
                         title = title,
@@ -1590,7 +1585,7 @@ private fun AvoPlayNativeApp(
                         turboMode = turbo,
                         selectedVariantId = candidate.selectedVariantId,
                         selectedVariantLabel = candidate.selectedVariantLabel,
-                        fallbackSources = fallbacks,
+                        fallbackSources = emptyList(),
                         meta = DownloadMediaMeta(
                             mediaId = target.item.id,
                             mediaType = target.item.mediaType,
