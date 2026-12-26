@@ -129,10 +129,10 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 setInteger(settings_pack.int_types.connections_limit.swigValue(), 220)
                 setInteger(settings_pack.int_types.active_downloads.swigValue(), 4)
                 setInteger(settings_pack.int_types.active_limit.swigValue(), 6)
-                // Prefer TCP over uTP so fast TCP peers are not throttled by delay-based uTP congestion control
+                // Prefer TCP over uTP (libtorrent settings_pack::prefer_tcp = 0; peer_proportional = 1)
                 setInteger(
                     settings_pack.int_types.mixed_mode_algorithm.swigValue(),
-                    settings_pack.mixed_mode_algorithm_t.prefer_tcp.swigValue()
+                    0
                 )
             }
 
