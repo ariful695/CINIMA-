@@ -1583,6 +1583,14 @@ fun LiveTvScreen(
         }
     }
 
+    val combinedHubTiles = remember(categoryTiles, networkTiles) {
+        (categoryTiles.filterNot { it.id == "All" } + networkTiles).distinctBy { it.label.lowercase() }
+    }
+
+    val hubFeaturedEvent = remember(events) {
+        events.firstOrNull { it.isLive } ?: events.firstOrNull()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2240,9 +2248,6 @@ fun LiveTvScreen(
                                             selectedNetworkId = null
                                         }
                                     )
-                                    val combinedHubTiles = remember(categoryTiles, networkTiles) {
-                                        (categoryTiles.filterNot { it.id == "All" } + networkTiles).distinctBy { it.label.lowercase() }
-                                    }
                                     LazyRow(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         contentPadding = PaddingValues(horizontal = 2.dp)
@@ -2278,17 +2283,14 @@ fun LiveTvScreen(
                             }
 
                             // Section 3: MLS CUP Featured Spotlight Marquee Card (Screenshot 1)
-                            val featuredEvent = remember(events) {
-                                events.firstOrNull { it.isLive } ?: events.firstOrNull()
-                            }
-                            if (featuredEvent != null) {
+                            if (hubFeaturedEvent != null) {
                                 item(key = "mlsCupMarqueeSpotlight") {
                                     MlsCupFeaturedCard(
-                                        event = featuredEvent,
+                                        event = hubFeaturedEvent,
                                         nowMs = nowMs,
-                                        resolving = resolvingEventId == featuredEvent.id,
+                                        resolving = resolvingEventId == hubFeaturedEvent.id,
                                         serverBase = serverBase,
-                                        onWatch = { openEventPlayback(featuredEvent) }
+                                        onWatch = { openEventPlayback(hubFeaturedEvent) }
                                     )
                                 }
                             }
