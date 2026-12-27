@@ -364,17 +364,17 @@ object PlayerPlaybackNetworking {
         if (urlStr.contains("/api/stream-proxy", ignoreCase = true) || isPreSignedStorageUrl(request.url)) {
             return request
         }
-        val defaults = defaultCdnHeadersForHost(request.url.host)
         val curRef = request.header("Referer")?.takeIf { it.isNotBlank() }
         val curOrigin = request.header("Origin")?.takeIf { it.isNotBlank() }
-        val targetRef = curRef ?: defaults["Referer"]
-        val targetOrigin = curOrigin ?: deriveOriginFromReferer(targetRef) ?: defaults["Origin"]
-        val needRef = curRef == null && !targetRef.isNullOrBlank()
-        val needOrigin = curOrigin == null && !targetOrigin.isNullOrBlank()
-        if (!needRef && !needOrigin) return request
+        // Respect explicit Referer-only headers (e.g. CricFy/behaviorHints); adding Origin blindly can trigger WAF 403s
+        if (curRef != null || curOrigin != null) return request
+        val defaults = defaultCdnHeadersForHost(request.url.host)
+        val targetRef = defaults["Referer"]
+        val targetOrigin = defaults["Origin"] ?: deriveOriginFromReferer(targetRef)
+        if (targetRef.isNullOrBlank() && targetOrigin.isNullOrBlank()) return request
         return request.newBuilder().apply {
-            if (needRef) header("Referer", targetRef!!)
-            if (needOrigin) header("Origin", targetOrigin!!)
+            if (!targetRef.isNullOrBlank()) header("Referer", targetRef)
+            if (!targetOrigin.isNullOrBlank()) header("Origin", targetOrigin)
         }.build()
     }
 
@@ -486,6 +486,11 @@ object PlayerPlaybackNetworking {
             }
             if (effectiveRef != null || effectiveOrigin != null) {
                 candidates.add(buildVariantRequest(request, ua.ifBlank { DEFAULT_MOBILE_USER_AGENT }, effectiveRef, effectiveOrigin))
+                // Try Referer-only (no Origin) since some sports CDNs/WAFs reject unexpected Origin headers with 403
+                if (effectiveRef != null) {
+                    candidates.add(buildVariantRequest(request, ua.ifBlank { DEFAULT_MOBILE_USER_AGENT }, effectiveRef, null))
+                    candidates.add(buildVariantRequest(request, DESKTOP_CHROME_USER_AGENT, effectiveRef, null))
+                }
                 // 2. Keep valid CDN Referer/Origin and cycle player/browser/okhttp User-Agents
                 candidates.add(buildVariantRequest(request, IPTV_PLAYER_USER_AGENT, effectiveRef, effectiveOrigin))
                 candidates.add(buildVariantRequest(request, DESKTOP_CHROME_USER_AGENT, effectiveRef, effectiveOrigin))
@@ -588,10 +593,10 @@ object PlayerPlaybackNetworking {
                     current = applyDefaultCdnHeadersIfMissing(current)
                 }
 
-                val triedSignatures = HashSet<String>(6).apply { add(requestIdentitySignature(current)) }
+                val triedSignatures = HashSet<String>(8).apply { add(requestIdentitySignature(current)) }
                 var response = reqChain.proceed(current)
                 var attempts = 0
-                val maxRetries = if (isStreamProxy) 1 else 5
+                val maxRetries = if (isStreamProxy) 1 else 6
                 while (!response.isSuccessful && attempts < maxRetries) {
                     val retryReq = nextFallbackRequest(current, response, attempts, triedSignatures) ?: break
                     response.close()

@@ -1587,7 +1587,8 @@ fun LiveTvScreen(
     }
 
     val combinedHubTiles = remember(categoryTiles, networkTiles) {
-        (categoryTiles.filterNot { it.id == "All" } + networkTiles).distinctBy { it.label.lowercase() }
+        (categoryTiles.filterNot { it.id == "All" || it.count <= 0 } + networkTiles.filter { it.count > 0 })
+            .distinctBy { it.label.lowercase() }
     }
 
     val hubFeaturedEvent = remember(events) {
@@ -2945,6 +2946,7 @@ private fun DiagonalSplitMatchCard(
                 urls = listOf(singlePoster),
                 contentDescription = event.title,
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
                 showShimmerWhileLoading = true,
                 modifier = Modifier.fillMaxSize()
             )
@@ -3252,6 +3254,7 @@ private fun MlsCupFeaturedCard(
                 urls = listOfNotNull(spotlightPoster, event.teamAFlag, event.teamBFlag).distinct(),
                 contentDescription = event.title,
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
                 showShimmerWhileLoading = true,
                 modifier = Modifier.fillMaxSize()
             )
@@ -3582,7 +3585,7 @@ private fun LiveEventMatchCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(128.dp)
+                            .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF0E1422))
                             .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
@@ -3591,6 +3594,7 @@ private fun LiveEventMatchCard(
                             urls = listOf(rowSinglePoster),
                             contentDescription = event.title,
                             contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
                             showShimmerWhileLoading = true,
                             modifier = Modifier.fillMaxSize()
                         )

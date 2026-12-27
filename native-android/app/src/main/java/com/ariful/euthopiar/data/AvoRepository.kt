@@ -4751,6 +4751,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (u.startsWith("stremio-lazy://", ignoreCase = true)) return false
         val low = u.lowercase()
         if (!low.startsWith("http://") && !low.startsWith("https://")) return true
+        if (isExpiredLiveTokenUrl(u)) return true
         if (low.contains("youtube.com/") || low.contains("youtu.be/")) return true
         if (low.contains("video.twimg.com/amplify_video/2068980653379764224")) return true
         if (low.contains("tiger-hub.vercel.app")) return true
@@ -4889,8 +4890,11 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
         val enrichedHeaders = LinkedHashMap<String, String>(safeHeaders.size + 2).apply { putAll(safeHeaders) }
+        val hasExplicitRefOrOrigin = enrichedHeaders.keys.any {
+            it.equals("Referer", ignoreCase = true) || it.equals("Origin", ignoreCase = true)
+        }
         val resolvedHost = runCatching { Uri.parse(resolved).host.orEmpty() }.getOrDefault("")
-        if (resolvedHost.isNotBlank()) {
+        if (!hasExplicitRefOrOrigin && resolvedHost.isNotBlank()) {
             val cdnDefaults = com.ariful.euthopiar.player.PlayerPlaybackNetworking.defaultCdnHeadersForHost(resolvedHost)
             cdnDefaults.forEach { (k, v) ->
                 if (enrichedHeaders.keys.none { it.equals(k, ignoreCase = true) }) {
@@ -4971,11 +4975,13 @@ class AvoRepository(private val prefs: AppPreferences) {
     }
 
     private fun isExpiredLiveTokenUrl(rawUrl: String): Boolean {
-        val m = Regex("[?&~](?:e|exp|expires)=(\\d{9,11})(?:&|~|$)", RegexOption.IGNORE_CASE).find(rawUrl)
-            ?: return false
-        val expSec = m.groupValues[1].toLongOrNull() ?: return false
+        val matches = Regex("[?&~/=](?:e|exp|expires)=(\\d{9,11})(?:[&~/|]|$)", RegexOption.IGNORE_CASE).findAll(rawUrl)
         val nowSec = System.currentTimeMillis() / 1000L
-        return expSec in 1_000_000_000L..(nowSec - 60L)
+        for (m in matches) {
+            val expSec = m.groupValues[1].toLongOrNull() ?: continue
+            if (expSec in 1_000_000_000L..(nowSec - 60L)) return true
+        }
+        return false
     }
 
     private fun cleanLiveChannelMirrorKey(rawName: String): String {
@@ -5671,11 +5677,11 @@ class AvoRepository(private val prefs: AppPreferences) {
             sharedCricfyM3uCache.clear()
         }
         val preferredOrder = listOf(
-            "FANCODE IND", "SONYLIV", "ICC TV", "TAPMAD LIVE", "PRIME LIVE",
-            "SKY SPORTS", "FREE SPORTS", "CRICHD", "SONY BD", "JIOTV+", "JIOHOTSTAR",
-            "WAVES OTT", "SONY IN", "HOTSTAR", "JIO CINEMA IND", "SUN NXT",
-            "SUN NXT 2", "SUN DIRECT", "DISH TV", "INDIA TV", "INDIA TV 2",
-            "TOFFEE BD", "AYNA", "AYNA 2", "VOOT BD", "SAMSUNG TV",
+            "SKY SPORTS", "FREE SPORTS", "SONY BD", "JIOHOTSTAR", "TOFFEE BD",
+            "HOTSTAR", "TAPMAD LIVE", "ICC TV", "FANCODE IND", "SONYLIV",
+            "PRIME LIVE", "CRICHD", "JIOTV+", "WAVES OTT", "SONY IN",
+            "JIO CINEMA IND", "SUN NXT", "SUN NXT 2", "SUN DIRECT", "DISH TV",
+            "INDIA TV", "INDIA TV 2", "AYNA", "AYNA 2", "VOOT BD", "SAMSUNG TV",
             "DISTRO TV", "FREE TV", "PISHOW", "WATCHO", "DANGAL TV",
             "SOFAST", "IZZI GO", "JAGOBD", "YUPPTV", "PLUTO TV", "WORLD TV 2"
         )
@@ -6156,7 +6162,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private suspend fun fetchCricFyLiveEventsFallback(nowMs: Long): List<LiveEventItem> = coroutineScope {
         val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
-        val genres = listOf("FANCODE IND", "SONYLIV", "ICC TV", "PRIME LIVE", "TAPMAD LIVE", "SKY SPORTS", "FREE SPORTS", "CRICHD", "SONY BD")
+        val genres = listOf("FANCODE IND", "SONYLIV", "ICC TV", "PRIME LIVE", "TAPMAD LIVE", "SKY SPORTS", "FREE SPORTS", "CRICHD", "SONY BD", "JIOHOTSTAR", "TOFFEE BD")
         genres.map { genre ->
             async {
                 val enc = encode(genre).replace("+", "%20")
@@ -6674,12 +6680,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val rawTarget = decoded.second
                 val cleanTarget = cleanStremioLiveTitle(rawTarget)
                 val targetKey = cleanLiveChannelMirrorKey(cleanTarget)
+                val targetBaseKey = targetKey.replace(Regex("\\s+server\\s*\\d+\\s*$"), "").trim()
                 val targetPairKey = extractTeamPair(cleanTarget)?.let { canonicalPairKey(it.first, it.second) }
                     ?: extractTeamPair(rawTarget)?.let { canonicalPairKey(it.first, it.second) }
                 m3uChannels.filter { ch ->
+                    val chKey = cleanLiveChannelMirrorKey(ch.name)
+                    val chBaseKey = chKey.replace(Regex("\\s+server\\s*\\d+\\s*$"), "").trim()
                     if (ch.name.equals(rawTarget, ignoreCase = true) ||
                         ch.name.equals(cleanTarget, ignoreCase = true) ||
-                        (targetKey.isNotBlank() && cleanLiveChannelMirrorKey(ch.name) == targetKey)
+                        (targetKey.isNotBlank() && chKey == targetKey) ||
+                        (targetBaseKey.length >= 6 && chBaseKey == targetBaseKey)
                     ) {
                         true
                     } else if (!targetPairKey.isNullOrBlank()) {
@@ -6746,11 +6756,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Prefer untruncated direct M3U feeds when they provide ClearKey DRM or fuller headers over truncated Vercel streams
             val merged = buildList {
                 val seenStreamUrls = hashSetOf<String>()
+                fun normUrl(u: String): String = u.trim().substringBefore('|').lowercase()
                 directMatches.forEach { d ->
-                    if (seenStreamUrls.add(d.streamUrl)) add(d)
+                    if (seenStreamUrls.add(normUrl(d.streamUrl))) add(d)
                 }
                 addonParsed.forEach { a ->
-                    val alreadyCovered = !seenStreamUrls.add(a.streamUrl)
+                    val alreadyCovered = !seenStreamUrls.add(normUrl(a.streamUrl))
                     if (!alreadyCovered) {
                         // Drop broken Vercel DASH copy that lost its ClearKey licenseUrl when direct M3U matched
                         val lostDrm = directMatches.any { it.drm != null } && a.drm == null && a.format.equals("dash", true)
