@@ -121,6 +121,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                             for (j in 0 until fa.length()) add(fa.optString(j))
                         }
                     }
+                    val primaryDrm = decodeLiveDrmJson(o.optJSONObject("drm"))
+                    val fbDrms = buildList {
+                        o.optJSONArray("fallbackDrms")?.let { fa ->
+                            for (j in 0 until fa.length()) {
+                                add(decodeLiveDrmJson(fa.optJSONObject(j)))
+                            }
+                        }
+                    }
                     add(
                         LiveChannel(
                             id = o.optString("id", "cricfy-$i"),
@@ -132,8 +140,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             playlistName = o.optString("playlistName", "CricFy"),
                             fallbackUrls = fbUrls,
                             format = o.optString("format"),
+                            drm = primaryDrm,
                             fallbackHeaders = fbHdrs,
                             fallbackFormats = fbFmts,
+                            fallbackDrms = fbDrms,
                             language = o.optString("language")
                         )
                     )
@@ -146,6 +156,37 @@ class AvoRepository(private val prefs: AppPreferences) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun encodeLiveDrmJson(drm: LiveDrmConfig?): JSONObject? {
+        if (drm == null) return null
+        return JSONObject().apply {
+            put("type", drm.type)
+            if (!drm.licenseUrl.isNullOrBlank()) put("licenseUrl", drm.licenseUrl)
+            if (drm.clearKeys.isNotEmpty()) {
+                put("clearKeys", JSONObject(drm.clearKeys as Map<*, *>))
+            }
+        }
+    }
+
+    private fun decodeLiveDrmJson(obj: JSONObject?): LiveDrmConfig? {
+        if (obj == null) return null
+        val clearKeys = linkedMapOf<String, String>()
+        obj.optJSONObject("clearKeys")?.let { ckObj ->
+            val ks = ckObj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = ckObj.optString(k).trim()
+                if (k.isNotBlank() && v.isNotBlank()) clearKeys[k.trim()] = v
+            }
+        }
+        val lic = obj.optString("licenseUrl").trim().takeIf { it.isNotBlank() }
+        if (clearKeys.isEmpty() && lic == null) return null
+        return LiveDrmConfig(
+            type = obj.optString("type").trim().ifBlank { "clearKey" },
+            clearKeys = clearKeys,
+            licenseUrl = lic
+        )
     }
 
     fun getCachedLiveEventsSnapshot(): List<LiveEventItem>? {
@@ -334,6 +375,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         @Volatile
         private var cricfyDirectBlocked: Boolean = false
 
+        private val sharedCricfyM3uCache = ConcurrentHashMap<String, Pair<Long, List<LiveChannel>>>()
+        private val cricfyEmptyGenreUntilMs = ConcurrentHashMap<String, Long>()
         private val sharedPlayFyCategoryLogos = ConcurrentHashMap<String, String>()
         private val sharedPlayFyCategoriesOrdered = mutableListOf<PlayFyCategoryMeta>()
 
@@ -718,10 +761,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                 url.contains("raghav-sources", true) ||
                 url.contains("anime-kitsu", true) ||
                 url.contains("nyaa.si", true)
-            val ua = if (isStremioTarget || !url.startsWith(baseUrl(), true)) {
-                PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT
-            } else {
-                "AVOPLAY-Android/1.2 (Linux; Android)"
+            val isCricfyPlaylistTarget = url.contains("alex4528.site", true) ||
+                url.contains("/playlist/", true) ||
+                url.endsWith(".m3u", true) ||
+                url.endsWith(".m3u8", true)
+            val ua = when {
+                isCricfyPlaylistTarget && !url.startsWith(baseUrl(), true) ->
+                    PlayerPlaybackNetworking.CRICFY_M3U_USER_AGENT
+                isStremioTarget || !url.startsWith(baseUrl(), true) ->
+                    PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT
+                else -> "AVOPLAY-Android/1.2 (Linux; Android)"
             }
             val builder = Request.Builder()
                 .url(url)
@@ -2226,7 +2275,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                     val isP2P = finalStreamUrl.startsWith("inbuilt-torrent://", ignoreCase = true) ||
                         finalStreamUrl.contains("/api/torrent/stream", ignoreCase = true) ||
-                        finalStreamUrl.contains("infoHash=", ignoreCase = true) ||
                         rawStreamUrl.startsWith("magnet:", ignoreCase = true)
                     if (!isP2P && finalStreamUrl.contains("/api/stream-proxy", ignoreCase = true)) {
                         try {
@@ -2451,10 +2499,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         val isCncVerse = addon.id.equals("stremio-cncverse", true) || cleanBase.contains("cncverse", true)
         val isPlavioOrCnc = isPlavio || isCncVerse
         val directTimeoutSec = when {
-            isPlavio -> 11L
-            isCncVerse -> 7L
-            isStravoOrHyper -> 7L
-            else -> 6L
+            isPlavio -> 8L
+            isCncVerse -> 5L
+            isStravoOrHyper -> 5L
+            else -> 4L
         }
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
@@ -3365,13 +3413,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val pLow = plugin.name.lowercase()
                 val match = when {
                     bengaliRegex.containsMatchIn(pLow) ->
-                        pickCandidate { Regex("bengali|bangla|hindi|dual", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
+                        pickCandidate { !it.isP2P && it.isDirectPlayable && Regex("bengali|bangla|hindi|dual", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
                     hindiRegex.containsMatchIn(pLow) ->
-                        pickCandidate { Regex("hindi|dual", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
+                        pickCandidate { !it.isP2P && it.isDirectPlayable && Regex("hindi|dual", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
                     animePluginRegex.containsMatchIn(pLow) ->
-                        pickCandidate { Regex("hindi|bengali|english|japanese|anime|sub|dub", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
+                        pickCandidate { !it.isP2P && it.isDirectPlayable && Regex("hindi|bengali|english|japanese|anime|sub|dub", RegexOption.IGNORE_CASE).containsMatchIn("${it.audioLanguage} ${it.label}") }
                     else ->
-                        pickCandidate { it.isDirectPlayable && !it.url.contains("remux=1", true) }
+                        pickCandidate { !it.isP2P && it.isDirectPlayable && !it.url.contains("remux=1", true) }
                 } ?: continue
                 addedForRepo += 1
                 val slug = pLow.replace(Regex("[^a-z0-9]+"), "-").trim('-').take(24).ifBlank { "plugin" }
@@ -3531,6 +3579,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             emptyList()
         }
         val plavioCompleted = AtomicBoolean(directStremioAddons.isEmpty())
+        val directSourceArrived = CompletableDeferred<Unit>()
+        val directWaveDone = CompletableDeferred<Unit>()
 
         val mutex = Mutex()
         val accumulatedSources = mutableListOf<StreamSource>()
@@ -3548,6 +3598,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                     !blockedTubeRegex.containsMatchIn("${it.providerName} ${it.url}") &&
                     isAllowedStreamLanguage(it, isAnimeMedia, item.originalLanguage) &&
                     (allowTorrentSources || !it.isP2P)
+            }
+            if (allowedSources.any { !it.isP2P && it.isDirectPlayable && it.url.startsWith("http", ignoreCase = true) }) {
+                directSourceArrived.complete(Unit)
             }
             if (!forceEmit && allowedSources.isEmpty() && newSubs.isEmpty()) return
             val snapshot = mutex.withLock {
@@ -3695,7 +3748,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime repos)
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(40L) { instantDone.await() }
+                    withTimeoutOrNull(1_200L) { instantDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
@@ -3726,7 +3779,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos
             if (generalUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(60L) { instantDone.await() }
+                    withTimeoutOrNull(1_400L) { instantDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
@@ -3753,7 +3806,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave CS: On-device CloudStream repo plugin metadata mapping (zero backend)
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(120L) { fastDone.await() }
+                    withTimeoutOrNull(1_800L) { fastDone.await() }
                     val csGate = Semaphore(6)
                     val reposWithPlugins = enabledCloudStream.map { repo ->
                         async {
@@ -3768,10 +3821,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers
+            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers (runs on isolated deepRunGate)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(80L) { fastDone.await() }
+                    withTimeoutOrNull(2_500L) { fastDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
@@ -3795,16 +3848,37 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
+            // Gate P2P waves strictly behind direct providers so P2P never competes for sockets/bandwidth
+            // or appears in the picker ahead of direct HTTPS/HLS/MP4 media.
+            launch {
+                val hasDirectStremio = directStremioAddons.isNotEmpty()
+                val hasInstantNuvio = hindiPriorityUrls.isNotEmpty()
+                if (!hasDirectStremio && !hasInstantNuvio) {
+                    directWaveDone.complete(Unit)
+                    return@launch
+                }
+                val startWaitMs = System.currentTimeMillis()
+                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 3_200L) {
+                    if (plavioCompleted.get() && instantDone.isCompleted) break
+                    kotlinx.coroutines.delay(80L)
+                }
+                if (directSourceArrived.isCompleted) {
+                    kotlinx.coroutines.delay(1_200L)
+                }
+                directWaveDone.complete(Unit)
+            }
+
             // Wave 3: P2P Torrent Addons (Torrentio, TorrentClaw, TorrentsDB) with IMDb + Kitsu anime IDs
             if (torrentStremioAddons.isNotEmpty()) {
                 launch {
+                    directWaveDone.await()
                     val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) } ?: imdbJob.await()
                     val resolvedKitsu = kitsuJob?.await()
                     val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb, kitsuId = resolvedKitsu)
                     val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
                         { epMappingJob.await() }
                     } else null
-                    val stremioGate = Semaphore(12)
+                    val stremioGate = Semaphore(8)
                     torrentStremioAddons.map { addon ->
                         async {
                             stremioGate.withPermit {
@@ -3821,6 +3895,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 3B: Syncler / Weyd / Kodi OpenScrapers JSON & RSS APIs (Knaben, SolidTorrents, BitSearch, Nyaa.si, EZTV)
             if (allowTorrentSources && enabledCustomScrapers.isNotEmpty()) {
                 launch {
+                    directWaveDone.await()
                     val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: withTimeoutOrNull(1_500L) { imdbJob.await() }
                     val initialEpMap = if (epMappingJob != null) {
@@ -3850,9 +3925,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // PDF Providers #14 (Zilean DMM Index) & #20 (Popcorn Time / fusme.link) — fetched directly on-device first!
+            // PDF Providers #14 (Zilean DMM Index) & #20 (Popcorn Time / fusme.link) — strictly after direct wave
             if (allowTorrentSources) {
                 launch {
+                    directWaveDone.await()
                     val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: withTimeoutOrNull(2_000L) { imdbJob.await() }
                     if (resolvedImdb.isNullOrBlank() || !resolvedImdb.startsWith("tt", true)) return@launch
@@ -4713,6 +4789,14 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private fun parseBehaviorHeaders(streamObj: JSONObject?, rawUrl: String = ""): Map<String, String> {
         val headersMap = linkedMapOf<String, String>()
+        val headerNameValid = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+        fun putCleanHeader(rawK: String?, rawV: String?) {
+            val k = normalizeLiveHeaderName(rawK.orEmpty())
+            val v = rawV.orEmpty().trim()
+            if (k.isNotBlank() && !k.contains('%') && !k.contains('|') && headerNameValid.matches(k) && v.isNotBlank()) {
+                headersMap[k] = v
+            }
+        }
         val hints = streamObj?.optJSONObject("behaviorHints")
         listOf(
             hints?.optJSONObject("proxyHeaders")?.optJSONObject("request"),
@@ -4723,8 +4807,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val keys = hObj.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
-                    val v = hObj.optString(k).trim()
-                    if (k.isNotBlank() && v.isNotBlank()) headersMap[normalizeLiveHeaderName(k)] = v
+                    putCleanHeader(k, hObj.optString(k))
                 }
             }
         }
@@ -4736,7 +4819,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (eq > 0) {
                     val k = runCatching { Uri.decode(pair.substring(0, eq)).trim() }.getOrDefault(pair.substring(0, eq).trim())
                     val v = runCatching { Uri.decode(pair.substring(eq + 1)).trim() }.getOrDefault(pair.substring(eq + 1).trim())
-                    if (k.isNotBlank() && v.isNotBlank()) headersMap[normalizeLiveHeaderName(k)] = v
+                    putCleanHeader(k, v)
                 }
             }
         }
@@ -5023,8 +5106,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         sourceSlug: String,
         playlistName: String,
         filterRegex: Regex? = null,
-        maxChannels: Int = 160,
-        fallbackLangHint: String = "Hindi / English"
+        maxChannels: Int = 600,
+        fallbackLangHint: String = "Hindi / English",
+        deduplicateByName: Boolean = true
     ): List<LiveChannel> {
         if (body.isBlank() || !body.contains("#EXTINF", ignoreCase = true)) return emptyList()
         val lines = body.lineSequence().iterator()
@@ -5032,6 +5116,63 @@ class AvoRepository(private val prefs: AppPreferences) {
         val seenNames = hashSetOf<String>()
         var pendingExtInf: String? = null
         val pendingHeaders = linkedMapOf<String, String>()
+        var pendingLicenseType = ""
+        var pendingLicenseUrl: String? = null
+        val pendingClearKeys = linkedMapOf<String, String>()
+        var pendingManifestType = ""
+
+        fun resetPendingProps() {
+            pendingHeaders.clear()
+            pendingLicenseType = ""
+            pendingLicenseUrl = null
+            pendingClearKeys.clear()
+            pendingManifestType = ""
+        }
+
+        fun ingestClearKeySpec(rawSpec: String) {
+            val trimmed = rawSpec.trim()
+            if (trimmed.isBlank()) return
+            if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                val (cleanLic, licHdrs) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(trimmed)
+                if (cleanLic.isNotBlank()) pendingLicenseUrl = cleanLic
+                licHdrs.forEach { (hk, hv) -> pendingHeaders.putIfAbsent(hk, hv) }
+                return
+            }
+            if (trimmed.startsWith("{")) {
+                runCatching {
+                    val j = JSONObject(trimmed)
+                    val keysArr = j.optJSONArray("keys")
+                    if (keysArr != null) {
+                        for (ki in 0 until keysArr.length()) {
+                            val ko = keysArr.optJSONObject(ki) ?: continue
+                            val kid = ko.optString("kid").ifBlank { ko.optString("keyId") }.trim()
+                            val kVal = ko.optString("k").ifBlank { ko.optString("key") }.trim()
+                            if (kid.isNotBlank() && kVal.isNotBlank()) pendingClearKeys[kid] = kVal
+                        }
+                    } else {
+                        val it = j.keys()
+                        while (it.hasNext()) {
+                            val k = it.next()
+                            val v = j.optString(k).trim()
+                            if (k.isNotBlank() && v.isNotBlank() && !k.equals("type", true)) {
+                                pendingClearKeys[k.removePrefix("0x").removePrefix("0X")] = v.removePrefix("0x").removePrefix("0X")
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            trimmed.split(Regex("[,;&]")).forEach { part ->
+                val splitIdx = if (part.contains(':')) part.indexOf(':') else part.indexOf('=')
+                if (splitIdx > 0) {
+                    val kid = part.substring(0, splitIdx).trim().removePrefix("0x").removePrefix("0X")
+                    val key = part.substring(splitIdx + 1).trim().removePrefix("0x").removePrefix("0X")
+                    if (kid.isNotBlank() && key.isNotBlank()) {
+                        pendingClearKeys[kid] = key
+                    }
+                }
+            }
+        }
 
         while (lines.hasNext() && out.size < maxChannels) {
             val rawLine = lines.next().trim()
@@ -5039,20 +5180,73 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (rawLine.startsWith("#EXTM3U", ignoreCase = true)) continue
             if (rawLine.startsWith("#EXTINF", ignoreCase = true)) {
                 pendingExtInf = rawLine
-                pendingHeaders.clear()
+                resetPendingProps()
                 extractM3uAttr(rawLine, "http-user-agent").takeIf { it.isNotBlank() }?.let { pendingHeaders["User-Agent"] = it }
                 extractM3uAttr(rawLine, "http-referrer").takeIf { it.isNotBlank() }?.let { pendingHeaders["Referer"] = it }
+                extractM3uAttr(rawLine, "http-origin").takeIf { it.isNotBlank() }?.let { pendingHeaders["Origin"] = it }
                 continue
             }
             if (rawLine.startsWith("#EXTVLCOPT:", ignoreCase = true)) {
                 val opt = rawLine.substringAfter(":").trim()
-                when {
-                    opt.startsWith("http-user-agent=", ignoreCase = true) ->
-                        opt.substringAfter("=").trim().takeIf { it.isNotBlank() }?.let { pendingHeaders["User-Agent"] = it }
-                    opt.startsWith("http-referrer=", ignoreCase = true) ->
-                        opt.substringAfter("=").trim().takeIf { it.isNotBlank() }?.let { pendingHeaders["Referer"] = it }
-                    opt.startsWith("http-origin=", ignoreCase = true) ->
-                        opt.substringAfter("=").trim().takeIf { it.isNotBlank() }?.let { pendingHeaders["Origin"] = it }
+                val eq = opt.indexOf('=')
+                if (eq > 0) {
+                    val k = opt.substring(0, eq).trim().lowercase()
+                    val v = opt.substring(eq + 1).trim()
+                    if (v.isNotBlank()) {
+                        when (k) {
+                            "http-user-agent" -> pendingHeaders["User-Agent"] = v
+                            "http-referrer", "http-referer" -> pendingHeaders["Referer"] = v
+                            "http-origin" -> pendingHeaders["Origin"] = v
+                            "http-cookie" -> pendingHeaders["Cookie"] = v
+                        }
+                    }
+                }
+                continue
+            }
+            if (rawLine.startsWith("#EXTHTTP:", ignoreCase = true)) {
+                val jsonPart = rawLine.substringAfter(":").trim()
+                if (jsonPart.startsWith("{")) {
+                    runCatching {
+                        val obj = JSONObject(jsonPart)
+                        val it = obj.keys()
+                        while (it.hasNext()) {
+                            val k = it.next()
+                            val v = obj.optString(k).trim()
+                            if (k.isNotBlank() && v.isNotBlank()) {
+                                pendingHeaders[normalizeLiveHeaderName(k)] = v
+                            }
+                        }
+                    }
+                }
+                continue
+            }
+            if (rawLine.startsWith("#KODIPROP:", ignoreCase = true)) {
+                val prop = rawLine.substringAfter(":").trim()
+                val eq = prop.indexOf('=')
+                if (eq > 0) {
+                    val k = prop.substring(0, eq).trim().lowercase()
+                    val v = prop.substring(eq + 1).trim()
+                    when {
+                        k == "inputstream.adaptive.license_type" -> pendingLicenseType = v
+                        k == "inputstream.adaptive.license_key" -> ingestClearKeySpec(v)
+                        k == "inputstream.adaptive.manifest_type" -> pendingManifestType = v.lowercase()
+                        k == "inputstream.adaptive.stream_headers" && v.isNotBlank() -> {
+                            v.split('&').forEach { pair ->
+                                val peq = pair.indexOf('=')
+                                if (peq > 0) {
+                                    val hk = normalizeLiveHeaderName(
+                                        runCatching { Uri.decode(pair.substring(0, peq)).trim() }
+                                            .getOrDefault(pair.substring(0, peq).trim())
+                                    )
+                                    val hv = runCatching { Uri.decode(pair.substring(peq + 1)).trim() }
+                                        .getOrDefault(pair.substring(peq + 1).trim())
+                                    if (hk.isNotBlank() && hv.isNotBlank()) pendingHeaders[hk] = hv
+                                }
+                            }
+                        }
+                        k == "http-cookie" && v.isNotBlank() -> pendingHeaders["Cookie"] = v
+                        k == "http-user-agent" && v.isNotBlank() -> pendingHeaders["User-Agent"] = v
+                    }
                 }
                 continue
             }
@@ -5060,7 +5254,10 @@ class AvoRepository(private val prefs: AppPreferences) {
 
             val extInf = pendingExtInf
             pendingExtInf = null
-            if (extInf == null) continue
+            if (extInf == null) {
+                resetPendingProps()
+                continue
+            }
 
             // Extract channel title after last comma outside quotes
             var inQuotes = false
@@ -5080,7 +5277,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 rawName.replace(Regex("\\s*[ⓎⒼ]+\\s*$"), "").trim()
             )
             if (filterRegex != null && !filterRegex.containsMatchIn("$cleanedTitle $extInf")) {
-                pendingHeaders.clear()
+                resetPendingProps()
                 continue
             }
 
@@ -5097,26 +5294,45 @@ class AvoRepository(private val prefs: AppPreferences) {
                 putAll(pendingHeaders)
                 putAll(pipeHdrs)
             }
-            pendingHeaders.clear()
+            val licTypeLower = pendingLicenseType.lowercase()
+            val hasClearKeyHint = licTypeLower.contains("clearkey") ||
+                pendingClearKeys.isNotEmpty() ||
+                (!pendingLicenseUrl.isNullOrBlank() && !Regex("widevine|playready|fairplay", RegexOption.IGNORE_CASE).containsMatchIn(licTypeLower))
+            val drmCfg = if (hasClearKeyHint && (pendingClearKeys.isNotEmpty() || !pendingLicenseUrl.isNullOrBlank())) {
+                LiveDrmConfig(
+                    type = "clearKey",
+                    clearKeys = LinkedHashMap(pendingClearKeys),
+                    licenseUrl = pendingLicenseUrl
+                )
+            } else null
+            val hintFormat = when {
+                pendingManifestType == "mpd" || pendingManifestType == "dash" -> "dash"
+                pendingManifestType == "hls" -> "hls"
+                else -> ""
+            }
+            resetPendingProps()
 
-            if (isUnplayableLiveUrl(rawLine, cleanedTitle, groupAttr, null, null)) continue
+            if (isUnplayableLiveUrl(rawLine, cleanedTitle, groupAttr, drmCfg, null)) continue
             val variants = buildLiveFeedVariants(
                 rawUrl = rawLine,
                 headers = combinedHdrs,
-                notWebReady = isRemuxNeededForLive(rawLine, null, null),
-                drm = null
+                notWebReady = isRemuxNeededForLive(rawLine, null, drmCfg),
+                drm = drmCfg
             )
             if (variants.isEmpty()) continue
-            val dedupKey = "${cleanLiveChannelMirrorKey(cleanedTitle)}|${groupAttr.lowercase()}"
-            if (filterRegex != null && !seenNames.add(cleanLiveChannelMirrorKey(cleanedTitle))) {
-                continue
-            } else if (!seenNames.add(dedupKey)) {
-                continue
+            if (deduplicateByName) {
+                val dedupKey = "${cleanLiveChannelMirrorKey(cleanedTitle)}|${groupAttr.lowercase()}"
+                if (filterRegex != null && !seenNames.add(cleanLiveChannelMirrorKey(cleanedTitle))) {
+                    continue
+                } else if (!seenNames.add(dedupKey)) {
+                    continue
+                }
             }
 
             val detectedLang = detectLiveFeedLanguage(tvgLang, cleanedTitle, groupAttr, playlistName)
                 .ifBlank { fallbackLangHint }
             val primary = variants.first()
+            val primaryFmt = primary.format.ifBlank { hintFormat }
             val rest = variants.drop(1).take(6)
             out.add(
                 LiveChannel(
@@ -5128,16 +5344,45 @@ class AvoRepository(private val prefs: AppPreferences) {
                     headers = primary.headers,
                     playlistName = playlistName,
                     fallbackUrls = rest.map { it.url },
-                    format = primary.format,
-                    drm = null,
+                    format = primaryFmt,
+                    drm = primary.drm,
                     fallbackHeaders = rest.map { it.headers },
-                    fallbackFormats = rest.map { it.format },
+                    fallbackFormats = rest.map { it.format.ifBlank { hintFormat } },
                     fallbackDrms = rest.map { it.drm },
                     language = detectedLang
                 )
             )
         }
         return out
+    }
+
+    private suspend fun fetchCricfyDirectM3uChannels(m3uUrl: String, playlistLabel: String = "CricFy"): List<LiveChannel> {
+        val cleanUrl = m3uUrl.trim()
+        if (!cleanUrl.startsWith("http", true)) return emptyList()
+        val now = System.currentTimeMillis()
+        sharedCricfyM3uCache[cleanUrl]?.let { (cachedAt, cachedList) ->
+            if (now - cachedAt < 5 * 60 * 1000L && cachedList.isNotEmpty()) {
+                return cachedList
+            }
+        }
+        val body = getTextWithStatus(
+            cleanUrl,
+            timeoutReadSec = 8,
+            extraHeaders = mapOf("User-Agent" to PlayerPlaybackNetworking.CRICFY_M3U_USER_AGENT)
+        ).body?.takeIf { it.contains("#EXTINF", ignoreCase = true) } ?: return emptyList()
+        val parsed = parseM3uIptvPlaylist(
+            body = body,
+            sourceSlug = "cricfy-m3u-${cleanUrl.hashCode()}",
+            playlistName = playlistLabel,
+            filterRegex = null,
+            maxChannels = 800,
+            fallbackLangHint = "",
+            deduplicateByName = false
+        )
+        if (parsed.isNotEmpty()) {
+            sharedCricfyM3uCache[cleanUrl] = now to parsed
+        }
+        return parsed
     }
 
     private suspend fun fetchAndParseM3uPlaylist(
@@ -5331,18 +5576,15 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        // CricFy is the sole Live TV provider (PlayFy, FanCode external feeds, IPTV-Org, and all other legacy providers removed).
         val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
-        val deadEmptyGenres = setOf(
-            "sports", "india", "news", "kolkata", "discovery", "pakistan",
-            "bangla", "kids", "musics", "tata play", "tataplay bd",
-            "jio ind", "voot ind", "tapmad pk", "jadoo", "prime x sonyliv",
-            "bigboss 24 x 7", "jiotv+ s2", "movies", "jio bd", "world sport",
-            "lgtv ind", "sony bd", "dark tv", "zee5 live", "bdix tv"
-        )
+        val nowMs = System.currentTimeMillis()
+        if (forceRefresh) {
+            cricfyEmptyGenreUntilMs.clear()
+            sharedCricfyM3uCache.clear()
+        }
         val preferredOrder = listOf(
             "FANCODE IND", "SONYLIV", "ICC TV", "TAPMAD LIVE", "PRIME LIVE",
-            "SKY SPORTS", "FREE SPORTS", "CRICHD", "JIOTV+", "JIOHOTSTAR",
+            "SKY SPORTS", "FREE SPORTS", "CRICHD", "SONY BD", "JIOTV+", "JIOHOTSTAR",
             "WAVES OTT", "SONY IN", "HOTSTAR", "JIO CINEMA IND", "SUN NXT",
             "SUN NXT 2", "SUN DIRECT", "DISH TV", "INDIA TV", "INDIA TV 2",
             "TOFFEE BD", "AYNA", "AYNA 2", "VOOT BD", "SAMSUNG TV",
@@ -5366,7 +5608,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 val opts = ex.optJSONArray("options") ?: continue
                                 for (gIdx in 0 until opts.length()) {
                                     val g = opts.optString(gIdx).trim()
-                                    if (g.isNotBlank() && g.lowercase() !in deadEmptyGenres) {
+                                    val coolUntil = cricfyEmptyGenreUntilMs[g.lowercase()] ?: 0L
+                                    if (g.isNotBlank() && (forceRefresh || nowMs >= coolUntil)) {
                                         discoveredGenres.add(g)
                                     }
                                 }
@@ -5397,16 +5640,22 @@ class AvoRepository(private val prefs: AppPreferences) {
         suspend fun fetchCricfyGenre(genreLabel: String): List<LiveChannel> {
             val encodedGenre = encode(genreLabel).replace("+", "%20")
             val catUrl = "$cricfyBase/catalog/tv/cricfy_catalog/genre=$encodedGenre.json"
-            val body = getText(catUrl, 6) ?: return emptyList()
+            val body = getText(catUrl, 5) ?: return emptyList()
             return try {
                 val metas = JSONObject(body).optJSONArray("metas")
-                parseStremioLiveMetas(metas, cricfyBase, genreLabel)
+                val parsed = parseStremioLiveMetas(metas, cricfyBase, genreLabel)
+                if (parsed.isEmpty()) {
+                    cricfyEmptyGenreUntilMs[genreLabel.lowercase()] = System.currentTimeMillis() + 30 * 60 * 1000L
+                } else {
+                    cricfyEmptyGenreUntilMs.remove(genreLabel.lowercase())
+                }
+                parsed
             } catch (_: Exception) {
                 emptyList()
             }
         }
 
-        val sem = Semaphore(6)
+        val sem = Semaphore(10)
         val allChannels = orderedGenres.map { genre ->
             async {
                 sem.withPermit {
@@ -5495,10 +5744,10 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         if (grouped.isNotEmpty()) {
             sharedLiveChannelsCache = System.currentTimeMillis() to grouped
-            // Persist compact CricFy snapshot for instant warm startup
+            // Persist compact CricFy snapshot for instant warm startup (preserving ClearKey DRM & fallback headers)
             runCatching {
                 val arr = JSONArray()
-                grouped.take(800).forEach { ch ->
+                grouped.take(1000).forEach { ch ->
                     arr.put(
                         JSONObject().apply {
                             put("id", ch.id)
@@ -5510,8 +5759,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                             put("format", ch.format)
                             put("language", ch.language)
                             if (ch.headers.isNotEmpty()) put("headers", JSONObject(ch.headers))
+                            encodeLiveDrmJson(ch.drm)?.let { put("drm", it) }
                             if (ch.fallbackUrls.isNotEmpty()) put("fallbackUrls", JSONArray(ch.fallbackUrls))
                             if (ch.fallbackFormats.isNotEmpty()) put("fallbackFormats", JSONArray(ch.fallbackFormats))
+                            if (ch.fallbackHeaders.isNotEmpty()) {
+                                put("fallbackHeaders", JSONArray(ch.fallbackHeaders.map { hm -> JSONObject(hm) }))
+                            }
+                            if (ch.fallbackDrms.any { it != null }) {
+                                put(
+                                    "fallbackDrms",
+                                    JSONArray().apply {
+                                        ch.fallbackDrms.forEach { d -> put(encodeLiveDrmJson(d) ?: JSONObject.NULL) }
+                                    }
+                                )
+                            }
                         }
                     )
                 }
@@ -5695,7 +5956,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private suspend fun fetchCricFyLiveEventsFallback(nowMs: Long): List<LiveEventItem> = coroutineScope {
         val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
-        val genres = listOf("FANCODE IND", "SONYLIV", "ICC TV", "PRIME LIVE", "TAPMAD LIVE", "SKY SPORTS", "FREE SPORTS")
+        val genres = listOf("FANCODE IND", "SONYLIV", "ICC TV", "PRIME LIVE", "TAPMAD LIVE", "SKY SPORTS", "FREE SPORTS", "CRICHD", "SONY BD")
         genres.map { genre ->
             async {
                 val enc = encode(genre).replace("+", "%20")
@@ -6127,14 +6388,40 @@ class AvoRepository(private val prefs: AppPreferences) {
         return sorted
     }
 
-    suspend fun resolveLiveStreams(metaId: String): List<LiveChannel> {
+    private fun decodeCricfyMetaParts(stremioId: String): Pair<String, String>? {
+        if (!stremioId.startsWith("cricfy_", ignoreCase = true)) return null
+        val rest = stremioId.removePrefix("cricfy_")
+        val sepIdx = rest.indexOf('_')
+        if (sepIdx <= 0) return null
+        val b64M3u = rest.substring(0, sepIdx)
+        val b64Name = rest.substring(sepIdx + 1)
+        fun decodeB64Flexible(raw: String): String? {
+            if (raw.isBlank()) return ""
+            return runCatching {
+                val padded = when (raw.length % 4) {
+                    2 -> "$raw=="
+                    3 -> "$raw="
+                    else -> raw
+                }
+                String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrNull() ?: runCatching {
+                String(Base64.decode(raw, Base64.URL_SAFE or Base64.NO_PADDING), Charsets.UTF_8)
+            }.getOrNull()
+        }
+        val m3uUrl = decodeB64Flexible(b64M3u)?.trim().orEmpty()
+        if (!m3uUrl.startsWith("http", true)) return null
+        val chanName = decodeB64Flexible(b64Name)?.trim().orEmpty()
+        return m3uUrl to chanName
+    }
+
+    suspend fun resolveLiveStreams(metaId: String): List<LiveChannel> = coroutineScope {
         if (metaId.startsWith("stremio-lazy://yt|", ignoreCase = true)) {
             val rawPayload = metaId.removePrefix("stremio-lazy://yt|").trim()
             val videoId = rawPayload.substringBefore('&').substringBefore('?').trim()
             val prefQuality = Regex("(?:^|[?&])q=([^&]+)").find(rawPayload)?.groupValues?.getOrNull(1).orEmpty().ifBlank { "1080p" }
-            val resolved = YouTubePlayerExtractor.resolveDirectVideo(videoId, prefQuality) ?: return emptyList()
+            val resolved = YouTubePlayerExtractor.resolveDirectVideo(videoId, prefQuality) ?: return@coroutineScope emptyList()
             val fmt = if (resolved.mimeType.contains("mpegurl", true) || resolved.url.contains("hls_playlist", true) || resolved.url.contains(".m3u8", true)) "hls" else "mp4"
-            return listOf(
+            return@coroutineScope listOf(
                 LiveChannel(
                     id = metaId,
                     name = "YouTube Video",
@@ -6149,74 +6436,117 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (metaId.startsWith("stremio-lazy://", ignoreCase = true)) {
             val payload = metaId.removePrefix("stremio-lazy://")
             val pipeIdx = payload.indexOf('|')
-            if (pipeIdx <= 0) return emptyList()
+            if (pipeIdx <= 0) return@coroutineScope emptyList()
             val encodedBase = payload.substring(0, pipeIdx)
             val stremioId = payload.substring(pipeIdx + 1)
             val addonBase = try {
                 String(Base64.decode(encodedBase, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
                     .trimEnd('/')
             } catch (_: Exception) {
-                return emptyList()
+                return@coroutineScope emptyList()
             }
             val encodedId = encode(stremioId).replace("+", "%20")
             val directEndpoint = "$addonBase/stream/tv/$encodedId.json"
-            val body = getText(directEndpoint, 8) ?: return emptyList()
+            val cricfyDecoded = decodeCricfyMetaParts(stremioId)
 
-            return try {
-                val streams = JSONObject(body).optJSONArray("streams") ?: return emptyList()
-                val parsed = buildList {
-                    for (i in 0 until streams.length()) {
-                        val st = streams.optJSONObject(i) ?: continue
-                        val rawUrl = st.optString("url").trim()
-                        val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Server ${i + 1}" }
-                        val stLangRaw = st.optString("language")
-                            .ifBlank { st.optString("lang") }
-                            .ifBlank { st.optString("audioLanguage") }
-                        val stLang = detectLiveFeedLanguage(stLangRaw, stName, st.optString("name"), st.optString("description"))
-                        val drmCfg = parseLiveDrmConfig(st, rawUrl)
-                        if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
-                        val hdrs = parseBehaviorHeaders(st, rawUrl)
-                        val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
-                        val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
-                        if (variants.isNotEmpty()) {
-                            val firstVar = variants.first()
-                            val rest = variants.drop(1)
-                            add(
-                                LiveChannel(
-                                    id = "$metaId-$i",
-                                    name = stName,
-                                    group = st.optString("name").ifBlank { "Live Feed" },
-                                    streamUrl = firstVar.url,
-                                    headers = firstVar.headers,
-                                    playlistName = st.optString("name").ifBlank { "CricFy" },
-                                    fallbackUrls = rest.map { it.url },
-                                    format = firstVar.format,
-                                    drm = firstVar.drm,
-                                    fallbackHeaders = rest.map { it.headers },
-                                    fallbackFormats = rest.map { it.format },
-                                    fallbackDrms = rest.map { it.drm },
-                                    language = stLang
-                                )
-                            )
+            val addonDeferred = async {
+                getText(directEndpoint, 8)
+                    ?: getText("$addonBase/meta/tv/$encodedId.json", 6)
+            }
+            val directM3uDeferred = async {
+                val decoded = cricfyDecoded ?: return@async emptyList<LiveChannel>()
+                val m3uChannels = fetchCricfyDirectM3uChannels(decoded.first, "CricFy")
+                if (m3uChannels.isEmpty()) return@async emptyList<LiveChannel>()
+                val rawTarget = decoded.second
+                val cleanTarget = cleanStremioLiveTitle(rawTarget)
+                val targetKey = cleanLiveChannelMirrorKey(cleanTarget)
+                m3uChannels.filter { ch ->
+                    ch.name.equals(rawTarget, ignoreCase = true) ||
+                        ch.name.equals(cleanTarget, ignoreCase = true) ||
+                        (targetKey.isNotBlank() && cleanLiveChannelMirrorKey(ch.name) == targetKey)
+                }
+            }
+
+            val body = addonDeferred.await()
+            val directMatches = directM3uDeferred.await()
+
+            val addonParsed = if (!body.isNullOrBlank()) {
+                try {
+                    val root = JSONObject(body)
+                    val streams = root.optJSONArray("streams")
+                        ?: root.optJSONObject("meta")?.optJSONArray("streams")
+                    if (streams != null) {
+                        buildList {
+                            for (i in 0 until streams.length()) {
+                                val st = streams.optJSONObject(i) ?: continue
+                                val rawUrl = st.optString("url").trim()
+                                val stName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { "Server ${i + 1}" }
+                                val stLangRaw = st.optString("language")
+                                    .ifBlank { st.optString("lang") }
+                                    .ifBlank { st.optString("audioLanguage") }
+                                val stLang = detectLiveFeedLanguage(stLangRaw, stName, st.optString("name"), st.optString("description"))
+                                val drmCfg = parseLiveDrmConfig(st, rawUrl)
+                                if (isUnplayableLiveUrl(rawUrl, stName, "", drmCfg, st)) continue
+                                val hdrs = parseBehaviorHeaders(st, rawUrl)
+                                val remux = isRemuxNeededForLive(rawUrl, st, drmCfg)
+                                val variants = buildLiveFeedVariants(rawUrl, hdrs, remux, drmCfg)
+                                if (variants.isNotEmpty()) {
+                                    val firstVar = variants.first()
+                                    val rest = variants.drop(1)
+                                    add(
+                                        LiveChannel(
+                                            id = "$metaId-$i",
+                                            name = cleanStremioLiveTitle(stName),
+                                            group = st.optString("name").ifBlank { "Live Feed" },
+                                            streamUrl = firstVar.url,
+                                            headers = firstVar.headers,
+                                            playlistName = st.optString("name").ifBlank { "CricFy" },
+                                            fallbackUrls = rest.map { it.url },
+                                            format = firstVar.format,
+                                            drm = firstVar.drm,
+                                            fallbackHeaders = rest.map { it.headers },
+                                            fallbackFormats = rest.map { it.format },
+                                            fallbackDrms = rest.map { it.drm },
+                                            language = stLang
+                                        )
+                                    )
+                                }
+                            }
                         }
+                    } else emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } else emptyList()
+
+            // Prefer untruncated direct M3U feeds when they provide ClearKey DRM or fuller headers over truncated Vercel streams
+            val merged = buildList {
+                val seenStreamUrls = hashSetOf<String>()
+                directMatches.forEach { d ->
+                    if (seenStreamUrls.add(d.streamUrl)) add(d)
+                }
+                addonParsed.forEach { a ->
+                    val alreadyCovered = !seenStreamUrls.add(a.streamUrl)
+                    if (!alreadyCovered) {
+                        // Drop broken Vercel DASH copy that lost its ClearKey licenseUrl when direct M3U matched
+                        val lostDrm = directMatches.any { it.drm != null } && a.drm == null && a.format.equals("dash", true)
+                        if (!lostDrm) add(a)
                     }
                 }
-                parsed.sortedBy { ch ->
-                    val u = ch.streamUrl.lowercase()
-                    when {
-                        u.startsWith("https://") && u.contains(".m3u8") -> 0
-                        u.startsWith("https://") && u.contains(".mpd") -> 1
-                        u.startsWith("https://") -> 2
-                        Regex("^http://\\d+\\.\\d+\\.\\d+\\.\\d+").containsMatchIn(u) -> 4
-                        else -> 3
-                    }
+            }
+            return@coroutineScope merged.sortedBy { ch ->
+                val u = ch.streamUrl.lowercase()
+                when {
+                    u.startsWith("https://") && u.contains(".m3u8") -> 0
+                    u.startsWith("https://") && u.contains(".mpd") -> 1
+                    u.startsWith("https://") -> 2
+                    Regex("^http://\\d+\\.\\d+\\.\\d+\\.\\d+").containsMatchIn(u) -> 4
+                    else -> 3
                 }
-            } catch (_: Exception) {
-                emptyList()
             }
         } else {
             // Legacy non-CricFy PlayFy event IDs are no longer used; only CricFy stremio-lazy:// streams are resolved.
-            return emptyList()
+            return@coroutineScope emptyList()
         }
     }
 

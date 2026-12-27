@@ -129,8 +129,8 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
         val clean = source.url.trim()
         val isP2P = source.isP2P ||
             clean.startsWith("inbuilt-torrent://", true) ||
-            clean.contains("/api/torrent/stream", true) ||
-            clean.contains("infoHash=", true)
+            clean.startsWith("magnet:", true) ||
+            clean.contains("/api/torrent/stream", true)
         if (!isP2P && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
     }.take(8).toSet()
 
@@ -178,11 +178,12 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                                 }
                             }
                             if (!response.isSuccessful && response.code != 206) {
+                                val definitivelyDead = response.code in listOf(404, 410, 451)
                                 return@withContext source.copy(
                                     pingMs = headerTimeMs,
                                     connectMs = connectMs,
                                     responseMs = headerTimeMs,
-                                    isReachable = false
+                                    isReachable = if (definitivelyDead) false else null
                                 )
                             }
                             val ct = response.header("Content-Type").orEmpty().lowercase()
@@ -229,7 +230,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                             )
                         }
                     } catch (_: Exception) {
-                        source.copy(isReachable = false)
+                        source.copy(isReachable = null)
                     }
                 }
             }
@@ -278,7 +279,7 @@ private fun parseSizeGb(sizeLabel: String?): Double? {
 }
 
 private fun isDirectMp4Source(source: StreamSource): Boolean {
-    val p2p = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true) || source.url.contains("infoHash=", true)
+    val p2p = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.startsWith("magnet:", true) || source.url.contains("/api/torrent/stream", true)
     if (p2p || source.url.startsWith("stremio-lazy://", true)) return false
     val lowUrl = source.url.lowercase()
     val fmt = source.format.lowercase()
@@ -365,8 +366,8 @@ private fun scoreServerChoice(
 private fun isP2pSource(source: StreamSource): Boolean =
     source.isP2P ||
         source.url.startsWith("inbuilt-torrent://", ignoreCase = true) ||
-        source.url.contains("/api/torrent/stream", ignoreCase = true) ||
-        source.url.contains("infoHash=", ignoreCase = true)
+        source.url.startsWith("magnet:", ignoreCase = true) ||
+        source.url.contains("/api/torrent/stream", ignoreCase = true)
 
 private fun autoplayTier(source: StreamSource): Int {
     val p2p = isP2pSource(source)
@@ -576,7 +577,7 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 140L,
-    initialSourceTimeoutMs: Long = 10_500L
+    initialSourceTimeoutMs: Long = 6_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -637,9 +638,9 @@ private suspend fun probeTopAutoplayCandidates(
     isMovieTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(2_500, TimeUnit.MILLISECONDS)
-        .readTimeout(2_500, TimeUnit.MILLISECONDS)
-        .callTimeout(3_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(2_000, TimeUnit.MILLISECONDS)
+        .readTimeout(2_000, TimeUnit.MILLISECONDS)
+        .callTimeout(2_600, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -706,16 +707,20 @@ private suspend fun probeTopAutoplayCandidates(
                                 responseMs = elapsedMs,
                                 isReachable = true
                             )
+                        res.code in listOf(401, 403, 429) && !isHtmlOrJson ->
+                            src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = null)
                         res.code in listOf(401, 403, 405, 416, 501) && isHtmlOrJson ->
                             src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = false)
                         res.code in listOf(405, 416, 501) ->
                             src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = true)
-                        else ->
+                        res.code in listOf(404, 410, 451) ->
                             src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = false)
+                        else ->
+                            src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = null)
                     }
                 }
             } catch (_: Exception) {
-                src.copy(isReachable = false)
+                src.copy(isReachable = null)
             }
             completed[idx] = updated
             // Fast-winner exit: exit immediately as soon as any fast direct non-MKV candidate responds reachable (no waiting on stalled #0 or slow Hindi mirrors!)
@@ -734,7 +739,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(3_200L) {
+    withTimeoutOrNull(2_600L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -748,12 +753,13 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 10_500L
+    initialSourceTimeoutMs: Long = 6_500L
 ): AutoplayStreamSelection? = coroutineScope {
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val probeCache = ConcurrentHashMap<String, StreamSource>()
     val probeInFlight = ConcurrentHashMap.newKeySet<String>()
     val winnerSignal = CompletableDeferred<StreamSource>()
+    val firstDirectSeen = CompletableDeferred<Unit>()
     val discoveryDone = CompletableDeferred<Unit>()
     val probeJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
     val isMovie = target.item.mediaType == MediaType.MOVIE
@@ -798,6 +804,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
                         !probeCache.containsKey(key) && probeInFlight.add(key)
                     }
                 if (unprobedDirect.isNotEmpty()) {
+                    firstDirectSeen.complete(Unit)
                     val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = "Auto")
                     val diverseBatch = buildList {
                         val seenProviders = HashSet<String>()
@@ -853,9 +860,18 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val watcherB = launch {
                 discoveryDone.await()
                 val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
-                withTimeoutOrNull(1_800L) {
+                withTimeoutOrNull(1_200L) {
                     snapshotJobs.forEach { it.join() }
                 }
+                if (!winnerSignal.isCompleted) {
+                    raceResult.complete(null)
+                }
+            }
+            val watcherC = launch {
+                firstDirectSeen.await()
+                // Give parallel direct probes up to 2.0s to find a verified 200/206 winner;
+                // otherwise return immediately with the best direct stream instead of stalling behind deep/P2P waves.
+                kotlinx.coroutines.delay(2_000L)
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
                 }
@@ -865,6 +881,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             } finally {
                 watcherA.cancel()
                 watcherB.cancel()
+                watcherC.cancel()
             }
         }
     } finally {

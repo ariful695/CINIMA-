@@ -63,10 +63,10 @@ class InbuiltNuvioJsEngine(
 
     private val httpClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(6, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(3_500, TimeUnit.MILLISECONDS)
+            .readTimeout(4_500, TimeUnit.MILLISECONDS)
+            .writeTimeout(3_500, TimeUnit.MILLISECONDS)
+            .callTimeout(5_500, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -76,15 +76,16 @@ class InbuiltNuvioJsEngine(
 
     // Dedicated bounded thread pool so QuickJS VMs never starve Dispatchers.Default / UI / ExoPlayer
     private val jsThreadSeq = AtomicInteger(1)
-    private val jsDispatcher = Executors.newFixedThreadPool(5) { r ->
+    private val jsDispatcher = Executors.newFixedThreadPool(6) { r ->
         Thread(r, "InbuiltQuickJS-${jsThreadSeq.getAndIncrement()}").apply {
             isDaemon = true
             priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
         }
     }.asCoroutineDispatcher()
 
-    // Shared global concurrency gate across all waves (Wave 0B / 1A / 1B / 2)
-    private val globalRunGate = Semaphore(6)
+    // Separate fast-lane gate from deep-lane gate so slow deep scrapers NEVER starve instant/fast direct streams
+    private val fastRunGate = Semaphore(5)
+    private val deepRunGate = Semaphore(2)
     private val globalManifestGate = Semaphore(6)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
@@ -158,7 +159,7 @@ class InbuiltNuvioJsEngine(
             }
             try {
                 val parsed = globalManifestGate.withPermit {
-                    val body = httpGetText(cleanUrl, timeoutSec = 6) ?: return@withPermit null
+                    val body = httpGetText(cleanUrl, timeoutSec = 4) ?: return@withPermit null
                     parseManifestJson(cleanUrl, body)
                 }
                 if (parsed != null) {
@@ -194,7 +195,7 @@ class InbuiltNuvioJsEngine(
         val uniqueManifests = manifestUrls.map { it.trim() }.filter { it.startsWith("http", true) }.distinct()
         val manifests = uniqueManifests.map { url ->
             async(Dispatchers.IO) {
-                withTimeoutOrNull(if (lane == "instant") 3_500L else 6_000L) {
+                withTimeoutOrNull(if (lane == "instant") 2_800L else 4_500L) {
                     fetchManifest(url)
                 }
             }
@@ -240,12 +241,12 @@ class InbuiltNuvioJsEngine(
         }
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 16
-            isAnime && lane == "fast" -> 28
-            isAnime -> 36
-            lane == "instant" -> 14
-            lane == "fast" -> 24
-            else -> 32
+            isAnime && lane == "instant" -> 12
+            isAnime && lane == "fast" -> 18
+            isAnime -> 20
+            lane == "instant" -> 10
+            lane == "fast" -> 16
+            else -> 18
         }
         val toRun = ordered.take(maxBatch)
         if (toRun.isEmpty()) {
@@ -253,10 +254,11 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 4_000L
-            "fast" -> 5_500L
-            else -> 7_500L
+            "instant" -> 3_200L
+            "fast" -> 4_500L
+            else -> 5_500L
         }
+        val laneGate = if (lane == "deep") deepRunGate else fastRunGate
         val collectedSources = mutableListOf<StreamSource>()
         val collectedSubs = mutableListOf<SubtitleTrack>()
         val seenUrls = hashSetOf<String>()
@@ -265,7 +267,7 @@ class InbuiltNuvioJsEngine(
 
         val jobs = toRun.map { scraper ->
             async(Dispatchers.IO) {
-                globalRunGate.withPermit {
+                laneGate.withPermit {
                     val res = runSingleScraper(
                         scraper = scraper,
                         tmdbId = tmdbId,

@@ -50,6 +50,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -99,8 +100,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -570,13 +573,9 @@ fun ShimmerBox(
 fun CarouselRowHeader(
     title: String,
     subtitle: String? = null,
+    onHeaderClick: (() -> Unit)? = null,
     rightAction: (@Composable () -> Unit)? = null
 ) {
-    val accent = LocalAccentColor.current
-    val context = LocalContext.current
-    val headerStyle = remember(context) {
-        AppPreferences(context).getSettingString("section_label_style", "accent_bar")
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -584,90 +583,46 @@ fun CarouselRowHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            when (headerStyle) {
-                "eyebrow" -> {
-                    Text(
-                        text = (subtitle ?: "CURATED").uppercase(),
-                        color = accent,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.6.sp
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp
-                    )
-                }
-                "rule_line" -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = title,
-                            color = Color.White,
-                            fontSize = 18.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.3).sp
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(1.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(accent.copy(alpha = 0.65f), Color.White.copy(alpha = 0.14f), Color.Transparent)
-                                    )
-                                )
-                        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (onHeaderClick != null) {
+                        Modifier.clickable { onHeaderClick() }
+                    } else {
+                        Modifier
                     }
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            color = AvoColors.TextSecondary,
-                            fontSize = 11.5.sp,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                    }
-                }
-                else -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.5.dp)
-                                .height(20.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(accent, accent.copy(alpha = 0.55f))
-                                    )
-                                )
-                        )
-                        Text(
-                            text = title,
-                            color = Color.White,
-                            fontSize = 18.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.3).sp
-                        )
-                    }
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            color = AvoColors.TextSecondary,
-                            fontSize = 11.5.sp,
-                            modifier = Modifier.padding(start = 13.5.dp, top = 2.dp)
-                        )
-                    }
-                }
+                )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = AvoColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
             }
         }
         if (rightAction != null) {
@@ -799,7 +754,7 @@ fun PosterMediaCard(
     onCardClick: () -> Unit,
     onQuickPlay: () -> Unit,
     onToggleWatchlist: () -> Unit,
-    width: Dp = 142.dp
+    width: Dp = 144.dp
 ) {
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
     val scaleContext = LocalContext.current
@@ -811,18 +766,18 @@ fun PosterMediaCard(
         "balanced" -> width * 0.91f
         else -> width
     }
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(16.dp)
 
     Box(
         modifier = Modifier
             .width(effectiveWidth)
             .aspectRatio(2f / 3f)
             .then(tapMod)
-            .shadow(14.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.85f))
+            .shadow(16.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.85f))
             .clip(cardShape)
             .background(AvoColors.CardDark)
             .border(
-                1.dp,
+                0.9.dp,
                 Brush.verticalGradient(
                     listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f))
                 ),
@@ -854,6 +809,7 @@ fun PosterMediaCard(
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(12.dp)
@@ -862,15 +818,14 @@ fun PosterMediaCard(
             }
         )
 
-        // Subtle cinema edge scrim
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(54.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
                     )
                 )
         )
@@ -878,7 +833,7 @@ fun PosterMediaCard(
 }
 
 /**
- * Euthopiar-style Ranked Top-10 Poster Card with large overlapping stylized rank numerals.
+ * Apple TV Top-10 Card with clean inset top-left rank number inside a sleek rounded card.
  */
 @Composable
 fun RankedPosterMediaCard(
@@ -888,153 +843,137 @@ fun RankedPosterMediaCard(
     onCardClick: () -> Unit,
     onQuickPlay: () -> Unit,
     onToggleWatchlist: () -> Unit,
-    width: Dp = 136.dp
+    width: Dp = 148.dp
 ) {
-    val accent = LocalAccentColor.current
     val context = LocalContext.current
-    val top10Style = remember(context) {
-        AppPreferences(context).getSettingString("top10_style", "poster_tinted")
-    }
     val cardScaleMode = remember(context) {
         AppPreferences(context).getSettingString("card_scale_mode", "flagship")
     }
-    val effectivePosterWidth = when (cardScaleMode) {
+    val effectiveWidth = when (cardScaleMode) {
         "compact" -> width * 0.82f
         "balanced" -> width * 0.91f
         else -> width
     }
-    val posterHeight = effectivePosterWidth * 1.5f
-    val rankLeftGutter = if (rank >= 10) 44.dp else 30.dp
-    val totalWidth = effectivePosterWidth + rankLeftGutter
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardHeight = effectiveWidth * 1.44f
+    val cardShape = RoundedCornerShape(16.dp)
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
-    val rankText = rank.toString()
 
     Box(
         modifier = Modifier
-            .width(totalWidth)
-            .height(posterHeight)
+            .width(effectiveWidth)
+            .height(cardHeight)
             .then(tapMod)
+            .shadow(16.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.90f))
+            .clip(cardShape)
+            .background(AvoColors.CardDark)
+            .border(
+                0.9.dp,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
+                ),
+                cardShape
+            )
     ) {
-        // Poster sits slightly to the right so the monumental rank numeral overlaps the bottom-left corner cleanly
+        ResilientTmdbImage(
+            primaryPath = item.posterPath,
+            secondaryPath = item.backdropPath,
+            size = "w500",
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            shape = cardShape,
+            showShimmerWhileLoading = true,
+            modifier = Modifier.fillMaxSize(),
+            fallbackContent = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF171B2A), Color(0xFF080A10))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        )
+
+        // Subtle top-left vignette for crisp rank number contrast
         Box(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(effectivePosterWidth)
-                .fillMaxHeight()
-                .shadow(14.dp, cardShape, spotColor = Color.Black)
-                .clip(cardShape)
-                .background(AvoColors.CardDark)
-                .border(
-                    1.dp,
+                .fillMaxWidth()
+                .height(64.dp)
+                .align(Alignment.TopStart)
+                .background(
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
-                    ),
-                    cardShape
+                        listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
+                    )
                 )
-        ) {
-            ResilientTmdbImage(
-                primaryPath = item.posterPath,
-                secondaryPath = item.backdropPath,
-                size = "w500",
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                shape = cardShape,
-                showShimmerWhileLoading = true,
-                modifier = Modifier.fillMaxSize(),
-                fallbackContent = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xFF171B2A), Color(0xFF080A10))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = item.title,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+        )
+
+        // Bottom cinema legibility gradient + crisp title
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(74.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.72f),
+                            Color.Black.copy(alpha = 0.94f)
                         )
                     )
-            )
-        }
-
-        // Euthopiar Monumental Rank Numeral — unique vibrant color per rank (1..10)
-        val numeralFontSize = if (rank >= 10) 68.sp else 78.sp
-        val (topRankCol, midRankCol, botRankCol) = when (rank) {
-            1 -> Triple(Color(0xFFFFE57F), Color(0xFFF59E0B), Color(0xFF78350F)) // Imperial Gold
-            2 -> Triple(Color(0xFFFFFFFF), Color(0xFFCBD5E1), Color(0xFF475569)) // Liquid Silver
-            3 -> Triple(Color(0xFFFDBA74), Color(0xFFEA580C), Color(0xFF7C2D12)) // Rose Bronze
-            4 -> Triple(Color(0xFF67E8F9), Color(0xFF06B6D4), Color(0xFF164E63)) // Electric Cyan
-            5 -> Triple(Color(0xFF6EE7B7), Color(0xFF10B981), Color(0xFF064E3B)) // Emerald Mint
-            6 -> Triple(Color(0xFFD8B4FE), Color(0xFFA855F7), Color(0xFF4C1D95)) // Violet Orchid
-            7 -> Triple(Color(0xFFFDA4AF), Color(0xFFF43F5E), Color(0xFF881337)) // Coral Rose
-            8 -> Triple(Color(0xFF93C5FD), Color(0xFF3B82F6), Color(0xFF1E3A8A)) // Sky Azure
-            9 -> Triple(Color(0xFFBEF264), Color(0xFF84CC16), Color(0xFF365314)) // Lime Chartreuse
-            10 -> Triple(Color(0xFFF0ABFC), Color(0xFFD946EF), Color(0xFF701A75)) // Magenta Fuchsia
-            else -> Triple(Color.White, Color(0xFFCBD5E1), Color(0xFF334155))
-        }
-        val fillBrush = if (top10Style == "poster_tinted") {
-            Brush.verticalGradient(listOf(topRankCol, midRankCol, botRankCol))
-        } else {
-            Brush.verticalGradient(
-                listOf(
-                    topRankCol.copy(alpha = 0.24f),
-                    Color(0xFF080A0F).copy(alpha = 0.90f)
                 )
-            )
-        }
-        val strokeColor = if (top10Style == "poster_tinted") {
-            Color(0xFF050608).copy(alpha = 0.96f)
-        } else {
-            midRankCol.copy(alpha = 0.92f)
-        }
+        )
 
-        Box(
+        // Clean Apple TV Top-10 Rank Number in top-left corner
+        Text(
+            text = rank.toString(),
+            style = TextStyle(
+                color = Color.White.copy(alpha = 0.94f),
+                fontSize = if (rank >= 10) 24.sp else 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.8).sp,
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.75f),
+                    offset = Offset(0f, 3f),
+                    blurRadius = 10f
+                )
+            ),
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset(x = (-2).dp, y = 10.dp)
+                .align(Alignment.TopStart)
+                .padding(start = 11.dp, top = 7.dp)
                 .zIndex(2f)
-        ) {
-            Text(
-                text = rankText,
-                style = TextStyle(
-                    fontSize = numeralFontSize,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = if (rank >= 10) (-5).sp else (-2).sp,
-                    color = strokeColor,
-                    drawStyle = Stroke(width = 7f, join = StrokeJoin.Round)
-                )
-            )
-            Text(
-                text = rankText,
-                style = TextStyle(
-                    fontSize = numeralFontSize,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = if (rank >= 10) (-5).sp else (-2).sp,
-                    brush = fillBrush
-                )
-            )
-        }
+        )
+
+        Text(
+            text = item.title.uppercase(),
+            color = Color.White,
+            fontSize = 11.5.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.2.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .zIndex(2f)
+        )
     }
 }
 
@@ -1219,6 +1158,8 @@ fun LandscapeContinueCard(
 @Composable
 fun FloatingMobileTopBar(
     scrolled: Boolean,
+    title: String = "Home",
+    profileInitials: String = "",
     onLogoClick: () -> Unit,
     onSearchClick: () -> Unit,
     onProfileClick: () -> Unit
@@ -1235,8 +1176,8 @@ fun FloatingMobileTopBar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color.Black.copy(alpha = 0.78f * (1f - scrolledAlpha)),
-                        Color.Black.copy(alpha = 0.30f * (1f - scrolledAlpha)),
+                        Color.Black.copy(alpha = 0.54f * (1f - scrolledAlpha)),
+                        Color.Black.copy(alpha = 0.18f * (1f - scrolledAlpha)),
                         Color.Transparent
                     )
                 )
@@ -1248,98 +1189,67 @@ fun FloatingMobileTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .height(60.dp)
+                .height(62.dp)
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .clickable { onLogoClick() }
-                .padding(vertical = 4.dp, horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color.White.copy(alpha = 0.09f))
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.12f))
-                        ),
-                        RoundedCornerShape(11.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.avoplay_logo),
-                    contentDescription = "AVOPLAY",
-                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
-                )
-            }
-            Column {
-                Text(
-                    text = "AVOPLAY",
+            Text(
+                text = title,
+                style = TextStyle(
                     color = Color.White,
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 3.sp
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xBF0E111B))
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
-                        ),
-                        CircleShape
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        offset = Offset(0f, 2f),
+                        blurRadius = 10f
                     )
-                    .clickable { onSearchClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onLogoClick() }
+            )
 
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(
-                        Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.09f))
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xD89BB1F7),
+                                Color(0xD8768EE0)
+                            )
                         )
                     )
-                    .border(1.dp, Color.White.copy(alpha = 0.44f), CircleShape)
+                    .border(0.9.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                     .clickable { onProfileClick() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Person,
-                    contentDescription = "Profile & Settings",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (profileInitials.isNotBlank()) {
+                    Text(
+                        text = profileInitials,
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.2.sp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = "Profile & Settings",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
-        }
         }
     }
 }
@@ -1369,35 +1279,31 @@ fun FloatingBottomDock(
     uiBlurEnabled: Boolean = true,
     activeDownloadsCount: Int = 0
 ) {
-    val accent = LocalAccentColor.current
+    val appleLiquidBlue = Color(0xFF38A7FF)
     val isDocked = navbarStyle.equals("docked", ignoreCase = true)
-    val dockShape = if (isDocked) RoundedCornerShape(0.dp) else RoundedCornerShape(24.dp)
-    val dockBg = when {
-        !uiBlurEnabled -> Brush.verticalGradient(listOf(Color(0xFF0A0D16), Color(0xFF080A11)))
-        glassStyle.equals("frosted", ignoreCase = true) -> Brush.linearGradient(
-            listOf(Color(0xEB151A28), Color(0xDF0C101B), Color(0xEA090C15))
+    val pillShape = if (isDocked) RoundedCornerShape(0.dp) else RoundedCornerShape(50)
+
+    val glassFill = when {
+        !uiBlurEnabled -> Brush.verticalGradient(listOf(Color(0xF00B0D14), Color(0xF507080D)))
+        glassStyle.equals("frosted", ignoreCase = true) -> Brush.verticalGradient(
+            listOf(Color(0xD8202533), Color(0xDE131722))
         )
-        else -> Brush.linearGradient(
-            listOf(
-                Color(0xC41A2236),
-                Color(0xB80E1422),
-                Color(0xCC090D18)
-            )
+        else -> Brush.verticalGradient(
+            listOf(Color(0xBE1C202B), Color(0xCC11141C))
         )
     }
-    val dockSheenBrush = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = if (uiBlurEnabled) 0.16f else 0.06f),
-        0.38f to Color(0xFFBAE6FD).copy(alpha = if (uiBlurEnabled) 0.04f else 0.01f),
+    val glassSheen = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = if (uiBlurEnabled) 0.14f else 0.05f),
+        0.42f to Color.White.copy(alpha = 0.02f),
         1f to Color.Transparent
     )
-    // Subtle chromatic prism edge dispersion inspired by rust-glass
-    val borderBrush = Brush.linearGradient(
-        0f to Color.White.copy(alpha = if (glassStyle.equals("frosted", true)) 0.42f else 0.56f),
-        0.26f to Color(0xFF93E0FF).copy(alpha = 0.34f),
-        0.52f to Color.White.copy(alpha = 0.10f),
-        0.78f to Color(0xFFC4B5FD).copy(alpha = 0.30f),
-        1f to Color.White.copy(alpha = 0.38f)
+    val rimBorder = Brush.linearGradient(
+        0f to Color.White.copy(alpha = 0.42f),
+        0.35f to Color.White.copy(alpha = 0.16f),
+        0.70f to Color.White.copy(alpha = 0.10f),
+        1f to Color.White.copy(alpha = 0.34f)
     )
+
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
@@ -1414,111 +1320,188 @@ fun FloatingBottomDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = if (isDocked) 0.dp else 12.dp, vertical = if (isDocked) 0.dp else 10.dp)
-                .height(64.dp)
-                .shadow(
-                    elevation = if (isDocked) 10.dp else 26.dp,
-                    shape = dockShape,
-                    ambientColor = Color.Black.copy(alpha = 0.72f),
-                    spotColor = Color(0xFF1E293B).copy(alpha = 0.55f)
-                )
-                .clip(dockShape)
-                .background(dockBg)
-                .background(dockSheenBrush)
-                .border(1.dp, borderBrush, dockShape)
-                .padding(horizontal = if (isDocked) 12.dp else 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .padding(
+                    horizontal = if (isDocked) 0.dp else 12.dp,
+                    vertical = if (isDocked) 0.dp else 10.dp
+                ),
+            horizontalArrangement = Arrangement.spacedBy(if (isDocked) 0.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            DOCK_ENTRIES.forEach { entry ->
-                val isSelected = activeTab == entry.tab
-                val tapMod = rememberSpringTapModifier(
-                    onClick = { onSelectTab(entry.tab) },
-                    scaleDown = 0.90f
-                )
-                val iconScale by animateFloatAsState(
-                    targetValue = if (isSelected) 1.09f else 1f,
-                    animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
-                    label = "dockIconScale"
-                )
-                val fgColor by animateColorAsState(
-                    targetValue = if (isSelected) Color.White else AvoColors.TextSecondary,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "dockFgColor"
-                )
-                val pillBg = if (isSelected) {
-                    Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.32f),
-                        0.48f to Color(0xFFE0F2FE).copy(alpha = 0.16f),
-                        1f to Color.White.copy(alpha = 0.10f)
+            // Left/Main Liquid Glass Capsule containing existing 5 tabs stacked Icon + Label
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(62.dp)
+                    .shadow(
+                        elevation = if (isDocked) 10.dp else 24.dp,
+                        shape = pillShape,
+                        ambientColor = Color.Black.copy(alpha = 0.72f),
+                        spotColor = Color.Black.copy(alpha = 0.75f)
                     )
-                } else {
-                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                }
-
-                Row(
-                    modifier = Modifier
-                        .height(44.dp)
-                        .then(tapMod)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(pillBg)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(
-                                    0.95.dp,
-                                    Brush.linearGradient(
-                                        0f to Color.White.copy(alpha = 0.72f),
-                                        0.35f to Color(0xFFBAE6FD).copy(alpha = 0.38f),
-                                        1f to Color.White.copy(alpha = 0.20f)
-                                    ),
-                                    RoundedCornerShape(16.dp)
-                                )
-                            } else Modifier
-                        )
-                        .padding(horizontal = if (isSelected) 14.dp else 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box {
-                        Icon(
-                            imageVector = entry.icon,
-                            contentDescription = entry.label,
-                            tint = fgColor,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                }
-                        )
-                        if (entry.tab == NavTab.DOWNLOADS && activeDownloadsCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 3.dp, y = (-2).dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF38BDF8))
-                                    .border(1.dp, Color(0xFF0A0B10), CircleShape)
+                    .clip(pillShape)
+                    .background(glassFill)
+                    .background(glassSheen)
+                    .border(0.9.dp, rimBorder, pillShape)
+                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DOCK_ENTRIES.forEach { entry ->
+                    val isSelected = activeTab == entry.tab
+                    val tapMod = rememberSpringTapModifier(
+                        onClick = { onSelectTab(entry.tab) },
+                        scaleDown = 0.91f
+                    )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.07f else 1f,
+                        animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
+                        label = "dockIconScale"
+                    )
+                    val fgColor by animateColorAsState(
+                        targetValue = if (isSelected) appleLiquidBlue else Color.White.copy(alpha = 0.90f),
+                        animationSpec = tween(durationMillis = 180),
+                        label = "dockFgColor"
+                    )
+                    val innerHighlight = if (isSelected) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.11f)
                             )
-                        }
+                        )
+                    } else {
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
                     }
-                    AnimatedVisibility(
-                        visible = isSelected,
-                        enter = fadeIn(tween(180)) + scaleIn(
-                            initialScale = 0.88f,
-                            animationSpec = spring(stiffness = 400f, dampingRatio = 0.78f)
-                        ),
-                        exit = fadeOut(tween(120))
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(tapMod)
+                            .clip(RoundedCornerShape(50))
+                            .background(innerHighlight)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        0.7.dp,
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.34f),
+                                                Color.White.copy(alpha = 0.08f)
+                                            )
+                                        ),
+                                        RoundedCornerShape(50)
+                                    )
+                                } else Modifier
+                            )
+                            .padding(horizontal = 2.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Box {
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = entry.label,
+                                tint = fgColor,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            if (entry.tab == NavTab.DOWNLOADS && activeDownloadsCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .clip(CircleShape)
+                                        .background(appleLiquidBlue)
+                                        .border(1.dp, Color(0xFF0A0B10), CircleShape)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = entry.label,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            color = fgColor,
+                            fontSize = 9.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            }
+
+            // Detached Liquid Glass Search Orb (reusing existing Search icon, no extra icons added)
+            val isSearchSelected = activeTab == NavTab.SEARCH
+            val searchTap = rememberSpringTapModifier(
+                onClick = { onSelectTab(NavTab.SEARCH) },
+                scaleDown = 0.90f
+            )
+            val searchFgColor by animateColorAsState(
+                targetValue = if (isSearchSelected) appleLiquidBlue else Color.White.copy(alpha = 0.92f),
+                animationSpec = tween(durationMillis = 180),
+                label = "searchOrbFgColor"
+            )
+            val searchScale by animateFloatAsState(
+                targetValue = if (isSearchSelected) 1.07f else 1f,
+                animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
+                label = "searchOrbScale"
+            )
+            val searchShape = if (isDocked) RoundedCornerShape(0.dp) else CircleShape
+
+            Box(
+                modifier = Modifier
+                    .size(width = if (isDocked) 56.dp else 62.dp, height = 62.dp)
+                    .then(searchTap)
+                    .shadow(
+                        elevation = if (isDocked) 10.dp else 24.dp,
+                        shape = searchShape,
+                        ambientColor = Color.Black.copy(alpha = 0.72f),
+                        spotColor = Color.Black.copy(alpha = 0.75f)
+                    )
+                    .clip(searchShape)
+                    .background(glassFill)
+                    .background(glassSheen)
+                    .border(
+                        0.9.dp,
+                        if (isSearchSelected) {
+                            Brush.verticalGradient(listOf(appleLiquidBlue.copy(alpha = 0.75f), Color.White.copy(alpha = 0.25f)))
+                        } else rimBorder,
+                        searchShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSearchSelected) {
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.11f))
+                                )
+                            } else {
+                                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = searchFgColor,
+                        modifier = Modifier
+                            .size(23.dp)
+                            .graphicsLayer {
+                                scaleX = searchScale
+                                scaleY = searchScale
+                            }
+                    )
                 }
             }
         }

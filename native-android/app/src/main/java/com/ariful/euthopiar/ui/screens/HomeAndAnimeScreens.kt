@@ -455,8 +455,7 @@ fun HomeScreen(
 
         item(key = "trendingToday") {
             MediaCarouselSection(
-                title = "Trending Today",
-                subtitle = "Top 10 trending movies & series today",
+                title = "Top 10 on AVOPLAY",
                 items = trendingToday.take(10),
                 isLoading = isLoading && trendingToday.isEmpty(),
                 ranked = true,
@@ -1294,7 +1293,7 @@ private fun MediaCarouselSection(
         } else {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (ranked) 14.dp else 12.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 itemsIndexed(items, key = { _, it -> "${it.mediaType.value}-${it.id}" }) { index, item ->
                     if (ranked) {

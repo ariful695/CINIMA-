@@ -923,7 +923,12 @@ private fun AvoPlayNativeApp(
     ) {
         musicController.pauseForVideoPlayback()
         cacheSelectedAutoplaySelection(target, preferredQuality, selected, allSources, subtitles)
-        val fallbackSources = allSources.filter { it.url.isNotBlank() && it.url != selected.url }.distinctBy { it.url }
+        val fallbackSources = allSources
+            .filter { it.url.isNotBlank() && it.url != selected.url }
+            .distinctBy { it.url }
+            .sortedBy {
+                if (it.isP2P || it.url.startsWith("inbuilt-torrent://", true) || it.url.startsWith("magnet:", true) || it.url.contains("/api/torrent/stream", true)) 1 else 0
+            }
         val fallbacks = ArrayList(fallbackSources.map { it.url })
         val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
             Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
@@ -1508,8 +1513,22 @@ private fun AvoPlayNativeApp(
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
             )
         ) {
+            val activeProfileName = remember(profiles, activeProfileId) {
+                profiles.firstOrNull { it.id == activeProfileId }?.name.orEmpty().trim()
+            }
+            val profileInitials = remember(activeProfileName) {
+                val parts = activeProfileName.split(Regex("\\s+")).filter { it.isNotBlank() }
+                when {
+                    parts.size >= 2 -> "${parts[0].first().uppercaseChar()}${parts[1].first().uppercaseChar()}"
+                    parts.size == 1 && parts[0].length >= 2 -> parts[0].take(2).uppercase()
+                    parts.size == 1 -> parts[0].uppercase()
+                    else -> "AV"
+                }
+            }
             FloatingMobileTopBar(
                 scrolled = isTopBarScrolled,
+                title = activeTab.label,
+                profileInitials = profileInitials,
                 onLogoClick = { activeTab = NavTab.HOME },
                 onSearchClick = { activeTab = NavTab.SEARCH },
                 onProfileClick = { activeTab = NavTab.SETTINGS }

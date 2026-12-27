@@ -178,10 +178,14 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
+import androidx.media3.exoplayer.drm.MediaDrmCallback
+import androidx.media3.exoplayer.drm.MediaDrmCallbackException
 import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
@@ -230,6 +234,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1163,7 +1168,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     lazyLiveRepository.resolveStreamsProgressive(target).collect { batch ->
                         val candidates = batch.sources.filter { src ->
                             src.url.isNotBlank() &&
-                                (allowP2p || (!src.isP2P && !src.url.startsWith("inbuilt-torrent://", true) && !src.url.contains("/api/torrent/stream", true) && !src.url.contains("infoHash=", true))) &&
+                                (allowP2p || (!src.isP2P && !isP2pStreamUrl(src.url))) &&
                                 AvoRepository.isAllowedStreamLanguage(src, isAnimeDiscoveryTarget, target.item.originalLanguage)
                         }
                         if (candidates.isEmpty() && batch.subtitles.isEmpty()) return@collect
@@ -1349,7 +1354,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun hexOrB64ToBase64Url(input: String): String {
-        val clean = input.trim()
+        val clean = input.replace(" ", "").trim()
         val unhyphenated = clean.replace("-", "")
         if (unhyphenated.matches(Regex("^[0-9a-fA-F]{32}$"))) {
             val bytes = ByteArray(16)
@@ -1362,6 +1367,86 @@ class NativePlayerActivity : AppCompatActivity() {
             .replace("+", "-")
             .replace("/", "_")
             .trimEnd('=')
+    }
+
+    private fun normalizeClearKeyLicensePayload(rawBody: String): ByteArray? {
+        val trimmed = rawBody.trim()
+        if (trimmed.isBlank()) return null
+        val normalizedKeys = JSONArray()
+
+        fun addKeyPair(kidRaw: String, keyRaw: String) {
+            val kidB64 = runCatching { hexOrB64ToBase64Url(kidRaw) }.getOrDefault("")
+            val keyB64 = runCatching { hexOrB64ToBase64Url(keyRaw) }.getOrDefault("")
+            if (kidB64.isNotBlank() && keyB64.isNotBlank()) {
+                normalizedKeys.put(
+                    JSONObject().apply {
+                        put("kty", "oct")
+                        put("k", keyB64)
+                        put("kid", kidB64)
+                    }
+                )
+            }
+        }
+
+        fun extractFromJsonObject(obj: JSONObject) {
+            val keysArr = obj.optJSONArray("keys")
+                ?: obj.optJSONObject("data")?.optJSONArray("keys")
+            if (keysArr != null) {
+                for (i in 0 until keysArr.length()) {
+                    val item = keysArr.optJSONObject(i) ?: continue
+                    val kid = item.optString("kid").ifBlank { item.optString("keyId") }
+                    val k = item.optString("k").ifBlank { item.optString("key") }
+                    if (kid.isNotBlank() && k.isNotBlank()) addKeyPair(kid, k)
+                }
+                if (normalizedKeys.length() > 0) return
+            }
+            val nestedObj = obj.optJSONObject("keys") ?: obj.optJSONObject("data")
+            val targetObj = nestedObj ?: obj
+            val ignored = setOf("type", "status", "message", "success", "error", "code", "kty")
+            val iter = targetObj.keys()
+            while (iter.hasNext()) {
+                val keyName = iter.next()
+                if (keyName.lowercase() in ignored) continue
+                val value = targetObj.optString(keyName)
+                if (keyName.isNotBlank() && value.isNotBlank()) {
+                    addKeyPair(keyName, value)
+                }
+            }
+        }
+
+        if (trimmed.startsWith("{")) {
+            runCatching { extractFromJsonObject(JSONObject(trimmed)) }
+        } else if (trimmed.startsWith("[")) {
+            runCatching {
+                val arr = JSONArray(trimmed)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val kid = item.optString("kid").ifBlank { item.optString("keyId") }
+                    val k = item.optString("k").ifBlank { item.optString("key") }
+                    if (kid.isNotBlank() && k.isNotBlank()) addKeyPair(kid, k)
+                }
+            }
+        } else {
+            trimmed.split(',', '\n', ';').forEach { entry ->
+                val clean = entry.trim()
+                val colonIdx = clean.indexOf(':')
+                val eqIdx = clean.indexOf('=')
+                val splitIdx = when {
+                    colonIdx > 0 -> colonIdx
+                    eqIdx > 0 -> eqIdx
+                    else -> -1
+                }
+                if (splitIdx > 0) {
+                    addKeyPair(clean.substring(0, splitIdx), clean.substring(splitIdx + 1))
+                }
+            }
+        }
+
+        if (normalizedKeys.length() == 0) return null
+        return JSONObject().apply {
+            put("keys", normalizedKeys)
+            put("type", "temporary")
+        }.toString().toByteArray(Charsets.UTF_8)
     }
 
     private fun buildClearKeyDrmManager(drm: LiveDrmConfig): DefaultDrmSessionManager? {
@@ -1405,17 +1490,109 @@ class NativePlayerActivity : AppCompatActivity() {
         if (cleanUrl.isBlank()) return null
         val ds = disguisedHlsFactory ?: okHttpSourceFactory ?: return null
         return try {
-            val drmCallback = HttpMediaDrmCallback(cleanUrl, ds)
-            PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers).forEach { (k, v) ->
-                if (k.isNotBlank() && v.isNotBlank()) {
-                    drmCallback.setKeyRequestProperty(k, v)
+            val sanitizedHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers).toMutableMap()
+            val ref = sanitizedHeaders["Referer"]
+            if (!ref.isNullOrBlank() && sanitizedHeaders["Origin"].isNullOrBlank()) {
+                runCatching {
+                    val u = Uri.parse(ref)
+                    val scheme = u.scheme
+                    val host = u.host
+                    if (!scheme.isNullOrBlank() && !host.isNullOrBlank()) {
+                        val portPart = if (u.port > 0 && u.port != 80 && u.port != 443) ":${u.port}" else ""
+                        sanitizedHeaders["Origin"] = "$scheme://$host$portPart"
+                    }
                 }
             }
-            val uuid = if (type.equals("widevine", ignoreCase = true)) C.WIDEVINE_UUID else C.CLEARKEY_UUID
+            val delegateCallback = HttpMediaDrmCallback(cleanUrl, ds).apply {
+                sanitizedHeaders.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) {
+                        setKeyRequestProperty(k, v)
+                    }
+                }
+            }
+            val isWidevine = type.equals("widevine", ignoreCase = true)
+            val isPlayReady = type.equals("playready", ignoreCase = true)
+            val uuid = when {
+                isWidevine -> C.WIDEVINE_UUID
+                isPlayReady -> C.PLAYREADY_UUID
+                else -> C.CLEARKEY_UUID
+            }
+
+            val callback: MediaDrmCallback = if (isWidevine || isPlayReady) {
+                delegateCallback
+            } else {
+                object : MediaDrmCallback {
+                    override fun executeProvisionRequest(
+                        uuid: UUID,
+                        request: ExoMediaDrm.ProvisionRequest
+                    ): ByteArray {
+                        return delegateCallback.executeProvisionRequest(uuid, request)
+                    }
+
+                    override fun executeKeyRequest(
+                        uuid: UUID,
+                        request: ExoMediaDrm.KeyRequest
+                    ): ByteArray {
+                        val targetUrl = request.licenseServerUrl.takeIf { !it.isNullOrBlank() } ?: cleanUrl
+                        val client = PlayerPlaybackNetworking.streamingHttpClient
+                        val postReq = Request.Builder()
+                            .url(targetUrl)
+                            .post(request.data.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                            .apply {
+                                sanitizedHeaders.forEach { (k, v) -> header(k, v) }
+                                header("Content-Type", "application/json")
+                            }
+                            .build()
+                        val postAttempt = runCatching {
+                            client.newCall(postReq).execute().use { res ->
+                                val bodyStr = res.body?.string().orEmpty()
+                                res.code to bodyStr
+                            }
+                        }.getOrNull()
+                        if (postAttempt != null && postAttempt.first in 200..299) {
+                            normalizeClearKeyLicensePayload(postAttempt.second)?.let { return it }
+                        }
+
+                        if (postAttempt == null || postAttempt.first !in listOf(401, 403, 404, 410) || postAttempt.first in listOf(400, 404, 405, 415)) {
+                            val getReq = Request.Builder()
+                                .url(targetUrl)
+                                .get()
+                                .apply {
+                                    sanitizedHeaders.forEach { (k, v) -> header(k, v) }
+                                }
+                                .build()
+                            val getAttempt = runCatching {
+                                client.newCall(getReq).execute().use { res ->
+                                    val bodyStr = res.body?.string().orEmpty()
+                                    res.code to bodyStr
+                                }
+                            }.getOrNull()
+                            if (getAttempt != null && getAttempt.first in 200..299) {
+                                normalizeClearKeyLicensePayload(getAttempt.second)?.let { return it }
+                            }
+                        }
+
+                        return try {
+                            delegateCallback.executeKeyRequest(uuid, request)
+                        } catch (e: MediaDrmCallbackException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            throw MediaDrmCallbackException(
+                                DataSpec.Builder().setUri(Uri.parse(targetUrl)).build(),
+                                Uri.parse(targetUrl),
+                                emptyMap(),
+                                0L,
+                                t
+                            )
+                        }
+                    }
+                }
+            }
+
             DefaultDrmSessionManager.Builder()
                 .setUuidAndExoMediaDrmProvider(uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
                 .setMultiSession(true)
-                .build(drmCallback)
+                .build(callback)
         } catch (_: Throwable) {
             null
         }
@@ -6187,6 +6364,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val newUrls = ArrayList<String>(fallbackUrls.size + resolved.size * 2)
         val newFormats = ArrayList<String>(fallbackFormatHints.size + resolved.size * 2)
         val newNames = ArrayList<String>(fallbackProviderNames.size + resolved.size * 2)
+        val newLangs = ArrayList<String>(fallbackProviderLanguages.size + resolved.size * 2)
         val newBundles = ArrayList<Bundle>(fallbackHeaderBundles.size + resolved.size * 2)
         val newDrms = ArrayList<LiveDrmConfig?>(fallbackDrms.size + resolved.size * 2)
 
@@ -6200,6 +6378,7 @@ class NativePlayerActivity : AppCompatActivity() {
             newUrls.add(fallbackUrls[i])
             newFormats.add(fallbackFormatHints.getOrNull(i).orEmpty())
             newNames.add(fallbackProviderNames.getOrNull(i).orEmpty())
+            newLangs.add(fallbackProviderLanguages.getOrNull(i).orEmpty())
             newBundles.add(fallbackHeaderBundles.getOrNull(i) ?: Bundle())
             newDrms.add(fallbackDrms.getOrNull(i))
         }
@@ -6208,12 +6387,13 @@ class NativePlayerActivity : AppCompatActivity() {
         var firstHdrs: Map<String, String> = emptyMap()
         var firstUrl = ""
 
-        fun appendCandidate(url: String, hdrs: Map<String, String>, fmt: String, drmCfg: LiveDrmConfig?, tag: String) {
+        fun appendCandidate(url: String, hdrs: Map<String, String>, fmt: String, drmCfg: LiveDrmConfig?, tag: String, lang: String) {
             val clean = url.trim()
             if (clean.isBlank() || clean.startsWith("stremio-lazy://", true) || !seen.add(clean)) return
             newUrls.add(clean)
             newFormats.add(fmt)
             newNames.add(tag)
+            newLangs.add(lang)
             newBundles.add(Bundle().apply { hdrs.forEach { (k, v) -> putString(k, v) } })
             newDrms.add(drmCfg)
             if (insertedCount == 0) {
@@ -6236,7 +6416,8 @@ class NativePlayerActivity : AppCompatActivity() {
                     isLive && exactLiveName.isNotBlank() -> exactLiveName
                     resolved.size > 1 -> "$labelPrefix #${chIdx + 1} · $modeTag"
                     else -> "$labelPrefix · $modeTag"
-                }
+                },
+                ch.language
             )
             ch.fallbackUrls.forEachIndexed { fIdx, fUrl ->
                 val fHdrs = ch.fallbackHeaders.getOrNull(fIdx) ?: ch.headers
@@ -6249,7 +6430,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     fUrl.contains("/api/stream-proxy", true) -> "$labelPrefix · Relay"
                     else -> "$labelPrefix · Backup"
                 }
-                appendCandidate(fUrl, fHdrs, fFmt, fDrm, fTag)
+                appendCandidate(fUrl, fHdrs, fFmt, fDrm, fTag, ch.language)
             }
         }
 
@@ -6257,6 +6438,7 @@ class NativePlayerActivity : AppCompatActivity() {
             newUrls.add(fallbackUrls[i])
             newFormats.add(fallbackFormatHints.getOrNull(i).orEmpty())
             newNames.add(fallbackProviderNames.getOrNull(i).orEmpty())
+            newLangs.add(fallbackProviderLanguages.getOrNull(i).orEmpty())
             newBundles.add(fallbackHeaderBundles.getOrNull(i) ?: Bundle())
             newDrms.add(fallbackDrms.getOrNull(i))
         }
@@ -6265,6 +6447,7 @@ class NativePlayerActivity : AppCompatActivity() {
         fallbackUrls = newUrls
         fallbackFormatHints = newFormats
         fallbackProviderNames = newNames
+        fallbackProviderLanguages = newLangs
         fallbackHeaderBundles = newBundles
         fallbackDrms = newDrms
         if (currentFallbackIdx > targetIdx) {
@@ -6313,6 +6496,67 @@ class NativePlayerActivity : AppCompatActivity() {
                     customHeaders[k] = v
                     primaryHeaders[k] = v
                 }
+
+                // Preserve resolved backup mirrors (first.fallbackUrls + resolved.drop(1)) alongside any remaining fallbacks
+                val nextUrls = ArrayList<String>()
+                val nextFormats = ArrayList<String>()
+                val nextNames = ArrayList<String>()
+                val nextLangs = ArrayList<String>()
+                val nextBundles = ArrayList<Bundle>()
+                val nextDrms = ArrayList<LiveDrmConfig?>()
+                val seen = HashSet<String>().apply { add(first.streamUrl) }
+                val baseLabel = streamTitle
+
+                fun pushExtra(url: String, fmt: String, name: String, lang: String, hdrs: Map<String, String>, drmCfg: LiveDrmConfig?) {
+                    val clean = url.trim()
+                    if (clean.isBlank() || clean == rawLazyUrl || !seen.add(clean)) return
+                    nextUrls.add(clean)
+                    nextFormats.add(fmt)
+                    nextNames.add(name)
+                    nextLangs.add(lang)
+                    nextBundles.add(Bundle().apply { hdrs.forEach { (k, v) -> putString(k, v) } })
+                    nextDrms.add(drmCfg)
+                }
+
+                resolved.forEachIndexed { chIdx, ch ->
+                    val label = ch.headers["X-Server-Name"].orEmpty().ifBlank { ch.name }.ifBlank { "$baseLabel #${chIdx + 1}" }
+                    if (chIdx > 0) {
+                        pushExtra(ch.streamUrl, ch.format, label, ch.language, ch.headers, ch.drm)
+                    }
+                    ch.fallbackUrls.forEachIndexed { fIdx, fUrl ->
+                        val fHdrs = ch.fallbackHeaders.getOrNull(fIdx) ?: ch.headers
+                        val fLabel = fHdrs["X-Server-Name"].orEmpty().ifBlank { "$label · Backup" }
+                        pushExtra(
+                            fUrl,
+                            ch.fallbackFormats.getOrNull(fIdx) ?: ch.format,
+                            fLabel,
+                            ch.language,
+                            fHdrs,
+                            ch.fallbackDrms.getOrNull(fIdx)
+                        )
+                    }
+                }
+                fallbackUrls.forEachIndexed { fIdx, fUrl ->
+                    val hdrMap = mutableMapOf<String, String>()
+                    fallbackHeaderBundles.getOrNull(fIdx)?.let { b ->
+                        b.keySet().forEach { k -> b.getString(k)?.let { hdrMap[k] = it } }
+                    }
+                    pushExtra(
+                        fUrl,
+                        fallbackFormatHints.getOrNull(fIdx).orEmpty(),
+                        fallbackProviderNames.getOrNull(fIdx).orEmpty(),
+                        fallbackProviderLanguages.getOrNull(fIdx).orEmpty(),
+                        hdrMap,
+                        fallbackDrms.getOrNull(fIdx)
+                    )
+                }
+                fallbackUrls = nextUrls
+                fallbackFormatHints = nextFormats
+                fallbackProviderNames = nextNames
+                fallbackProviderLanguages = nextLangs
+                fallbackHeaderBundles = nextBundles
+                fallbackDrms = nextDrms
+
                 resetPerServerRecoveryFlags()
                 refreshUiMirrorInfo()
                 beginLoadUrl(first.streamUrl)
@@ -6515,7 +6759,9 @@ class NativePlayerActivity : AppCompatActivity() {
                     safeHeaders.forEach { (k, v) -> header(k, v) }
                 }.build()
                 var probeOutcome: Pair<String, ByteArray>? = null
+                var finalUrlLower = cleanUrl.lowercase()
                 probeClient.newCall(firstReq).execute().use { res ->
+                    finalUrlLower = res.request.url.toString().lowercase()
                     if (res.isSuccessful || res.code == 206) {
                         probeOutcome = readSample(res)
                     } else if (!isLive && res.code in listOf(405, 416, 501)) {
@@ -6523,6 +6769,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             safeHeaders.forEach { (k, v) -> header(k, v) }
                         }.build()
                         probeClient.newCall(plainReq).execute().use { res2 ->
+                            finalUrlLower = res2.request.url.toString().lowercase()
                             if (res2.isSuccessful || res2.code == 206) {
                                 probeOutcome = readSample(res2)
                             } else {
@@ -6545,14 +6792,16 @@ class NativePlayerActivity : AppCompatActivity() {
                         headStr.startsWith("{\"error\"", true) ||
                         ct.contains("application/json")) &&
                         !headStr.contains("#EXTM3U", true) &&
+                        !headStr.contains("#EXT-X-", true) &&
                         !headStr.contains("<MPD", true)
                     if (isHtmlOrJson) {
                         isDeadHtmlOrJson = true
                     } else {
+                        val finalPath = finalUrlLower.substringBefore("?").substringBefore("#")
                         detectedMime = when {
-                            headStr.startsWith("#EXTM3U", true) || headStr.contains("#EXTM3U", true) || ct.contains("mpegurl", true) ->
+                            headStr.startsWith("#EXTM3U", true) || headStr.contains("#EXTM3U", true) || headStr.contains("#EXT-X-", true) || ct.contains("mpegurl", true) || finalPath.endsWith(".m3u8") ->
                                 MimeTypes.APPLICATION_M3U8
-                            headStr.contains("<MPD", true) || ct.contains("dash+xml", true) ->
+                            headStr.contains("<MPD", true) || ct.contains("dash+xml", true) || finalPath.endsWith(".mpd") ->
                                 MimeTypes.APPLICATION_MPD
                             bytes.size >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) in setOf("ftyp", "styp", "moof", "moov") ->
                                 MimeTypes.VIDEO_MP4
@@ -6561,7 +6810,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             ct.startsWith("video/mp4") -> MimeTypes.VIDEO_MP4
                             ct.startsWith("video/webm") -> MimeTypes.VIDEO_WEBM
                             ct.contains("matroska") -> MimeTypes.VIDEO_MATROSKA
-                            bytes.isNotEmpty() && bytes[0] == 0x47.toByte() -> MimeTypes.VIDEO_MP2T
+                            (bytes.isNotEmpty() && bytes[0] == 0x47.toByte()) || ct.contains("mp2t") || finalPath.endsWith(".ts") -> MimeTypes.VIDEO_MP2T
                             else -> null
                         }
                     }
@@ -6715,6 +6964,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(url to (fallbackHeaderBundles.getOrNull(index) ?: Bundle()))
             }
         }.distinctBy { it.first }
+            .sortedBy { if (isP2pStreamUrl(it.first)) 1 else 0 }
         if (candidates.size <= 1) {
             beginLoadUrl(streamUrl)
             return
@@ -6944,9 +7194,10 @@ class NativePlayerActivity : AppCompatActivity() {
         try {
             val drm = activeDrmConfig()
             val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
+            val hasClearKeyDrm = drm != null && !drm.type.equals("widevine", true) && !drm.type.equals("playready", true)
             val defaultSafeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(safeHeaders)
             okHttpSourceFactory?.setDefaultRequestProperties(defaultSafeHeaders)
-            disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids)
+            disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids, hasClearKeyDrm = hasClearKeyDrm)
             activeServerStartedAt = System.currentTimeMillis()
 
             val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)

@@ -56,8 +56,9 @@ class DisguisedHlsDataSource(
         val path = uri.path?.lowercase().orEmpty()
         val isProxyPath = path.contains("/api/stream-proxy") || path.contains("/api/proxy")
         val isDashSegment = path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".m4a") ||
+            path.endsWith(".cmfv") || path.endsWith(".cmfa") || path.endsWith(".cmf") ||
             uri.toString().contains("init", ignoreCase = true)
-        if (!masterQuery.isNullOrBlank() && uri.encodedQuery.isNullOrBlank() && !isProxyPath && isSameHost && !isDashSegment && factory.sharedClearKeyKids.isEmpty()) {
+        if (!masterQuery.isNullOrBlank() && masterQuery.trim('&').isNotBlank() && uri.encodedQuery.isNullOrBlank() && !isProxyPath && isSameHost && !isDashSegment && !factory.sharedHasClearKeyDrm && factory.sharedClearKeyKids.isEmpty()) {
             if (!path.endsWith(".m3u8") && !path.endsWith(".m3u") && !path.endsWith(".mpd")) {
                 val rebuilt = uri.buildUpon().encodedQuery(masterQuery).build()
                 spec = spec.withUri(rebuilt)
@@ -83,14 +84,16 @@ class DisguisedHlsDataSource(
         val openedLen = upstream.open(spec)
 
         val ckKids = factory.sharedClearKeyKids
+        val hasClearKeyDrm = factory.sharedHasClearKeyDrm || ckKids.isNotEmpty()
         val uriStr = spec.uri.toString().lowercase()
         val respHeaders = TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER).apply {
             putAll(upstream.responseHeaders)
         }
         val ct = respHeaders["Content-Type"]?.firstOrNull()?.lowercase().orEmpty()
         val isMediaSegment = path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".ts") ||
-            path.endsWith(".m4a") || path.endsWith(".m4v") || path.endsWith(".m3u8")
-        val isMpdManifest = !isMediaSegment && ckKids.isNotEmpty() && (
+            path.endsWith(".m4a") || path.endsWith(".m4v") || path.endsWith(".cmfv") ||
+            path.endsWith(".cmfa") || path.endsWith(".cmf") || path.endsWith(".m3u8")
+        val isMpdManifest = !isMediaSegment && hasClearKeyDrm && (
             path.endsWith(".mpd") || uriStr.contains(".mpd?") || uriStr.contains(".mpd&") ||
                 uriStr.contains("%2empd") || ct.contains("dash+xml") || uriStr.contains("format=mpd")
             )
@@ -131,7 +134,7 @@ class DisguisedHlsDataSource(
         // Pre-probe initial bytes for non-range requests so getResponseHeaders() has peekText immediately
         val isRangeSeek = spec.position > 0L
         val isExplicitManifest = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
-        val isM4sOrMp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
+        val isM4sOrMp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".cmfv") || path.endsWith(".cmfa") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
         val isKeyOrKeyPath = uriStr.contains("key=") || path.endsWith(".key") || ct.contains("application/binary")
         val isExplicitSegmentExt = path.endsWith(".ts") || path.endsWith(".aac") || path.endsWith(".mp3") || path.endsWith(".vtt") || path.endsWith(".srt")
         val mightBeDisguised = !isRangeSeek && !isExplicitManifest && !isM4sOrMp4 && !isKeyOrKeyPath && !isExplicitSegmentExt && !ct.startsWith("video/") && (
@@ -226,7 +229,7 @@ class DisguisedHlsDataSource(
         val uriStr = uri?.toString()?.lowercase().orEmpty()
         val path = uri?.path?.lowercase().orEmpty()
         val isPlaylist = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd") || uriStr.contains("format=m3u8")
-        val isFmp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
+        val isFmp4 = path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".cmfv") || path.endsWith(".cmfa") || uriStr.contains(".m4s?") || uriStr.contains(".mp4?")
         if (!isPlaylist && !isFmp4) {
             val rawContentType = headers["Content-Type"]?.firstOrNull()?.lowercase().orEmpty()
             val isDisguisedExt = path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
@@ -234,24 +237,29 @@ class DisguisedHlsDataSource(
                 path.endsWith(".php") ||
                 uriStr.contains(".png?") || uriStr.contains(".jpg?") || uriStr.contains(".jpeg?") ||
                 uriStr.contains(".txt?") || uriStr.contains(".js?")
-            val isDisguisedMime = rawContentType.startsWith("image/") ||
+            val isBinaryGenericMime = rawContentType.contains("application/octet-stream") || rawContentType.isBlank()
+            val isExplicitDisguisedMime = rawContentType.startsWith("image/") ||
                 rawContentType.startsWith("text/plain") ||
                 rawContentType.startsWith("text/javascript") ||
                 rawContentType.startsWith("application/javascript") ||
                 rawContentType.startsWith("text/html")
-            if (isDisguisedExt || isDisguisedMime) {
+            if (isDisguisedExt || isExplicitDisguisedMime || isBinaryGenericMime) {
                 val pBuf = prefixBuffer
-                val peekText = if (pBuf != null && prefixLimit > 0) {
-                    String(pBuf, prefixOffset, minOf(prefixLimit - prefixOffset, 128), Charsets.UTF_8)
+                val validLen = if (pBuf != null) (prefixLimit - prefixOffset).coerceAtLeast(0) else 0
+                val peekText = if (pBuf != null && validLen > 0) {
+                    String(pBuf, prefixOffset, minOf(validLen, 128), Charsets.UTF_8)
                         .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                 } else ""
+                val isTsSync = pBuf != null && validLen > 0 && pBuf[prefixOffset] == 0x47.toByte() &&
+                    (validLen <= 188 || pBuf[prefixOffset + 188] == 0x47.toByte())
                 val assignedMime = when {
                     peekText.startsWith("#EXTM3U", ignoreCase = true) -> "application/vnd.apple.mpegurl"
                     peekText.contains("<MPD", ignoreCase = true) -> "application/dash+xml"
                     peekText.startsWith("<!doctype", ignoreCase = true) ||
                         peekText.startsWith("<html", ignoreCase = true) ||
                         peekText.startsWith("{\"error\"", ignoreCase = true) -> null
-                    else -> "video/mp2t"
+                    isTsSync || isDisguisedExt || isExplicitDisguisedMime -> "video/mp2t"
+                    else -> null
                 }
                 if (assignedMime != null) {
                     headers["Content-Type"] = listOf(assignedMime)
@@ -388,7 +396,8 @@ class DisguisedHlsDataSource(
         private val upstreamFactory: DataSource.Factory,
         initialMasterUrl: String? = null,
         initialMasterHeaders: Map<String, String> = emptyMap(),
-        initialClearKeyKids: List<String> = emptyList()
+        initialClearKeyKids: List<String> = emptyList(),
+        initialHasClearKeyDrm: Boolean = initialClearKeyKids.isNotEmpty()
     ) : DataSource.Factory {
         @Volatile
         var sharedMasterHost: String? = initialMasterUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }
@@ -402,15 +411,20 @@ class DisguisedHlsDataSource(
         @Volatile
         var sharedClearKeyKids: List<String> = initialClearKeyKids
 
+        @Volatile
+        var sharedHasClearKeyDrm: Boolean = initialHasClearKeyDrm
+
         fun updateActiveSource(
             url: String?,
             headers: Map<String, String>,
-            clearKeyKids: List<String> = emptyList()
+            clearKeyKids: List<String> = emptyList(),
+            hasClearKeyDrm: Boolean = clearKeyKids.isNotEmpty()
         ) {
             sharedMasterHost = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
             sharedMasterQuery = url?.let { runCatching { Uri.parse(it).encodedQuery }.getOrNull() }
             sharedMasterHeaders = headers
             sharedClearKeyKids = clearKeyKids
+            sharedHasClearKeyDrm = hasClearKeyDrm || clearKeyKids.isNotEmpty()
         }
 
         override fun createDataSource(): DataSource {

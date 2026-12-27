@@ -229,9 +229,13 @@ object PlayerPlaybackNetworking {
             host.contains("fancode") ||
             host.contains("sonyliv") ||
             host.contains("slivcdn") ||
+            host.contains("sonymtmnew") ||
+            host.contains("sonyeventsglobal") ||
             host.contains("akamaized") ||
             host.contains("cloudfront") ||
+            host.contains("hotstar") ||
             host.contains("jiotv") ||
+            host.contains("jio.com") ||
             host.contains("zee5") ||
             host.contains("toffee") ||
             host.contains("willow") ||
@@ -241,6 +245,16 @@ object PlayerPlaybackNetworking {
             host.contains("jagobd") ||
             host.contains("sonarbanglatv") ||
             host.contains("alex4528") ||
+            host.contains("tangotv") ||
+            host.contains("ranapk") ||
+            host.contains("izzigo") ||
+            host.contains("tapmad") ||
+            host.contains("sunnxt") ||
+            host.contains("watcho") ||
+            host.contains("amagi.tv") ||
+            host.contains("mediatailor") ||
+            host.contains("pishow") ||
+            host.contains("baila-lentoo") ||
             host.contains("spidy.online") ||
             host.contains("opplex") ||
             host.contains("windows-devs")
@@ -259,7 +273,6 @@ object PlayerPlaybackNetworking {
         return h.contains("easypdfmaker") ||
             h.contains("playfy") ||
             h.contains("spidy.online") ||
-            h.contains("alex4528") ||
             h.contains("opplex") ||
             h.contains("windows-devs")
     }
@@ -274,6 +287,7 @@ object PlayerPlaybackNetworking {
 
     private const val PLAYFY_STREAM_UA = "PLAYFy/1.7 (Android)"
     const val IPTV_PLAYER_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
+    const val CRICFY_M3U_USER_AGENT = "okhttp/4.12.0"
 
     private fun deriveOriginFromReferer(referer: String?): String? {
         if (referer.isNullOrBlank()) return null
@@ -329,16 +343,17 @@ object PlayerPlaybackNetworking {
 
         val isStrictLive = isLiveOrHeaderSensitiveRequest(request)
         val isPlayFyHost = isPlayFyCdnHost(request.url.host)
+        val isCricfyPlaylistHost = request.url.host.lowercase().contains("alex4528")
         val hasCustomNonBrowserUa = ua.isNotBlank() && !ua.startsWith("Mozilla/5.0") && !ua.equals(DEFAULT_MOBILE_USER_AGENT, true)
 
         // Attempt 0: Fill missing Origin from Referer while preserving explicit custom headers.
-        // Only switch to PLAYFY_STREAM_UA on attempt 0 for known PlayFy hosts when no custom UA is already set.
+        // Only switch to PLAYFY_STREAM_UA on attempt 0 for real PlayFy hosts when no custom UA is already set.
         if (attempt == 0) {
             val derivedOrigin = if (origin.isNullOrBlank()) deriveOriginFromReferer(referer) else null
-            val nextUa = if (isPlayFyHost && !hasCustomNonBrowserUa && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true)) {
-                PLAYFY_STREAM_UA
-            } else {
-                ua
+            val nextUa = when {
+                isCricfyPlaylistHost && code == 406 && !hasCustomNonBrowserUa -> CRICFY_M3U_USER_AGENT
+                isPlayFyHost && !hasCustomNonBrowserUa && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true) -> PLAYFY_STREAM_UA
+                else -> ua
             }
             val builder = request.newBuilder()
             var modified = false
@@ -357,6 +372,7 @@ object PlayerPlaybackNetworking {
         if (attempt == 1) {
             val nextUa = when {
                 isPlayFyHost -> PLAYFY_STREAM_UA
+                isCricfyPlaylistHost && !ua.equals(CRICFY_M3U_USER_AGENT, true) -> CRICFY_M3U_USER_AGENT
                 isStrictLive && !ua.equals(IPTV_PLAYER_USER_AGENT, true) -> IPTV_PLAYER_USER_AGENT
                 isStrictLive && !ua.equals(DEFAULT_MOBILE_USER_AGENT, true) -> DEFAULT_MOBILE_USER_AGENT
                 else -> NATIVE_PLAYER_USER_AGENT
@@ -368,14 +384,11 @@ object PlayerPlaybackNetworking {
             }
         }
 
-        // Attempt 2: Strip Referer/Origin as last resort against anti-hotlink filters
-        if (attempt >= 2 || !isStrictLive) {
-            if (!isStrictLive) {
-                nativeUaPreferredHosts.add(request.url.host.lowercase())
-            }
+        // Attempt 2: Strip Referer/Origin only for non-strict hosts; keep Referer/Origin intact on strict CDNs
+        if (!isStrictLive) {
+            nativeUaPreferredHosts.add(request.url.host.lowercase())
             val fallbackUa = when {
                 isPlayFyHost -> PLAYFY_STREAM_UA
-                isStrictLive -> DEFAULT_MOBILE_USER_AGENT
                 else -> NATIVE_PLAYER_USER_AGENT
             }
             return request.newBuilder()
