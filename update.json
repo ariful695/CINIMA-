@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.405",
-  "latestVersionCode": 405,
+  "latestVersion": "1.2.407",
+  "latestVersionCode": 407,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.405-405/AVOPLAY.apk",
-  "sha256": "b1fadb955bc40e741d018eec4a3facd79a40c8a864475589dcb60ade0f5055f6",
-  "fileSizeBytes": 57200566,
-  "releaseNotes": "• fix(torrent): use SWIG binding for force_dht_announce\n• feat(player): add offline playback support and optimize stream timeouts\n• fix(engine): update libtorrent mixed-mode algorithm setting\n• fix(engine): correct torrent hash parsing and file priorities",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.407-407/AVOPLAY.apk",
+  "sha256": "39d9c2e728869cba91beca360e2905fb246b6d65778b97d9c3f5f99893402965",
+  "fileSizeBytes": 57232138,
+  "releaseNotes": "• refactor(livetv): hoist hub state variables and clean up layout\n• feat(player): improve stream prioritization and live DRM support\n• fix(torrent): use SWIG binding for force_dht_announce\n• feat(player): add offline playback support and optimize stream timeouts",
   "forceUpdate": false,
-  "updatedAt": "2026-12-26T16:37:37.230Z"
+  "updatedAt": "2026-12-27T05:51:06.769Z"
 }
