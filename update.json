@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.411",
-  "latestVersionCode": 411,
+  "latestVersion": "1.2.412",
+  "latestVersionCode": 412,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.411-411/AVOPLAY.apk",
-  "sha256": "eb517b1b1bd4e5d0317637c74eb40c702c1d1015d6027cc7da7b055e6fee305b",
-  "fileSizeBytes": 57222538,
-  "releaseNotes": "• fix(player): improve CDN header injection and live TV UI handling\n• fix(player): import ContentScale in NativePlayerActivity\n• feat(player): add default CDN headers and live image URL support",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.412-412/AVOPLAY.apk",
+  "sha256": "99c9f4b93fb14daf6416135771497bd7fdc7a21bdde092eb727faff80ec7dc41",
+  "fileSizeBytes": 57233906,
+  "releaseNotes": "• fix(app): improve media stream handling and subtitle parsing\n• fix(player): improve CDN header injection and live TV UI handling\n• fix(player): import ContentScale in NativePlayerActivity",
   "forceUpdate": false,
-  "updatedAt": "2026-12-27T14:37:51.931Z"
+  "updatedAt": "2026-12-27T16:03:12.802Z"
 }
