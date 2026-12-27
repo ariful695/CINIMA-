@@ -5360,16 +5360,31 @@ class AvoRepository(private val prefs: AppPreferences) {
         val cleanUrl = m3uUrl.trim()
         if (!cleanUrl.startsWith("http", true)) return emptyList()
         val now = System.currentTimeMillis()
-        sharedCricfyM3uCache[cleanUrl]?.let { (cachedAt, cachedList) ->
-            if (now - cachedAt < 5 * 60 * 1000L && cachedList.isNotEmpty()) {
-                return cachedList
+        val staleEntry = sharedCricfyM3uCache[cleanUrl]
+        if (staleEntry != null && now - staleEntry.first < 5 * 60 * 1000L && staleEntry.second.isNotEmpty()) {
+            return staleEntry.second
+        }
+        val candidateUas = listOf(
+            PlayerPlaybackNetworking.CRICFY_M3U_USER_AGENT,
+            PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT,
+            PlayerPlaybackNetworking.IPTV_PLAYER_USER_AGENT
+        )
+        var body: String? = null
+        for (ua in candidateUas) {
+            val res = getTextWithStatus(
+                cleanUrl,
+                timeoutReadSec = 8,
+                extraHeaders = mapOf("User-Agent" to ua)
+            )
+            val candidateBody = res.body
+            if (!candidateBody.isNullOrBlank() && candidateBody.contains("#EXTINF", ignoreCase = true)) {
+                body = candidateBody
+                break
             }
         }
-        val body = getTextWithStatus(
-            cleanUrl,
-            timeoutReadSec = 8,
-            extraHeaders = mapOf("User-Agent" to PlayerPlaybackNetworking.CRICFY_M3U_USER_AGENT)
-        ).body?.takeIf { it.contains("#EXTINF", ignoreCase = true) } ?: return emptyList()
+        if (body.isNullOrBlank()) {
+            return staleEntry?.second.orEmpty()
+        }
         val parsed = parseM3uIptvPlaylist(
             body = body,
             sourceSlug = "cricfy-m3u-${cleanUrl.hashCode()}",
@@ -5381,8 +5396,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         )
         if (parsed.isNotEmpty()) {
             sharedCricfyM3uCache[cleanUrl] = now to parsed
+            return parsed
         }
-        return parsed
+        return staleEntry?.second.orEmpty()
     }
 
     private suspend fun fetchAndParseM3uPlaylist(
@@ -5945,13 +5961,25 @@ class AvoRepository(private val prefs: AppPreferences) {
         forceRefresh: Boolean = false
     ): List<LiveEventItem> = coroutineScope {
         val nowMs = System.currentTimeMillis()
-        // CricFy-only live events (PlayFy and external FanCode feed scrapers removed)
-        val cricfyBaseEvents = if (!forceRefresh && !cachedMergedLiveEvents.isNullOrEmpty() && channels.isEmpty()) {
-            cachedMergedLiveEvents.orEmpty()
-        } else {
-            fetchCricFyLiveEventsFallback(nowMs)
+        val cricfyDeferred = async {
+            if (!forceRefresh && !cachedMergedLiveEvents.isNullOrEmpty() && channels.isEmpty()) {
+                cachedMergedLiveEvents.orEmpty()
+            } else {
+                fetchCricFyLiveEventsFallback(nowMs)
+            }
         }
-        mergeLiveEventsWithChannels(cricfyBaseEvents, channels, nowMs)
+        // Always include FanCode direct HLS/DAI feeds as backup mirrors so CricFy 403/offline matches auto-failover
+        val fanCodeDeferred = async {
+            runCatching { fetchFanCodeBundle(nowMs) }.getOrNull()
+                ?: (emptyList<LiveChannel>() to emptyList<LiveEventItem>())
+        }
+        val cricfyBaseEvents = cricfyDeferred.await()
+        val (fanCodeChannels, fanCodeEvents) = fanCodeDeferred.await()
+        mergeLiveEventsWithChannels(
+            playfyEvents = cricfyBaseEvents + fanCodeEvents,
+            channels = channels + fanCodeChannels,
+            nowMs = nowMs
+        )
     }
 
     private suspend fun fetchCricFyLiveEventsFallback(nowMs: Long): List<LiveEventItem> = coroutineScope {
@@ -6451,6 +6479,11 @@ class AvoRepository(private val prefs: AppPreferences) {
 
             val addonDeferred = async {
                 getText(directEndpoint, 8)
+                    ?: getTextWithStatus(
+                        directEndpoint,
+                        timeoutReadSec = 6,
+                        extraHeaders = mapOf("User-Agent" to PlayerPlaybackNetworking.CRICFY_M3U_USER_AGENT)
+                    ).body
                     ?: getText("$addonBase/meta/tv/$encodedId.json", 6)
             }
             val directM3uDeferred = async {
@@ -6460,10 +6493,20 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val rawTarget = decoded.second
                 val cleanTarget = cleanStremioLiveTitle(rawTarget)
                 val targetKey = cleanLiveChannelMirrorKey(cleanTarget)
+                val targetPairKey = extractTeamPair(cleanTarget)?.let { canonicalPairKey(it.first, it.second) }
+                    ?: extractTeamPair(rawTarget)?.let { canonicalPairKey(it.first, it.second) }
                 m3uChannels.filter { ch ->
-                    ch.name.equals(rawTarget, ignoreCase = true) ||
+                    if (ch.name.equals(rawTarget, ignoreCase = true) ||
                         ch.name.equals(cleanTarget, ignoreCase = true) ||
                         (targetKey.isNotBlank() && cleanLiveChannelMirrorKey(ch.name) == targetKey)
+                    ) {
+                        true
+                    } else if (!targetPairKey.isNullOrBlank()) {
+                        val chPairKey = extractTeamPair(ch.name)?.let { canonicalPairKey(it.first, it.second) }
+                        chPairKey == targetPairKey
+                    } else {
+                        false
+                    }
                 }
             }
 

@@ -1722,12 +1722,27 @@ class NativePlayerActivity : AppCompatActivity() {
             switchToMirror(-1)
         }
 
-        val hasDirect = ev.channels.any { it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", true) }
+        val crossEventBackups = buildList {
+            val evTeamA = ev.teamA.trim().lowercase()
+            val evTeamB = ev.teamB.trim().lowercase()
+            if (evTeamA.isNotBlank() && evTeamB.isNotBlank()) {
+                uiLiveMatchEvents.forEach { other ->
+                    if (other.id == ev.id) return@forEach
+                    val oA = other.teamA.trim().lowercase()
+                    val oB = other.teamB.trim().lowercase()
+                    if ((oA == evTeamA && oB == evTeamB) || (oA == evTeamB && oB == evTeamA)) {
+                        addAll(other.channels)
+                    }
+                }
+            }
+        }
+        val combinedChannels = (ev.channels + crossEventBackups).distinctBy { it.streamUrl.trim() }
+        val hasDirect = combinedChannels.any { it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", true) }
         val chId = ev.channelId
-        if (chId != null && chId.startsWith("event:", true)) {
+        if (chId != null && (chId.startsWith("event:", true) || chId.startsWith("stremio-lazy://", true))) {
             if (hasDirect) {
-                applyFeeds(ev.channels)
-                // Enrich any additional PlayFy providers directly from the user's IP without interrupting active playback
+                applyFeeds(combinedChannels)
+                // Enrich any additional backup providers directly from the user's IP without interrupting active playback
                 lazyResolveJob = lifecycleScope.launch {
                     val resolved = withContext(Dispatchers.IO) {
                         runCatching { lazyLiveRepository.resolveLiveStreams(chId) }.getOrNull().orEmpty()
@@ -1743,7 +1758,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         runCatching { lazyLiveRepository.resolveLiveStreams(chId) }.getOrNull().orEmpty()
                     }
                     if (isFinishing || isDestroyed || uiLiveEventId != ev.id) return@launch
-                    val merged = (resolved + ev.channels).distinctBy { it.streamUrl.trim() }
+                    val merged = (resolved + combinedChannels).distinctBy { it.streamUrl.trim() }
                     if (merged.isNotEmpty()) {
                         applyFeeds(merged)
                     } else {
@@ -1752,7 +1767,33 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
             }
         } else {
-            applyFeeds(ev.channels)
+            applyFeeds(combinedChannels)
+        }
+    }
+
+    private fun formatLiveServerChipTitle(rawTitle: String, matchTitle: String, index: Int): String {
+        var clean = rawTitle.trim()
+        if (clean.isBlank()) return "Server ${index + 1}"
+        // Strip leading language prefixes like "ENG | ", "English | ", "HIN - "
+        clean = clean.replace(Regex("^(?:eng(?:lish)?|hin(?:di)?|ben(?:gali)?|bn|tam(?:il)?|tel(?:ugu)?|urd(?:u)?|ara(?:bic)?)\\s*[|\\-:]+\\s*", RegexOption.IGNORE_CASE), "").trim()
+        // Strip trailing date suffixes like " - 27 Dec 2026"
+        clean = clean.replace(Regex("\\s*[|\\-–—]\\s*\\d{1,2}\\s+[A-Za-z]{3,9}(?:\\s+\\d{2,4})?.*$"), "").trim()
+        val matchNorm = matchTitle.replace(Regex("[^a-z0-9]"), "")
+        val cleanNorm = clean.replace(Regex("[^a-z0-9]"), "")
+        if (clean.length > 26 || (matchNorm.length >= 6 && cleanNorm.startsWith(matchNorm.take(12)))) {
+            val langTag = Regex("\\b(english|eng|hindi|hin|bengali|bangla|tamil|telugu|urdu)\\b", RegexOption.IGNORE_CASE)
+                .find(rawTitle)?.value?.take(3)?.uppercase()
+            val baseLabel = uiLiveLeague.takeIf { it.isNotBlank() && it.length <= 16 } ?: "Server ${index + 1}"
+            return if (!langTag.isNullOrBlank()) "$baseLabel · $langTag" else if (index == 0) baseLabel else "$baseLabel #${index + 1}"
+        }
+        return clean.ifBlank { "Server ${index + 1}" }
+    }
+
+    private fun formatAllServersTriedMsg(errorMsg: String, totalServers: Int): String {
+        return if (totalServers <= 1) {
+            "$errorMsg\nOnly 1 server is currently available for this match."
+        } else {
+            "$errorMsg\nAll $totalServers available servers were tried."
         }
     }
 
@@ -2165,7 +2206,29 @@ class NativePlayerActivity : AppCompatActivity() {
                                         uiErrorMsg = null
                                         uiIsBuffering = true
                                         triedUrls.clear()
-                                        switchToMirror(-1)
+                                        val activeEv = uiLiveMatchEvents.firstOrNull { it.id == uiLiveEventId }
+                                        if (activeEv != null && fallbackUrls.isEmpty()) {
+                                            lifecycleScope.launch {
+                                                val refreshedEvents = withContext(Dispatchers.IO) {
+                                                    runCatching { lazyLiveRepository.getLiveEvents(forceRefresh = true) }.getOrNull().orEmpty()
+                                                }
+                                                if (!isFinishing && !isDestroyed) {
+                                                    if (refreshedEvents.isNotEmpty()) uiLiveMatchEvents = refreshedEvents
+                                                    val freshMatch = refreshedEvents.firstOrNull { it.id == activeEv.id }
+                                                        ?: refreshedEvents.firstOrNull {
+                                                            activeEv.teamA.isNotBlank() && activeEv.teamB.isNotBlank() &&
+                                                                it.teamA.equals(activeEv.teamA, true) && it.teamB.equals(activeEv.teamB, true)
+                                                        }
+                                                    if (freshMatch != null) {
+                                                        switchToLiveEvent(freshMatch)
+                                                    } else {
+                                                        switchToMirror(-1)
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            switchToMirror(-1)
+                                        }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 7.dp)
                             ) {
@@ -2286,11 +2349,15 @@ class NativePlayerActivity : AppCompatActivity() {
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(serverOptions, key = { idx, s -> "${s.mirrorIndex}-${s.url}-$idx" }) { _, srv ->
+                    itemsIndexed(serverOptions, key = { idx, s -> "${s.mirrorIndex}-${s.url}-$idx" }) { idx, srv ->
                         val active = srv.isActive
+                        val cleanChipTitle = remember(srv.title, streamTitle, uiLiveLeague, idx) {
+                            formatLiveServerChipTitle(srv.title, streamTitle, idx)
+                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .widthIn(max = 220.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) Color.White else Color(0xFF16161B))
                                 .border(
@@ -2302,11 +2369,12 @@ class NativePlayerActivity : AppCompatActivity() {
                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             Text(
-                                text = srv.title,
+                                text = cleanChipTitle,
                                 color = if (active) Color.Black else Color(0xFFE4E4E7),
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -6622,13 +6690,14 @@ class NativePlayerActivity : AppCompatActivity() {
             causeSummary.contains("EXTM3U", true) ||
             causeSummary.contains("does not start with", true)
 
-        val isTransientIoOrHttp2 = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-            causeSummary.contains("StreamResetException", true) ||
-            causeSummary.contains("ProtocolException", true) ||
-            causeSummary.contains("HttpDataSourceException", true) ||
-            causeSummary.contains("SocketTimeoutException", true) ||
-            causeSummary.contains("SSLException", true) ||
-            causeSummary.contains("EOFException", true)
+        val isTransientIoOrHttp2 = (httpCode == null || httpCode < 400) && (
+            error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                causeSummary.contains("StreamResetException", true) ||
+                causeSummary.contains("ProtocolException", true) ||
+                causeSummary.contains("SocketTimeoutException", true) ||
+                causeSummary.contains("SSLException", true) ||
+                causeSummary.contains("EOFException", true)
+            )
 
         if (isLive && !isHardDeadHttp && !http1Retried && isTransientIoOrHttp2) {
             http1Retried = true
@@ -7586,7 +7655,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             if (nextAliveIdx != null) {
                                 launchMirrorAtIndex(nextAliveIdx)
                             } else {
-                                showPlaybackError("$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried.")
+                                showPlaybackError(formatAllServersTriedMsg(errorMsg, fallbackUrls.size + 1))
                             }
                         }
                     }
@@ -7626,12 +7695,12 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (foundFresh) {
                     advanceToNextFallbackOrError(errorMsg)
                 } else {
-                    showPlaybackError("$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried.")
+                    showPlaybackError(formatAllServersTriedMsg(errorMsg, fallbackUrls.size + 1))
                 }
             }
             return
         }
-        showPlaybackError("$errorMsg\nAll ${fallbackUrls.size + 1} available servers were tried.")
+        showPlaybackError(formatAllServersTriedMsg(errorMsg, fallbackUrls.size + 1))
     }
 
     private fun applySubtitleStyle() {

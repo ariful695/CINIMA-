@@ -90,6 +90,15 @@ data class StreamingPlatform(
 
 val STREAMING_PLATFORMS = listOf(
     StreamingPlatform(
+        id = 283,
+        name = "Crunchyroll",
+        brandColor = Color(0xFFF47521),
+        gradient = listOf(Color(0xFFF47521), Color(0xFF6B2200)),
+        badgeText = "CR",
+        tmdbLogoPath = "/uFL3c4Cq8M6WoLymlC5Y8bmGytV.png",
+        defaultRegion = "US"
+    ),
+    StreamingPlatform(
         id = 8,
         name = "Netflix",
         brandColor = Color(0xFFE50914),
@@ -113,15 +122,6 @@ val STREAMING_PLATFORMS = listOf(
         gradient = listOf(Color(0xFF113CCF), Color(0xFF040E3D)),
         badgeText = "D+",
         tmdbLogoPath = "/5eZ872CghnHFLB1j8grszbrx0dx.png"
-    ),
-    StreamingPlatform(
-        id = 283,
-        name = "Crunchyroll",
-        brandColor = Color(0xFFF47521),
-        gradient = listOf(Color(0xFFF47521), Color(0xFF6B2200)),
-        badgeText = "CR",
-        tmdbLogoPath = "/uFL3c4Cq8M6WoLymlC5Y8bmGytV.png",
-        defaultRegion = "US"
     ),
     StreamingPlatform(
         id = 350,
@@ -187,6 +187,17 @@ fun HomeScreen(
 ) {
     var activePlatformHub by remember { mutableStateOf<StreamingPlatform?>(null) }
 
+    // Anime-dominant primary state
+    var crunchyrollAnime by remember { mutableStateOf(repository.getCachedCatalogList("provider_283_tv")) }
+    var crunchyrollMovies by remember { mutableStateOf(repository.getCachedCatalogList("provider_283_movie")) }
+    var trendingAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_trending")) }
+    var topRatedAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_top")) }
+    var animeMovies by remember { mutableStateOf(repository.getCachedCatalogList("anime_movies")) }
+    var airingAnime by remember { mutableStateOf(repository.getCachedCatalogList("anime_airing")) }
+    var selectedAnimeGenreId by remember { mutableIntStateOf(10759) }
+    var animeGenreItems by remember { mutableStateOf(repository.getCachedCatalogList("anime_genre_10759")) }
+
+    // General movies, series & OTT state
     var trendingToday by remember { mutableStateOf(repository.getCachedCatalogList("trending_today")) }
     var trendingMovies by remember { mutableStateOf(repository.getCachedCatalogList("trending_movies")) }
     var popularSeries by remember { mutableStateOf(repository.getCachedCatalogList("popular_series")) }
@@ -201,11 +212,11 @@ fun HomeScreen(
     var genreItems by remember { mutableStateOf(repository.getCachedCatalogList("genre_878")) }
     var isLoading by remember {
         mutableStateOf(
-            trendingToday.isEmpty() && popularSeries.isEmpty() && netflixCatalog.isEmpty()
+            trendingAnime.isEmpty() && crunchyrollAnime.isEmpty() && trendingToday.isEmpty() && popularSeries.isEmpty()
         )
     }
     var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var recommendationReason by remember { mutableStateOf("Based on your recent watch activity") }
+    var recommendationReason by remember { mutableStateOf("Based on your anime & cinema activity") }
 
     val smartContinueWatching = remember(continueWatching) {
         continueWatching.sortedWith(
@@ -216,9 +227,17 @@ fun HomeScreen(
 
     LaunchedEffect(smartContinueWatching) {
         if (smartContinueWatching.isNotEmpty()) {
-            val result = loadPersonalizedRecommendations(repository, smartContinueWatching, animeOnly = false)
-            pickedForYou = result.first
-            recommendationReason = result.second
+            val animeRecs = loadPersonalizedRecommendations(repository, smartContinueWatching, animeOnly = true)
+            if (animeRecs.first.size >= 4) {
+                pickedForYou = animeRecs.first
+                recommendationReason = animeRecs.second
+            } else {
+                val mixedRecs = loadPersonalizedRecommendations(repository, smartContinueWatching, animeOnly = false)
+                pickedForYou = (animeRecs.first + mixedRecs.first)
+                    .distinctBy { "${it.mediaType.value}:${it.id}" }
+                    .take(18)
+                recommendationReason = if (animeRecs.first.isNotEmpty()) animeRecs.second else mixedRecs.second
+            }
         } else {
             pickedForYou = emptyList()
         }
@@ -228,6 +247,71 @@ fun HomeScreen(
 
     LaunchedEffect(Unit) {
         coroutineScope {
+            // Priority anime feeds first
+            launch {
+                val data = repository.getCrunchyrollAnimeSeries()
+                if (data.isNotEmpty()) {
+                    crunchyrollAnime = data
+                    isLoading = false
+                    launch {
+                        data.take(6).map { item ->
+                            async {
+                                val urls = repository.getMediaLogoUrls(
+                                    id = item.id,
+                                    mediaType = item.mediaType,
+                                    imdbId = item.imdbId,
+                                    originalLanguage = item.originalLanguage
+                                )
+                                urls.firstOrNull()?.let { primary ->
+                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+            launch {
+                val data = repository.getCrunchyrollAnimeMovies()
+                if (data.isNotEmpty()) crunchyrollMovies = data
+            }
+            launch {
+                val data = repository.getTrendingAnimeToday()
+                if (data.isNotEmpty()) {
+                    trendingAnime = data
+                    isLoading = false
+                    launch {
+                        data.take(4).map { item ->
+                            async {
+                                val urls = repository.getMediaLogoUrls(
+                                    id = item.id,
+                                    mediaType = item.mediaType,
+                                    imdbId = item.imdbId,
+                                    originalLanguage = item.originalLanguage
+                                )
+                                urls.firstOrNull()?.let { primary ->
+                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+            launch {
+                val data = repository.getTopRatedAnime()
+                if (data.isNotEmpty()) {
+                    topRatedAnime = data
+                    isLoading = false
+                }
+            }
+            launch {
+                val data = repository.getPopularAnimeMovies()
+                if (data.isNotEmpty()) animeMovies = data
+            }
+            launch {
+                val data = repository.getAiringAnime()
+                if (data.isNotEmpty()) airingAnime = data
+            }
+            // Global movies, shows & streaming platforms
             launch {
                 val data = repository.getTrendingToday()
                 if (data.isNotEmpty()) {
@@ -328,6 +412,11 @@ fun HomeScreen(
         isLoading = false
     }
 
+    LaunchedEffect(selectedAnimeGenreId) {
+        val fresh = repository.getAnimeByGenre(selectedAnimeGenreId)
+        if (fresh.isNotEmpty()) animeGenreItems = fresh
+    }
+
     LaunchedEffect(selectedGenreId) {
         val cached = repository.getCachedCatalogList("genre_$selectedGenreId")
         if (cached.isNotEmpty()) genreItems = cached
@@ -335,31 +424,45 @@ fun HomeScreen(
         if (fresh.isNotEmpty()) genreItems = fresh
     }
 
-    val heroSlides = remember(trendingToday, netflixCatalog, popularSeries, trendingMovies, primeCatalog, topRated) {
-        buildList {
-            val interleaved = buildList {
-                val max = maxOf(
-                    trendingToday.size,
-                    netflixCatalog.size,
-                    popularSeries.size,
-                    trendingMovies.size,
-                    primeCatalog.size
-                )
-                for (i in 0 until max) {
-                    trendingToday.getOrNull(i)?.let { add(it) }
-                    netflixCatalog.getOrNull(i)?.let { add(it) }
-                    popularSeries.getOrNull(i)?.let { add(it) }
-                    trendingMovies.getOrNull(i)?.let { add(it) }
-                    primeCatalog.getOrNull(i)?.let { add(it) }
-                }
-                addAll(topRated)
-            }
-            interleaved
-                .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+    // Anime-dominant Hero Slides: ~6 anime spotlights interleaved with top global cinema/series hits
+    val heroSlides = remember(
+        crunchyrollAnime, airingAnime, trendingAnime, crunchyrollMovies, animeMovies, topRatedAnime,
+        trendingToday, netflixCatalog, popularSeries, trendingMovies
+    ) {
+        val hasArt: (MediaItem) -> Boolean = { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+        val latestCrunchyroll = (crunchyrollAnime + crunchyrollMovies)
+            .filter { hasArt(it) && it.releaseDate.length >= 4 }
+            .sortedWith(
+                compareByDescending<MediaItem> { !it.backdropPath.isNullOrBlank() }
+                    .thenByDescending { it.releaseDate }
+                    .thenByDescending { it.voteAverage }
+            )
+        val latestAnime = (airingAnime + trendingAnime + animeMovies + topRatedAnime)
+            .filter { hasArt(it) }
+            .sortedWith(
+                compareByDescending<MediaItem> { !it.backdropPath.isNullOrBlank() }
+                    .thenByDescending { it.releaseDate }
+                    .thenByDescending { it.voteAverage }
+            )
+        val topGeneral = (trendingToday + netflixCatalog + popularSeries + trendingMovies)
+            .filter { hasArt(it) }
+        val combined = buildList {
+            // Pattern: Anime, Anime, Anime, Global Hit, Anime, Anime, Global Hit, Anime
+            val animePool = (latestCrunchyroll + latestAnime + trendingAnime.filter(hasArt) + crunchyrollAnime.filter(hasArt))
                 .distinctBy { "${it.mediaType.value}:${it.id}" }
-                .take(8)
-                .forEach { add(it) }
+            val generalPool = topGeneral
+                .filterNot { g -> animePool.any { it.id == g.id && it.mediaType == g.mediaType } }
+                .distinctBy { "${it.mediaType.value}:${it.id}" }
+            addAll(animePool.take(3))
+            generalPool.getOrNull(0)?.let { add(it) }
+            addAll(animePool.drop(3).take(2))
+            generalPool.getOrNull(1)?.let { add(it) }
+            addAll(animePool.drop(5))
+            addAll(generalPool.drop(2))
         }
+        combined
+            .distinctBy { "${it.mediaType.value}:${it.id}" }
+            .take(8)
     }
 
     if (activePlatformHub != null) {
@@ -438,6 +541,51 @@ fun HomeScreen(
             }
         }
 
+        // ====== ANIME-DOMINANT PRIMARY SECTIONS ======
+        item(key = "animeTrending") {
+            MediaCarouselSection(
+                title = "Top 10 Anime on AVOPLAY",
+                subtitle = "Most popular Japanese animation series today",
+                items = trendingAnime.take(10),
+                isLoading = isLoading && trendingAnime.isEmpty(),
+                ranked = true,
+                isInWatchlist = isInWatchlist,
+                onOpenDetails = onOpenDetails,
+                onQuickPlay = onQuickPlay,
+                onToggleWatchlist = onToggleWatchlist
+            )
+        }
+
+        if (crunchyrollAnime.isNotEmpty()) {
+            item(key = "crunchyrollSeries") {
+                MediaCarouselSection(
+                    title = "Crunchyroll Simulcasts",
+                    subtitle = "Popular seasonal anime series from Crunchyroll",
+                    items = crunchyrollAnime,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
+        if (airingAnime.isNotEmpty()) {
+            item(key = "animeAiring") {
+                MediaCarouselSection(
+                    title = "Currently Airing Episodes",
+                    subtitle = "New anime episodes broadcasting this season",
+                    items = airingAnime,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
         if (pickedForYou.isNotEmpty()) {
             item(key = "pickedForYou") {
                 MediaCarouselSection(
@@ -453,9 +601,66 @@ fun HomeScreen(
             }
         }
 
+        if (topRatedAnime.isNotEmpty() || isLoading) {
+            item(key = "animeTop") {
+                MediaCarouselSection(
+                    title = "Top Rated Anime Masterpieces",
+                    subtitle = "Highest-rated anime series of all time",
+                    items = topRatedAnime,
+                    isLoading = isLoading && topRatedAnime.isEmpty(),
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
+        if (crunchyrollMovies.isNotEmpty() || animeMovies.isNotEmpty()) {
+            item(key = "animeMovies") {
+                val combinedFilms = (crunchyrollMovies + animeMovies).distinctBy { it.id }
+                MediaCarouselSection(
+                    title = "Anime Theatrical Films",
+                    subtitle = "Feature films & cinematic releases",
+                    items = combinedFilms,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
+        item(key = "animeGenres") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CarouselRowHeader(title = "Browse Anime by Genre")
+                GenreChipsRow(
+                    genres = CuratedCatalog.ANIME_GENRES,
+                    selectedId = selectedAnimeGenreId,
+                    onSelect = { selectedAnimeGenreId = it }
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(animeGenreItems, key = { "ag-$selectedAnimeGenreId-${it.id}" }) { item ->
+                        PosterMediaCard(
+                            item = item,
+                            isInWatchlist = isInWatchlist(item),
+                            onCardClick = { onOpenDetails(item) },
+                            onQuickPlay = { onQuickPlay(item) },
+                            onToggleWatchlist = { onToggleWatchlist(item) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // ====== MOVIES & SERIES SECTIONS ======
         item(key = "trendingToday") {
             MediaCarouselSection(
-                title = "Top 10 on AVOPLAY",
+                title = "Top 10 Movies & Shows",
                 items = trendingToday.take(10),
                 isLoading = isLoading && trendingToday.isEmpty(),
                 ranked = true,
@@ -566,7 +771,7 @@ fun HomeScreen(
 
         item(key = "genreSection") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CarouselRowHeader(title = "Browse by Genre")
+                CarouselRowHeader(title = "Browse Movies & Shows by Genre")
                 GenreChipsRow(
                     genres = CuratedCatalog.TMDB_GENRES,
                     selectedId = selectedGenreId,
@@ -574,7 +779,7 @@ fun HomeScreen(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(genreItems, key = { "g-$selectedGenreId-${it.mediaType.value}-${it.id}" }) { item ->
                         PosterMediaCard(
@@ -603,7 +808,7 @@ fun StreamingPlatformsSection(
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(platforms, key = { it.id }) { platform ->
                 Box(
@@ -1182,7 +1387,7 @@ fun AnimeScreen(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(genreItems, key = { "ag-$selectedGenreId-${it.id}" }) { item ->
                         PosterMediaCard(
@@ -1280,20 +1485,21 @@ private fun MediaCarouselSection(
         if (isLoading && items.isEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(6) {
                     ShimmerBox(
                         modifier = Modifier
-                            .width(142.dp)
-                            .height(213.dp)
+                            .width(112.dp)
+                            .height(160.dp),
+                        shape = RoundedCornerShape(14.dp)
                     )
                 }
             }
         } else {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 itemsIndexed(items, key = { _, it -> "${it.mediaType.value}-${it.id}" }) { index, item ->
                     if (ranked) {

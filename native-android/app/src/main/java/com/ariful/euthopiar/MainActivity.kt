@@ -104,7 +104,6 @@ import com.ariful.euthopiar.ui.components.buildCandidatesFromVariants
 import com.ariful.euthopiar.downloads.DownloadForegroundService
 import com.ariful.euthopiar.downloads.DownloadMediaMeta
 import com.ariful.euthopiar.downloads.UniversalDownloadEngine
-import com.ariful.euthopiar.ui.screens.AnimeScreen
 import com.ariful.euthopiar.ui.screens.DownloadsScreen
 import com.ariful.euthopiar.ui.screens.HomeScreen
 import com.ariful.euthopiar.ui.screens.LiveTvScreen
@@ -517,15 +516,13 @@ private fun AvoPlayNativeApp(
 
     // Per-tab scroll states so scrolling & positions feel smooth and natural
     val homeListState = rememberLazyListState()
-    val animeListState = rememberLazyListState()
     val musicListState = rememberLazyListState()
     val liveListState = rememberLazyListState()
     val downloadsListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
 
     val currentListState: LazyListState? = when (activeTab) {
-        NavTab.HOME -> homeListState
-        NavTab.ANIME -> animeListState
+        NavTab.HOME, NavTab.ANIME -> homeListState
         NavTab.MUSIC -> musicListState
         NavTab.LIVE -> liveListState
         NavTab.DOWNLOADS -> downloadsListState
@@ -1323,7 +1320,7 @@ private fun AvoPlayNativeApp(
             label = "mainTabContent"
         ) { tab ->
             when (tab) {
-                NavTab.HOME -> HomeScreen(
+                NavTab.HOME, NavTab.ANIME -> HomeScreen(
                     repository = repository,
                     listState = homeListState,
                     continueWatching = continueWatching,
@@ -1340,16 +1337,6 @@ private fun AvoPlayNativeApp(
                         continueWatching = emptyList()
                         prefs.saveContinueWatching(emptyList())
                     },
-                    onToggleWatchlist = ::toggleWatchlist
-                )
-
-                NavTab.ANIME -> AnimeScreen(
-                    repository = repository,
-                    listState = animeListState,
-                    continueWatching = continueWatching,
-                    isInWatchlist = ::isInWatchlist,
-                    onOpenDetails = { detailStack.add(it) },
-                    onQuickPlay = { playMediaDirect(ServerPickerTarget(it)) },
                     onToggleWatchlist = ::toggleWatchlist
                 )
 
@@ -1527,7 +1514,7 @@ private fun AvoPlayNativeApp(
             }
             FloatingMobileTopBar(
                 scrolled = isTopBarScrolled,
-                title = activeTab.label,
+                title = if (activeTab == NavTab.ANIME) NavTab.HOME.label else activeTab.label,
                 profileInitials = profileInitials,
                 onLogoClick = { activeTab = NavTab.HOME },
                 onSearchClick = { activeTab = NavTab.SEARCH },

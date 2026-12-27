@@ -146,7 +146,7 @@ fun HeroCarouselBanner(
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val heroHeight = remember(screenHeightDp) {
-        (screenHeightDp * 0.65f).coerceIn(470f, 580f).dp
+        (screenHeightDp * 0.76f).coerceIn(540f, 680f).dp
     }
     val genreMap = remember {
         (CuratedCatalog.TMDB_GENRES + CuratedCatalog.ANIME_GENRES)
@@ -327,15 +327,17 @@ fun HeroCarouselBanner(
                     // Centered frosted eyebrow tag pill (like "Season Finale")
                     Box(
                         modifier = Modifier
+                            .height(26.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.Black.copy(alpha = 0.44f))
                             .border(0.7.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 11.dp, vertical = 4.dp)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = eyebrowText,
                             color = Color.White.copy(alpha = 0.94f),
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
@@ -351,8 +353,8 @@ fun HeroCarouselBanner(
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.Center,
                             modifier = logoRubberModifier
-                                .height(74.dp)
-                                .widthIn(max = 270.dp)
+                                .height(68.dp)
+                                .widthIn(max = 310.dp)
                                 .padding(bottom = 8.dp),
                             loadingContent = {
                                 HeroFallbackTitleText(item.title)
@@ -399,7 +401,7 @@ fun HeroCarouselBanner(
                         Text(
                             text = metaLine,
                             color = Color.White.copy(alpha = 0.88f),
-                            fontSize = 12.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -439,8 +441,8 @@ fun HeroCarouselBanner(
             ) {
                 Row(
                     modifier = Modifier
-                        .width(214.dp)
-                        .height(48.dp)
+                        .width(196.dp)
+                        .height(50.dp)
                         .then(playTap)
                         .clip(RoundedCornerShape(50))
                         .background(
@@ -468,7 +470,7 @@ fun HeroCarouselBanner(
 
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(50.dp)
                         .then(watchTap)
                         .clip(CircleShape)
                         .background(
@@ -498,17 +500,16 @@ fun HeroCarouselBanner(
                     .coerceIn(0f, (slides.size - 1).toFloat())
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     slides.forEachIndexed { idx, _ ->
                         val distance = kotlin.math.abs(exactPage - idx).coerceIn(0f, 1f)
                         val progress = 1f - distance
-                        val dotWidth = (6f + 14f * progress).dp
+                        val dotWidth = (6f + 16f * progress).dp
                         val dotAlpha = 0.34f + 0.66f * progress
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = 3.5.dp)
                                 .width(dotWidth)
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(50))
@@ -541,9 +542,9 @@ private fun HeroFallbackTitleText(
         text = title.uppercase(),
         style = TextStyle(
             color = Color.White,
-            fontSize = 30.sp,
+            fontSize = 38.sp,
             fontWeight = FontWeight.Black,
-            lineHeight = 33.sp,
+            lineHeight = 40.sp,
             letterSpacing = (-0.5).sp,
             textAlign = TextAlign.Center,
             shadow = Shadow(
@@ -562,7 +563,7 @@ private fun HeroFallbackTitleText(
 private fun HeroBannerLoadingSkeleton() {
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val heroHeight = remember(screenHeightDp) {
-        (screenHeightDp * 0.65f).coerceIn(470f, 580f).dp
+        (screenHeightDp * 0.76f).coerceIn(540f, 680f).dp
     }
     Box(
         modifier = Modifier
@@ -608,8 +609,8 @@ private fun HeroBannerLoadingSkeleton() {
         ) {
             ShimmerBox(
                 modifier = Modifier
-                    .width(96.dp)
-                    .height(24.dp),
+                    .width(104.dp)
+                    .height(26.dp),
                 shape = RoundedCornerShape(8.dp)
             )
 
@@ -617,8 +618,8 @@ private fun HeroBannerLoadingSkeleton() {
 
             ShimmerBox(
                 modifier = Modifier
-                    .width(230.dp)
-                    .height(54.dp),
+                    .width(248.dp)
+                    .height(68.dp),
                 shape = RoundedCornerShape(14.dp)
             )
 
@@ -626,7 +627,7 @@ private fun HeroBannerLoadingSkeleton() {
 
             ShimmerBox(
                 modifier = Modifier
-                    .width(180.dp)
+                    .width(184.dp)
                     .height(18.dp),
                 shape = RoundedCornerShape(8.dp)
             )
@@ -639,12 +640,12 @@ private fun HeroBannerLoadingSkeleton() {
             ) {
                 ShimmerBox(
                     modifier = Modifier
-                        .width(214.dp)
-                        .height(48.dp),
+                        .width(196.dp)
+                        .height(50.dp),
                     shape = RoundedCornerShape(50)
                 )
                 ShimmerBox(
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(50.dp),
                     shape = CircleShape
                 )
             }
@@ -652,13 +653,13 @@ private fun HeroBannerLoadingSkeleton() {
             Spacer(modifier = Modifier.height(14.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 repeat(6) { idx ->
                     Box(
                         modifier = Modifier
-                            .width(if (idx == 0) 20.dp else 6.dp)
+                            .width(if (idx == 0) 22.dp else 6.dp)
                             .height(6.dp)
                             .clip(RoundedCornerShape(50))
                             .background(Color.White.copy(alpha = if (idx == 0) 0.28f else 0.14f))

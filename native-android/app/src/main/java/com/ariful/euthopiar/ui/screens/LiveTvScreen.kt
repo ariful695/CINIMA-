@@ -62,6 +62,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
@@ -94,6 +95,7 @@ import androidx.compose.material.icons.rounded.SportsMma
 import androidx.compose.material.icons.rounded.SportsMotorsports
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
@@ -596,7 +598,8 @@ fun LiveTvScreen(
     var refreshing by remember { mutableStateOf(false) }
     var activeLoadJob by remember { mutableStateOf<Job?>(null) }
 
-    var activeTab by remember { mutableStateOf("events") } // "events" | "channels"
+    var activeTab by remember { mutableStateOf("channels") } // kept for legacy helpers
+    var showAllMatches by remember { mutableStateOf(false) }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
     var selectedNetworkId by remember { mutableStateOf<String?>(null) }
     var favoritesOnly by remember { mutableStateOf(false) }
@@ -1594,634 +1597,105 @@ fun LiveTvScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF05070E))
+            .background(Color.Black)
     ) {
-        // Lightweight static frosted ambient backdrop (zero per-frame recomposition/redraw, bounds-safe)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(270.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.02f), Color.Transparent)
-                    )
-                )
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Frosted Glass Broadcast Header: Circular frosted '<' back orb or pulsing LIVE dot + Title + Count + Action Orbs
             val showChannelDrilldown = selectedCategoryId != null ||
                 selectedNetworkId != null ||
-                searchQuery.isNotBlank() ||
                 favoritesOnly
+            val inDrilldown = showChannelDrilldown || showAllMatches
 
+            // Exact Screenshot 1 minimal top bar: circular frosted 36dp '<' back orb only
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (showChannelDrilldown) {
-                        val (topBackTap, _) = rememberLiveTapState(
-                            onClick = {
-                                selectedCategoryId = null
-                                selectedNetworkId = null
-                                favoritesOnly = false
-                                searchQuery = ""
-                                showSearch = false
-                            },
-                            pressedScale = 0.88f
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .then(topBackTap)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back to Sports Hub",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    } else {
-                        // Isolated GPU-only pulsing live beacon (does not recompose parent)
-                        Box(
-                            modifier = Modifier.size(28.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
-                            )
-                            PulsingLiveDot(color = Color(0xFFFF3B5C), sizeDp = 11)
-                        }
-                    }
-
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = if (showChannelDrilldown) (activeHeaderTile?.label ?: "Channels") else "Live TV",
-                                color = Color.White,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.4).sp
-                            )
-                            AnimatedContent(
-                                targetState = when {
-                                    activeTab == "channels" && groupedChannels.isNotEmpty() -> "${groupedChannels.size} ch"
-                                    activeTab == "events" && liveCount > 0 -> "$liveCount live"
-                                    else -> ""
-                                },
-                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
-                                label = "headerCountBadge"
-                            ) { countLabel ->
-                                if (countLabel.isNotBlank()) {
-                                    val isLiveBadge = activeTab == "events"
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(
-                                                if (isLiveBadge) Color(0x28FF2E55) else Color.White.copy(alpha = 0.08f)
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (isLiveBadge) Color(0x66FF2E55) else Color.White.copy(alpha = 0.14f),
-                                                RoundedCornerShape(50)
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 2.5.dp)
-                                    ) {
-                                        Text(
-                                            text = countLabel.uppercase(),
-                                            color = if (isLiveBadge) Color(0xFFFF7A93) else Color(0xFFCBD5E1),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val (favTap, _) = rememberLiveTapState(
-                        onClick = {
-                            val next = !favoritesOnly
-                            favoritesOnly = next
-                            if (next) {
-                                activeTab = "channels"
-                                selectedCategoryId = "Favorites"
-                                selectedNetworkId = null
-                            } else if (selectedCategoryId == "Favorites") {
-                                selectedCategoryId = null
-                            }
-                        },
-                        pressedScale = 0.88f
-                    )
-                    val favBg by animateColorAsState(
-                        targetValue = if (favoritesOnly) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.09f),
-                        animationSpec = tween(220),
-                        label = "favOrbBg"
-                    )
-                    val favBorder by animateColorAsState(
-                        targetValue = if (favoritesOnly) Color.White.copy(alpha = 0.64f) else Color.White.copy(alpha = 0.18f),
-                        animationSpec = tween(220),
-                        label = "favOrbBorder"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(39.dp)
-                            .then(favTap)
-                            .clip(CircleShape)
-                            .background(favBg)
-                            .border(1.dp, favBorder, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (favoritesOnly) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorites",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    val (searchTap, _) = rememberLiveTapState(
-                        onClick = {
-                            showSearch = !showSearch
-                            if (!showSearch) searchQuery = ""
-                        },
-                        pressedScale = 0.88f
-                    )
-                    val searchBg by animateColorAsState(
-                        targetValue = if (showSearch) Color(0xFF2563EB) else Color(0xCC111728),
-                        animationSpec = tween(220),
-                        label = "searchOrbBg"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(39.dp)
-                            .then(searchTap)
-                            .clip(CircleShape)
-                            .background(searchBg)
-                            .border(
-                                1.dp,
-                                if (showSearch) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.16f),
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AnimatedContent(
-                            targetState = showSearch,
-                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-                            label = "searchIcon"
-                        ) { open ->
-                            Icon(
-                                if (open) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = "Search",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    val (refreshTap, _) = rememberLiveTapState(
-                        onClick = { if (!refreshing) loadAll(true) },
-                        pressedScale = 0.88f
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(39.dp)
-                            .then(refreshTap)
-                            .clip(CircleShape)
-                            .background(if (refreshing) Color(0xFF17223B) else Color(0xCC111728))
-                            .border(
-                                1.dp,
-                                if (refreshing) Color(0xFF38BDF8).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        RefreshOrbIcon(refreshing = refreshing)
-                    }
-                }
-            }
-
-            // Frosted Glass 2-Tab Mode Switcher with Animated Color & Glow Transitions
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xE6101728), Color(0xE60B101C))
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.06f))
-                        ),
-                        RoundedCornerShape(14.dp)
-                    )
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                listOf(
-                    Triple("events", "Live Events", Icons.Rounded.Radio),
-                    Triple("channels", "TV Channels", Icons.Rounded.Tv)
-                ).forEach { (key, label, icon) ->
-                    val selected = activeTab == key
-                    val (tabTap, _) = rememberLiveTapState(
-                        onClick = {
-                            activeTab = key
-                            if (key == "events") {
+                val (topBackTap, _) = rememberLiveTapState(
+                    onClick = {
+                        when {
+                            showChannelDrilldown -> {
                                 selectedCategoryId = null
                                 selectedNetworkId = null
                                 favoritesOnly = false
                             }
-                        },
-                        pressedScale = 0.96f
-                    )
-                    val tabBgStart by animateColorAsState(
-                        targetValue = if (selected) Color.White.copy(alpha = 0.24f) else Color.Transparent,
-                        animationSpec = tween(260),
-                        label = "tabBgStart"
-                    )
-                    val tabBgEnd by animateColorAsState(
-                        targetValue = if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
-                        animationSpec = tween(260),
-                        label = "tabBgEnd"
-                    )
-                    val tabBorderColor by animateColorAsState(
-                        targetValue = if (selected) Color.White.copy(alpha = 0.56f) else Color.Transparent,
-                        animationSpec = tween(240),
-                        label = "tabBorder"
-                    )
-                    val tabTextColor by animateColorAsState(
-                        targetValue = if (selected) Color.White else Color(0xFF94A3B8),
-                        animationSpec = tween(200),
-                        label = "tabText"
-                    )
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(41.dp)
-                            .then(tabTap)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Brush.horizontalGradient(listOf(tabBgStart, tabBgEnd)))
-                            .border(1.dp, tabBorderColor, RoundedCornerShape(10.dp)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = tabTextColor,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = label,
-                            color = tabTextColor,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // Smooth Expandable Glass Search Bar
-            AnimatedVisibility(
-                visible = showSearch,
-                enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)) + slideInVertically(tween(220)) { -it / 3 },
-                exit = fadeOut(tween(150)) + shrinkVertically(tween(200)) + slideOutVertically(tween(180)) { -it / 3 }
-            ) {
-                Row(
+                            showAllMatches -> {
+                                showAllMatches = false
+                            }
+                            else -> {
+                                scope.launch { channelsHubListState.animateScrollToItem(0) }
+                                if (!refreshing) loadAll(true)
+                            }
+                        }
+                    },
+                    pressedScale = 0.88f
+                )
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .height(45.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xEB111829), Color(0xEB0C111E))
-                            )
-                        )
-                        .border(
-                            1.dp,
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF38BDF8).copy(alpha = 0.40f), Color.White.copy(alpha = 0.12f))
-                            ),
-                            RoundedCornerShape(14.dp)
-                        )
-                        .padding(horizontal = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(36.dp)
+                        .then(topBackTap)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.9.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Search, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(9.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = if (activeTab == "events") {
-                                    "Search match, team, or tournament..."
-                                } else {
-                                    "Search channels, Cricket, Football, News..."
-                                },
-                                color = Color.White.copy(alpha = 0.42f),
-                                fontSize = 13.sp
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                            cursorBrush = SolidColor(Color(0xFF38BDF8)),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .clickable { searchQuery = "" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                "Clear",
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (activeTab == "events") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(EVENT_SPORT_FILTERS, key = { it.id }) { sf ->
-                        val selected = selectedSportFilter == sf.id
-                        val (chipTap, _) = rememberLiveTapState(onClick = { selectedSportFilter = sf.id }, pressedScale = 0.94f)
-                        val chipBg by animateColorAsState(
-                            targetValue = if (selected) Color(0xFF1F2A44) else Color(0xB80C101C),
-                            animationSpec = tween(200),
-                            label = "sportChipBg"
-                        )
-                        val chipBorder by animateColorAsState(
-                            targetValue = if (selected) Color(0xFFFF2E55).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
-                            animationSpec = tween(200),
-                            label = "sportChipBorder"
-                        )
-                        Row(
-                            modifier = Modifier
-                                .then(chipTap)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(chipBg)
-                                .border(1.dp, chipBorder, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                sf.icon,
-                                contentDescription = sf.label,
-                                tint = if (selected) Color(0xFFFF4D6D) else AvoColors.TextMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = sf.label,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val statusItems = listOf(
-                        Triple("All", "All (${languageFilteredEvents.size})", Color(0xFF38BDF8)),
-                        Triple("live", "Live ($liveCount)", Color(0xFFEF4444)),
-                        Triple("upcoming", "Upcoming ($upcomingCount)", Color(0xFF3B82F6)),
-                        Triple("recent", "Recent ($recentCount)", Color(0xFF10B981))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = if (inDrilldown) "Back" else "Sports Hub",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
                     )
-                    items(statusItems, key = { it.first }) { (key, label, dotCol) ->
-                        val selected = selectedStatusFilter == key
-                        val (statusTap, _) = rememberLiveTapState(onClick = { selectedStatusFilter = key }, pressedScale = 0.94f)
-                        val statusBg by animateColorAsState(
-                            targetValue = if (selected) Color(0xFF161F34) else Color(0xB80A0E18),
-                            animationSpec = tween(200),
-                            label = "statusChipBg"
-                        )
-                        val statusBorder by animateColorAsState(
-                            targetValue = if (selected) dotCol.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.13f),
-                            animationSpec = tween(200),
-                            label = "statusChipBorder"
-                        )
-                        Row(
-                            modifier = Modifier
-                                .then(statusTap)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(statusBg)
-                                .border(1.dp, statusBorder, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            when (key) {
-                                "All" -> Icon(Icons.Rounded.CheckCircleOutline, null, tint = if (selected) dotCol else AvoColors.TextMuted, modifier = Modifier.size(14.dp))
-                                "live" -> PulsingLiveDot(color = dotCol, sizeDp = 8)
-                                "upcoming" -> Icon(Icons.Rounded.Event, null, tint = dotCol, modifier = Modifier.size(14.dp))
-                                else -> Icon(Icons.Rounded.Assignment, null, tint = dotCol, modifier = Modifier.size(14.dp))
-                            }
-                            Text(
-                                text = label,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.80f),
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                            )
-                        }
-                    }
+                }
+
+                if (inDrilldown) {
+                    Text(
+                        text = if (showAllMatches) "Matches" else (activeHeaderTile?.label ?: "All Clubs"),
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
             AnimatedContent(
-                targetState = activeTab,
+                targetState = when {
+                    showAllMatches -> "all_matches"
+                    showChannelDrilldown -> "channels_drill"
+                    else -> "hub"
+                },
                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
                 label = "liveTvBody",
                 modifier = Modifier.weight(1f)
             ) { mode ->
-                if (loading && channels.isEmpty() && events.isEmpty() && mode == "events") {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 165.dp)
-                    ) {
-                        items(5) {
-                            ShimmerBox(modifier = Modifier.fillMaxWidth().height(162.dp), shape = RoundedCornerShape(18.dp))
-                        }
-                    }
-                } else if (mode == "events") {
-                    if (displayedEvents.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(24.dp)
-                            ) {
-                                Icon(Icons.Rounded.LiveTv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(40.dp))
-                                Text(
-                                    text = if (events.isEmpty()) "No matches loaded right now" else "No matches in this filter",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (events.isEmpty()) "Tap Retry to reload live sports or browse TV Channels." else "Try All Matches or switch to TV Channels.",
-                                    color = AvoColors.TextMuted,
-                                    fontSize = 12.5.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (selectedSportFilter != "All" || selectedStatusFilter != "All" || !selectedLanguageFilter.equals("All", true) || searchQuery.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color.White.copy(alpha = 0.08f))
-                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    selectedSportFilter = "All"
-                                                    selectedStatusFilter = "All"
-                                                    selectedLanguageFilter = "All"
-                                                    prefs.setLiveMatchLanguage("All")
-                                                    searchQuery = ""
-                                                }
-                                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                                        ) {
-                                            Text("Reset Filters", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                    if (events.isEmpty()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color.White.copy(alpha = 0.20f))
-                                                .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(10.dp))
-                                                .clickable { if (!refreshing) loadAll(true) }
-                                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                                        ) {
-                                            Text("Retry", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            // Matches > Diagonal Split-Color Carousel at top
-                            item(key = "eventsMatchesCarousel") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    CarouselRowHeader(title = "Matches")
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 2.dp)
-                                    ) {
-                                        itemsIndexed(displayedEvents.take(12), key = { idx, ev -> "ev-diag-$idx-${ev.id}" }) { _, ev ->
-                                            DiagonalSplitMatchCard(
-                                                event = ev,
-                                                nowMs = nowMs,
-                                                resolving = resolvingEventId == ev.id,
-                                                serverBase = serverBase,
-                                                onWatch = { openEventPlayback(ev) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            val marqueeEvent = displayedEvents.firstOrNull { it.isLive } ?: displayedEvents.firstOrNull()
-                            if (marqueeEvent != null) {
-                                item(key = "marqueeEventSpotlight") {
-                                    MlsCupFeaturedCard(
-                                        event = marqueeEvent,
-                                        nowMs = nowMs,
-                                        resolving = resolvingEventId == marqueeEvent.id,
-                                        serverBase = serverBase,
-                                        onWatch = { openEventPlayback(marqueeEvent) }
-                                    )
-                                }
-                            }
-
-                            itemsIndexed(displayedEvents, key = { idx, ev -> "${idx}-${ev.id}" }) { idx, ev ->
-                                Box(modifier = Modifier.liveStaggerEntrance(idx)) {
-                                    LiveEventMatchCard(
-                                        event = ev,
-                                        nowMs = nowMs,
-                                        resolving = resolvingEventId == ev.id,
-                                        serverBase = serverBase,
-                                        isReminded = ev.id in remindedMatchIds,
-                                        onToggleReminder = { requestToggleMatchReminder(ev) },
-                                        onWatch = { openEventPlayback(ev) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // TV Channels Tab — Full Apple TV Sports Hub transformation matching Screenshot 1
-                    if (!showChannelDrilldown) {
+                when (mode) {
+                    "hub" -> {
+                        // Exact Screenshot 1 Sports Hub: Matches > + All Clubs > + Featured Spotlight Card
                         LazyColumn(
                             state = channelsHubListState,
                             modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 165.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 112.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
-                            // Section 1: Matches > Diagonal Split-Color Carousel (Screenshot 1)
+                            // Section 1: Matches > Edge-to-edge diagonal split-color cards (242x168dp)
                             if (events.isNotEmpty()) {
                                 item(key = "matchesCarouselSection") {
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         CarouselRowHeader(
                                             title = "Matches",
-                                            onHeaderClick = { activeTab = "events" }
+                                            onHeaderClick = { showAllMatches = true }
                                         )
                                         LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                            contentPadding = PaddingValues(horizontal = 2.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp)
                                         ) {
                                             itemsIndexed(events.take(12), key = { idx, ev -> "hub-diag-$idx-${ev.id}" }) { _, ev ->
                                                 DiagonalSplitMatchCard(
@@ -2235,432 +1709,160 @@ fun LiveTvScreen(
                                         }
                                     }
                                 }
-                            }
-
-                            // Section 2: All Clubs > Vibrant Colored Square Tiles Carousel (Screenshot 1)
-                            item(key = "allClubsCarouselSection") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    CarouselRowHeader(
-                                        title = "All Clubs",
-                                        subtitle = "Categories & Broadcast Networks",
-                                        onHeaderClick = {
-                                            selectedCategoryId = "All"
-                                            selectedNetworkId = null
-                                        }
-                                    )
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 2.dp)
-                                    ) {
-                                        items(combinedHubTiles, key = { "club-${it.id}" }) { tile ->
-                                            val isFavTile = tile.id == "Favorites" || favoriteChannelIds.contains(tile.id)
-                                            AllClubsSquareTile(
-                                                tile = tile,
-                                                isActive = selectedCategoryId == tile.id || selectedNetworkId == tile.id,
-                                                serverBase = serverBase,
-                                                isFav = isFavTile,
-                                                onToggleFav = {
-                                                    if (tile.id == "Favorites") {
-                                                        favoritesOnly = !favoritesOnly
-                                                        selectedCategoryId = if (favoritesOnly) "Favorites" else null
-                                                    }
-                                                },
-                                                onClick = {
-                                                    if (networkTiles.any { it.id == tile.id }) {
-                                                        selectedCategoryId = "All"
-                                                        favoritesOnly = false
-                                                        selectedNetworkId = tile.id
-                                                    } else {
-                                                        selectedNetworkId = null
-                                                        selectedCategoryId = tile.id
-                                                        favoritesOnly = tile.id == "Favorites"
-                                                    }
-                                                }
-                                            )
+                            } else if (loading) {
+                                item(key = "matchesLoadingSkeleton") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        CarouselRowHeader(title = "Matches")
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp)
+                                        ) {
+                                            items(3) {
+                                                ShimmerBox(
+                                                    modifier = Modifier
+                                                        .width(242.dp)
+                                                        .height(168.dp),
+                                                    shape = RoundedCornerShape(16.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
 
-                            // Section 3: MLS CUP Featured Spotlight Marquee Card (Screenshot 1)
+                            // Section 2: All Clubs > Edge-to-edge 1:1 square colored tiles (102x102dp), NO subtitle
+                            if (combinedHubTiles.isNotEmpty()) {
+                                item(key = "allClubsCarouselSection") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        CarouselRowHeader(
+                                            title = "All Clubs",
+                                            onHeaderClick = {
+                                                selectedCategoryId = "All"
+                                                selectedNetworkId = null
+                                                favoritesOnly = false
+                                            }
+                                        )
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp)
+                                        ) {
+                                            items(combinedHubTiles, key = { "club-${it.id}" }) { tile ->
+                                                val isFavTile = tile.id == "Favorites" || favoriteChannelIds.contains(tile.id)
+                                                AllClubsSquareTile(
+                                                    tile = tile,
+                                                    isActive = selectedCategoryId == tile.id || selectedNetworkId == tile.id,
+                                                    serverBase = serverBase,
+                                                    isFav = isFavTile,
+                                                    onToggleFav = {
+                                                        if (tile.id == "Favorites") {
+                                                            favoritesOnly = !favoritesOnly
+                                                            selectedCategoryId = if (favoritesOnly) "Favorites" else null
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        if (networkTiles.any { it.id == tile.id }) {
+                                                            selectedCategoryId = "All"
+                                                            favoritesOnly = false
+                                                            selectedNetworkId = tile.id
+                                                        } else {
+                                                            selectedNetworkId = null
+                                                            selectedCategoryId = tile.id
+                                                            favoritesOnly = tile.id == "Favorites"
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (channelsLoading) {
+                                item(key = "clubsLoadingSkeleton") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        CarouselRowHeader(title = "All Clubs")
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp)
+                                        ) {
+                                            items(5) {
+                                                ShimmerBox(
+                                                    modifier = Modifier.size(102.dp),
+                                                    shape = RoundedCornerShape(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Section 3: Featured Spotlight Card (310dp height, 20dp radius)
                             if (hubFeaturedEvent != null) {
                                 item(key = "mlsCupMarqueeSpotlight") {
-                                    MlsCupFeaturedCard(
-                                        event = hubFeaturedEvent,
-                                        nowMs = nowMs,
-                                        resolving = resolvingEventId == hubFeaturedEvent.id,
-                                        serverBase = serverBase,
-                                        onWatch = { openEventPlayback(hubFeaturedEvent) }
+                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                        MlsCupFeaturedCard(
+                                            event = hubFeaturedEvent,
+                                            nowMs = nowMs,
+                                            resolving = resolvingEventId == hubFeaturedEvent.id,
+                                            serverBase = serverBase,
+                                            onWatch = { openEventPlayback(hubFeaturedEvent) }
+                                        )
+                                    }
+                                }
+                            } else if (loading) {
+                                item(key = "spotlightLoadingSkeleton") {
+                                    ShimmerBox(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp)
+                                            .height(310.dp),
+                                        shape = RoundedCornerShape(20.dp)
                                     )
                                 }
                             }
+                        }
+                    }
 
-                            // Section 4: Live TV Channels Grid
-                            item(key = "liveChannelsGridHeader") {
-                                CarouselRowHeader(
-                                    title = "Live Channels",
-                                    subtitle = "${groupedChannels.size} channels available"
+                    "all_matches" -> {
+                        if (events.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "No matches loaded right now",
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
-
-                            val cardRows = pagedGroups.chunked(2)
-                            items(cardRows.size, key = { "mainchgrid-$it" }) { rowIdx ->
-                                val pair = cardRows[rowIdx]
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .liveStaggerEntrance(rowIdx),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    pair.forEach { entry ->
-                                        val matchingFavIds = entry.feeds
-                                            .map { it.id }
-                                            .distinct()
-                                            .filter { favoriteChannelIds.contains(it) }
-                                        val isFav = matchingFavIds.isNotEmpty()
-                                        LiveChannelGridCard(
-                                            entry = entry,
-                                            isFav = isFav,
-                                            resolving = resolvingChannelId == entry.primary.id,
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                itemsIndexed(events, key = { idx, ev -> "allmatch-$idx-${ev.id}" }) { idx, ev ->
+                                    Box(modifier = Modifier.liveStaggerEntrance(idx)) {
+                                        LiveEventMatchCard(
+                                            event = ev,
+                                            nowMs = nowMs,
+                                            resolving = resolvingEventId == ev.id,
                                             serverBase = serverBase,
-                                            modifier = Modifier.weight(1f),
-                                            onToggleFav = {
-                                                if (isFav) {
-                                                    matchingFavIds.forEach { onToggleFavoriteChannel(it) }
-                                                } else {
-                                                    onToggleFavoriteChannel(entry.primary.id)
-                                                }
-                                            },
-                                            onOpenServerPicker = { openGroupServerPicker(entry) },
-                                            onPlay = { handlePlayGroup(entry) }
+                                            isReminded = ev.id in remindedMatchIds,
+                                            onToggleReminder = { requestToggleMatchReminder(ev) },
+                                            onWatch = { openEventPlayback(ev) }
                                         )
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-
-                            if (pagedGroups.size < groupedChannels.size) {
-                                item(key = "loadMoreMainChannels") {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color(0xFF0E1422))
-                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                                                .clickable { visibleCount += LIVE_PAGE_SIZE }
-                                                .padding(horizontal = 24.dp, vertical = 11.dp)
-                                        ) {
-                                            Text(
-                                                text = "Load More (${groupedChannels.size - pagedGroups.size})",
-                                                color = Color.White,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
-                    } else {
-                        // Inside TV Channels Drilldown — matching Screenshot 1 top-left '<' orb & category pills
+                    }
+
+                    else -> {
+                        // Clean channel drilldown list beneath the single frosted '<' orb + category title
                         LazyColumn(
                             state = channelsDrillListState,
                             modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 165.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (searchQuery.isBlank() && activeHeaderTile != null) {
-                                item(key = "activeCategoryBar") {
-                                    val subtitle = when {
-                                        selectedNetworkId != null -> "Broadcast Network"
-                                        selectedCategoryId == "All" -> "All Live Channels"
-                                        else -> "Category"
-                                    }
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(
-                                                    Brush.horizontalGradient(
-                                                        listOf(activeHeaderTile.glowColor.copy(alpha = 0.16f), Color(0xEB0E1422))
-                                                    )
-                                                )
-                                                .border(
-                                                    1.dp,
-                                                    Brush.horizontalGradient(
-                                                        listOf(activeHeaderTile.glowColor.copy(alpha = 0.36f), Color.White.copy(alpha = 0.10f))
-                                                    ),
-                                                    RoundedCornerShape(16.dp)
-                                                )
-                                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            val (backTap, _) = rememberLiveTapState(
-                                                onClick = {
-                                                    selectedCategoryId = null
-                                                    selectedNetworkId = null
-                                                    favoritesOnly = false
-                                                },
-                                                pressedScale = 0.90f
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .then(backTap)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.16f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                    contentDescription = "Back",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(19.dp)
-                                                )
-                                            }
-
-                                            LiveCategoryOrb(tile = activeHeaderTile, sizeDp = 34, serverBase = serverBase)
-
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = activeHeaderTile.label,
-                                                    color = Color.White,
-                                                    fontSize = 14.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "$subtitle · ${groupedChannels.size} channels",
-                                                    color = Color(0xFF94A3B8),
-                                                    fontSize = 11.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
-
-                                        // Quick Horizontal Category Switcher with animated color selection
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                        ) {
-                                            itemsIndexed(categoryTiles, key = { idx, cat -> "catpill-$idx-${cat.id}" }) { _, cat ->
-                                                val isSel = selectedNetworkId == null && selectedCategoryId == cat.id
-                                                val (pillTap, _) = rememberLiveTapState(
-                                                    onClick = {
-                                                        selectedNetworkId = null
-                                                        selectedCategoryId = cat.id
-                                                        favoritesOnly = cat.id == "Favorites"
-                                                    },
-                                                    pressedScale = 0.93f
-                                                )
-                                                val pillBg by animateColorAsState(
-                                                    targetValue = if (isSel) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
-                                                    animationSpec = tween(200),
-                                                    label = "catPillBg"
-                                                )
-                                                val pillBorder by animateColorAsState(
-                                                    targetValue = if (isSel) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.12f),
-                                                    animationSpec = tween(200),
-                                                    label = "catPillBorder"
-                                                )
-                                                Row(
-                                                    modifier = Modifier
-                                                        .height(38.dp)
-                                                        .then(pillTap)
-                                                        .clip(RoundedCornerShape(11.dp))
-                                                        .background(pillBg)
-                                                        .border(1.dp, pillBorder, RoundedCornerShape(11.dp))
-                                                        .padding(horizontal = 12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = cat.icon,
-                                                        contentDescription = null,
-                                                        tint = if (isSel) Color.White else cat.glowColor,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Text(
-                                                        text = cat.label,
-                                                        color = if (isSel) Color.White else Color(0xFFCBD5E1),
-                                                        fontSize = 12.sp,
-                                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Featured Broadcast Spotlight Banner (when viewing All Live without search/network/favorites)
-                            if (spotlightEntry != null &&
-                                selectedCategoryId == "All" &&
-                                selectedNetworkId == null &&
-                                searchQuery.isBlank() &&
-                                !favoritesOnly
-                            ) {
-                                item(key = "spotlightBanner") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .liveStaggerEntrance(0)
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(Color(0x38E50914), Color(0x262563EB), Color(0xF00B101D))
-                                                )
-                                            )
-                                            .border(
-                                                1.dp,
-                                                Brush.verticalGradient(
-                                                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
-                                                ),
-                                                RoundedCornerShape(20.dp)
-                                            )
-                                            .padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Box(modifier = Modifier.width(118.dp)) {
-                                                ChannelPreviewThumbnail(
-                                                    channel = spotlightEntry.primary,
-                                                    serverBase = serverBase,
-                                                    compact = true
-                                                )
-                                            }
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    PulsingLiveDot(color = Color(0xFFFF3B5C), sizeDp = 7)
-                                                    Text(
-                                                        text = "FEATURED BROADCAST · LIVE NOW",
-                                                        color = Color(0xFFF1F5F9),
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        letterSpacing = 0.7.sp
-                                                    )
-                                                }
-                                                Text(
-                                                    text = spotlightEntry.displayName,
-                                                    color = Color.White,
-                                                    fontSize = 16.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                val backupNote = if (spotlightEntry.feeds.size > 1) {
-                                                    " · ${spotlightEntry.feeds.size} Backup Feeds"
-                                                } else ""
-                                                Text(
-                                                    text = "${spotlightEntry.primary.group.ifBlank { "Live TV" }} · ${sanitizeSourceDisplayName(spotlightEntry.primary.playlistName)}$backupNote",
-                                                    color = Color(0xFFCBD5E1),
-                                                    fontSize = 11.5.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            val (watchSpotTap, _) = rememberLiveTapState(
-                                                onClick = { handlePlayGroup(spotlightEntry) },
-                                                pressedScale = 0.96f
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(41.dp)
-                                                    .then(watchSpotTap)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(Color.White.copy(alpha = 0.20f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(12.dp)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.Center
-                                                ) {
-                                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                                    Spacer(modifier = Modifier.width(5.dp))
-                                                    Text("Watch Live", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                                }
-                                            }
-
-                                            if (spotlightEntry.feeds.size > 1) {
-                                                val (spotSrvTap, _) = rememberLiveTapState(
-                                                    onClick = { openGroupServerPicker(spotlightEntry) },
-                                                    pressedScale = 0.94f
-                                                )
-                                                Row(
-                                                    modifier = Modifier
-                                                        .height(41.dp)
-                                                        .then(spotSrvTap)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(Color(0x2838BDF8))
-                                                        .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(12.dp))
-                                                        .padding(horizontal = 12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.Dns, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(14.dp))
-                                                    Text("${spotlightEntry.feeds.size} Servers", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                                }
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .height(41.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(Color.White.copy(alpha = 0.08f))
-                                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                                                        .clickable {
-                                                            selectedNetworkId = null
-                                                            selectedCategoryId = "Cricket"
-                                                        }
-                                                        .padding(horizontal = 14.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text("Cricket", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                                }
-
-                                                Box(
-                                                    modifier = Modifier
-                                                        .height(41.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(Color.White.copy(alpha = 0.08f))
-                                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                                                        .clickable {
-                                                            selectedNetworkId = null
-                                                            selectedCategoryId = "Football"
-                                                        }
-                                                        .padding(horizontal = 14.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text("Football", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
                             if (channelsLoading && channels.isEmpty()) {
                                 items(4, key = { "chskel-$it" }) {
                                     Row(
@@ -2677,55 +1879,18 @@ fun LiveTvScreen(
                                 }
                             } else if (pagedGroups.isEmpty()) {
                                 item(key = "emptyChannelsState") {
-                                    Column(
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(Color(0xFF0E1422))
-                                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-                                            .padding(28.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            .padding(vertical = 48.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Rounded.Tv, null, tint = AvoColors.TextMuted, modifier = Modifier.size(34.dp))
                                         Text(
-                                            text = if (favoritesOnly) "No favorite channels yet." else "No channels found here.",
-                                            color = Color.White,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
+                                            text = "No channels available in this club",
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(Color.White.copy(alpha = 0.08f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-                                                    .clickable {
-                                                        favoritesOnly = false
-                                                        selectedCategoryId = null
-                                                        selectedNetworkId = null
-                                                        searchQuery = ""
-                                                    }
-                                                    .padding(horizontal = 14.dp, vertical = 9.dp)
-                                            ) {
-                                                Text("Back to Categories", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(Color.White.copy(alpha = 0.20f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(10.dp))
-                                                    .clickable {
-                                                        favoritesOnly = false
-                                                        selectedNetworkId = null
-                                                        selectedCategoryId = "All"
-                                                        searchQuery = ""
-                                                    }
-                                                    .padding(horizontal = 14.dp, vertical = 9.dp)
-                                            ) {
-                                                Text("View All Channels", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
                                     }
                                 }
                             } else {
@@ -2776,8 +1941,8 @@ fun LiveTvScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .background(Color(0xFF0E1422))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                                    .background(Color(0xFF141418))
+                                                    .border(0.9.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
                                                     .clickable { visibleCount += LIVE_PAGE_SIZE }
                                                     .padding(horizontal = 24.dp, vertical = 11.dp)
                                             ) {
@@ -3754,12 +2919,12 @@ private fun DiagonalSplitMatchCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(16.dp)
 
     Box(
         modifier = Modifier
-            .width(252.dp)
-            .height(172.dp)
+            .width(242.dp)
+            .height(168.dp)
             .then(tapMod)
             .shadow(16.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.85f))
             .clip(cardShape)
@@ -3846,54 +3011,27 @@ private fun DiagonalSplitMatchCard(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = datePillText,
                     color = Color.White,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.1).sp
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.44f))
-                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
-                ) {
-                    Text(
-                        text = "tv",
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
-                if (event.channels.size > 1) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "${event.channels.size} SRV",
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-            }
+            Text(
+                text = "tv",
+                color = Color.White.copy(alpha = 0.94f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
 
         // Center: Circular Team Emblems on their respective diagonal color halves
@@ -3902,7 +3040,7 @@ private fun DiagonalSplitMatchCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.Center)
-                    .padding(horizontal = 34.dp),
+                    .padding(horizontal = 30.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -3928,14 +3066,14 @@ private fun DiagonalSplitMatchCard(
                 TeamCircularEmblem(
                     imageUrl = event.imageUrl ?: event.teamAFlag,
                     fallbackLabel = event.title,
-                    sizeDp = 54,
+                    sizeDp = 52,
                     serverBase = serverBase,
                     liveHalo = isLive
                 )
             }
         }
 
-        // Bottom: Bold Crisp Title (e.g. "St. Louis vs. Charlotte")
+        // Bottom: Crisp Title (e.g. "St. Louis vs. Charlotte")
         val matchTitle = if (isTeamMatch) {
             "${event.teamA} vs. ${event.teamB}"
         } else {
@@ -3945,13 +3083,13 @@ private fun DiagonalSplitMatchCard(
             text = matchTitle,
             color = Color.White,
             fontSize = 13.5.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 11.dp)
         )
 
         if (resolving) {
@@ -3980,7 +3118,7 @@ private fun AllClubsSquareTile(
     onClick: () -> Unit
 ) {
     val (tapMod, pressed) = rememberLiveTapState(onClick = onClick, pressedScale = 0.94f)
-    val tileShape = RoundedCornerShape(18.dp)
+    val tileShape = RoundedCornerShape(16.dp)
     val (col1, col2) = remember(tile.label, tile.glowColor) {
         val hash = kotlin.math.abs(tile.label.hashCode())
         val palette = listOf(
@@ -3998,7 +3136,7 @@ private fun AllClubsSquareTile(
 
     Box(
         modifier = Modifier
-            .size(width = 106.dp, height = 110.dp)
+            .size(102.dp)
             .then(tapMod)
             .shadow(12.dp, tileShape, spotColor = Color.Black.copy(alpha = 0.85f))
             .clip(tileShape)
@@ -4011,17 +3149,17 @@ private fun AllClubsSquareTile(
                 )
             )
             .border(
-                1.dp,
-                if (isActive) Color.White else Color.White.copy(alpha = 0.22f),
+                if (isActive) 1.2.dp else 0.7.dp,
+                if (isActive) Color.White else Color.White.copy(alpha = 0.16f),
                 tileShape
             )
-            .padding(8.dp)
+            .padding(7.dp)
     ) {
-        // Top-left: hollow star outline (☆) matching Screenshot 1
+        // Top-left: hollow star outline matching Screenshot 1
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .size(24.dp)
+                .size(20.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -4029,28 +3167,28 @@ private fun AllClubsSquareTile(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.FavoriteBorder,
+                imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                 contentDescription = "Star",
-                tint = if (isFav) Color(0xFFFFD700) else Color.White.copy(alpha = 0.78f),
+                tint = if (isFav) Color(0xFFFFD700) else Color.White.copy(alpha = 0.86f),
                 modifier = Modifier.size(15.dp)
             )
         }
 
-        // Center: Category / Network emblem or orb
+        // Center: Category / Network emblem or orb (48dp)
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(bottom = 12.dp)
         ) {
-            LiveCategoryOrb(tile = tile, sizeDp = 42, serverBase = serverBase)
+            LiveCategoryOrb(tile = tile, sizeDp = 48, serverBase = serverBase)
         }
 
         // Bottom: centered crisp white label
         Text(
             text = tile.label,
             color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -4073,7 +3211,7 @@ private fun MlsCupFeaturedCard(
     onWatch: () -> Unit
 ) {
     val (tapMod, _) = rememberLiveTapState(onClick = onWatch, pressedScale = 0.98f)
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(20.dp)
     val effectiveStatus = remember(event, nowMs) {
         AvoRepository.resolveEffectiveLiveStatus(event, nowMs)
     }
@@ -4083,7 +3221,7 @@ private fun MlsCupFeaturedCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(310.dp)
             .then(tapMod)
             .shadow(20.dp, cardShape, spotColor = Color.Black)
             .clip(cardShape)
@@ -4183,13 +3321,13 @@ private fun MlsCupFeaturedCard(
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (isLive) Color(0xCCFF2E55) else Color.Black.copy(alpha = 0.58f))
                     .border(0.7.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                    .padding(horizontal = 8.dp, vertical = 2.5.dp)
             ) {
                 Text(
                     text = if (isLive) "LIVE NOW" else if (isUpcoming) "UPCOMING" else "Final",
                     color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
@@ -4201,7 +3339,7 @@ private fun MlsCupFeaturedCard(
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = (-0.5).sp,
-                    lineHeight = 28.sp,
+                    lineHeight = 27.sp,
                     shadow = Shadow(
                         color = Color.Black.copy(alpha = 0.70f),
                         offset = Offset(0f, 3f),

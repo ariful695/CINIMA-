@@ -27,6 +27,8 @@ object PlayerPlaybackNetworking {
 
     const val DEFAULT_MOBILE_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    const val DESKTOP_CHROME_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val NATIVE_PLAYER_USER_AGENT = "libmpv"
 
     val sharedConnectionPool = ConnectionPool(20, 5, TimeUnit.MINUTES)
@@ -257,7 +259,20 @@ object PlayerPlaybackNetworking {
             host.contains("baila-lentoo") ||
             host.contains("spidy.online") ||
             host.contains("opplex") ||
-            host.contains("windows-devs")
+            host.contains("windows-devs") ||
+            host.contains("icc-cricket") ||
+            host.contains("icctv") ||
+            host.contains("icc.tv") ||
+            host.contains("brightcove") ||
+            host.contains("boltdns") ||
+            host.contains("fastly") ||
+            host.contains("akamaihd") ||
+            host.contains("llnwd") ||
+            host.contains("edgecast") ||
+            host.contains("bitmovin") ||
+            host.contains("jwplayer") ||
+            host.contains("mux.com") ||
+            host.contains("dazn")
     }
 
     private fun isLiveOrHeaderSensitiveRequest(request: Request): Boolean {
@@ -368,13 +383,13 @@ object PlayerPlaybackNetworking {
             if (modified) return builder.build()
         }
 
-        // Attempt 1: Try alternate User-Agent while keeping valid Referer/Origin
+        // Attempt 1: Try alternate player/playlist User-Agent while keeping valid Referer/Origin
         if (attempt == 1) {
             val nextUa = when {
                 isPlayFyHost -> PLAYFY_STREAM_UA
                 isCricfyPlaylistHost && !ua.equals(CRICFY_M3U_USER_AGENT, true) -> CRICFY_M3U_USER_AGENT
                 isStrictLive && !ua.equals(IPTV_PLAYER_USER_AGENT, true) -> IPTV_PLAYER_USER_AGENT
-                isStrictLive && !ua.equals(DEFAULT_MOBILE_USER_AGENT, true) -> DEFAULT_MOBILE_USER_AGENT
+                isStrictLive && !ua.equals(CRICFY_M3U_USER_AGENT, true) -> CRICFY_M3U_USER_AGENT
                 else -> NATIVE_PLAYER_USER_AGENT
             }
             if (!ua.equals(nextUa, ignoreCase = true)) {
@@ -384,18 +399,39 @@ object PlayerPlaybackNetworking {
             }
         }
 
-        // Attempt 2: Strip Referer/Origin only for non-strict hosts; keep Referer/Origin intact on strict CDNs
-        if (!isStrictLive) {
-            nativeUaPreferredHosts.add(request.url.host.lowercase())
+        // Attempt 2: Try Desktop Chrome UA (many sports/ICC/CDN WAFs reject VLC/mobile/okhttp UAs with 403)
+        if (attempt == 2) {
+            val nextUa = when {
+                isPlayFyHost -> PLAYFY_STREAM_UA
+                !ua.equals(DESKTOP_CHROME_USER_AGENT, ignoreCase = true) -> DESKTOP_CHROME_USER_AGENT
+                !ua.equals(CRICFY_M3U_USER_AGENT, ignoreCase = true) -> CRICFY_M3U_USER_AGENT
+                else -> DEFAULT_MOBILE_USER_AGENT
+            }
+            if (!ua.equals(nextUa, ignoreCase = true)) {
+                return request.newBuilder()
+                    .header("User-Agent", nextUa)
+                    .build()
+            }
+        }
+
+        // Attempt 3 (final 403/406 recovery): strip stale/mismatched Referer & Origin even on strict CDNs
+        if (code == 403 || code == 406 || !isStrictLive) {
+            if (!isStrictLive) {
+                nativeUaPreferredHosts.add(request.url.host.lowercase())
+            }
             val fallbackUa = when {
                 isPlayFyHost -> PLAYFY_STREAM_UA
+                isStrictLive -> DEFAULT_MOBILE_USER_AGENT
                 else -> NATIVE_PLAYER_USER_AGENT
             }
-            return request.newBuilder()
-                .header("User-Agent", fallbackUa)
-                .removeHeader("Referer")
-                .removeHeader("Origin")
-                .build()
+            val hadRefOrOrigin = !referer.isNullOrBlank() || !origin.isNullOrBlank()
+            if (hadRefOrOrigin || !ua.equals(fallbackUa, ignoreCase = true)) {
+                return request.newBuilder()
+                    .header("User-Agent", fallbackUa)
+                    .removeHeader("Referer")
+                    .removeHeader("Origin")
+                    .build()
+            }
         }
         return null
     }
@@ -467,7 +503,7 @@ object PlayerPlaybackNetworking {
 
                 var response = reqChain.proceed(current)
                 var attempts = 0
-                while (!response.isSuccessful && attempts < 3) {
+                while (!response.isSuccessful && attempts < 4) {
                     val retryReq = nextFallbackRequest(current, response, attempts) ?: break
                     response.close()
                     current = retryReq

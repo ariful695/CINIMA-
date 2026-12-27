@@ -754,7 +754,7 @@ fun PosterMediaCard(
     onCardClick: () -> Unit,
     onQuickPlay: () -> Unit,
     onToggleWatchlist: () -> Unit,
-    width: Dp = 144.dp
+    width: Dp = 112.dp
 ) {
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
     val scaleContext = LocalContext.current
@@ -762,16 +762,17 @@ fun PosterMediaCard(
         AppPreferences(scaleContext).getSettingString("card_scale_mode", "flagship")
     }
     val effectiveWidth = when (cardScaleMode) {
-        "compact" -> width * 0.80f
-        "balanced" -> width * 0.91f
+        "compact" -> width * 0.86f
+        "balanced" -> width * 0.94f
         else -> width
     }
-    val cardShape = RoundedCornerShape(16.dp)
+    val effectiveHeight = effectiveWidth * (160f / 112f)
+    val cardShape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = Modifier
             .width(effectiveWidth)
-            .aspectRatio(2f / 3f)
+            .height(effectiveHeight)
             .then(tapMod)
             .shadow(16.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.85f))
             .clip(cardShape)
@@ -843,19 +844,19 @@ fun RankedPosterMediaCard(
     onCardClick: () -> Unit,
     onQuickPlay: () -> Unit,
     onToggleWatchlist: () -> Unit,
-    width: Dp = 148.dp
+    width: Dp = 112.dp
 ) {
     val context = LocalContext.current
     val cardScaleMode = remember(context) {
         AppPreferences(context).getSettingString("card_scale_mode", "flagship")
     }
     val effectiveWidth = when (cardScaleMode) {
-        "compact" -> width * 0.82f
-        "balanced" -> width * 0.91f
+        "compact" -> width * 0.86f
+        "balanced" -> width * 0.94f
         else -> width
     }
-    val cardHeight = effectiveWidth * 1.44f
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardHeight = effectiveWidth * (160f / 112f)
+    val cardShape = RoundedCornerShape(14.dp)
     val tapMod = rememberSpringTapModifier(onClick = onCardClick, scaleDown = 0.96f)
 
     Box(
@@ -1198,9 +1199,9 @@ fun FloatingMobileTopBar(
                 text = title,
                 style = TextStyle(
                     color = Color.White,
-                    fontSize = 30.sp,
+                    fontSize = 32.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.6).sp,
+                    letterSpacing = (-0.5).sp,
                     shadow = Shadow(
                         color = Color.Black.copy(alpha = 0.45f),
                         offset = Offset(0f, 2f),
@@ -1219,7 +1220,7 @@ fun FloatingMobileTopBar(
 
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
@@ -1237,7 +1238,7 @@ fun FloatingMobileTopBar(
                     Text(
                         text = profileInitials,
                         color = Color.White,
-                        fontSize = 13.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.2.sp
                     )
@@ -1262,7 +1263,6 @@ private data class DockEntry(
 
 private val DOCK_ENTRIES = listOf(
     DockEntry(NavTab.HOME, "Home", Icons.Rounded.Home),
-    DockEntry(NavTab.ANIME, "Anime", Icons.Rounded.LocalFireDepartment),
     DockEntry(NavTab.MUSIC, "Music", Icons.Rounded.MusicNote),
     DockEntry(NavTab.LIVE, "Live TV", Icons.Rounded.LiveTv),
     DockEntry(NavTab.DOWNLOADS, "Vault", Icons.Rounded.Download)
@@ -1321,17 +1321,17 @@ fun FloatingBottomDock(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(
-                    horizontal = if (isDocked) 0.dp else 12.dp,
-                    vertical = if (isDocked) 0.dp else 10.dp
+                    horizontal = if (isDocked) 0.dp else 16.dp,
+                    vertical = if (isDocked) 0.dp else 8.dp
                 ),
-            horizontalArrangement = Arrangement.spacedBy(if (isDocked) 0.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isDocked) 0.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left/Main Liquid Glass Capsule containing existing 5 tabs stacked Icon + Label
+            // Left/Main Liquid Glass Capsule containing existing 4 tabs stacked Icon + Label
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(62.dp)
+                    .height(60.dp)
                     .shadow(
                         elevation = if (isDocked) 10.dp else 24.dp,
                         shape = pillShape,
@@ -1404,7 +1404,7 @@ fun FloatingBottomDock(
                                 contentDescription = entry.label,
                                 tint = fgColor,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
@@ -1426,7 +1426,7 @@ fun FloatingBottomDock(
                         Text(
                             text = entry.label,
                             color = fgColor,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false,
@@ -1456,7 +1456,7 @@ fun FloatingBottomDock(
 
             Box(
                 modifier = Modifier
-                    .size(width = if (isDocked) 56.dp else 62.dp, height = 62.dp)
+                    .size(width = if (isDocked) 56.dp else 60.dp, height = 60.dp)
                     .then(searchTap)
                     .shadow(
                         elevation = if (isDocked) 10.dp else 24.dp,
@@ -1478,7 +1478,7 @@ fun FloatingBottomDock(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(50.dp)
                         .clip(CircleShape)
                         .background(
                             if (isSearchSelected) {
@@ -1496,7 +1496,7 @@ fun FloatingBottomDock(
                         contentDescription = "Search",
                         tint = searchFgColor,
                         modifier = Modifier
-                            .size(23.dp)
+                            .size(24.dp)
                             .graphicsLayer {
                                 scaleX = searchScale
                                 scaleY = searchScale
