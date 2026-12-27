@@ -422,6 +422,13 @@ class AppPreferences(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val gIds = mutableListOf<Int>()
+                    o.optJSONArray("genreIds")?.let { ga ->
+                        for (g in 0 until ga.length()) {
+                            val gid = ga.optInt(g)
+                            if (gid > 0) gIds.add(gid)
+                        }
+                    }
                     add(
                         MediaItem(
                             id = o.optInt("id"),
@@ -432,6 +439,7 @@ class AppPreferences(context: Context) {
                             backdropPath = o.optString("backdropPath").ifBlank { null },
                             releaseDate = o.optString("releaseDate"),
                             voteAverage = o.optDouble("voteAverage", 0.0),
+                            genreIds = gIds,
                             originalLanguage = o.optString("originalLanguage", "en"),
                             imdbId = o.optString("imdbId").ifBlank { null }
                         )
@@ -455,6 +463,7 @@ class AppPreferences(context: Context) {
                 put("backdropPath", item.backdropPath ?: "")
                 put("releaseDate", item.releaseDate)
                 put("voteAverage", item.voteAverage)
+                put("genreIds", JSONArray(item.genreIds))
                 put("originalLanguage", item.originalLanguage)
                 put("imdbId", item.imdbId ?: "")
             })
@@ -473,6 +482,13 @@ class AppPreferences(context: Context) {
                     val ms = o.optLong("currentTimeMs", 0L).coerceAtLeast(0L).let {
                         if (it > 0L) it else sec * 1000L
                     }
+                    val gIds = mutableListOf<Int>()
+                    o.optJSONArray("genreIds")?.let { ga ->
+                        for (g in 0 until ga.length()) {
+                            val gid = ga.optInt(g)
+                            if (gid > 0) gIds.add(gid)
+                        }
+                    }
                     add(
                         WatchProgressItem(
                             key = o.optString("key"),
@@ -489,6 +505,8 @@ class AppPreferences(context: Context) {
                             durationSec = o.optLong("durationSec", 0L),
                             imdbId = o.optString("imdbId").ifBlank { null },
                             releaseDate = o.optString("releaseDate").ifBlank { null },
+                            genreIds = gIds,
+                            originalLanguage = o.optString("originalLanguage", "en").ifBlank { "en" },
                             updatedAt = o.optLong("updatedAt", 0L)
                         )
                     )
@@ -523,6 +541,8 @@ class AppPreferences(context: Context) {
                 put("durationSec", item.durationSec)
                 put("imdbId", item.imdbId ?: "")
                 put("releaseDate", item.releaseDate ?: "")
+                put("genreIds", JSONArray(item.genreIds))
+                put("originalLanguage", item.originalLanguage)
                 put("updatedAt", item.updatedAt)
             })
         }

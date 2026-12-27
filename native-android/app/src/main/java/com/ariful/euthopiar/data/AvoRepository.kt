@@ -35,6 +35,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
@@ -45,6 +49,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -219,8 +224,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val sharedDispatcher: okhttp3.Dispatcher by lazy {
             okhttp3.Dispatcher().apply {
-                maxRequests = 24
-                maxRequestsPerHost = 6
+                maxRequests = 48
+                maxRequestsPerHost = 14
             }
         }
 
@@ -229,9 +234,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                 .dispatcher(sharedDispatcher)
                 .connectionPool(PlayerPlaybackNetworking.sharedConnectionPool)
                 .dns(PlayerPlaybackNetworking.playbackDns)
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(22, TimeUnit.SECONDS)
-                .writeTimeout(12, TimeUnit.SECONDS)
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(24, TimeUnit.SECONDS)
+                .writeTimeout(14, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
                 .followSslRedirects(true)
@@ -285,12 +290,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (cachedTimeoutClientsBase !== base) {
                 synchronized(httpCacheLock) {
                     if (cachedTimeoutClientsBase !== base) {
-                        cachedTimeout3s = base.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build()
-                        cachedTimeout5s = base.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
-                        cachedTimeout7s = base.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).build()
-                        cachedTimeout10s = base.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
-                        cachedTimeout12s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
-                        cachedTimeout15s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+                        cachedTimeout3s = base.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
+                        cachedTimeout5s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
+                        cachedTimeout7s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(9, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
+                        cachedTimeout10s = base.newBuilder().connectTimeout(7, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
+                        cachedTimeout12s = base.newBuilder().connectTimeout(7, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS).callTimeout(18, TimeUnit.SECONDS).build()
+                        cachedTimeout15s = base.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(17, TimeUnit.SECONDS).callTimeout(22, TimeUnit.SECONDS).build()
                         cachedTimeoutClientsBase = base
                     }
                 }
@@ -308,6 +313,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
         private val sharedKitsuCache = ConcurrentHashMap<String, String>()
+        private val sharedAnimeAltTitlesCache = ConcurrentHashMap<String, List<String>>()
+        private val sharedHostCooldownUntilMs = ConcurrentHashMap<String, Long>()
+        private val sharedHostTimeoutStreak = ConcurrentHashMap<String, Int>()
         private val sharedLogoCache = ConcurrentHashMap<String, List<String>>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
         private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
@@ -739,16 +747,93 @@ class AvoRepository(private val prefs: AppPreferences) {
         return System.currentTimeMillis() < backendCircuitDownUntilMs
     }
 
+    private val unreliableCooldownExemptHosts = setOf(
+        "api.themoviedb.org", "image.tmdb.org", "raw.githubusercontent.com",
+        "github.com", "v3-cinemeta.strem.io", "api.jikan.moe", "kitsu.io", "anime-kitsu.strem.fun"
+    )
+
+    private fun isRetryableIoException(e: IOException): Boolean =
+        e is SocketTimeoutException || e is InterruptedIOException || e is SocketException || e is ConnectException
+
+    private fun cacheAnimeAltTitles(cacheKey: String, titles: List<String>) {
+        val cleaned = titles.map { it.trim() }
+            .filter { candidate ->
+                candidate.length >= 2 && candidate.any { ch -> ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' }
+            }
+            .distinct()
+        if (cleaned.isEmpty()) return
+        val existing = sharedAnimeAltTitlesCache[cacheKey].orEmpty()
+        sharedAnimeAltTitlesCache[cacheKey] = (existing + cleaned).distinct().take(14)
+    }
+
+    private fun isLikelyAnimeItem(item: MediaItem): Boolean {
+        if (item.genreIds.contains(16) || item.originalLanguage.equals("ja", true)) return true
+        return Regex(
+            "\\b(?:anime|doraemon|shinchan|naruto|boruto|one\\s*piece|bleach|dragon\\s*ball|jujutsu|demon\\s*slayer|kimetsu|attack\\s*on\\s*titan|solo\\s*leveling|chainsaw\\s*man|spy\\s*x\\s*family|death\\s*note|suzume|your\\s*name|kimi\\s*no\\s*na|spirited\\s*away|haikyuu|boku\\s*no\\s*hero|my\\s*hero\\s*academia|frieren|dandadan|vinland|hunter\\s*x\\s*hunter|fullmetal|steins;?gate|evangelion|ghibli)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(item.title)
+    }
+
+    private suspend fun executeHttpTextAttempt(
+        clientToUse: OkHttpClient,
+        req: Request,
+        isBackend: Boolean
+    ): Pair<HttpTextResult, Boolean> = suspendCancellableCoroutine { continuation ->
+        try {
+            val call = clientToUse.newCall(req)
+            continuation.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (isBackend) {
+                        backendCircuitDownUntilMs = System.currentTimeMillis() + 180_000L
+                    }
+                    val retryable = !call.isCanceled() && isRetryableIoException(e)
+                    if (continuation.isActive) {
+                        continuation.resume(HttpTextResult(null, 0, 0) to retryable)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        val retryAfter = res.header("Retry-After")?.trim()?.toIntOrNull()?.coerceIn(1, 15) ?: 0
+                        val text = if (res.isSuccessful) {
+                            try {
+                                res.body?.string()
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                        val shouldRetry5xx = res.code in setOf(502, 503, 504)
+                        if (continuation.isActive) {
+                            continuation.resume(HttpTextResult(text, res.code, retryAfter) to shouldRetry5xx)
+                        }
+                    }
+                }
+            })
+        } catch (_: Exception) {
+            if (continuation.isActive) {
+                continuation.resume(HttpTextResult(null, 0, 0) to false)
+            }
+        }
+    }
+
     private suspend fun getTextWithStatus(
         url: String,
         timeoutReadSec: Long = 22,
         extraHeaders: Map<String, String> = emptyMap()
-    ): HttpTextResult = suspendCancellableCoroutine { continuation ->
-        if (shouldSkipBackendUrl(url)) {
-            if (continuation.isActive) continuation.resume(HttpTextResult(null, 0, 0))
-            return@suspendCancellableCoroutine
+    ): HttpTextResult {
+        if (shouldSkipBackendUrl(url)) return HttpTextResult(null, 0, 0)
+        val hostLower = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        val trackCooldown = hostLower.isNotBlank() && hostLower !in unreliableCooldownExemptHosts && !url.startsWith(baseUrl(), true)
+        if (trackCooldown) {
+            val cooldownUntil = sharedHostCooldownUntilMs[hostLower] ?: 0L
+            if (System.currentTimeMillis() < cooldownUntil) {
+                return HttpTextResult(null, 0, 0)
+            }
         }
-        try {
+        val req = try {
             val isStremioTarget = url.contains("plavio", true) ||
                 url.contains("cncverse", true) ||
                 url.contains("desitvhub", true) ||
@@ -783,117 +868,83 @@ class AvoRepository(private val prefs: AppPreferences) {
             extraHeaders.forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank()) builder.header(k, v)
             }
-            val req = builder.build()
-            val isBackend = url.startsWith(baseUrl(), true)
-            val customClient = when {
-                isBackend -> client.newBuilder()
-                    .connectTimeout(minOf(timeoutReadSec, 6L).coerceAtLeast(3L), TimeUnit.SECONDS)
-                    .readTimeout(timeoutReadSec.coerceIn(3L, 22L), TimeUnit.SECONDS)
-                    .build()
-                timeoutReadSec == 22L -> client
-                timeoutReadSec <= 3L -> clientTimeout3s
-                timeoutReadSec <= 5L -> clientTimeout5s
-                timeoutReadSec <= 7L -> clientTimeout7s
-                timeoutReadSec <= 10L -> clientTimeout10s
-                timeoutReadSec <= 12L -> clientTimeout12s
-                timeoutReadSec <= 15L -> clientTimeout15s
-                else -> client.newBuilder()
-                    .connectTimeout(minOf(timeoutReadSec, 8L), TimeUnit.SECONDS)
-                    .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
-                    .build()
-            }
-            val call = customClient.newCall(req)
-            continuation.invokeOnCancellation {
-                runCatching { call.cancel() }
-            }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (isBackend) {
-                        backendCircuitDownUntilMs = System.currentTimeMillis() + 180_000L
-                    }
-                    if (continuation.isActive) {
-                        continuation.resume(HttpTextResult(null, 0, 0))
-                    }
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { res ->
-                        val retryAfter = res.header("Retry-After")?.trim()?.toIntOrNull()?.coerceIn(1, 15) ?: 0
-                        val text = if (res.isSuccessful) {
-                            try {
-                                res.body?.string()
-                            } catch (_: Throwable) {
-                                null
-                            }
-                        } else {
-                            null
-                        }
-                        if (continuation.isActive) {
-                            continuation.resume(HttpTextResult(text, res.code, retryAfter))
-                        }
-                    }
-                }
-            })
+            builder.build()
         } catch (_: Exception) {
-            if (continuation.isActive) {
-                continuation.resume(HttpTextResult(null, 0, 0))
+            return HttpTextResult(null, 0, 0)
+        }
+        val isBackend = url.startsWith(baseUrl(), true)
+        val customClient = when {
+            isBackend -> client.newBuilder()
+                .connectTimeout(minOf(timeoutReadSec, 7L).coerceAtLeast(4L), TimeUnit.SECONDS)
+                .readTimeout(timeoutReadSec.coerceIn(4L, 24L), TimeUnit.SECONDS)
+                .build()
+            timeoutReadSec == 22L -> client
+            timeoutReadSec <= 3L -> clientTimeout3s
+            timeoutReadSec <= 5L -> clientTimeout5s
+            timeoutReadSec <= 7L -> clientTimeout7s
+            timeoutReadSec <= 10L -> clientTimeout10s
+            timeoutReadSec <= 12L -> clientTimeout12s
+            timeoutReadSec <= 15L -> clientTimeout15s
+            else -> client.newBuilder()
+                .connectTimeout(minOf(timeoutReadSec, 9L), TimeUnit.SECONDS)
+                .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
+                .build()
+        }
+
+        val (firstResult, firstRetryable) = executeHttpTextAttempt(customClient, req, isBackend)
+        if (firstResult.statusCode > 0) {
+            if (trackCooldown) sharedHostTimeoutStreak.remove(hostLower)
+            if (!firstRetryable) return firstResult
+        }
+        if (firstRetryable && !isBackend) {
+            kotlinx.coroutines.delay(150L)
+            val (retryResult, _) = executeHttpTextAttempt(customClient, req, isBackend)
+            if (retryResult.statusCode > 0) {
+                if (trackCooldown) sharedHostTimeoutStreak.remove(hostLower)
+                return retryResult
             }
         }
+        if (trackCooldown && firstResult.statusCode == 0) {
+            val streak = (sharedHostTimeoutStreak[hostLower] ?: 0) + 1
+            sharedHostTimeoutStreak[hostLower] = streak
+            if (streak >= 2) {
+                sharedHostCooldownUntilMs[hostLower] = System.currentTimeMillis() + 35_000L
+                sharedHostTimeoutStreak[hostLower] = 0
+            }
+        }
+        return firstResult
     }
 
     private suspend fun getText(url: String, timeoutReadSec: Long = 22): String? =
         getTextWithStatus(url, timeoutReadSec).body
 
-    private suspend fun postJson(url: String, jsonBody: String, timeoutReadSec: Long = 24): String? =
-        suspendCancellableCoroutine { continuation ->
-            if (shouldSkipBackendUrl(url)) {
-                if (continuation.isActive) continuation.resume(null)
-                return@suspendCancellableCoroutine
-            }
-            try {
-                val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
-                val req = Request.Builder()
-                    .url(url)
-                    .post(body)
-                    .header("Accept", "application/json")
-                    .header("User-Agent", "AVOPLAY-Android/1.2 (Linux; Android)")
-                    .build()
-                val customClient = if (timeoutReadSec != 28L) {
-                    client.newBuilder()
-                        .connectTimeout(minOf(timeoutReadSec, 12L), TimeUnit.SECONDS)
-                        .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
-                        .build()
-                } else {
-                    client
-                }
-                val call = customClient.newCall(req)
-                continuation.invokeOnCancellation {
-                    runCatching { call.cancel() }
-                }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (continuation.isActive) continuation.resume(null)
-                    }
-
-                    override fun onResponse(call: Call, response: Response) {
-                        response.use { res ->
-                            val text = if (res.isSuccessful) {
-                                try {
-                                    res.body?.string()
-                                } catch (_: Throwable) {
-                                    null
-                                }
-                            } else {
-                                null
-                            }
-                            if (continuation.isActive) continuation.resume(text)
-                        }
-                    }
-                })
-            } catch (_: Exception) {
-                if (continuation.isActive) continuation.resume(null)
-            }
+    private suspend fun postJson(url: String, jsonBody: String, timeoutReadSec: Long = 24): String? {
+        if (shouldSkipBackendUrl(url)) return null
+        val req = try {
+            val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
+            Request.Builder()
+                .url(url)
+                .post(body)
+                .header("Accept", "application/json")
+                .header("User-Agent", "AVOPLAY-Android/1.2 (Linux; Android)")
+                .build()
+        } catch (_: Exception) {
+            return null
         }
+        val customClient = if (timeoutReadSec != 28L) {
+            client.newBuilder()
+                .connectTimeout(minOf(timeoutReadSec, 12L), TimeUnit.SECONDS)
+                .readTimeout(timeoutReadSec, TimeUnit.SECONDS)
+                .callTimeout(timeoutReadSec + 4L, TimeUnit.SECONDS)
+                .build()
+        } else {
+            client
+        }
+        val (firstRes, firstRetryable) = executeHttpTextAttempt(customClient, req, isBackend = false)
+        if (firstRes.body != null || !firstRetryable) return firstRes.body
+        kotlinx.coroutines.delay(150L)
+        return executeHttpTextAttempt(customClient, req, isBackend = false).first.body
+    }
 
     private suspend fun getTmdbJson(endpoint: String, params: Map<String, String> = emptyMap()): JSONObject? {
         val cleanEndpoint = if (endpoint.startsWith("/")) endpoint else "/$endpoint"
@@ -1063,36 +1114,47 @@ class AvoRepository(private val prefs: AppPreferences) {
         mediaType: MediaType = MediaType.TV,
         region: String = "IN",
         cacheKey: String = "provider_${providerId}_${mediaType.value}"
-    ): List<MediaItem> {
+    ): List<MediaItem> = coroutineScope {
         val path = if (mediaType == MediaType.TV) "/discover/tv" else "/discover/movie"
-        val regionalJson = getTmdbJson(
-            path,
-            mapOf(
-                "with_watch_providers" to providerId.toString(),
-                "watch_region" to region,
-                "sort_by" to "popularity.desc"
+        val regionalDef = async {
+            parseMediaArray(
+                getTmdbJson(
+                    path,
+                    mapOf(
+                        "with_watch_providers" to providerId.toString(),
+                        "watch_region" to region,
+                        "sort_by" to "popularity.desc"
+                    )
+                )?.optJSONArray("results"),
+                mediaType
             )
-        )
-        val regional = parseMediaArray(regionalJson?.optJSONArray("results"), mediaType)
-        val result = if (regional.size >= 8) {
+        }
+        val globalDef = if (!region.equals("US", ignoreCase = true)) {
+            async {
+                parseMediaArray(
+                    getTmdbJson(
+                        path,
+                        mapOf(
+                            "with_watch_providers" to providerId.toString(),
+                            "watch_region" to "US",
+                            "sort_by" to "popularity.desc"
+                        )
+                    )?.optJSONArray("results"),
+                    mediaType
+                )
+            }
+        } else null
+        val regional = regionalDef.await()
+        val result = if (regional.size >= 8 || globalDef == null) {
             regional
         } else {
-            val globalJson = getTmdbJson(
-                path,
-                mapOf(
-                    "with_watch_providers" to providerId.toString(),
-                    "watch_region" to "US",
-                    "sort_by" to "popularity.desc"
-                )
-            )
-            (regional + parseMediaArray(globalJson?.optJSONArray("results"), mediaType))
-                .distinctBy { "${it.mediaType.value}:${it.id}" }
+            (regional + globalDef.await()).distinctBy { "${it.mediaType.value}:${it.id}" }
         }
         if (result.isNotEmpty()) {
             saveCatalogList(cacheKey, result)
-            return result
+            return@coroutineScope result
         }
-        return getCachedCatalogList(cacheKey)
+        getCachedCatalogList(cacheKey)
     }
 
     suspend fun getTrendingMovies(): List<MediaItem> {
@@ -1332,7 +1394,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         val json = getTmdbJson(
             "/${mediaType.value}/$id",
             mapOf(
-                "append_to_response" to "credits,similar,images,external_ids",
+                "append_to_response" to "credits,similar,images,external_ids,alternative_titles",
                 "include_image_language" to "en,hi,bn,ja,null"
             )
         )
@@ -1348,10 +1410,27 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
+        val cacheKey = "${mediaType.value}:$id"
+        val altTitleCandidates = buildList {
+            json.optString("original_title").takeIf { it.isNotBlank() }?.let { add(it) }
+            json.optString("original_name").takeIf { it.isNotBlank() }?.let { add(it) }
+            val altObj = json.optJSONObject("alternative_titles")
+            val altArr = altObj?.optJSONArray("titles") ?: altObj?.optJSONArray("results")
+            if (altArr != null) {
+                for (i in 0 until altArr.length()) {
+                    val altEntry = altArr.optJSONObject(i) ?: continue
+                    val iso = altEntry.optString("iso_3166_1")
+                    if (iso.isBlank() || iso in setOf("US", "GB", "JP", "IN")) {
+                        altEntry.optString("title").takeIf { it.isNotBlank() }?.let { add(it) }
+                    }
+                }
+            }
+        }
+        cacheAnimeAltTitles(cacheKey, altTitleCandidates)
+
         val imdbId = json.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
             ?: seed?.imdbId
         if (!imdbId.isNullOrBlank()) {
-            val cacheKey = "${mediaType.value}:$id"
             imdbCache[cacheKey] = imdbId
             sharedImdbCache[cacheKey] = imdbId
         }
@@ -1863,43 +1942,23 @@ class AvoRepository(private val prefs: AppPreferences) {
             return@coroutineScope it
         }
 
-        // Zero-backend direct resolution first: TMDB external_ids (cached) — no unnecessary Render wake-up!
-        val directImdb = withTimeoutOrNull(2_500L) {
-            runCatching {
-                val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
-                extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
-            }.getOrNull()
+        val tmdbExtJob = async {
+            withTimeoutOrNull(3_800L) {
+                runCatching {
+                    val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
+                    extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
+                }.getOrNull()
+            }
         }
-        if (directImdb != null) {
-            imdbCache[cacheKey] = directImdb
-            sharedImdbCache[cacheKey] = directImdb
-            return@coroutineScope directImdb
-        }
-
-        // Fallback: server /api/resolve-imdb only when direct TMDB didn't return an IMDb ID
-        val srvImdb = withTimeoutOrNull(2_500L) {
-            runCatching {
-                val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
-                val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
-                getText(srvUrl, 5)?.let { body ->
-                    JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
-                }
-            }.getOrNull()
-        }
-        if (srvImdb != null) {
-            imdbCache[cacheKey] = srvImdb
-            sharedImdbCache[cacheKey] = srvImdb
-            return@coroutineScope srvImdb
-        }
-
-        val cineType = if (item.mediaType == MediaType.TV) "series" else "movie"
-        getText("https://v3-cinemeta.strem.io/catalog/$cineType/top/search=${encode(item.title)}.json", 4)?.let { body ->
+        val cineJob = async {
+            val cineType = if (item.mediaType == MediaType.TV) "series" else "movie"
+            val body = getText("https://v3-cinemeta.strem.io/catalog/$cineType/top/search=${encode(item.title)}.json", 5)
+                ?: return@async null
             try {
-                val metas = JSONObject(body).optJSONArray("metas")
+                val metas = JSONObject(body).optJSONArray("metas") ?: return@async null
                 val targetNorm = item.title.lowercase().replace(Regex("[^a-z0-9]"), "")
                 val targetYear = item.releaseDate.take(4).toIntOrNull()
-                if (metas != null && targetNorm.isNotBlank()) {
-                    var matchedId: String? = null
+                if (targetNorm.isNotBlank()) {
                     for (i in 0 until metas.length()) {
                         val candidate = metas.optJSONObject(i) ?: continue
                         val cid = candidate.optString("imdb_id").ifBlank { candidate.optString("id") }.trim()
@@ -1909,21 +1968,37 @@ class AvoRepository(private val prefs: AppPreferences) {
                         if (cNorm.isBlank()) continue
                         val releaseInfo = candidate.optString("releaseInfo")
                         val cYear = Regex("(19\\d{2}|20\\d{2})").find(releaseInfo)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                        if (targetYear != null) {
-                            if (cYear == null || kotlin.math.abs(targetYear - cYear) > 1) continue
-                        }
-                        if (cNorm == targetNorm) {
-                            matchedId = cid
-                            break
-                        }
-                    }
-                    if (!matchedId.isNullOrBlank()) {
-                        imdbCache[cacheKey] = matchedId
-                        sharedImdbCache[cacheKey] = matchedId
-                        return@coroutineScope matchedId
+                        if (targetYear != null && (cYear == null || kotlin.math.abs(targetYear - cYear) > 1)) continue
+                        if (cNorm == targetNorm) return@async cid
                     }
                 }
             } catch (_: Exception) {
+            }
+            null
+        }
+
+        val resolved = tmdbExtJob.await() ?: cineJob.await()
+        if (resolved != null) {
+            cineJob.cancel()
+            imdbCache[cacheKey] = resolved
+            sharedImdbCache[cacheKey] = resolved
+            return@coroutineScope resolved
+        }
+
+        if (!prefs.isZeroBackendMode()) {
+            val srvImdb = withTimeoutOrNull(2_500L) {
+                runCatching {
+                    val yearQ = item.releaseDate.take(4).takeIf { it.length == 4 }?.let { "&year=$it" }.orEmpty()
+                    val srvUrl = "${baseUrl()}/api/resolve-imdb?tmdbId=${item.id}&mediaType=${item.mediaType.value}&title=${encode(item.title)}$yearQ"
+                    getText(srvUrl, 5)?.let { body ->
+                        JSONObject(body).optString("imdbId").takeIf { it.startsWith("tt") }
+                    }
+                }.getOrNull()
+            }
+            if (srvImdb != null) {
+                imdbCache[cacheKey] = srvImdb
+                sharedImdbCache[cacheKey] = srvImdb
+                return@coroutineScope srvImdb
             }
         }
         null
@@ -1931,60 +2006,79 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private suspend fun resolveAnimeKitsuId(item: MediaItem, imdbId: String? = null): String? = coroutineScope {
         val cacheKey = "${item.mediaType.value}:${item.id}"
-        sharedKitsuCache[cacheKey]?.let { return@coroutineScope it }
+        val cachedId = sharedKitsuCache[cacheKey]
+        val altCandidates = sharedAnimeAltTitlesCache[cacheKey].orEmpty()
         val cleanTitle = item.title
             .replace(Regex("[:\\-–—/]+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (cleanTitle.isBlank()) return@coroutineScope null
-        val targetTokens = cleanTitle.lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .split(Regex("\\s+"))
-            .filter { it.length >= 2 && it !in setOf("the", "and", "no", "wa", "ni", "wo") }
-            .toSet()
+        if (cleanTitle.isBlank()) return@coroutineScope cachedId
+        val searchQueries = (listOf(cleanTitle) + altCandidates.map {
+            it.replace(Regex("[:\\-–—/]+"), " ").replace(Regex("\\s+"), " ").trim()
+        }).filter { it.isNotBlank() }.distinct().take(2)
+
+        val tokenSets = searchQueries.map { q ->
+            q.lowercase()
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.length >= 2 && it !in setOf("the", "and", "no", "wa", "ni", "wo", "movie", "film") }
+                .toSet()
+        }.filter { it.isNotEmpty() }
 
         fun matchesKitsuEntry(name: String?, metaImdb: String?, yearStr: String?): Boolean {
             if (!imdbId.isNullOrBlank() && !metaImdb.isNullOrBlank() && imdbId.equals(metaImdb, true)) {
                 return true
             }
             val n = name?.lowercase()?.replace(Regex("[^a-z0-9\\s]"), " ")?.trim().orEmpty()
-            if (n.isBlank() || targetTokens.isEmpty()) return false
-            val hit = targetTokens.count { n.contains(it) }
-            if (hit < maxOf(1, (targetTokens.size * 2) / 3)) return false
+            if (n.isBlank() || tokenSets.isEmpty()) return false
+            val matchedAny = tokenSets.any { tokens ->
+                val hit = tokens.count { Regex("\\b${Regex.escape(it)}\\b").containsMatchIn(n) }
+                hit >= maxOf(1, (tokens.size * 2) / 3)
+            }
+            if (!matchedAny) return false
             val itemYear = item.releaseDate.take(4).toIntOrNull()
             val mYear = yearStr?.take(4)?.toIntOrNull()
             if (itemYear != null && mYear != null && kotlin.math.abs(itemYear - mYear) > 2) return false
             return true
         }
 
-        val stremioBody = getText("https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-list/search=${encode(cleanTitle)}.json", 5)
-        if (!stremioBody.isNullOrBlank()) {
+        // Fast race: Stremio Kitsu + Kitsu Edge API + Jikan (MAL) for Romaji/English alternate titles & IDs
+        val stremioJob = async {
+            val body = getText("https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-list/search=${encode(cleanTitle)}.json", 6)
+                ?: return@async null
             try {
-                val metas = JSONObject(stremioBody).optJSONArray("metas")
-                if (metas != null) {
-                    for (i in 0 until metas.length()) {
-                        val m = metas.optJSONObject(i) ?: continue
-                        val rawId = m.optString("kitsu_id").ifBlank { m.optString("id").removePrefix("kitsu:") }.trim()
-                        if (!Regex("^\\d+$").matches(rawId)) continue
-                        val aliasesArr = m.optJSONArray("aliases")
-                        val aliasHit = aliasesArr != null && (0 until aliasesArr.length()).any { idx ->
-                            matchesKitsuEntry(aliasesArr.optString(idx), m.optString("imdb_id"), m.optString("releaseInfo"))
+                val metas = JSONObject(body).optJSONArray("metas") ?: return@async null
+                for (i in 0 until metas.length()) {
+                    val m = metas.optJSONObject(i) ?: continue
+                    val rawId = m.optString("kitsu_id").ifBlank { m.optString("id").removePrefix("kitsu:") }.trim()
+                    if (!Regex("^\\d+$").matches(rawId)) continue
+                    val aliasesArr = m.optJSONArray("aliases")
+                    val collectedAliases = buildList {
+                        m.optString("name").takeIf { it.isNotBlank() }?.let { add(it) }
+                        if (aliasesArr != null) {
+                            for (idx in 0 until aliasesArr.length()) {
+                                aliasesArr.optString(idx).takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
                         }
-                        if (aliasHit || matchesKitsuEntry(m.optString("name"), m.optString("imdb_id"), m.optString("releaseInfo"))) {
-                            sharedKitsuCache[cacheKey] = rawId
-                            return@coroutineScope rawId
-                        }
+                    }
+                    val aliasHit = collectedAliases.any { alias ->
+                        matchesKitsuEntry(alias, m.optString("imdb_id"), m.optString("releaseInfo"))
+                    }
+                    if (aliasHit) {
+                        cacheAnimeAltTitles(cacheKey, collectedAliases)
+                        return@async rawId
                     }
                 }
             } catch (_: Exception) {
             }
+            null
         }
 
-        val edgeBody = getText("https://kitsu.io/api/edge/anime?filter[text]=${encode(cleanTitle)}&page[limit]=5", 5)
-        if (!edgeBody.isNullOrBlank()) {
-            try {
-                val data = JSONObject(edgeBody).optJSONArray("data")
-                if (data != null) {
+        val edgeJob = async {
+            for (q in searchQueries) {
+                val edgeBody = getText("https://kitsu.io/api/edge/anime?filter[text]=${encode(q)}&page[limit]=5", 6) ?: continue
+                try {
+                    val data = JSONObject(edgeBody).optJSONArray("data") ?: continue
                     for (i in 0 until data.length()) {
                         val d = data.optJSONObject(i) ?: continue
                         val id = d.optString("id").trim()
@@ -1999,13 +2093,57 @@ class AvoRepository(private val prefs: AppPreferences) {
                             matchesKitsuEntry(enTitle, null, startDate) ||
                             matchesKitsuEntry(enJpTitle, null, startDate)
                         ) {
-                            sharedKitsuCache[cacheKey] = id
-                            return@coroutineScope id
+                            val altSyns = buildList {
+                                add(canonical)
+                                add(enTitle)
+                                add(enJpTitle)
+                                attrs.optJSONArray("abbreviatedTitles")?.let { abbr ->
+                                    for (a in 0 until abbr.length()) add(abbr.optString(a))
+                                }
+                            }
+                            cacheAnimeAltTitles(cacheKey, altSyns)
+                            return@async id
                         }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            null
+        }
+
+        val jikanJob = async {
+            val typeParam = if (item.mediaType == MediaType.MOVIE) "&type=movie" else ""
+            val jikanBody = getText("https://api.jikan.moe/v4/anime?q=${encode(cleanTitle)}$typeParam&limit=5", 6)
+                ?: return@async
+            try {
+                val data = JSONObject(jikanBody).optJSONArray("data") ?: return@async
+                for (i in 0 until data.length()) {
+                    val d = data.optJSONObject(i) ?: continue
+                    val jTitle = d.optString("title")
+                    val jEn = d.optString("title_english")
+                    val yearStr = d.optInt("year", 0).takeIf { it > 0 }?.toString()
+                        ?: d.optJSONObject("aired")?.optString("from")?.take(4)
+                    if (matchesKitsuEntry(jTitle, null, yearStr) || matchesKitsuEntry(jEn, null, yearStr)) {
+                        val collected = buildList {
+                            add(jTitle)
+                            add(jEn)
+                            d.optJSONArray("title_synonyms")?.let { syns ->
+                                for (s in 0 until syns.length()) add(syns.optString(s))
+                            }
+                        }
+                        cacheAnimeAltTitles(cacheKey, collected)
+                        break
                     }
                 }
             } catch (_: Exception) {
             }
+        }
+
+        val winnerId = cachedId ?: stremioJob.await() ?: edgeJob.await()
+        withTimeoutOrNull(450L) { jikanJob.await() }
+        if (!winnerId.isNullOrBlank()) {
+            sharedKitsuCache[cacheKey] = winnerId
+            return@coroutineScope winnerId
         }
         null
     }
@@ -2070,7 +2208,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         title: String,
         name: String,
         mapping: EpisodeMappingInfo? = null,
-        rawUrl: String = ""
+        rawUrl: String = "",
+        altTitles: List<String> = emptyList()
     ): Boolean {
         val yearRegex = Regex("\\b(19\\d{2}|20\\d{2})\\b(?!\\s*[x×]\\s*\\d)", RegexOption.IGNORE_CASE)
         val epTagRegex = Regex("\\bS0*(\\d{1,2})\\s*E0*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
@@ -2084,8 +2223,28 @@ class AvoRepository(private val prefs: AppPreferences) {
             "hd", "sd", "mp4", "mkv", "avi", "webm", "dash", "hls", "fast", "cloud", "plavio", "palvio",
             "cncverse", "desiflix", "hdhub", "hdhub4u", "4khdhub", "nuvio", "cloudstream", "play", "watch", "aac", "ac3", "eac3", "ddp", "atmos"
         )
+        val isAnimeTarget = isLikelyAnimeItem(target.item)
         val targetClean = target.item.title.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").trim()
-        val targetTitleTokens = targetClean.split(Regex("\\s+")).filter { it.length >= 2 && it !in titleStopWords }
+        val cachedAlts = sharedAnimeAltTitlesCache["${target.item.mediaType.value}:${target.item.id}"].orEmpty()
+        val candidateTitles = buildList {
+            add(target.item.title)
+            if (isAnimeTarget && (target.item.title.contains(":") || target.item.title.contains(" - "))) {
+                target.item.title.split(":", " - ", limit = 2).forEach { part ->
+                    val trimmed = part.trim()
+                    if (trimmed.length >= 4) add(trimmed)
+                }
+            }
+            addAll(cachedAlts)
+            addAll(altTitles)
+        }.distinct()
+        val candidateTokenSets = candidateTitles.map { rawCandTitle ->
+            rawCandTitle.lowercase()
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .trim()
+                .split(Regex("\\s+"))
+                .filter { it.length >= 2 && it !in titleStopWords }
+        }.filter { it.isNotEmpty() }.distinct()
+        val targetTitleTokens = candidateTokenSets.firstOrNull().orEmpty()
         val targetYearInt = target.item.releaseDate.take(4).toIntOrNull()
         val targetSeqNum = extractSequelNumber(target.item.title)
         val season = target.seasonNumber ?: 1
@@ -2125,7 +2284,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         fun matchesOrderedTitlePrefix(sourceText: String): Boolean {
-            if (sourceText.isBlank() || targetTitleTokens.isEmpty()) return true
+            if (sourceText.isBlank() || candidateTokenSets.isEmpty()) return true
             val cleanedCand = sourceText
                 .replace(Regex("\\[[^\\]]*]"), " ")
                 .replace(Regex("[._-]+"), " ")
@@ -2141,42 +2300,43 @@ class AvoRepository(private val prefs: AppPreferences) {
             val candTokens = candNorm.split(Regex("\\s+")).filter { it.length >= 2 && it !in titleStopWords }
             if (candTokens.isEmpty()) return true
 
-            val hitCount = targetTitleTokens.count { tok -> candTokens.contains(tok) }
-            val requiredHits = when {
-                targetTitleTokens.size <= 2 -> targetTitleTokens.size
-                else -> kotlin.math.ceil(targetTitleTokens.size * 0.7).toInt().coerceAtLeast(2)
-            }
-            if (hitCount < requiredHits) return false
+            val candSeq = extractSequelNumber(prefix)
+            if (targetSeqNum != null && candSeq != null && candSeq != targetSeqNum) return false
+            if (targetSeqNum == null && candSeq != null && candSeq > 1) return false
 
-            // Enforce word order for 2+ token titles so mockbusters like "Doomsday Avengers" never match "Avengers: Doomsday"
-            if (targetTitleTokens.size >= 2) {
-                var lastIdx = -1
-                var inOrderHits = 0
-                for (tok in targetTitleTokens) {
-                    val idx = candTokens.indexOf(tok)
-                    if (idx >= 0) {
-                        if (idx > lastIdx) {
+            val matchesAnyTitleSet = candidateTokenSets.any { refTokens ->
+                val hitCount = refTokens.count { tok -> candTokens.contains(tok) }
+                val requiredHits = when {
+                    refTokens.size <= 2 -> refTokens.size
+                    else -> kotlin.math.ceil(refTokens.size * 0.7).toInt().coerceAtLeast(2)
+                }
+                if (hitCount < requiredHits) return@any false
+
+                if (refTokens.size >= 2) {
+                    var lastIdx = -1
+                    var inOrderHits = 0
+                    for (tok in refTokens) {
+                        val idx = candTokens.indexOf(tok)
+                        if (idx >= 0 && idx > lastIdx) {
                             inOrderHits += 1
                             lastIdx = idx
                         }
                     }
+                    if (inOrderHits < requiredHits) return@any false
                 }
-                if (inOrderHits < requiredHits) return false
-            }
 
-            // Reject extra unexpected title words (e.g. "Avengers: Doomsday World Premiere", "Breaking Bad El Camino")
-            if (targetTitleTokens.size <= 2) {
-                val targetSet = targetTitleTokens.toSet()
-                val extraTokens = candTokens.filter { tok ->
-                    tok !in targetSet && !Regex("^\\d+$").matches(tok)
+                // For non-anime titles, block unrelated extra words on short 1-2 word titles;
+                // anime releases often append Japanese Romaji or arc subtitles (e.g. "Mugen Train", "Kimetsu no Yaiba").
+                if (!isAnimeTarget && refTokens.size <= 2) {
+                    val targetSet = refTokens.toSet()
+                    val extraTokens = candTokens.filter { tok ->
+                        tok !in targetSet && !Regex("^\\d+$").matches(tok)
+                    }
+                    if (extraTokens.isNotEmpty()) return@any false
                 }
-                if (extraTokens.isNotEmpty()) return false
+                true
             }
-
-            val candSeq = extractSequelNumber(prefix)
-            if (targetSeqNum != null && candSeq != null && candSeq != targetSeqNum) return false
-            if (targetSeqNum == null && candSeq != null && candSeq > 1) return false
-            return true
+            return matchesAnyTitleSet
         }
 
         if (target.item.mediaType == MediaType.TV) {
@@ -2362,13 +2522,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                         }
                     }
                     val sizeLabelStr = s.optString("sizeLabel").takeIf { it.isNotBlank() }
+                    val minMovieMb = if (target != null && isLikelyAnimeItem(target.item)) 75.0 else 190.0
                     if (target?.item?.mediaType == MediaType.MOVIE &&
                         resolvedFormat != "hls" && resolvedFormat != "dash" &&
                         sizeLabelStr != null
                     ) {
                         val mbMatch = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(mb|mib)\\b", RegexOption.IGNORE_CASE).find(sizeLabelStr)
                         val parsedMb = mbMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-                        if (parsedMb != null && parsedMb > 0.0 && parsedMb < 190.0) {
+                        if (parsedMb != null && parsedMb > 0.0 && parsedMb < minMovieMb) {
                             continue
                         }
                     }
@@ -2499,10 +2660,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         val isCncVerse = addon.id.equals("stremio-cncverse", true) || cleanBase.contains("cncverse", true)
         val isPlavioOrCnc = isPlavio || isCncVerse
         val directTimeoutSec = when {
-            isPlavio -> 8L
-            isCncVerse -> 5L
-            isStravoOrHyper -> 5L
-            else -> 4L
+            isPlavio -> 10L
+            isCncVerse -> 7L
+            isStravoOrHyper -> 7L
+            else -> 6L
         }
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
@@ -2525,15 +2686,15 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val cacheTtlMs = if (isCncVerse) 30 * 60 * 1000L else STREMIO_CACHE_TTL_MS
         val proxyTimeoutSec = when {
-            isPlavio -> 12L
-            isCncVerse -> 8L
-            else -> 6L
+            isPlavio -> 13L
+            isCncVerse -> 9L
+            else -> 8L
         }
         val raceTimeoutMs = when {
-            isPlavio -> 12_000L
-            isCncVerse -> 8_500L
-            isStravoOrHyper -> 8_000L
-            else -> 6_000L
+            isPlavio -> 13_000L
+            isCncVerse -> 9_500L
+            isStravoOrHyper -> 9_000L
+            else -> 8_000L
         }
 
         suspend fun trySingleSegment(seg: String): String? = coroutineScope {
@@ -2960,12 +3121,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val num = Regex("([0-9]+(?:\\.[0-9]+)?)").find(sz)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                             if (num == null) null else if (sz.contains("mb", true) || sz.contains("mib", true)) num / 1024.0 else num
                         }
-                    // Reject short clips / trailers (<8 min or single-file movie <140 MB disguised as "Full Movie")
+                    // Reject short clips / trailers (<8 min or tiny single-file movie clips disguised as "Full Movie")
+                    val minMovieMb = if (isLikelyAnimeItem(target.item)) 75.0 else 140.0
                     if (target.item.mediaType == MediaType.MOVIE) {
                         if (hintsDurationSec != null && hintsDurationSec < 480L) {
                             continue
                         }
-                        if (!isHls && !isDash && sizeGbNum != null && sizeGbNum > 0.0 && (sizeGbNum * 1024.0) < 140.0) {
+                        if (!isHls && !isDash && sizeGbNum != null && sizeGbNum > 0.0 && (sizeGbNum * 1024.0) < minMovieMb) {
                             continue
                         }
                     } else {
@@ -3031,11 +3193,18 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (cleanTitle.isBlank()) return emptyList()
 
         val targetYearInt = target.item.releaseDate.take(4).toIntOrNull()
-        val targetTokens = cleanTitle.lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .split(Regex("\\s+"))
-            .filter { it.length >= 2 && it !in setOf("the", "and", "for", "with", "part", "season") }
-        val targetNorm = cleanTitle.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val cachedAlts = sharedAnimeAltTitlesCache["${target.item.mediaType.value}:${target.item.id}"].orEmpty()
+        val altCleanTitles = (listOf(cleanTitle) + cachedAlts.map {
+            it.replace(Regex("[:\\-–—/]+"), " ").replace(Regex("\\s+"), " ").trim()
+        }).filter { it.isNotBlank() }.distinct()
+        val targetTokenSets = altCleanTitles.map { q ->
+            q.lowercase()
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.length >= 2 && it !in setOf("the", "and", "for", "with", "part", "season", "movie", "film") }
+        }.filter { it.isNotEmpty() }.distinct()
+        val targetNorms = altCleanTitles.map { it.lowercase().replace(Regex("[^a-z0-9]"), "") }.filter { it.isNotBlank() }.toSet()
+        val targetNorm = targetNorms.firstOrNull().orEmpty()
 
         val targetSeqNum = extractSequelNumber(cleanTitle)
 
@@ -3047,7 +3216,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val cYear = Regex("\\b(19\\d{2}|20\\d{2})\\b").find(yearText)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 if (cYear != null) {
                     if (target.item.mediaType == MediaType.TV && season > 1) {
-                        // Sequel anime seasons air AFTER Season 1's first_air_date; only reject if dated BEFORE series start
                         if (cYear < targetYearInt - 1) return false
                     } else if (kotlin.math.abs(targetYearInt - cYear) > 1) {
                         return false
@@ -3066,34 +3234,47 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (targetSeqNum != null && candSeq != null && candSeq != targetSeqNum) return false
                 if (targetSeqNum == null && candSeq != null && candSeq > 1) return false
             }
-            if (candNorm == targetNorm) return true
-            if (targetTokens.isEmpty()) return candNorm == targetNorm
+            if (candNorm in targetNorms) return true
+            if (targetTokenSets.isEmpty()) return false
             val candSpaced = candidateName.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").trim()
-            val matched = targetTokens.count { tok -> Regex("\\b${Regex.escape(tok)}\\b").containsMatchIn(candSpaced) }
-            val required = if (targetTokens.size <= 3) targetTokens.size else maxOf(2, (targetTokens.size * 4) / 5)
-            return matched >= required
+            return targetTokenSets.any { tokens ->
+                val matched = tokens.count { tok -> Regex("\\b${Regex.escape(tok)}\\b").containsMatchIn(candSpaced) }
+                val required = if (tokens.size <= 3) tokens.size else maxOf(2, (tokens.size * 4) / 5)
+                matched >= required
+            }
         }
 
-        val catalogUrl = "$cleanBase/catalog/$stremioType/$catalogId/search=${encode(cleanTitle)}.json$querySuffix"
-        val fallbackCatalogUrl = if (stremioType == "series") {
-            "$cleanBase/catalog/movie/$catalogId/search=${encode(cleanTitle)}.json$querySuffix"
-        } else null
-        var catType = stremioType
-        var catBody = sharedStremioBodyCache[catalogUrl]?.takeIf {
-            System.currentTimeMillis() - it.first < STREMIO_CACHE_TTL_MS
-        }?.second ?: getText(catalogUrl, 8)
-            ?.also { sharedStremioBodyCache[catalogUrl] = System.currentTimeMillis() to it }
-        if (catBody.isNullOrBlank() && fallbackCatalogUrl != null) {
-            catType = "movie"
-            catBody = sharedStremioBodyCache[fallbackCatalogUrl]?.takeIf {
+        suspend fun fetchMetasForQuery(qTitle: String, typeSeg: String): JSONArray? {
+            val catalogUrl = "$cleanBase/catalog/$typeSeg/$catalogId/search=${encode(qTitle)}.json$querySuffix"
+            val body = sharedStremioBodyCache[catalogUrl]?.takeIf {
                 System.currentTimeMillis() - it.first < STREMIO_CACHE_TTL_MS
-            }?.second ?: getText(fallbackCatalogUrl, 8)
-                ?.also { sharedStremioBodyCache[fallbackCatalogUrl] = System.currentTimeMillis() to it }
+            }?.second ?: getText(catalogUrl, 9)
+                ?.also { sharedStremioBodyCache[catalogUrl] = System.currentTimeMillis() to it }
+            val metas = body?.let { runCatching { JSONObject(it).optJSONArray("metas") }.getOrNull() }
+            return metas?.takeIf { it.length() > 0 }
         }
-        if (catBody.isNullOrBlank()) return emptyList()
+
+        var catType = stremioType
+        var metas: JSONArray? = null
+        for (q in altCleanTitles.take(2)) {
+            val primaryMetas = fetchMetasForQuery(q, stremioType)
+            if (primaryMetas != null) {
+                catType = stremioType
+                metas = primaryMetas
+                break
+            }
+            if (stremioType == "series") {
+                val mvMetas = fetchMetasForQuery(q, "movie")
+                if (mvMetas != null) {
+                    catType = "movie"
+                    metas = mvMetas
+                    break
+                }
+            }
+        }
+        if (metas == null) return emptyList()
 
         val matchingMetas = try {
-            val metas = JSONObject(catBody).optJSONArray("metas") ?: return emptyList()
             buildList {
                 for (i in 0 until metas.length()) {
                     val m = metas.optJSONObject(i) ?: continue
@@ -3101,7 +3282,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val name = m.optString("name").trim()
                     val rel = m.optString("releaseInfo")
                     if (id.isNotBlank() && titleMatches(name, rel)) {
-                        val isExact = name.lowercase().replace(Regex("[^a-z0-9]"), "") == targetNorm
+                        val isExact = name.lowercase().replace(Regex("[^a-z0-9]"), "") in targetNorms
                         val seasonHit = if (target.item.mediaType == MediaType.TV && season > 1 &&
                             Regex("\\bseason\\s*0*$season\\b|\\b$season(?:nd|rd|th)\\s*season\\b", RegexOption.IGNORE_CASE).containsMatchIn(name)
                         ) 0 else 1
@@ -3531,7 +3712,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             "nuviostreams.hayd.uk", "webstreamr.hayd.uk", "webstreamrmbg",
             "bollywood-streams.onrender.com", "streamio-hianime.onrender.com",
             "ytztvio.onrender.com", "einthusan.asaddon.com",
-            "desiflix.stremioaddon.workers.dev", "manifest.desitvhub.eu.org"
+            "desiflix.stremioaddon.workers.dev", "manifest.desitvhub.eu.org",
+            "peerflix.mov"
         )
         val enabledStremio = (DefaultProviders.STREMIO_ADDONS + customProviders)
             .filter { addon ->
@@ -3549,8 +3731,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             "stremio-hdhub", "stremio-raghav-sources", "stremio-stravo", "stremio-hyper"
         )
         val directStremioAddons = enabledStremio.filter { addon ->
-            // Include Raghav Anime catalog when item is Anime OR when genreIds wasn't passed on TV/Search launches
-            if (!isAnimeMedia && !(item.mediaType == MediaType.TV && item.genreIds.isEmpty()) && addon.id.equals("stremio-raghav-sources", true)) {
+            // Include Raghav Anime catalog when item is Anime (series OR anime movie) or when genreIds wasn't passed
+            if (!isAnimeMedia && item.genreIds.isNotEmpty() && addon.id.equals("stremio-raghav-sources", true)) {
                 return@filter false
             }
             (addon.id !in synclerWeydKodiIds) &&
@@ -3657,13 +3839,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                     launch {
                         val quickImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                            ?: withTimeoutOrNull(250L) { imdbJob.await() }
-                        val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb)
+                            ?: withTimeoutOrNull(450L) { imdbJob.await() }
+                        val quickKitsu = if (isAnimeMedia) {
+                            withTimeoutOrNull(550L) { kitsuJob?.await() }
+                        } else null
+                        val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb, kitsuId = quickKitsu)
                         try {
                             plavioAddons.map { addon ->
                                 async {
                                     try {
-                                        val list = queryStremioAddon(addon, target, quickImdb, initialEpMap, sharedLazyMapping)
+                                        val list = queryStremioAddon(addon, target, quickImdb, initialEpMap, sharedLazyMapping, kitsuId = quickKitsu)
                                         if (list.isNotEmpty()) {
                                             emitBatch(list, emptyList(), forceEmit = true)
                                         }
@@ -3683,12 +3868,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val hasStravo = otherDirectAddons.any {
                             it.id.equals("stremio-stravo", true) || it.id.equals("stremio-hyper", true) || it.manifestUrl.contains("stravo.site", true)
                         }
-                        val waitMs = if (hasStravo) 250L else 180L
+                        val waitMs = if (hasStravo) 450L else 300L
                         val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
                             ?: withTimeoutOrNull(waitMs) { imdbJob.await() }
                         val resolvedKitsu = if (isAnimeMedia) {
-                            withTimeoutOrNull(280L) { kitsuJob?.await() }
+                            withTimeoutOrNull(650L) { kitsuJob?.await() }
                         } else null
                         val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb, kitsuId = resolvedKitsu)
                         val directGate = Semaphore(8)
@@ -3748,7 +3933,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime repos)
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(1_200L) { instantDone.await() }
+                    withTimeoutOrNull(450L) { instantDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
@@ -3779,7 +3964,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos
             if (generalUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(1_400L) { instantDone.await() }
+                    withTimeoutOrNull(450L) { instantDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
@@ -3806,7 +3991,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave CS: On-device CloudStream repo plugin metadata mapping (zero backend)
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(1_800L) { fastDone.await() }
+                    withTimeoutOrNull(650L) { fastDone.await() }
                     val csGate = Semaphore(6)
                     val reposWithPlugins = enabledCloudStream.map { repo ->
                         async {
@@ -3824,7 +4009,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers (runs on isolated deepRunGate)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
-                    withTimeoutOrNull(2_500L) { fastDone.await() }
+                    withTimeoutOrNull(650L) { fastDone.await() }
                     try {
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
@@ -3848,8 +4033,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Gate P2P waves strictly behind direct providers so P2P never competes for sockets/bandwidth
-            // or appears in the picker ahead of direct HTTPS/HLS/MP4 media.
+            // Gate P2P waves slightly behind direct providers so fast direct links land first without stalling anime/fallback sources
             launch {
                 val hasDirectStremio = directStremioAddons.isNotEmpty()
                 val hasInstantNuvio = hindiPriorityUrls.isNotEmpty()
@@ -3858,12 +4042,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     return@launch
                 }
                 val startWaitMs = System.currentTimeMillis()
-                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 3_200L) {
+                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 1_400L) {
                     if (plavioCompleted.get() && instantDone.isCompleted) break
                     kotlinx.coroutines.delay(80L)
                 }
                 if (directSourceArrived.isCompleted) {
-                    kotlinx.coroutines.delay(1_200L)
+                    kotlinx.coroutines.delay(300L)
                 }
                 directWaveDone.complete(Unit)
             }
@@ -4139,11 +4323,27 @@ class AvoRepository(private val prefs: AppPreferences) {
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .split(Regex("\\s+"))
             .filter { it.length >= 2 && it !in titleStopWords && !Regex("^\\d{4}$").matches(it) }
+        val altTitleTokenSets = buildList {
+            if (titleTokens.isNotEmpty()) add(titleTokens)
+            if (isAnimeMedia) {
+                sharedAnimeAltTitlesCache["${item.mediaType.value}:${item.id}"].orEmpty().forEach { alt ->
+                    val toks = alt.lowercase()
+                        .replace(Regex("[^a-z0-9\\s]"), " ")
+                        .split(Regex("\\s+"))
+                        .filter { it.length >= 2 && it !in titleStopWords && !Regex("^\\d{4}$").matches(it) }
+                    if (toks.isNotEmpty()) add(toks)
+                }
+            }
+        }.distinct()
         val targetYearInt = year.toIntOrNull()
         val targetSeqNum = extractSequelNumber(rawTitle)
         val isFutureMovieTarget = item.mediaType == MediaType.MOVIE &&
             targetYearInt != null && targetYearInt > java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-        val minBytes = if (item.mediaType == MediaType.TV) 35_000_000L else 190_000_000L
+        val minBytes = when {
+            item.mediaType == MediaType.TV -> 35_000_000L
+            isAnimeMedia -> 75_000_000L
+            else -> 190_000_000L
+        }
         val nonVideoRegex = Regex("\\b(soundtrack|ost|mp3|flac|discography|ebook|pdf|epub|apk|trailer|teaser|promo|sample|making[-_\\s]*of|behind[-_\\s]*the[-_\\s]*scenes|bts|documentary|interview|reaction|explained|recap|review|parody|spoof|fan[-_\\s]*made|short[-_\\s]*film)\\b", RegexOption.IGNORE_CASE)
         val epTagRegex = Regex("\\bS0*(\\d{1,2})\\s*E0*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
         val seasonOnlyRegex = Regex("\\b(?:S0*(\\d{1,2})|Season\\s*(\\d{1,2}))\\b", RegexOption.IGNORE_CASE)
@@ -4156,11 +4356,13 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (bytes in 1L until minBytes) return false
             val normTitle = tTitle.lowercase().replace(Regex("[^a-z0-9\\s]"), " ")
             val candWordSet = normTitle.split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
-            if (titleTokens.isNotEmpty()) {
-                // Exact word-boundary match so "king" never matches "smoking", "cooking", "making", or "viking"
-                val matchedCount = titleTokens.count { it in candWordSet }
-                val required = if (titleTokens.size <= 2) titleTokens.size else maxOf(2, kotlin.math.ceil(titleTokens.size * 0.75).toInt())
-                if (matchedCount < required) return false
+            if (altTitleTokenSets.isNotEmpty()) {
+                val matchedAnySet = altTitleTokenSets.any { refToks ->
+                    val matchedCount = refToks.count { it in candWordSet }
+                    val required = if (refToks.size <= 2) refToks.size else maxOf(2, kotlin.math.ceil(refToks.size * 0.75).toInt())
+                    matchedCount >= required
+                }
+                if (!matchedAnySet) return false
             }
             if (item.mediaType == MediaType.MOVIE) {
                 if (epTagRegex.containsMatchIn(tTitle)) return false
@@ -4178,7 +4380,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val candSeq = extractSequelNumber(prefixOnly)
                 if (targetSeqNum != null && candSeq != null && candSeq != targetSeqNum) return false
                 if (targetSeqNum == null && candSeq != null && candSeq > 1) return false
-                if (titleTokens.size == 1) {
+                if (!isAnimeMedia && titleTokens.size == 1) {
                     val prefixTokens = prefixOnly.lowercase()
                         .replace(Regex("[^a-z0-9\\s]"), " ")
                         .split(Regex("\\s+"))
@@ -4390,7 +4592,16 @@ class AvoRepository(private val prefs: AppPreferences) {
         if ("stremio-kodi-nyaa" in enabledIds && isAnimeMedia) {
             jobs.add(async {
                 val out = mutableListOf<StreamSource>()
-                val nyaaQueries = listOf(epQuery, animeAbsQuery).distinct()
+                val cachedAlt = sharedAnimeAltTitlesCache["${item.mediaType.value}:${item.id}"]
+                    ?.firstOrNull()
+                    ?.replace(Regex("[:\\-–—/]+"), " ")
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                val nyaaQueries = if (item.mediaType == MediaType.MOVIE) {
+                    listOfNotNull(epQuery, rawTitle, cachedAlt).filter { it.isNotBlank() }.distinct()
+                } else {
+                    listOfNotNull(epQuery, animeAbsQuery, cachedAlt?.let { "$it $ePad" }).filter { it.isNotBlank() }.distinct()
+                }
                 val itemRegex = Regex("<item>([\\s\\S]*?)</item>")
                 val titleRegex = Regex("<title>([^<]+)</title>")
                 val hashRegex = Regex("<nyaa:infoHash>([a-fA-F0-9]{40})</nyaa:infoHash>")

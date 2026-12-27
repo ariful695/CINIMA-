@@ -9,6 +9,7 @@ import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -63,10 +64,11 @@ class InbuiltNuvioJsEngine(
 
     private val httpClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
-            .connectTimeout(3_500, TimeUnit.MILLISECONDS)
-            .readTimeout(4_500, TimeUnit.MILLISECONDS)
-            .writeTimeout(3_500, TimeUnit.MILLISECONDS)
-            .callTimeout(5_500, TimeUnit.MILLISECONDS)
+            .connectTimeout(6_000, TimeUnit.MILLISECONDS)
+            .readTimeout(9_000, TimeUnit.MILLISECONDS)
+            .writeTimeout(6_000, TimeUnit.MILLISECONDS)
+            .callTimeout(12_000, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -76,7 +78,7 @@ class InbuiltNuvioJsEngine(
 
     // Dedicated bounded thread pool so QuickJS VMs never starve Dispatchers.Default / UI / ExoPlayer
     private val jsThreadSeq = AtomicInteger(1)
-    private val jsDispatcher = Executors.newFixedThreadPool(6) { r ->
+    private val jsDispatcher = Executors.newFixedThreadPool(8) { r ->
         Thread(r, "InbuiltQuickJS-${jsThreadSeq.getAndIncrement()}").apply {
             isDaemon = true
             priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
@@ -84,9 +86,9 @@ class InbuiltNuvioJsEngine(
     }.asCoroutineDispatcher()
 
     // Separate fast-lane gate from deep-lane gate so slow deep scrapers NEVER starve instant/fast direct streams
-    private val fastRunGate = Semaphore(5)
-    private val deepRunGate = Semaphore(2)
-    private val globalManifestGate = Semaphore(6)
+    private val fastRunGate = Semaphore(7)
+    private val deepRunGate = Semaphore(4)
+    private val globalManifestGate = Semaphore(8)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -159,7 +161,7 @@ class InbuiltNuvioJsEngine(
             }
             try {
                 val parsed = globalManifestGate.withPermit {
-                    val body = httpGetText(cleanUrl, timeoutSec = 4) ?: return@withPermit null
+                    val body = httpGetText(cleanUrl, timeoutSec = 7) ?: return@withPermit null
                     parseManifestJson(cleanUrl, body)
                 }
                 if (parsed != null) {
@@ -195,7 +197,7 @@ class InbuiltNuvioJsEngine(
         val uniqueManifests = manifestUrls.map { it.trim() }.filter { it.startsWith("http", true) }.distinct()
         val manifests = uniqueManifests.map { url ->
             async(Dispatchers.IO) {
-                withTimeoutOrNull(if (lane == "instant") 2_800L else 4_500L) {
+                withTimeoutOrNull(if (lane == "instant") 4_500L else 6_800L) {
                     fetchManifest(url)
                 }
             }
@@ -254,9 +256,9 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 3_200L
-            "fast" -> 4_500L
-            else -> 5_500L
+            "instant" -> 5_500L
+            "fast" -> 7_500L
+            else -> 9_500L
         }
         val laneGate = if (lane == "deep") deepRunGate else fastRunGate
         val collectedSources = mutableListOf<StreamSource>()
@@ -389,12 +391,16 @@ class InbuiltNuvioJsEngine(
         val docs = ConcurrentHashMap<Int, Document>()
         val elementsMap = ConcurrentHashMap<Int, List<Element>>()
         val nextId = AtomicInteger(1)
-        val logs = mutableListOf<String>()
+        val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val isDisposed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        val quickJs = QuickJs.create(jsDispatcher)
+        val quickJs = withContext(jsDispatcher) { QuickJs.create(jsDispatcher) }
         try {
             // Host HTTP bridge backed by Android OkHttp (runs directly on user IP!)
             quickJs.asyncFunction("__native_fetch") { args ->
+                if (isDisposed.get()) {
+                    return@asyncFunction """{"ok":false,"status":0,"statusText":"Cancelled","url":"","headers":{},"body":""}"""
+                }
                 val url = args.getOrNull(0)?.toString().orEmpty()
                 val optsJson = args.getOrNull(1)?.toString().orEmpty()
                 executeOkHttpFetch(url, optsJson)
@@ -402,8 +408,10 @@ class InbuiltNuvioJsEngine(
 
             // Host Base64 / Crypto bridges
             quickJs.function("__native_b64_encode") { args ->
-                val s = args.getOrNull(0)?.toString().orEmpty()
-                Base64.encodeToString(s.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
+                runCatching {
+                    val s = args.getOrNull(0)?.toString().orEmpty()
+                    Base64.encodeToString(s.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
+                }.getOrDefault("")
             }
             quickJs.function("__native_b64_decode") { args ->
                 val s = args.getOrNull(0)?.toString().orEmpty()
@@ -412,30 +420,40 @@ class InbuiltNuvioJsEngine(
                 }.getOrDefault("")
             }
             quickJs.function("__native_hash") { args ->
-                val algo = args.getOrNull(0)?.toString().orEmpty().uppercase(Locale.US)
-                val input = args.getOrNull(1)?.toString().orEmpty()
-                val jAlgo = when (algo) {
-                    "MD5" -> "MD5"
-                    "SHA1", "SHA-1" -> "SHA-1"
-                    else -> "SHA-256"
-                }
-                val digest = MessageDigest.getInstance(jAlgo).digest(input.toByteArray(StandardCharsets.UTF_8))
-                digest.joinToString("") { "%02x".format(it) }
+                runCatching {
+                    val algo = args.getOrNull(0)?.toString().orEmpty().uppercase(Locale.US)
+                    val input = args.getOrNull(1)?.toString().orEmpty()
+                    val jAlgo = when (algo) {
+                        "MD5" -> "MD5"
+                        "SHA1", "SHA-1" -> "SHA-1"
+                        else -> "SHA-256"
+                    }
+                    val digest = MessageDigest.getInstance(jAlgo).digest(input.toByteArray(StandardCharsets.UTF_8))
+                    digest.joinToString("") { "%02x".format(it) }
+                }.getOrDefault("")
             }
             quickJs.function("__native_log") { args ->
-                val msg = args.getOrNull(0)?.toString().orEmpty()
-                if (logs.size < 40) logs.add(msg)
+                if (!isDisposed.get()) {
+                    val msg = args.getOrNull(0)?.toString().orEmpty()
+                    synchronized(logs) {
+                        if (logs.size < 40) logs.add(msg)
+                    }
+                }
                 ""
             }
 
             // Host Jsoup HTML bridge for cheerio.load(html)
             quickJs.function("__native_html_parse") { args ->
-                val html = args.getOrNull(0)?.toString().orEmpty()
-                val docId = nextId.getAndIncrement()
-                docs[docId] = Jsoup.parse(html)
-                docId.toString()
+                if (isDisposed.get()) return@function "0"
+                runCatching {
+                    val html = args.getOrNull(0)?.toString().orEmpty()
+                    val docId = nextId.getAndIncrement()
+                    docs[docId] = Jsoup.parse(html)
+                    docId.toString()
+                }.getOrDefault("0")
             }
             quickJs.function("__native_html_select") { args ->
+                if (isDisposed.get()) return@function "[]"
                 val scopeId = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val selector = args.getOrNull(1)?.toString().orEmpty()
                 val isDoc = args.getOrNull(2)?.toString() == "1"
@@ -458,6 +476,7 @@ class InbuiltNuvioJsEngine(
                 ids.toString()
             }
             quickJs.function("__native_html_text") { args ->
+                if (isDisposed.get()) return@function ""
                 val idsJson = args.getOrNull(0)?.toString().orEmpty()
                 val ids = runCatching { JSONArray(idsJson) }.getOrNull() ?: return@function ""
                 val sb = StringBuilder()
@@ -470,21 +489,25 @@ class InbuiltNuvioJsEngine(
                 sb.toString().trim()
             }
             quickJs.function("__native_html_html") { args ->
+                if (isDisposed.get()) return@function ""
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function ""
                 elementsMap[id]?.firstOrNull()?.html().orEmpty()
             }
             quickJs.function("__native_html_attr") { args ->
+                if (isDisposed.get()) return@function ""
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function ""
                 val name = args.getOrNull(1)?.toString().orEmpty()
                 val el = elementsMap[id]?.firstOrNull() ?: return@function ""
                 if (el.hasAttr(name)) el.attr(name) else ""
             }
             quickJs.function("__native_html_has_class") { args ->
+                if (isDisposed.get()) return@function "0"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "0"
                 val cls = args.getOrNull(1)?.toString().orEmpty()
                 if (elementsMap[id]?.firstOrNull()?.hasClass(cls) == true) "1" else "0"
             }
             quickJs.function("__native_html_parent") { args ->
+                if (isDisposed.get()) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val p = elementsMap[id]?.firstOrNull()?.parent() ?: return@function "[]"
                 val pid = nextId.getAndIncrement()
@@ -492,6 +515,7 @@ class InbuiltNuvioJsEngine(
                 JSONArray().put(pid).toString()
             }
             quickJs.function("__native_html_children") { args ->
+                if (isDisposed.get()) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val out = JSONArray()
                 elementsMap[id]?.firstOrNull()?.children()?.forEach { ch ->
@@ -534,13 +558,18 @@ class InbuiltNuvioJsEngine(
             val result = quickJs.evaluate<String?>(invokeJs) ?: "[]"
 
             // Guard against search scrapers falling back blindly to rows[0]
-            val blindFallback = logs.any { line ->
-                Regex("\\b(using first result|fallback to first|using default result)\\b", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(line)
+            val blindFallback = synchronized(logs) {
+                logs.any { line ->
+                    Regex("\\b(using first result|fallback to first|using default result)\\b", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(line)
+                }
             }
             return if (blindFallback) "[]" else result
         } finally {
-            runCatching { quickJs.close() }
+            isDisposed.set(true)
+            withContext(NonCancellable + jsDispatcher) {
+                runCatching { quickJs.close() }
+            }
             docs.clear()
             elementsMap.clear()
         }
@@ -583,34 +612,49 @@ class InbuiltNuvioJsEngine(
                 else -> reqBuilder.get()
             }
 
-            try {
-                httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    val respHeaders = JSONObject()
-                    for (name in resp.headers.names()) {
-                        respHeaders.put(name.lowercase(Locale.US), resp.header(name).orEmpty())
+            val req = reqBuilder.build()
+            val canRetry = method == "GET" || method == "HEAD"
+            val maxAttempts = if (canRetry) 2 else 1
+            var lastErr: Exception? = null
+            for (attempt in 1..maxAttempts) {
+                try {
+                    httpClient.newCall(req).execute().use { resp ->
+                        val respHeaders = JSONObject()
+                        for (name in resp.headers.names()) {
+                            respHeaders.put(name.lowercase(Locale.US), resp.header(name).orEmpty())
+                        }
+                        val bodyStr = if (method == "HEAD") "" else runCatching {
+                            resp.body?.string().orEmpty()
+                        }.getOrDefault("")
+                        return@withContext JSONObject().apply {
+                            put("ok", resp.isSuccessful)
+                            put("status", resp.code)
+                            put("statusText", resp.message)
+                            put("url", resp.request.url.toString())
+                            put("headers", respHeaders)
+                            put("body", bodyStr)
+                        }.toString()
                     }
-                    val bodyStr = if (method == "HEAD") "" else runCatching {
-                        resp.body?.string().orEmpty()
-                    }.getOrDefault("")
-                    JSONObject().apply {
-                        put("ok", resp.isSuccessful)
-                        put("status", resp.code)
-                        put("statusText", resp.message)
-                        put("url", resp.request.url.toString())
-                        put("headers", respHeaders)
-                        put("body", bodyStr)
-                    }.toString()
+                } catch (e: Exception) {
+                    lastErr = e
+                    val isRetryableTimeout = e is java.net.SocketTimeoutException ||
+                        e is java.io.InterruptedIOException ||
+                        e is java.net.SocketException ||
+                        e is java.net.ConnectException
+                    if (attempt < maxAttempts && isRetryableTimeout) {
+                        kotlinx.coroutines.delay(120L)
+                        continue
+                    }
                 }
-            } catch (e: Exception) {
-                JSONObject().apply {
-                    put("ok", false)
-                    put("status", 0)
-                    put("statusText", e.message ?: "Network error")
-                    put("url", url)
-                    put("headers", JSONObject())
-                    put("body", "")
-                }.toString()
             }
+            JSONObject().apply {
+                put("ok", false)
+                put("status", 0)
+                put("statusText", lastErr?.message ?: "Network error")
+                put("url", url)
+                put("headers", JSONObject())
+                put("body", "")
+            }.toString()
         }
 
     private fun parseRawStreamsJson(
@@ -788,31 +832,48 @@ class InbuiltNuvioJsEngine(
         scriptCache[scriptUrl]?.let { cached ->
             if (now - cached.fetchedAtMs < scriptTtlMs) return cached.value
         }
-        val body = httpGetText(scriptUrl, timeoutSec = 6) ?: return null
+        val body = httpGetText(scriptUrl, timeoutSec = 9) ?: return null
         if (body.length < 30) return null
         scriptCache[scriptUrl] = CachedEntry(now, body)
         return body
     }
 
     private fun httpGetText(url: String, timeoutSec: Long): String? {
-        return try {
-            val c = textClientsByTimeout.getOrPut(timeoutSec) {
-                httpClient.newBuilder()
-                    .callTimeout(timeoutSec, TimeUnit.SECONDS)
-                    .readTimeout(timeoutSec, TimeUnit.SECONDS)
-                    .build()
-            }
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", defaultUa)
-                .header("Accept", "application/json, text/plain, */*")
+        val c = textClientsByTimeout.getOrPut(timeoutSec) {
+            httpClient.newBuilder()
+                .connectTimeout(minOf(timeoutSec, 7L), TimeUnit.SECONDS)
+                .callTimeout(timeoutSec + 3L, TimeUnit.SECONDS)
+                .readTimeout(timeoutSec, TimeUnit.SECONDS)
                 .build()
-            c.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) null else resp.body?.string()
-            }
-        } catch (_: Exception) {
-            null
         }
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", defaultUa)
+            .header("Accept", "application/json, text/plain, */*")
+            .build()
+        for (attempt in 1..2) {
+            try {
+                c.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) return resp.body?.string()
+                    if (resp.code in 500..599 && attempt == 1) {
+                        Thread.sleep(100L)
+                        return@use
+                    }
+                    return null
+                }
+            } catch (e: Exception) {
+                val retryable = e is java.net.SocketTimeoutException ||
+                    e is java.io.InterruptedIOException ||
+                    e is java.net.SocketException ||
+                    e is java.net.ConnectException
+                if (attempt == 1 && retryable) {
+                    runCatching { Thread.sleep(120L) }
+                    continue
+                }
+                return null
+            }
+        }
+        return null
     }
 
     private fun extractQualityLabel(text: String): String = when {

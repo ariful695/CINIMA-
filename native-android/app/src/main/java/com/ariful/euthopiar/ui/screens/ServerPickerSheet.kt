@@ -635,12 +635,13 @@ suspend fun resolveBestAutoplayStream(
 private suspend fun probeTopAutoplayCandidates(
     candidates: List<StreamSource>,
     preferredQuality: String = "Auto",
-    isMovieTarget: Boolean = false
+    isMovieTarget: Boolean = false,
+    isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(2_000, TimeUnit.MILLISECONDS)
-        .readTimeout(2_000, TimeUnit.MILLISECONDS)
-        .callTimeout(2_600, TimeUnit.MILLISECONDS)
+        .connectTimeout(3_500, TimeUnit.MILLISECONDS)
+        .readTimeout(4_000, TimeUnit.MILLISECONDS)
+        .callTimeout(5_500, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -679,11 +680,12 @@ private suspend fun probeTopAutoplayCandidates(
                     val head = if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
                     val isHlsManifest = head.startsWith("#EXTM3U", ignoreCase = true)
                     val isDashManifest = head.contains("<MPD", ignoreCase = true)
+                    val minMovieProbeBytes = if (isAnimeTarget) 75L * 1024L * 1024L else 140L * 1024L * 1024L
                     val isTinyMovieTrailer = isMovieTarget &&
                         !isHlsManifest &&
                         !isDashManifest &&
                         totalSizeBytes != null &&
-                        totalSizeBytes in 1L until (140L * 1024L * 1024L)
+                        totalSizeBytes in 1L until minMovieProbeBytes
                     val isHtmlOrJson = !isHlsManifest && !isDashManifest && (
                         ct.contains("text/html") ||
                             ct.contains("application/json") ||
@@ -739,7 +741,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(2_600L) {
+    withTimeoutOrNull(4_200L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -753,7 +755,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 6_500L
+    initialSourceTimeoutMs: Long = 8_500L
 ): AutoplayStreamSelection? = coroutineScope {
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val probeCache = ConcurrentHashMap<String, StreamSource>()
@@ -825,7 +827,8 @@ private suspend fun resolveBestAutoplayStreamUncached(
                         val probedBatch = probeTopAutoplayCandidates(
                             diverseBatch,
                             preferredQuality = "Auto",
-                            isMovieTarget = isMovie
+                            isMovieTarget = isMovie,
+                            isAnimeTarget = isAnimeTarget
                         )
                         probedBatch.forEach { p ->
                             val k = p.url.trim()
@@ -836,8 +839,8 @@ private suspend fun resolveBestAutoplayStreamUncached(
                         }
                         val liveNow = probedBatch.filter { it.isReachable == true }
                         if (liveNow.isNotEmpty()) {
-                            val bestNow = rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto").first()
-                            winnerSignal.complete(bestNow)
+                            rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto")
+                                .firstOrNull()?.let { bestNow -> winnerSignal.complete(bestNow) }
                         }
                     }
                     probeJobs.add(pJob)
@@ -871,7 +874,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
                 firstDirectSeen.await()
                 // Give parallel direct probes up to 2.0s to find a verified 200/206 winner;
                 // otherwise return immediately with the best direct stream instead of stalling behind deep/P2P waves.
-                kotlinx.coroutines.delay(2_000L)
+                kotlinx.coroutines.delay(1_500L)
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
                 }
@@ -1306,7 +1309,7 @@ fun ServerPickerSheet(
                         }
                     }
                 } else {
-                    itemsIndexed(filteredSources, key = { _, it -> "${it.id}-${it.url}-${it.audioLanguage}" }) { idx, src ->
+                    itemsIndexed(filteredSources, key = { idx, it -> "${it.id}-${it.url}-${it.audioLanguage}-$idx" }) { idx, src ->
                         ServerSourceCard(
                             source = src,
                             index = idx,

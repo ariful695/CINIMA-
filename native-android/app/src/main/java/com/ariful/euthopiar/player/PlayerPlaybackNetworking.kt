@@ -35,15 +35,15 @@ object PlayerPlaybackNetworking {
 
     val sharedPlaybackDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 8
+            maxRequests = 40
+            maxRequestsPerHost = 10
         }
     }
 
     val probeDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 24
-            maxRequestsPerHost = 6
+            maxRequests = 32
+            maxRequestsPerHost = 8
         }
     }
 
@@ -57,10 +57,14 @@ object PlayerPlaybackNetworking {
 
     private val dohBootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(1800, TimeUnit.MILLISECONDS)
-            .readTimeout(1800, TimeUnit.MILLISECONDS)
-            .callTimeout(2400, TimeUnit.MILLISECONDS)
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(3500, TimeUnit.MILLISECONDS)
             .build()
+    }
+
+    private val dnsWorkerPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "SplitHorizonDns").apply { isDaemon = true }
     }
 
     @Volatile
@@ -97,17 +101,43 @@ object PlayerPlaybackNetworking {
                 return loopback
             }
             val dohUrl = dohEndpointFor(configuredDohProvider)
-            val resolved: List<InetAddress> = try {
-                val sys = Dns.SYSTEM.lookup(hostname)
-                if (dohUrl != null && (sys.isEmpty() || sys.all { it.isLoopbackAddress || it.isAnyLocalAddress })) {
-                    resolveViaDoh(hostname, dohUrl).ifEmpty { sys }
+            val secondaryDohUrl = when (configuredDohProvider.uppercase()) {
+                "OFF", "NONE", "SYSTEM" -> null
+                "GOOGLE" -> "https://1.1.1.1/dns-query"
+                else -> "https://dns.google/resolve"
+            }
+
+            fun resolveWithFallbackDoh(): List<InetAddress> {
+                val primary = dohUrl?.let { resolveViaDoh(hostname, it) }.orEmpty()
+                if (primary.isNotEmpty()) return primary
+                return secondaryDohUrl?.let { resolveViaDoh(hostname, it) }.orEmpty()
+            }
+
+            val resolved: List<InetAddress> = if (dohUrl != null) {
+                // Bound system DNS wait at 1.4s so stalled ISP DNS resolvers don't exhaust OkHttp connect timeouts
+                val future = dnsWorkerPool.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
+                val sys = try {
+                    future.get(1_400L, TimeUnit.MILLISECONDS)
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (sys.isEmpty() || sys.all { it.isLoopbackAddress || it.isAnyLocalAddress }) {
+                    val dohRes = resolveWithFallbackDoh()
+                    if (dohRes.isNotEmpty()) {
+                        dohRes
+                    } else if (sys.isNotEmpty()) {
+                        sys
+                    } else {
+                        // Last attempt waiting directly on system DNS before failing
+                        runCatching { Dns.SYSTEM.lookup(hostname) }.getOrElse {
+                            throw UnknownHostException("Unable to resolve host: $hostname")
+                        }
+                    }
                 } else {
                     sys
                 }
-            } catch (e: UnknownHostException) {
-                if (dohUrl != null) resolveViaDoh(hostname, dohUrl).ifEmpty { throw e } else throw e
-            } catch (t: Throwable) {
-                if (dohUrl != null) resolveViaDoh(hostname, dohUrl).ifEmpty { throw t } else throw t
+            } else {
+                Dns.SYSTEM.lookup(hostname)
             }
             val ordered = interleaveIpv4First(resolved)
             if (ordered.isNotEmpty()) dnsCache[hostname] = CachedDnsEntry(ordered, now)
@@ -629,9 +659,9 @@ object PlayerPlaybackNetworking {
     val streamingHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
             .build()
     }
 
@@ -639,9 +669,9 @@ object PlayerPlaybackNetworking {
     val liveHttp1Client: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(9, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
             .build()
     }
 
@@ -650,9 +680,9 @@ object PlayerPlaybackNetworking {
             .dispatcher(probeDispatcher)
             .connectionPool(probeConnectionPool)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
             .build()
     }
 

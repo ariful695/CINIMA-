@@ -114,6 +114,8 @@ data class WatchProgressItem(
     val durationSec: Long = 0L,
     val imdbId: String? = null,
     val releaseDate: String? = null,
+    val genreIds: List<Int> = emptyList(),
+    val originalLanguage: String = "en",
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val effectiveTimeMs: Long

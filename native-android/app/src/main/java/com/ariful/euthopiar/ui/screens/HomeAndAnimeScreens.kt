@@ -465,8 +465,7 @@ fun HomeScreen(
             .take(8)
     }
 
-    if (activePlatformHub != null) {
-        val platform = activePlatformHub!!
+    activePlatformHub?.let { platform ->
         BackHandler { activePlatformHub = null }
         StreamingPlatformCatalogView(
             platform = platform,
@@ -618,7 +617,7 @@ fun HomeScreen(
 
         if (crunchyrollMovies.isNotEmpty() || animeMovies.isNotEmpty()) {
             item(key = "animeMovies") {
-                val combinedFilms = (crunchyrollMovies + animeMovies).distinctBy { it.id }
+                val combinedFilms = (crunchyrollMovies + animeMovies).distinctBy { "${it.mediaType.value}:${it.id}" }
                 MediaCarouselSection(
                     title = "Anime Theatrical Films",
                     subtitle = "Feature films & cinematic releases",
@@ -644,7 +643,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(animeGenreItems, key = { "ag-$selectedAnimeGenreId-${it.id}" }) { item ->
+                    items(animeGenreItems.distinctBy { "${it.mediaType.value}-${it.id}" }, key = { "ag-$selectedAnimeGenreId-${it.mediaType.value}-${it.id}" }) { item ->
                         PosterMediaCard(
                             item = item,
                             isInWatchlist = isInWatchlist(item),
@@ -781,7 +780,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(genreItems, key = { "g-$selectedGenreId-${it.mediaType.value}-${it.id}" }) { item ->
+                    items(genreItems.distinctBy { "${it.mediaType.value}-${it.id}" }, key = { "g-$selectedGenreId-${it.mediaType.value}-${it.id}" }) { item ->
                         PosterMediaCard(
                             item = item,
                             isInWatchlist = isInWatchlist(item),
@@ -1389,7 +1388,7 @@ fun AnimeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(genreItems, key = { "ag-$selectedGenreId-${it.id}" }) { item ->
+                    items(genreItems.distinctBy { "${it.mediaType.value}-${it.id}" }, key = { "ag-$selectedGenreId-${it.mediaType.value}-${it.id}" }) { item ->
                         PosterMediaCard(
                             item = item,
                             isInWatchlist = isInWatchlist(item),
@@ -1497,11 +1496,12 @@ private fun MediaCarouselSection(
                 }
             }
         } else {
+            val safeItems = remember(items) { items.distinctBy { "${it.mediaType.value}-${it.id}" } }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(items, key = { _, it -> "${it.mediaType.value}-${it.id}" }) { index, item ->
+                itemsIndexed(safeItems, key = { _, it -> "${it.mediaType.value}-${it.id}" }) { index, item ->
                     if (ranked) {
                         RankedPosterMediaCard(
                             rank = index + 1,

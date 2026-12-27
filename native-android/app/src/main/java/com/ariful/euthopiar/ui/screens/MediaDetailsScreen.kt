@@ -172,7 +172,7 @@ fun MediaDetailsScreen(
                     if (fetched.item.mediaType == MediaType.TV && fetched.seasons.isNotEmpty()) {
                         val hasCurrentSeason = fetched.seasons.any { it.seasonNumber == selectedSeason }
                         if (!hasCurrentSeason) {
-                            selectedSeason = fetched.seasons.first().seasonNumber
+                            fetched.seasons.firstOrNull()?.seasonNumber?.let { selectedSeason = it }
                         }
                     }
                     val merged = repository.getCachedMediaLogoUrls(
@@ -182,12 +182,14 @@ fun MediaDetailsScreen(
                     )
                     if (merged.isNotEmpty()) {
                         resolvedLogoUrls = (quickLogos + merged).distinct()
-                    } else if (!fetched.logoUrl.isNullOrBlank()) {
-                        resolvedLogoUrls = AvoRepository.buildLogoImageCandidates(
-                            listOf(fetched.logoUrl!!),
-                            fetched.item.imdbId ?: seedItem.imdbId,
-                            serverBase
-                        )
+                    } else {
+                        fetched.logoUrl?.takeIf { it.isNotBlank() }?.let { fallbackLogo ->
+                            resolvedLogoUrls = AvoRepository.buildLogoImageCandidates(
+                                listOf(fallbackLogo),
+                                fetched.item.imdbId ?: seedItem.imdbId,
+                                serverBase
+                            )
+                        }
                     }
                 }
             }
@@ -279,10 +281,15 @@ fun MediaDetailsScreen(
     LaunchedEffect(
         activeItem.id,
         activeItem.imdbId,
+        activeItem.genreIds.size,
         primaryPlayTarget.seasonNumber,
         primaryPlayTarget.episodeNumber,
+        isLoadingDetails,
         isLoadingSeason
     ) {
+        if (isLoadingDetails && activeItem.imdbId.isNullOrBlank() && activeItem.genreIds.isEmpty()) {
+            return@LaunchedEffect
+        }
         if (activeItem.mediaType == MediaType.TV && isLoadingSeason && resumeProgress?.episodeNumber == null) {
             return@LaunchedEffect
         }
@@ -518,9 +525,9 @@ fun MediaDetailsScreen(
                             )
                         }
 
-                        if (!details.tagline.isNullOrBlank()) {
+                        details.tagline?.takeIf { it.isNotBlank() }?.let { tagline ->
                             Text(
-                                text = details.tagline!!,
+                                text = tagline,
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 12.5.sp,
                                 maxLines = 1,
@@ -879,8 +886,8 @@ fun MediaDetailsScreen(
                         Text("Title Info", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         InfoLine("Type", if (activeItem.mediaType == MediaType.TV) "TV Series" else "Feature Movie")
                         if (activeItem.releaseDate.isNotBlank()) InfoLine("Release", activeItem.releaseDate)
-                        if (!details.status.isNullOrBlank()) InfoLine("Status", details.status!!)
-                        if (!activeItem.imdbId.isNullOrBlank()) InfoLine("IMDb ID", activeItem.imdbId!!)
+                        details.status?.takeIf { it.isNotBlank() }?.let { InfoLine("Status", it) }
+                        activeItem.imdbId?.takeIf { it.isNotBlank() }?.let { InfoLine("IMDb ID", it) }
                         InfoLine("Language", activeItem.originalLanguage.uppercase())
                     }
                 }
@@ -952,14 +959,14 @@ fun MediaDetailsScreen(
                 endRect.width > 1f && endRect.height > 1f
 
             // Compute exact center-to-center flight & uniform scale from centered overlay into detail hero logo slot
-            val flightTx = if (hasValidFlightBounds) {
-                (endRect!!.left + endRect.width / 2f) - (startRect!!.left + startRect.width / 2f)
+            val flightTx = if (startRect != null && endRect != null && hasValidFlightBounds) {
+                (endRect.left + endRect.width / 2f) - (startRect.left + startRect.width / 2f)
             } else 0f
-            val flightTy = if (hasValidFlightBounds) {
-                (endRect!!.top + endRect.height / 2f) - (startRect!!.top + startRect.height / 2f)
+            val flightTy = if (startRect != null && endRect != null && hasValidFlightBounds) {
+                (endRect.top + endRect.height / 2f) - (startRect.top + startRect.height / 2f)
             } else 120f
-            val endScale = if (hasValidFlightBounds) {
-                minOf(endRect!!.width / startRect!!.width, endRect.height / startRect.height).coerceIn(0.4f, 1.2f)
+            val endScale = if (startRect != null && endRect != null && hasValidFlightBounds) {
+                minOf(endRect.width / startRect.width, endRect.height / startRect.height).coerceIn(0.4f, 1.2f)
             } else 0.82f
 
             val openScale = 0.84f + 0.16f * openP

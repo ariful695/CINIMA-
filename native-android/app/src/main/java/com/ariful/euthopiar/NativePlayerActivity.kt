@@ -994,18 +994,28 @@ class NativePlayerActivity : AppCompatActivity() {
         val subLabels = intent.getStringArrayListExtra("EXTRA_SUBTITLE_LABELS") ?: emptyList()
         val subLangs = intent.getStringArrayListExtra("EXTRA_SUBTITLE_LANGS") ?: emptyList()
         subtitleConfigs = subUrls.mapIndexedNotNull { idx, subUrl ->
-            if (subUrl.isBlank()) return@mapIndexedNotNull null
+            val trimmedSub = subUrl.trim()
+            if (trimmedSub.isBlank() ||
+                (!trimmedSub.startsWith("http://", true) &&
+                    !trimmedSub.startsWith("https://", true) &&
+                    !trimmedSub.startsWith("file://", true) &&
+                    !trimmedSub.startsWith("content://", true))
+            ) {
+                return@mapIndexedNotNull null
+            }
             val mime = when {
-                subUrl.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
-                subUrl.contains(".ass", ignoreCase = true) || subUrl.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                trimmedSub.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                trimmedSub.contains(".ass", ignoreCase = true) || trimmedSub.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
                 else -> MimeTypes.TEXT_VTT
             }
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
-                .setMimeType(mime)
-                .setLabel(subLabels.getOrNull(idx) ?: "Subtitle ${idx + 1}")
-                .setLanguage(subLangs.getOrNull(idx) ?: "en")
-                .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
-                .build()
+            runCatching {
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(trimmedSub))
+                    .setMimeType(mime)
+                    .setLabel(subLabels.getOrNull(idx) ?: "Subtitle ${idx + 1}")
+                    .setLanguage(subLangs.getOrNull(idx) ?: "en")
+                    .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }.getOrNull()
         }
         uiHasSubtitles = subtitleConfigs.isNotEmpty()
         uiPreferredQualityPref = intent.getStringExtra("EXTRA_PREFERRED_QUALITY")?.takeIf { it.isNotBlank() }
@@ -1093,18 +1103,28 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             if (prefs.getSettingBoolean("external_subtitles", true) && subtitleConfigs.isEmpty() && selection.subtitles.isNotEmpty()) {
                 subtitleConfigs = selection.subtitles.mapIndexedNotNull { idx, sub ->
-                    if (sub.url.isBlank()) return@mapIndexedNotNull null
+                    val trimmedSub = sub.url.trim()
+                    if (trimmedSub.isBlank() ||
+                        (!trimmedSub.startsWith("http://", true) &&
+                            !trimmedSub.startsWith("https://", true) &&
+                            !trimmedSub.startsWith("file://", true) &&
+                            !trimmedSub.startsWith("content://", true))
+                    ) {
+                        return@mapIndexedNotNull null
+                    }
                     val mime = when {
-                        sub.url.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
-                        sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                        trimmedSub.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                        trimmedSub.contains(".ass", ignoreCase = true) || trimmedSub.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
                         else -> MimeTypes.TEXT_VTT
                     }
-                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                        .setMimeType(mime)
-                        .setLabel(sub.label.ifBlank { "Subtitle ${idx + 1}" })
-                        .setLanguage(sub.language.ifBlank { "en" })
-                        .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
-                        .build()
+                    runCatching {
+                        MediaItem.SubtitleConfiguration.Builder(Uri.parse(trimmedSub))
+                            .setMimeType(mime)
+                            .setLabel(sub.label.ifBlank { "Subtitle ${idx + 1}" })
+                            .setLanguage(sub.language.ifBlank { "en" })
+                            .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                            .build()
+                    }.getOrNull()
                 }
                 uiHasSubtitles = subtitleConfigs.isNotEmpty()
             }
@@ -1224,18 +1244,28 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         if (prefs.getSettingBoolean("external_subtitles", true) && subtitleConfigs.isEmpty() && discoveredSubs.isNotEmpty()) {
             subtitleConfigs = discoveredSubs.mapIndexedNotNull { idx, sub ->
-                if (sub.url.isBlank()) return@mapIndexedNotNull null
+                val trimmedSub = sub.url.trim()
+                if (trimmedSub.isBlank() ||
+                    (!trimmedSub.startsWith("http://", true) &&
+                        !trimmedSub.startsWith("https://", true) &&
+                        !trimmedSub.startsWith("file://", true) &&
+                        !trimmedSub.startsWith("content://", true))
+                ) {
+                    return@mapIndexedNotNull null
+                }
                 val mime = when {
-                    sub.url.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
-                    sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                    trimmedSub.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                    trimmedSub.contains(".ass", ignoreCase = true) || trimmedSub.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
                     else -> MimeTypes.TEXT_VTT
                 }
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setMimeType(mime)
-                    .setLabel(sub.label.ifBlank { "Subtitle ${idx + 1}" })
-                    .setLanguage(sub.language.ifBlank { "en" })
-                    .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
+                runCatching {
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(trimmedSub))
+                        .setMimeType(mime)
+                        .setLabel(sub.label.ifBlank { "Subtitle ${idx + 1}" })
+                        .setLanguage(sub.language.ifBlank { "en" })
+                        .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                        .build()
+                }.getOrNull()
             }
             uiHasSubtitles = subtitleConfigs.isNotEmpty()
         }
@@ -1647,7 +1677,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 showPlaybackError("No broadcast server available for ${ev.title}")
                 return
             }
-            val first = usable.first()
+            val first = usable.firstOrNull() ?: run {
+                showPlaybackError("No broadcast server available for ${ev.title}")
+                return
+            }
             streamUrl = first.streamUrl.trim()
             streamFormatHint = first.format
             primaryFormatHint = first.format
@@ -1763,7 +1796,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 // Enrich any additional backup providers directly from the user's IP without interrupting active playback
                 lazyResolveJob = lifecycleScope.launch {
                     val resolved = withContext(Dispatchers.IO) {
-                        val directResolved = runCatching { lazyLiveRepository.resolveLiveStreams(chId!!) }.getOrNull().orEmpty()
+                        val directResolved = runCatching { lazyLiveRepository.resolveLiveStreams(chId) }.getOrNull().orEmpty()
                         val catalogBackups = runCatching {
                             lazyLiveRepository.findLiveFallbackChannelsForEvent(
                                 title = ev.title,
@@ -1782,7 +1815,7 @@ class NativePlayerActivity : AppCompatActivity() {
             } else {
                 lazyResolveJob = lifecycleScope.launch {
                     val resolved = withContext(Dispatchers.IO) {
-                        val directResolved = runCatching { lazyLiveRepository.resolveLiveStreams(chId!!) }.getOrNull().orEmpty()
+                        val directResolved = runCatching { lazyLiveRepository.resolveLiveStreams(chId) }.getOrNull().orEmpty()
                         val catalogBackups = runCatching {
                             lazyLiveRepository.findLiveFallbackChannelsForEvent(
                                 title = ev.title,
@@ -2477,7 +2510,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(navMatches, key = { it.id }) { ev ->
+                items(navMatches.distinctBy { it.id }, key = { it.id }) { ev ->
                     val isCurrent = ev.id == uiLiveEventId
                     val isEvSingle = ev.teamA.isBlank() ||
                         ev.teamB.isBlank() ||
@@ -5374,7 +5407,8 @@ class NativePlayerActivity : AppCompatActivity() {
             val chosen = activeCandidate
                 ?: candidates.firstOrNull { it.second.contains("palvio", true) || it.second.contains("plavio", true) }
                 ?: candidates.firstOrNull { it.second.contains("hindi", true) }
-                ?: candidates.first()
+                ?: candidates.firstOrNull()
+                ?: return@mapNotNull null
             DirectQualityMirrorUi(
                 mirrorIndex = chosen.first,
                 qualityLabel = tier,
@@ -6219,7 +6253,7 @@ class NativePlayerActivity : AppCompatActivity() {
             when {
                 expMs >= 45 * 60_000L -> kotlin.math.abs(rawExoDur - expMs) > maxOf(15 * 60_000L, (expMs * 0.18).toLong())
                 expMs > 0L -> rawExoDur < (expMs * 0.70).toLong() || rawExoDur > (expMs * 1.40).toLong()
-                else -> rawExoDur < 65 * 60_000L
+                else -> rawExoDur < if (isAnimeTarget) 35 * 60_000L else 65 * 60_000L
             }
         } else {
             when {
@@ -6302,7 +6336,8 @@ class NativePlayerActivity : AppCompatActivity() {
             startupPrebufferSeconds = prefs.getStartupPrebufferSeconds()
         )
 
-        val defaultFactory = DefaultMediaSourceFactory(cachedDataSourceFactory ?: disguisedFactory, sharedExtractorsFactory!!)
+        val activeExtractors = sharedExtractorsFactory ?: DefaultExtractorsFactory()
+        val defaultFactory = DefaultMediaSourceFactory(cachedDataSourceFactory ?: disguisedFactory, activeExtractors)
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
@@ -6681,7 +6716,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 refreshUiMirrorInfo()
                 beginLoadUrl(fallbackUrls[idx])
             } else {
-                val first = resolved.first()
+                val first = resolved.firstOrNull() ?: run {
+                    advanceToNextFallbackOrError("Feed offline on this mirror.")
+                    return@launch
+                }
                 streamUrl = first.streamUrl
                 streamFormatHint = first.format
                 primaryFormatHint = first.format
@@ -6795,7 +6833,9 @@ class NativePlayerActivity : AppCompatActivity() {
                     causeSummary.contains("Subtitle", true) ||
                     causeSummary.contains("Subrip", true) ||
                     causeSummary.contains("Webvtt", true) ||
-                    causeSummary.contains("Ssa", true)
+                    causeSummary.contains("Ssa", true) ||
+                    causeSummary.contains("text/x-ssa", true) ||
+                    causeSummary.contains("SubtitleDecoderException", true)
                 )
         ) {
             textTrackDisabled = true
@@ -7170,9 +7210,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val probeTargets = candidates.take(10)
         val probeTail = candidates.drop(10)
         val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-            .connectTimeout(2_400, TimeUnit.MILLISECONDS)
-            .readTimeout(2_400, TimeUnit.MILLISECONDS)
-            .callTimeout(3_000, TimeUnit.MILLISECONDS)
+            .connectTimeout(3_800, TimeUnit.MILLISECONDS)
+            .readTimeout(4_000, TimeUnit.MILLISECONDS)
+            .callTimeout(5_500, TimeUnit.MILLISECONDS)
             .build()
         lifecycleScope.launch(Dispatchers.IO) {
             val results = java.util.concurrent.ConcurrentHashMap<Int, Triple<Pair<String, Bundle>, Long, Boolean>>()
@@ -7259,7 +7299,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             try {
                 // Wait long enough for mobile TLS handshakes on direct HTTPS mirrors, exiting early as soon as one responds reachable
-                val gotWinner = firstWinnerLatch.await(2_600, TimeUnit.MILLISECONDS)
+                val gotWinner = firstWinnerLatch.await(3_800, TimeUnit.MILLISECONDS)
                 if (gotWinner) {
                     latch.await(250, TimeUnit.MILLISECONDS)
                 }
@@ -7278,16 +7318,17 @@ class NativePlayerActivity : AppCompatActivity() {
                         triedUrls.add(dead)
                     }
                 }
-                if (ordered.isNotEmpty()) {
-                    streamUrl = ordered.first().first
+                val topOrdered = ordered.firstOrNull()
+                if (topOrdered != null) {
+                    streamUrl = topOrdered.first
                     streamFormatHint = formatsByUrl[streamUrl].orEmpty()
                     primaryFormatHint = streamFormatHint
                     primaryProviderName = namesByUrl[streamUrl].orEmpty()
                     primaryDrm = drmByUrl[streamUrl]
                     customHeaders.clear()
                     primaryHeaders.clear()
-                    ordered.first().second.keySet().forEach { key ->
-                        ordered.first().second.getString(key)?.let {
+                    topOrdered.second.keySet().forEach { key ->
+                        topOrdered.second.getString(key)?.let {
                             customHeaders[key] = it
                             primaryHeaders[key] = it
                         }
@@ -7704,9 +7745,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 uiIsBuffering = true
                 showFailoverPill("Connecting to fastest live server...")
                 val failoverClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-                    .connectTimeout(2_500, TimeUnit.MILLISECONDS)
-                    .readTimeout(2_500, TimeUnit.MILLISECONDS)
-                    .callTimeout(3_500, TimeUnit.MILLISECONDS)
+                    .connectTimeout(3_800, TimeUnit.MILLISECONDS)
+                    .readTimeout(4_000, TimeUnit.MILLISECONDS)
+                    .callTimeout(5_500, TimeUnit.MILLISECONDS)
                     .build()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val reachableLatencies = java.util.concurrent.ConcurrentHashMap<Int, Long>()
@@ -7757,7 +7798,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     }
                     try {
-                        val gotFirst = firstOk.await(3_500, TimeUnit.MILLISECONDS)
+                        val gotFirst = firstOk.await(4_000, TimeUnit.MILLISECONDS)
                         if (gotFirst) {
                             // Brief grace window to pick the genuinely fastest reachable server among concurrent probes
                             allDone.await(250, TimeUnit.MILLISECONDS)
@@ -8019,6 +8060,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 durationSec = durSec,
                 imdbId = mediaImdbId,
                 releaseDate = mediaReleaseDate,
+                genreIds = intent.getIntegerArrayListExtra("EXTRA_GENRE_IDS")?.toList().orEmpty(),
+                originalLanguage = intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE").orEmpty().ifBlank { "en" },
                 updatedAt = System.currentTimeMillis()
             )
         )

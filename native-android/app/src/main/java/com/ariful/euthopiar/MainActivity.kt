@@ -413,7 +413,7 @@ private fun AvoPlayNativeApp(
             }
         }
         if (wasPreseeded && downloadPickerCandidates.isNotEmpty()) {
-            val top = downloadPickerCandidates.first()
+            val top = downloadPickerCandidates.firstOrNull() ?: return@LaunchedEffect
             if (top.url.contains(".m3u8", true) || top.url.contains(".mpd", true)) {
                 downloadPickerLoading = true
                 downloadPickerStatus = "Checking HLS/DASH resolution tiers..."
@@ -451,7 +451,7 @@ private fun AvoPlayNativeApp(
                 if (streamCandidates.isNotEmpty() && probedMasterUrl == null) {
                     downloadPickerCandidates = streamCandidates
                     downloadPickerStatus = "Checking HLS/DASH resolution tiers..."
-                    val top = streamCandidates.first()
+                    val top = streamCandidates.firstOrNull() ?: return@collect
                     if (top.url.contains(".m3u8", true) || top.url.contains(".mpd", true)) {
                         probedMasterUrl = top.url
                         val probed = downloadEngine.probeSourceForQualityPicker(top.url, top.headers)
@@ -926,13 +926,15 @@ private fun AvoPlayNativeApp(
             .sortedBy {
                 if (it.isP2P || it.url.startsWith("inbuilt-torrent://", true) || it.url.startsWith("magnet:", true) || it.url.contains("/api/torrent/stream", true)) 1 else 0
             }
+            .take(36)
         val fallbacks = ArrayList(fallbackSources.map { it.url })
         val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
             Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
         })
-        val subUrls = ArrayList(subtitles.map { it.url })
-        val subLabels = ArrayList(subtitles.map { it.label })
-        val subLangs = ArrayList(subtitles.map { it.language })
+        val cappedSubtitles = subtitles.take(24)
+        val subUrls = ArrayList(cappedSubtitles.map { it.url })
+        val subLabels = ArrayList(cappedSubtitles.map { it.label })
+        val subLangs = ArrayList(cappedSubtitles.map { it.language })
 
         val title = if (target.item.mediaType == MediaType.TV) {
             "${target.item.title} · S${target.seasonNumber ?: 1} E${target.episodeNumber ?: 1}"
@@ -987,7 +989,11 @@ private fun AvoPlayNativeApp(
                 putExtra("EXTRA_HEADERS", bundle)
             }
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Unable to open video player.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun launchDeferredStreamPlayer(target: ServerPickerTarget) {
@@ -1240,6 +1246,8 @@ private fun AvoPlayNativeApp(
             posterPath = progress.posterPath,
             backdropPath = progress.backdropPath,
             releaseDate = progress.releaseDate.orEmpty(),
+            genreIds = progress.genreIds,
+            originalLanguage = progress.originalLanguage,
             imdbId = progress.imdbId
         )
         playMediaDirect(ServerPickerTarget(
