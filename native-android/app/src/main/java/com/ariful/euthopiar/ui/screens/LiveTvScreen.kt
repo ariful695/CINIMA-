@@ -2921,6 +2921,9 @@ private fun DiagonalSplitMatchCard(
 
     val cardShape = RoundedCornerShape(16.dp)
 
+    val distinctLogos = hasDistinctTeamLogos(event)
+    val singlePoster = if (!distinctLogos) singleMatchPosterUrl(event) else null
+
     Box(
         modifier = Modifier
             .width(242.dp)
@@ -2936,41 +2939,52 @@ private fun DiagonalSplitMatchCard(
                 cardShape
             )
     ) {
-        // Diagonal Split-Color Canvas
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
+        if (!singlePoster.isNullOrBlank()) {
+            // Single full-bleed match poster instead of duplicating it into two round logos
+            ResilientUrlImage(
+                urls = listOf(singlePoster),
+                contentDescription = event.title,
+                contentScale = ContentScale.Crop,
+                showShimmerWhileLoading = true,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            // Diagonal Split-Color Canvas (when two distinct team logos/flags exist)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
 
-            if (isTeamMatch) {
-                val pathA = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w * 0.60f, 0f)
-                    lineTo(w * 0.38f, h)
-                    lineTo(0f, h)
-                    close()
-                }
-                val pathB = Path().apply {
-                    moveTo(w * 0.60f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w, h)
-                    lineTo(w * 0.38f, h)
-                    close()
-                }
-                drawPath(pathA, brush = Brush.verticalGradient(listOf(colA1, colA2)))
-                drawPath(pathB, brush = Brush.verticalGradient(listOf(colB1, colB2)))
-                // Diagonal sheen divider line
-                drawLine(
-                    color = Color.White.copy(alpha = 0.16f),
-                    start = Offset(w * 0.60f, 0f),
-                    end = Offset(w * 0.38f, h),
-                    strokeWidth = 1.5f
-                )
-            } else {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        listOf(colA1, colB2)
+                if (isTeamMatch) {
+                    val pathA = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(w * 0.60f, 0f)
+                        lineTo(w * 0.38f, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    val pathB = Path().apply {
+                        moveTo(w * 0.60f, 0f)
+                        lineTo(w, 0f)
+                        lineTo(w, h)
+                        lineTo(w * 0.38f, h)
+                        close()
+                    }
+                    drawPath(pathA, brush = Brush.verticalGradient(listOf(colA1, colA2)))
+                    drawPath(pathB, brush = Brush.verticalGradient(listOf(colB1, colB2)))
+                    // Diagonal sheen divider line
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.16f),
+                        start = Offset(w * 0.60f, 0f),
+                        end = Offset(w * 0.38f, h),
+                        strokeWidth = 1.5f
                     )
-                )
+                } else {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            listOf(colA1, colB2)
+                        )
+                    )
+                }
             }
         }
 
@@ -3034,42 +3048,44 @@ private fun DiagonalSplitMatchCard(
             )
         }
 
-        // Center: Circular Team Emblems on their respective diagonal color halves
-        if (isTeamMatch) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.Center)
-                    .padding(horizontal = 30.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TeamCircularEmblem(
-                    imageUrl = event.teamAFlag ?: event.imageUrl,
-                    fallbackLabel = event.teamA,
-                    sizeDp = 52,
-                    serverBase = serverBase,
-                    liveHalo = isLive
-                )
-                TeamCircularEmblem(
-                    imageUrl = event.teamBFlag ?: event.imageUrl,
-                    fallbackLabel = event.teamB,
-                    sizeDp = 52,
-                    serverBase = serverBase,
-                    liveHalo = isLive
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier.align(Alignment.Center)
-            ) {
-                TeamCircularEmblem(
-                    imageUrl = event.imageUrl ?: event.teamAFlag,
-                    fallbackLabel = event.title,
-                    sizeDp = 52,
-                    serverBase = serverBase,
-                    liveHalo = isLive
-                )
+        // Center: Only render dual circular emblems when two genuinely distinct team logos exist (never duplicate a single poster)
+        if (singlePoster.isNullOrBlank()) {
+            if (isTeamMatch) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.Center)
+                        .padding(horizontal = 30.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TeamCircularEmblem(
+                        imageUrl = if (distinctLogos) event.teamAFlag else null,
+                        fallbackLabel = event.teamA,
+                        sizeDp = 52,
+                        serverBase = serverBase,
+                        liveHalo = isLive
+                    )
+                    TeamCircularEmblem(
+                        imageUrl = if (distinctLogos) event.teamBFlag else null,
+                        fallbackLabel = event.teamB,
+                        sizeDp = 52,
+                        serverBase = serverBase,
+                        liveHalo = isLive
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    TeamCircularEmblem(
+                        imageUrl = event.imageUrl ?: event.teamAFlag,
+                        fallbackLabel = event.title,
+                        sizeDp = 52,
+                        serverBase = serverBase,
+                        liveHalo = isLive
+                    )
+                }
             }
         }
 
@@ -3228,10 +3244,12 @@ private fun MlsCupFeaturedCard(
             .background(Color(0xFF141419))
             .border(0.9.dp, Color.White.copy(alpha = 0.22f), cardShape)
     ) {
-        // Rich background poster or dual-team artwork
-        if (!event.imageUrl.isNullOrBlank()) {
+        // Rich single background poster or distinct dual-team artwork
+        val spotlightDistinctLogos = hasDistinctTeamLogos(event)
+        val spotlightPoster = singleMatchPosterUrl(event)
+        if (!spotlightPoster.isNullOrBlank()) {
             ResilientUrlImage(
-                urls = listOfNotNull(event.imageUrl, event.teamAFlag, event.teamBFlag),
+                urls = listOfNotNull(spotlightPoster, event.teamAFlag, event.teamBFlag).distinct(),
                 contentDescription = event.title,
                 contentScale = ContentScale.Crop,
                 showShimmerWhileLoading = true,
@@ -3252,7 +3270,7 @@ private fun MlsCupFeaturedCard(
                         )
                     )
             )
-            // Center dual emblems if team match
+            // Center dual emblems only when distinct team logos exist
             if (event.teamA.isNotBlank() && event.teamB.isNotBlank()) {
                 Row(
                     modifier = Modifier
@@ -3261,9 +3279,9 @@ private fun MlsCupFeaturedCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TeamCircularEmblem(event.teamAFlag, event.teamA, 84, serverBase, liveHalo = isLive)
+                    TeamCircularEmblem(if (spotlightDistinctLogos) event.teamAFlag else null, event.teamA, 84, serverBase, liveHalo = isLive)
                     Text("VS", color = Color.White.copy(alpha = 0.6f), fontSize = 18.sp, fontWeight = FontWeight.Black)
-                    TeamCircularEmblem(event.teamBFlag, event.teamB, 84, serverBase, liveHalo = isLive)
+                    TeamCircularEmblem(if (spotlightDistinctLogos) event.teamBFlag else null, event.teamB, 84, serverBase, liveHalo = isLive)
                 }
             }
         }
@@ -3557,95 +3575,144 @@ private fun LiveEventMatchCard(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                val rowDistinctLogos = hasDistinctTeamLogos(event)
+                val rowSinglePoster = if (!rowDistinctLogos) singleMatchPosterUrl(event) else null
+                if (!rowSinglePoster.isNullOrBlank()) {
+                    // Single crisp match poster banner instead of duplicating one poster as two team logos
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(128.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0E1422))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                     ) {
-                        TeamCircularEmblem(
-                            imageUrl = event.teamAFlag ?: event.imageUrl,
-                            fallbackLabel = event.teamA,
-                            sizeDp = 46,
-                            serverBase = serverBase,
-                            liveHalo = isLive
-                        )
-                        Text(
-                            text = event.teamA,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                        ResilientUrlImage(
+                            urls = listOf(rowSinglePoster),
+                            contentDescription = event.title,
+                            contentScale = ContentScale.Crop,
+                            showShimmerWhileLoading = true,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
                         modifier = Modifier
-                            .widthIn(min = 44.dp, max = 76.dp)
-                            .padding(horizontal = 4.dp, vertical = 12.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.09f))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "VS",
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp
-                            )
-                        }
+                        Text(
+                            text = "${event.teamA} vs ${event.teamB}",
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         if (event.score.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = event.score,
                                 color = Color(0xFFE2E8F0),
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2
+                                maxLines = 1
                             )
                         }
                     }
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        TeamCircularEmblem(
-                            imageUrl = event.teamBFlag ?: event.imageUrl,
-                            fallbackLabel = event.teamB,
-                            sizeDp = 46,
-                            serverBase = serverBase,
-                            liveHalo = isLive
-                        )
-                        Text(
-                            text = event.teamB,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            TeamCircularEmblem(
+                                imageUrl = if (rowDistinctLogos) event.teamAFlag else null,
+                                fallbackLabel = event.teamA,
+                                sizeDp = 46,
+                                serverBase = serverBase,
+                                liveHalo = isLive
+                            )
+                            Text(
+                                text = event.teamA,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .widthIn(min = 44.dp, max = 76.dp)
+                                .padding(horizontal = 4.dp, vertical = 12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.09f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "VS",
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                            if (event.score.isNotBlank()) {
+                                Text(
+                                    text = event.score,
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            TeamCircularEmblem(
+                                imageUrl = if (rowDistinctLogos) event.teamBFlag else null,
+                                fallbackLabel = event.teamB,
+                                sizeDp = 46,
+                                serverBase = serverBase,
+                                liveHalo = isLive
+                            )
+                            Text(
+                                text = event.teamB,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -3750,6 +3817,28 @@ private fun LiveEventMatchCard(
             }
         }
     }
+}
+
+private fun hasDistinctTeamLogos(event: LiveEventItem): Boolean {
+    fun norm(u: String?): String = u?.trim().orEmpty().substringBefore('?').substringBefore('#').lowercase(Locale.US)
+    val a = norm(event.teamAFlag)
+    val b = norm(event.teamBFlag)
+    val poster = norm(event.imageUrl)
+    if (a.isBlank() || b.isBlank()) return false
+    if (a == b) return false
+    if (poster.isNotBlank() && (a == poster || b == poster)) return false
+    return true
+}
+
+private fun singleMatchPosterUrl(event: LiveEventItem): String? {
+    val p = event.imageUrl?.trim()?.takeIf { it.isNotBlank() }
+    if (p != null) return p
+    val a = event.teamAFlag?.trim()?.takeIf { it.isNotBlank() }
+    val b = event.teamBFlag?.trim()?.takeIf { it.isNotBlank() }
+    if (a != null && (b == null || a.substringBefore('?').equals(b.substringBefore('?'), ignoreCase = true))) {
+        return a
+    }
+    return null
 }
 
 @Composable

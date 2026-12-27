@@ -4888,6 +4888,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                 resolved = inner
             }
         }
+        val enrichedHeaders = LinkedHashMap<String, String>(safeHeaders.size + 2).apply { putAll(safeHeaders) }
+        val resolvedHost = runCatching { Uri.parse(resolved).host.orEmpty() }.getOrDefault("")
+        if (resolvedHost.isNotBlank()) {
+            val cdnDefaults = com.ariful.euthopiar.player.PlayerPlaybackNetworking.defaultCdnHeadersForHost(resolvedHost)
+            cdnDefaults.forEach { (k, v) ->
+                if (enrichedHeaders.keys.none { it.equals(k, ignoreCase = true) }) {
+                    enrichedHeaders[k] = v
+                }
+            }
+        }
         val formatHint = detectLiveStreamFormat(resolved, drm)
         val out = mutableListOf<LiveFeedVariant>()
         val seenUrls = hashSetOf<String>()
@@ -4898,7 +4908,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        addVariant(resolved, safeHeaders, formatHint, drm)
+        addVariant(resolved, enrichedHeaders, formatHint, drm)
         return out
     }
 
@@ -4939,6 +4949,25 @@ class AvoRepository(private val prefs: AppPreferences) {
             return null
         }
         return resolved
+    }
+
+    private fun normalizeDistinctTeamFlags(
+        flagA: String?,
+        flagB: String?,
+        banner: String?
+    ): Pair<String?, String?> {
+        val cleanA = cleanLiveLogoUrl(flagA)
+        val cleanB = cleanLiveLogoUrl(flagB)
+        val cleanBanner = cleanLiveLogoUrl(banner)
+        fun key(u: String): String = u.substringBefore('?').substringBefore('#').trim().lowercase()
+        val aKey = cleanA?.let(::key)
+        val bKey = cleanB?.let(::key)
+        val bannerKey = cleanBanner?.let(::key)
+        // If either "flag" is actually the shared match poster or both flags are identical, drop them so UI displays a single poster.
+        if (aKey != null && bKey != null && aKey == bKey) return null to null
+        val outA = if (aKey != null && aKey != bannerKey) cleanA else null
+        val outB = if (bKey != null && bKey != bannerKey) cleanB else null
+        return outA to outB
     }
 
     private fun isExpiredLiveTokenUrl(rawUrl: String): Boolean {
@@ -5449,7 +5478,12 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val channelsOut = mutableListOf<LiveChannel>()
         val eventsOut = mutableListOf<LiveEventItem>()
-        val seenEventKeys = hashSetOf<String>()
+        val eventIndexByKey = hashMapOf<String, Int>()
+        val fanCodeDefaultHeaders = mapOf(
+            "Referer" to "https://www.fancode.com/",
+            "Origin" to "https://www.fancode.com",
+            "Accept" to "*/*"
+        )
 
         fun parseFanCodeFeedBody(body: String?, sourceTag: String) {
             if (body.isNullOrBlank()) return
@@ -5468,9 +5502,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val statusRaw = m.optString("status").trim().uppercase()
                     val team1 = m.optString("team_1").trim()
                     val team2 = m.optString("team_2").trim()
-                    val flag1 = cleanLiveLogoUrl(m.optString("team_1_flag")) ?: resolveCountryFlagUrl(team1)
-                    val flag2 = cleanLiveLogoUrl(m.optString("team_2_flag")) ?: resolveCountryFlagUrl(team2)
                     val banner = cleanLiveLogoUrl(m.optString("src").ifBlank { m.optString("banner") })
+                    val (flag1, flag2) = normalizeDistinctTeamFlags(
+                        flagA = cleanLiveLogoUrl(m.optString("team_1_flag")) ?: resolveCountryFlagUrl(team1),
+                        flagB = cleanLiveLogoUrl(m.optString("team_2_flag")) ?: resolveCountryFlagUrl(team2),
+                        banner = banner
+                    )
 
                     val candidateStreamUrls = linkedMapOf<String, String>()
                     fun addStreamUrl(label: String, raw: String?) {
@@ -5495,7 +5532,12 @@ class AvoRepository(private val prefs: AppPreferences) {
 
                     val matchChannels = mutableListOf<LiveChannel>()
                     candidateStreamUrls.entries.forEachIndexed { idx, (rawUrl, cdnLabel) ->
-                        val variants = buildLiveFeedVariants(rawUrl, emptyMap(), false, null)
+                        val initialHeaders = if (rawUrl.contains("fancode", true) || rawUrl.contains("fdlive", true)) {
+                            fanCodeDefaultHeaders
+                        } else {
+                            emptyMap()
+                        }
+                        val variants = buildLiveFeedVariants(rawUrl, initialHeaders, false, null)
                         if (variants.isNotEmpty()) {
                             val first = variants.first()
                             val rest = variants.drop(1)
@@ -5543,8 +5585,38 @@ class AvoRepository(private val prefs: AppPreferences) {
                         derivedStatus == "upcoming" -> nowMs + 60 * 60_000L
                         else -> 0L
                     }
-                    val dedupKey = matchName.lowercase().replace(Regex("\\s+"), " ")
-                    if (seenEventKeys.add(dedupKey) && (derivedStatus != "recent" || fcEndMs != null || isExplicitlyEnded)) {
+                    val dedupKey = if (team1.isNotBlank() && team2.isNotBlank()) {
+                        canonicalPairKey(team1, team2)
+                    } else {
+                        matchName.lowercase().replace(Regex("\\s+"), " ")
+                    }
+                    val existingIdx = eventIndexByKey[dedupKey]
+                    if (existingIdx != null) {
+                        val existing = eventsOut[existingIdx]
+                        if (existing.status != "recent" && derivedStatus != "recent" && matchChannels.isNotEmpty()) {
+                            val mergedChannels = (existing.channels + matchChannels)
+                                .distinctBy { it.streamUrl.trim().substringBefore('|').lowercase() }
+                            val upgradedLive = existing.isLive || derivedStatus == "live"
+                            val (mergedFlagA, mergedFlagB) = normalizeDistinctTeamFlags(
+                                flagA = existing.teamAFlag ?: flag1,
+                                flagB = existing.teamBFlag ?: flag2,
+                                banner = existing.imageUrl ?: banner
+                            )
+                            eventsOut[existingIdx] = existing.copy(
+                                imageUrl = existing.imageUrl ?: banner,
+                                teamAFlag = mergedFlagA,
+                                teamBFlag = mergedFlagB,
+                                statusText = if (upgradedLive) "LIVE" else existing.statusText,
+                                status = if (upgradedLive) "live" else existing.status,
+                                isLive = upgradedLive,
+                                channelId = existing.channelId ?: mergedChannels.firstOrNull()?.id,
+                                streamUrl = existing.streamUrl ?: mergedChannels.firstOrNull()?.streamUrl,
+                                channels = mergedChannels,
+                                hasDedicatedStream = mergedChannels.isNotEmpty()
+                            )
+                        }
+                    } else if (derivedStatus != "recent" || fcEndMs != null || isExplicitlyEnded) {
+                        eventIndexByKey[dedupKey] = eventsOut.size
                         eventsOut.add(
                             LiveEventItem(
                                 id = "fancode-$matchId",
@@ -5956,6 +6028,106 @@ class AvoRepository(private val prefs: AppPreferences) {
             extraSportsNameHintRegex.containsMatchIn(ch.name)
     }
 
+    /**
+     * Discovers additional live backup channels for the same match across cached merged events
+     * (FanCode primary/backup, PlayFy, ICC TV, SonyLIV, Tapmad) and cached CricFy/IPTV channels.
+     * Prioritizes distinct upstream hosts/sources so a single CDN 403 does not kill the whole match.
+     */
+    fun findLiveFallbackChannelsForEvent(
+        title: String,
+        teamA: String,
+        teamB: String,
+        category: String = "",
+        excludeUrls: Set<String> = emptySet(),
+        memoryOnly: Boolean = false
+    ): List<LiveChannel> {
+        val cleanTitle = cleanStremioLiveTitle(title).ifBlank { title.trim() }
+        val pair = if (teamA.isNotBlank() && teamB.isNotBlank()) {
+            teamA.trim() to teamB.trim()
+        } else {
+            extractTeamPair(cleanTitle) ?: extractTeamPair(title)
+        }
+        val targetNormA = pair?.first?.let { normalizeTeamCanonical(it) }.orEmpty()
+        val targetNormB = pair?.second?.let { normalizeTeamCanonical(it) }.orEmpty()
+        val targetPairKey = if (targetNormA.isNotBlank() && targetNormB.isNotBlank()) {
+            canonicalPairKey(targetNormA, targetNormB)
+        } else {
+            ""
+        }
+        val targetTitleKey = cleanLiveChannelMirrorKey(cleanTitle)
+
+        val excludedNorms = excludeUrls.mapTo(HashSet()) { it.trim().substringBefore('|').substringBefore('#').lowercase() }
+        val seenNorms = HashSet<String>(excludedNorms)
+        val candidates = ArrayList<LiveChannel>()
+
+        fun matchesSameEvent(otherTitle: String, oTeamA: String, oTeamB: String): Boolean {
+            if (targetNormA.isNotBlank() && targetNormB.isNotBlank()) {
+                val otherPair = if (oTeamA.isNotBlank() && oTeamB.isNotBlank()) {
+                    oTeamA to oTeamB
+                } else {
+                    extractTeamPair(otherTitle)
+                }
+                if (otherPair != null) {
+                    if (teamsMatch(pair!!.first, pair.second, otherPair.first, otherPair.second)) return true
+                    val otherPairKey = canonicalPairKey(otherPair.first, otherPair.second)
+                    if (otherPairKey == targetPairKey) return true
+                }
+                val normOther = normalizeTeamCanonical(otherTitle)
+                if (normOther.contains(targetNormA) && normOther.contains(targetNormB)) return true
+            }
+            if (targetTitleKey.length >= 8) {
+                val otherKey = cleanLiveChannelMirrorKey(cleanStremioLiveTitle(otherTitle))
+                if (otherKey.isNotBlank() && otherKey == targetTitleKey) return true
+            }
+            return false
+        }
+
+        fun collectChannel(ch: LiveChannel) {
+            val cleanUrl = ch.streamUrl.trim()
+            val norm = cleanUrl.substringBefore('|').substringBefore('#').lowercase()
+            if (cleanUrl.isBlank() || norm.isBlank()) return
+            if (isUnplayableLiveUrl(cleanUrl, ch.name, category.ifBlank { ch.group }, ch.drm, null)) return
+            val hasNewPrimary = seenNorms.add(norm)
+            val newFallbackCount = ch.fallbackUrls.count { fUrl ->
+                val fNorm = fUrl.trim().substringBefore('|').substringBefore('#').lowercase()
+                fNorm.isNotBlank() && fNorm !in seenNorms
+            }
+            if (hasNewPrimary || newFallbackCount > 0) {
+                ch.fallbackUrls.forEach { fUrl ->
+                    val fNorm = fUrl.trim().substringBefore('|').substringBefore('#').lowercase()
+                    if (fNorm.isNotBlank()) seenNorms.add(fNorm)
+                }
+                candidates.add(ch)
+            }
+        }
+
+        getCachedLiveEventsSnapshot().orEmpty().forEach { ev ->
+            if (ev.status == "recent") return@forEach
+            if (matchesSameEvent(ev.title, ev.teamA, ev.teamB)) {
+                ev.channels.forEach { ch -> collectChannel(ch) }
+            }
+        }
+
+        val liveChannelsSource = if (memoryOnly) {
+            sharedLiveChannelsCache?.second.orEmpty()
+        } else {
+            getCachedLiveChannelsSnapshot().orEmpty()
+        }
+        liveChannelsSource.forEach { ch ->
+            if (!isEligibleSportsMatchChannel(ch)) return@forEach
+            if (matchesSameEvent(ch.name, "", "")) {
+                collectChannel(ch)
+            }
+        }
+
+        // Prioritize direct (non-lazy) streams and diversify away from a single FanCode CDN first
+        return candidates.sortedBy { ch ->
+            val isLazy = if (ch.streamUrl.startsWith("stremio-lazy://", true)) 2 else 0
+            val isFanCode = if (ch.streamUrl.contains("fancode", true) || ch.streamUrl.contains("fdlive", true)) 1 else 0
+            isLazy + isFanCode
+        }.take(24)
+    }
+
     suspend fun getLiveEvents(
         channels: List<LiveChannel> = emptyList(),
         forceRefresh: Boolean = false
@@ -6105,10 +6277,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                         teamA = ""
                         teamB = ""
                     }
-                    val flagA = cleanLiveLogoUrl(info?.optString("teamAFlag"))
-                        ?: resolveCountryFlagUrl(teamA)
-                    val flagB = cleanLiveLogoUrl(info?.optString("teamBFlag"))
-                        ?: resolveCountryFlagUrl(teamB)
+                    val (flagA, flagB) = normalizeDistinctTeamFlags(
+                        flagA = cleanLiveLogoUrl(info?.optString("teamAFlag")) ?: resolveCountryFlagUrl(teamA),
+                        flagB = cleanLiveLogoUrl(info?.optString("teamBFlag")) ?: resolveCountryFlagUrl(teamB),
+                        banner = bannerImg
+                    )
 
                     val inlineChannels = mutableListOf<LiveChannel>()
                     e.optJSONArray("servers")?.let { srvArr ->
@@ -6229,10 +6402,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             val cleanedTitle = "$tA vs $tB"
             val sportCat = detectSportCategory("${primaryCh.name} ${primaryCh.group} ${primaryCh.playlistName}")
             val groupChannels = entries.map { it.first }.distinctBy { "${it.id}|${it.streamUrl}" }
-            val fallbackLogo = cleanLiveLogoUrl(primaryCh.logo)
-            val fallbackLogoB = cleanLiveLogoUrl(groupChannels.getOrNull(1)?.logo) ?: fallbackLogo
-            val fA = resolveCountryFlagUrl(tA) ?: fallbackLogo
-            val fB = resolveCountryFlagUrl(tB) ?: fallbackLogoB
+            val matchPoster = cleanLiveLogoUrl(primaryCh.logo)
+            val (fA, fB) = normalizeDistinctTeamFlags(
+                flagA = resolveCountryFlagUrl(tA),
+                flagB = resolveCountryFlagUrl(tB),
+                banner = matchPoster
+            )
             val playableFirst = groupChannels.firstOrNull { !it.streamUrl.startsWith("stremio-lazy://", true) }
                 ?: groupChannels.first()
             LiveEventItem(
@@ -6354,6 +6529,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                         else effectiveCurStatus
                     else -> effectiveCurStatus
                 }
+                val mergedPoster = cur.imageUrl ?: ev.imageUrl
+                val (mergedFlagA, mergedFlagB) = normalizeDistinctTeamFlags(
+                    flagA = cur.teamAFlag ?: ev.teamAFlag,
+                    flagB = cur.teamBFlag ?: ev.teamBFlag,
+                    banner = mergedPoster
+                )
                 mergedEvents[existingIdx] = cur.copy(
                     title = bestTitle,
                     teamA = bestTeamA,
@@ -6369,9 +6550,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                     channels = combinedCh,
                     channelId = cur.channelId ?: ev.channelId,
                     streamUrl = cur.streamUrl ?: ev.streamUrl,
-                    teamAFlag = cur.teamAFlag ?: ev.teamAFlag,
-                    teamBFlag = cur.teamBFlag ?: ev.teamBFlag,
-                    imageUrl = cur.imageUrl ?: ev.imageUrl,
+                    teamAFlag = mergedFlagA,
+                    teamBFlag = mergedFlagB,
+                    imageUrl = mergedPoster,
                     hasDedicatedStream = cur.hasDedicatedStream || ev.hasDedicatedStream
                 )
             } else {
@@ -7077,17 +7258,23 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val rawStartMs = parseIsoUtcMs(info?.optString("startTime")) ?: parseIsoUtcMs(e.optString("startTime"))
                     val rawEndMs = parseIsoUtcMs(info?.optString("endTime")) ?: parseIsoUtcMs(e.optString("endTime"))
                     val endMs = if (rawEndMs != null && (rawStartMs == null || rawEndMs > rawStartMs)) rawEndMs else null
+                    val rawBanner = cleanLiveLogoUrl(info?.optString("eventBanner")?.ifBlank { e.optString("image") } ?: e.optString("image"))
+                    val (rawFlagA, rawFlagB) = normalizeDistinctTeamFlags(
+                        flagA = cleanLiveLogoUrl(info?.optString("teamAFlag")) ?: resolveCountryFlagUrl(teamA),
+                        flagB = cleanLiveLogoUrl(info?.optString("teamBFlag")) ?: resolveCountryFlagUrl(teamB),
+                        banner = rawBanner
+                    )
                     add(
                         RawEventHolder(
                             id = id,
                             title = rawTitle,
                             cat = cat,
                             league = info?.optString("eventName").orEmpty().ifBlank { cat },
-                            imageUrl = cleanLiveLogoUrl(info?.optString("eventBanner")?.ifBlank { e.optString("image") } ?: e.optString("image")),
+                            imageUrl = rawBanner,
                             teamA = teamA,
                             teamB = teamB,
-                            flagA = cleanLiveLogoUrl(info?.optString("teamAFlag")) ?: resolveCountryFlagUrl(teamA),
-                            flagB = cleanLiveLogoUrl(info?.optString("teamBFlag")) ?: resolveCountryFlagUrl(teamB),
+                            flagA = rawFlagA,
+                            flagB = rawFlagB,
                             startMs = rawStartMs ?: 0L,
                             endMs = endMs,
                             rawStartMs = rawStartMs

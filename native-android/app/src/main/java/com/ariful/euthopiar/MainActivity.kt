@@ -1180,12 +1180,14 @@ private fun AvoPlayNativeApp(
                 putExtra("EXTRA_LIVE_TEAM_B", eventItem.teamB)
                 putExtra("EXTRA_LIVE_FLAG_A", eventItem.teamAFlag.orEmpty())
                 putExtra("EXTRA_LIVE_FLAG_B", eventItem.teamBFlag.orEmpty())
+                putExtra("EXTRA_LIVE_IMAGE_URL", eventItem.imageUrl.orEmpty())
                 putExtra("EXTRA_LIVE_LEAGUE", eventItem.league)
                 putExtra("EXTRA_LIVE_CATEGORY", eventItem.category)
                 putExtra("EXTRA_LIVE_START_MS", eventItem.startTimeMs)
                 putExtra("EXTRA_LIVE_END_MS", eventItem.endTimeMs ?: 0L)
             } else {
                 putExtra("EXTRA_LIVE_FLAG_A", channel.logo.orEmpty())
+                putExtra("EXTRA_LIVE_IMAGE_URL", channel.logo.orEmpty())
                 putExtra("EXTRA_LIVE_LEAGUE", channel.group.ifBlank { channel.playlistName })
                 putExtra("EXTRA_LIVE_CATEGORY", channel.group)
             }

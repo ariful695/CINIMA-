@@ -348,6 +348,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var forcedMimeOverride: String? = null
     private var activePlaybackUrlOverride: String? = null
     private var waitingForDiscoveryFallback: Boolean = false
+    private var live403RescueAttempted: Boolean = false
     private var hasPlayedCurrentServer: Boolean = false
     private var inPlaceReconnectCount: Int = 0
     private var bufferingExtensionCount: Int = 0
@@ -460,6 +461,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiLiveTeamB by mutableStateOf("")
     private var uiLiveFlagA by mutableStateOf("")
     private var uiLiveFlagB by mutableStateOf("")
+    private var uiLiveImageUrl by mutableStateOf("")
     private var uiLiveLeague by mutableStateOf("")
     private var uiLiveCategory by mutableStateOf("")
     private var uiLiveStartMs by mutableLongStateOf(0L)
@@ -839,6 +841,7 @@ class NativePlayerActivity : AppCompatActivity() {
         uiLiveTeamB = intent.getStringExtra("EXTRA_LIVE_TEAM_B").orEmpty()
         uiLiveFlagA = intent.getStringExtra("EXTRA_LIVE_FLAG_A").orEmpty()
         uiLiveFlagB = intent.getStringExtra("EXTRA_LIVE_FLAG_B").orEmpty()
+        uiLiveImageUrl = intent.getStringExtra("EXTRA_LIVE_IMAGE_URL").orEmpty()
         uiLiveLeague = intent.getStringExtra("EXTRA_LIVE_LEAGUE").orEmpty()
         uiLiveCategory = intent.getStringExtra("EXTRA_LIVE_CATEGORY").orEmpty()
         uiLiveStartMs = intent.getLongExtra("EXTRA_LIVE_START_MS", 0L)
@@ -1626,6 +1629,7 @@ class NativePlayerActivity : AppCompatActivity() {
         uiLiveTeamB = ev.teamB
         uiLiveFlagA = ev.teamAFlag.orEmpty()
         uiLiveFlagB = ev.teamBFlag.orEmpty()
+        uiLiveImageUrl = ev.imageUrl.orEmpty()
         uiLiveLeague = ev.league
         uiLiveCategory = ev.category
         uiLiveStartMs = ev.startTimeMs
@@ -1634,6 +1638,7 @@ class NativePlayerActivity : AppCompatActivity() {
         uiErrorMsg = null
         uiIsBuffering = true
         triedUrls.clear()
+        live403RescueAttempted = false
 
         fun applyFeeds(feeds: List<LiveChannel>) {
             val usable = feeds.filter { it.streamUrl.isNotBlank() }
@@ -1735,17 +1740,38 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                 }
             }
+            val initialExclude = (ev.channels + this).mapNotNull { it.streamUrl.trim().takeIf(String::isNotBlank) }.toSet()
+            addAll(
+                lazyLiveRepository.findLiveFallbackChannelsForEvent(
+                    title = ev.title,
+                    teamA = ev.teamA,
+                    teamB = ev.teamB,
+                    category = ev.category,
+                    excludeUrls = initialExclude,
+                    memoryOnly = true
+                )
+            )
         }
-        val combinedChannels = (ev.channels + crossEventBackups).distinctBy { it.streamUrl.trim() }
+        val combinedChannels = (ev.channels + crossEventBackups).distinctBy { it.streamUrl.trim().substringBefore('|').lowercase() }
         val hasDirect = combinedChannels.any { it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", true) }
         val chId = ev.channelId
-        if (chId != null && (chId.startsWith("event:", true) || chId.startsWith("stremio-lazy://", true))) {
+        val isLazyChannelId = chId != null && (chId.startsWith("event:", true) || chId.startsWith("stremio-lazy://", true))
+        if (isLazyChannelId) {
             if (hasDirect) {
                 applyFeeds(combinedChannels)
                 // Enrich any additional backup providers directly from the user's IP without interrupting active playback
                 lazyResolveJob = lifecycleScope.launch {
                     val resolved = withContext(Dispatchers.IO) {
-                        runCatching { lazyLiveRepository.resolveLiveStreams(chId) }.getOrNull().orEmpty()
+                        val directResolved = runCatching { lazyLiveRepository.resolveLiveStreams(chId!!) }.getOrNull().orEmpty()
+                        val catalogBackups = runCatching {
+                            lazyLiveRepository.findLiveFallbackChannelsForEvent(
+                                title = ev.title,
+                                teamA = ev.teamA,
+                                teamB = ev.teamB,
+                                category = ev.category
+                            )
+                        }.getOrNull().orEmpty()
+                        (directResolved + catalogBackups).distinctBy { it.streamUrl.trim().substringBefore('|').lowercase() }
                     }
                     if (isFinishing || isDestroyed || uiLiveEventId != ev.id) return@launch
                     if (resolved.isNotEmpty()) {
@@ -1755,10 +1781,19 @@ class NativePlayerActivity : AppCompatActivity() {
             } else {
                 lazyResolveJob = lifecycleScope.launch {
                     val resolved = withContext(Dispatchers.IO) {
-                        runCatching { lazyLiveRepository.resolveLiveStreams(chId) }.getOrNull().orEmpty()
+                        val directResolved = runCatching { lazyLiveRepository.resolveLiveStreams(chId!!) }.getOrNull().orEmpty()
+                        val catalogBackups = runCatching {
+                            lazyLiveRepository.findLiveFallbackChannelsForEvent(
+                                title = ev.title,
+                                teamA = ev.teamA,
+                                teamB = ev.teamB,
+                                category = ev.category
+                            )
+                        }.getOrNull().orEmpty()
+                        (directResolved + catalogBackups).distinctBy { it.streamUrl.trim().substringBefore('|').lowercase() }
                     }
                     if (isFinishing || isDestroyed || uiLiveEventId != ev.id) return@launch
-                    val merged = (resolved + combinedChannels).distinctBy { it.streamUrl.trim() }
+                    val merged = (resolved + combinedChannels).distinctBy { it.streamUrl.trim().substringBefore('|').lowercase() }
                     if (merged.isNotEmpty()) {
                         applyFeeds(merged)
                     } else {
@@ -1768,6 +1803,23 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         } else {
             applyFeeds(combinedChannels)
+            // Quietly look for extra cross-source mirrors (e.g. SonyLIV/ICC/CricFy backup) while the first stream plays
+            lazyResolveJob = lifecycleScope.launch {
+                val extra = withContext(Dispatchers.IO) {
+                    runCatching {
+                        lazyLiveRepository.findLiveFallbackChannelsForEvent(
+                            title = ev.title,
+                            teamA = ev.teamA,
+                            teamB = ev.teamB,
+                            category = ev.category
+                        )
+                    }.getOrNull().orEmpty()
+                }
+                if (isFinishing || isDestroyed || uiLiveEventId != ev.id) return@launch
+                if (extra.isNotEmpty()) {
+                    mergeExtraLiveProviders(extra)
+                }
+            }
         }
     }
 
@@ -2271,11 +2323,15 @@ class NativePlayerActivity : AppCompatActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isVersusMatch) {
+                val headerHasDistinctLogos = isVersusMatch && hasDistinctTeamLogos(uiLiveFlagA, uiLiveFlagB, uiLiveImageUrl)
+                val headerSinglePoster = uiLiveImageUrl.ifBlank { uiLiveFlagA }.ifBlank { uiLiveFlagB }
+                if (headerHasDistinctLogos) {
                     PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = uiLiveTeamA, size = 30.dp)
                     PlayFyTeamAvatar(flagUrl = uiLiveFlagB, label = uiLiveTeamB, size = 30.dp)
+                } else if (headerSinglePoster.isNotBlank()) {
+                    PlayFySinglePoster(posterUrl = headerSinglePoster, label = streamTitle, width = 52.dp, height = 32.dp)
                 } else {
-                    PlayFyTeamAvatar(flagUrl = uiLiveFlagA, label = streamTitle, size = 30.dp)
+                    PlayFyTeamAvatar(flagUrl = "", label = if (isVersusMatch) uiLiveTeamA else streamTitle, size = 30.dp)
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -2453,12 +2509,33 @@ class NativePlayerActivity : AppCompatActivity() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        PlayFyTeamAvatar(
-                            flagUrl = ev.teamAFlag ?: ev.imageUrl,
-                            label = if (isEvSingle) ev.title else ev.teamA,
-                            size = 34.dp,
-                            glowRing = isCurrent
-                        )
+                        val rowHasDistinctLogos = !isEvSingle && hasDistinctTeamLogos(ev.teamAFlag, ev.teamBFlag, ev.imageUrl)
+                        val rowSinglePoster = ev.imageUrl?.trim().orEmpty()
+                            .ifBlank { ev.teamAFlag?.trim().orEmpty() }
+                            .ifBlank { ev.teamBFlag?.trim().orEmpty() }
+                        if (rowHasDistinctLogos) {
+                            PlayFyTeamAvatar(
+                                flagUrl = ev.teamAFlag,
+                                label = ev.teamA,
+                                size = 34.dp,
+                                glowRing = isCurrent
+                            )
+                        } else if (rowSinglePoster.isNotBlank()) {
+                            PlayFySinglePoster(
+                                posterUrl = rowSinglePoster,
+                                label = ev.title,
+                                width = 58.dp,
+                                height = 36.dp,
+                                glowRing = isCurrent
+                            )
+                        } else {
+                            PlayFyTeamAvatar(
+                                flagUrl = "",
+                                label = if (isEvSingle) ev.title else ev.teamA,
+                                size = 34.dp,
+                                glowRing = isCurrent
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = if (isEvSingle) ev.title else "${ev.teamA} vs ${ev.teamB}",
@@ -2476,9 +2553,9 @@ class NativePlayerActivity : AppCompatActivity() {
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (!isEvSingle) {
+                        if (rowHasDistinctLogos) {
                             PlayFyTeamAvatar(
-                                flagUrl = ev.teamBFlag ?: ev.imageUrl,
+                                flagUrl = ev.teamBFlag,
                                 label = ev.teamB,
                                 size = 34.dp,
                                 glowRing = isCurrent
@@ -2571,6 +2648,55 @@ class NativePlayerActivity : AppCompatActivity() {
                         text = label.trim().take(2).uppercase(Locale.US).ifBlank { "TV" },
                         color = Color(0xFFE0F2FE),
                         fontSize = (size.value * 0.33f).sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            )
+        }
+    }
+
+    private fun hasDistinctTeamLogos(flagA: String?, flagB: String?, poster: String?): Boolean {
+        fun norm(u: String?): String = u?.trim().orEmpty().substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        val a = norm(flagA)
+        val b = norm(flagB)
+        val p = norm(poster)
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b) return false
+        if (p.isNotBlank() && (a == p || b == p)) return false
+        return true
+    }
+
+    @Composable
+    private fun PlayFySinglePoster(
+        posterUrl: String,
+        label: String,
+        width: Dp,
+        height: Dp,
+        glowRing: Boolean = false
+    ) {
+        val shape = RoundedCornerShape(8.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = width, height = height)
+                .clip(shape)
+                .background(Color(0xFF0E1D34))
+                .border(
+                    width = if (glowRing) 1.2.dp else 0.75.dp,
+                    color = if (glowRing) Color(0xCCBAE6FD) else Color.White.copy(alpha = 0.22f),
+                    shape = shape
+                )
+        ) {
+            ResilientUrlImage(
+                urls = listOf(posterUrl.trim()),
+                contentDescription = label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                fallbackContent = {
+                    Text(
+                        text = label.trim().take(2).uppercase(Locale.US).ifBlank { "TV" },
+                        color = Color(0xFFE0F2FE),
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -4070,6 +4196,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                         uiIsBuffering = true
                                         triedUrls.clear()
                                         waitingForDiscoveryFallback = false
+                                        live403RescueAttempted = false
                                         if (!isLive && mediaId > 0 && fallbackUrls.size <= 2 && liveMirrorDiscoveryJob?.isActive != true) {
                                             startBackgroundMirrorDiscovery()
                                         }
@@ -7693,6 +7820,60 @@ class NativePlayerActivity : AppCompatActivity() {
                 waitingForDiscoveryFallback = false
                 if (isFinishing || isDestroyed) return@launch
                 if (foundFresh) {
+                    advanceToNextFallbackOrError(errorMsg)
+                } else {
+                    showPlaybackError(formatAllServersTriedMsg(errorMsg, fallbackUrls.size + 1))
+                }
+            }
+            return
+        }
+        if (isLive && !live403RescueAttempted) {
+            live403RescueAttempted = true
+            val rescueEventId = uiLiveEventId
+            val rescueTitle = streamTitle
+            val rescueTeamA = uiLiveTeamA
+            val rescueTeamB = uiLiveTeamB
+            val rescueCategory = uiLiveCategory
+            val rescueChannelId = uiLiveMatchEvents.firstOrNull { it.id == rescueEventId }?.channelId
+            val triedSnapshot = triedUrls.toSet()
+            uiErrorMsg = null
+            uiIsBuffering = true
+            showFailoverPill("Searching backup live feeds...")
+            lifecycleScope.launch {
+                val rescuedFeeds = withContext(Dispatchers.IO) {
+                    val out = ArrayList<LiveChannel>()
+                    runCatching {
+                        lazyLiveRepository.getLiveEvents(forceRefresh = true)
+                    }
+                    if (!rescueChannelId.isNullOrBlank() &&
+                        (rescueChannelId.startsWith("event:", true) || rescueChannelId.startsWith("stremio-lazy://", true))
+                    ) {
+                        runCatching {
+                            out.addAll(lazyLiveRepository.resolveLiveStreams(rescueChannelId))
+                        }
+                    }
+                    runCatching {
+                        out.addAll(
+                            lazyLiveRepository.findLiveFallbackChannelsForEvent(
+                                title = rescueTitle,
+                                teamA = rescueTeamA,
+                                teamB = rescueTeamB,
+                                category = rescueCategory,
+                                excludeUrls = triedSnapshot
+                            )
+                        )
+                    }
+                    out.distinctBy { it.streamUrl.trim().substringBefore('|').lowercase() }
+                }
+                if (isFinishing || isDestroyed || uiLiveEventId != rescueEventId) return@launch
+                if (rescuedFeeds.isNotEmpty()) {
+                    mergeExtraLiveProviders(rescuedFeeds)
+                }
+                val hasUntriedNow = fallbackUrls.any { cand ->
+                    val norm = cand.trim().substringBefore("#").lowercase()
+                    !triedUrls.contains(cand) && triedUrls.none { it.trim().substringBefore("#").lowercase() == norm }
+                }
+                if (hasUntriedNow) {
                     advanceToNextFallbackOrError(errorMsg)
                 } else {
                     showPlaybackError(formatAllServersTriedMsg(errorMsg, fallbackUrls.size + 1))

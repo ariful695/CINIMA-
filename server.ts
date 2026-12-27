@@ -5842,7 +5842,60 @@ async function startServer() {
     const qUa = typeof req.query.ua === 'string' ? req.query.ua.trim() : '';
     const headerMap = new Map<string, { name: string; value: string }>();
     const setHeaderInsensitive = (name: string, value: string) => {
-      headerMap.set(name.toLowerCase(), { name, value });
+      const cleanName = name.replace(/[\r\n\0]/g, '').trim();
+      const cleanValue = value.replace(/[\r\n\0]/g, '').trim();
+      if (!cleanName || !cleanValue || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(cleanName)) return;
+      headerMap.set(cleanName.toLowerCase(), { name: cleanName, value: cleanValue });
+    };
+    const resolveDefaultLiveCdnHeaders = (urlStr: string): { referer?: string; origin?: string } => {
+      let host = '';
+      try {
+        host = new URL(urlStr).hostname.toLowerCase();
+      } catch {
+        return {};
+      }
+      if (host.includes('fancode') || host.includes('fdlive')) {
+        return { referer: 'https://www.fancode.com/', origin: 'https://www.fancode.com' };
+      }
+      if (
+        host.includes('sonyliv') ||
+        host.includes('slivcdn') ||
+        host.includes('sonymtmnew') ||
+        host.includes('sonyeventsglobal')
+      ) {
+        return { referer: 'https://www.sonyliv.com/', origin: 'https://www.sonyliv.com' };
+      }
+      if (host.includes('icc-cricket') || host.includes('icc.tv') || host.includes('icctv')) {
+        return { referer: 'https://www.icc-cricket.com/', origin: 'https://www.icc-cricket.com' };
+      }
+      if (host.includes('tapmad')) {
+        return { referer: 'https://www.tapmad.com/', origin: 'https://www.tapmad.com' };
+      }
+      if (host.includes('hotstar')) {
+        return { referer: 'https://www.hotstar.com/', origin: 'https://www.hotstar.com' };
+      }
+      if (host.includes('jiotv') || host.includes('jiocinema') || host.includes('jio.com')) {
+        return { referer: 'https://www.jiocinema.com/', origin: 'https://www.jiocinema.com' };
+      }
+      if (host.includes('willow')) {
+        return { referer: 'https://www.willow.tv/', origin: 'https://www.willow.tv' };
+      }
+      if (host.includes('toffee')) {
+        return { referer: 'https://toffeelive.com/', origin: 'https://toffeelive.com' };
+      }
+      if (host.includes('aynaott')) {
+        return { referer: 'https://aynaott.com/', origin: 'https://aynaott.com' };
+      }
+      if (host.includes('zee5')) {
+        return { referer: 'https://www.zee5.com/', origin: 'https://www.zee5.com' };
+      }
+      if (host.includes('sunnxt')) {
+        return { referer: 'https://www.sunnxt.com/', origin: 'https://www.sunnxt.com' };
+      }
+      if (host.includes('dazn')) {
+        return { referer: 'https://www.dazn.com/', origin: 'https://www.dazn.com' };
+      }
+      return {};
     };
     setHeaderInsensitive('User-Agent', qUa || DEFAULT_UA);
     setHeaderInsensitive('Accept', '*/*');
@@ -5851,9 +5904,10 @@ async function startServer() {
     if (qOrigin) setHeaderInsensitive('Origin', qOrigin);
     for (const [k, v] of Object.entries(customHeaders)) {
       if (k && typeof v === 'string' && v.trim()) {
-        setHeaderInsensitive(k.trim(), v.trim());
+        setHeaderInsensitive(k, v);
       }
     }
+    const defaultCdnHeaders = resolveDefaultLiveCdnHeaders(targetUrl);
     if (/aiv-cdn\.net/i.test(targetUrl)) {
       if (!headerMap.has('referer')) {
         try {
@@ -5871,6 +5925,21 @@ async function startServer() {
       } catch {}
     } else if (/hereisman\.net|halombarat|kzebrak|newvegan/i.test(targetUrl) && !headerMap.has('referer')) {
       setHeaderInsensitive('Referer', 'https://gooz.aapmains.net');
+    } else {
+      if (!headerMap.has('referer') && defaultCdnHeaders.referer) {
+        setHeaderInsensitive('Referer', defaultCdnHeaders.referer);
+      }
+      if (!headerMap.has('origin') && defaultCdnHeaders.origin) {
+        setHeaderInsensitive('Origin', defaultCdnHeaders.origin);
+      }
+    }
+    if (headerMap.has('referer') && !headerMap.has('origin')) {
+      try {
+        const refOrigin = new URL(headerMap.get('referer')!.value).origin;
+        if (refOrigin && refOrigin !== 'null') {
+          setHeaderInsensitive('Origin', refOrigin);
+        }
+      } catch {}
     }
 
     const forwardHeaders: Record<string, string> = {};
@@ -5980,31 +6049,73 @@ async function startServer() {
           if (!clientClosed && !controller.signal.aborted) {
             proxyResult = await fetchProxyWithHeaders(forwardHeaders);
           }
-        } else if ([403, 454, 457, 461].includes(initialStatus)) {
+        } else if ([403, 406, 454, 457, 461].includes(initialStatus)) {
           void proxyResult.response.body?.cancel();
-          const altHeaders: Record<string, string> = { ...forwardHeaders };
+          const desktopUa =
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const vlcUa = 'VLC/3.0.20 LibVLC/3.0.20';
+          const okhttpUa = 'okhttp/4.12.0';
+          const sigOf = (h: Record<string, string>) =>
+            `${(h['User-Agent'] || h['user-agent'] || '').trim().toLowerCase()}|${(
+              h['Referer'] ||
+              h['referer'] ||
+              ''
+            )
+              .trim()
+              .toLowerCase()}|${(h['Origin'] || h['origin'] || '').trim().toLowerCase()}`;
+          const buildAttemptHeaders = (ua: string, ref?: string, origin?: string) => {
+            const next: Record<string, string> = { ...forwardHeaders };
+            delete next['Referer'];
+            delete next['referer'];
+            delete next['Origin'];
+            delete next['origin'];
+            delete next['User-Agent'];
+            delete next['user-agent'];
+            next['User-Agent'] = ua;
+            if (ref) next['Referer'] = ref;
+            if (origin) next['Origin'] = origin;
+            return next;
+          };
+          const currentRef = forwardHeaders['Referer'] || forwardHeaders['referer'] || defaultCdnHeaders.referer;
+          const currentOrigin = forwardHeaders['Origin'] || forwardHeaders['origin'] || defaultCdnHeaders.origin;
+          const fallbackOrigin = (() => {
+            try {
+              return new URL(targetUrl).origin;
+            } catch {
+              return undefined;
+            }
+          })();
+          const triedSigs = new Set<string>([sigOf(forwardHeaders)]);
+          const strategies: Record<string, string>[] = [];
           if (initialStatus === 454 || initialStatus === 457 || initialStatus === 461) {
-            altHeaders['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
+            strategies.push(buildAttemptHeaders(vlcUa, currentRef, currentOrigin));
+            strategies.push(buildAttemptHeaders(okhttpUa, currentRef, currentOrigin));
+            strategies.push(buildAttemptHeaders(desktopUa, currentRef, currentOrigin));
           } else {
-            const hasExplicitRef = Boolean(altHeaders['Referer'] || altHeaders['referer']);
-            if (hasExplicitRef) {
-              delete altHeaders['Referer'];
-              delete altHeaders['referer'];
-              delete altHeaders['Origin'];
-              delete altHeaders['origin'];
-            } else {
-              try {
-                const origin = new URL(targetUrl).origin;
-                altHeaders['Referer'] = `${origin}/`;
-                altHeaders['Origin'] = origin;
-              } catch {}
+            const refToUse = currentRef || (fallbackOrigin ? `${fallbackOrigin}/` : undefined);
+            const originToUse = currentOrigin || fallbackOrigin;
+            if (refToUse || originToUse) {
+              strategies.push(buildAttemptHeaders(vlcUa, refToUse, originToUse));
+              strategies.push(buildAttemptHeaders(desktopUa, refToUse, originToUse));
+              strategies.push(buildAttemptHeaders(okhttpUa, refToUse, originToUse));
             }
-            if ((altHeaders['User-Agent'] || '') === DEFAULT_UA) {
-              altHeaders['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
-            }
+            strategies.push(buildAttemptHeaders(DEFAULT_UA, undefined, undefined));
+            strategies.push(buildAttemptHeaders(vlcUa, undefined, undefined));
           }
-          if (!clientClosed && !controller.signal.aborted) {
-            proxyResult = await fetchProxyWithHeaders(altHeaders);
+          let attemptCount = 0;
+          for (const candidateHeaders of strategies) {
+            if (attemptCount >= 4 || clientClosed || controller.signal.aborted) break;
+            const sig = sigOf(candidateHeaders);
+            if (triedSigs.has(sig)) continue;
+            triedSigs.add(sig);
+            attemptCount++;
+            proxyResult = await fetchProxyWithHeaders(candidateHeaders);
+            if (proxyResult.blockedBySsrf) break;
+            const st = proxyResult.response.status;
+            if (![403, 406, 454, 457, 461].includes(st)) break;
+            if (attemptCount < 4) {
+              void proxyResult.response.body?.cancel();
+            }
           }
         }
       }

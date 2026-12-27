@@ -304,6 +304,80 @@ object PlayerPlaybackNetworking {
     const val IPTV_PLAYER_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
     const val CRICFY_M3U_USER_AGENT = "okhttp/4.12.0"
 
+    fun defaultCdnHeadersForHost(host: String): Map<String, String> {
+        val h = host.lowercase()
+        return when {
+            h.contains("fancode") || h.contains("fdlive") -> mapOf(
+                "Referer" to "https://www.fancode.com/",
+                "Origin" to "https://www.fancode.com"
+            )
+            h.contains("sonyliv") || h.contains("slivcdn") || h.contains("sonymtmnew") || h.contains("sonyeventsglobal") -> mapOf(
+                "Referer" to "https://www.sonyliv.com/",
+                "Origin" to "https://www.sonyliv.com"
+            )
+            h.contains("icc-cricket") || h.contains("icc.tv") || h.contains("icctv") -> mapOf(
+                "Referer" to "https://www.icc-cricket.com/",
+                "Origin" to "https://www.icc-cricket.com"
+            )
+            h.contains("tapmad") -> mapOf(
+                "Referer" to "https://www.tapmad.com/",
+                "Origin" to "https://www.tapmad.com"
+            )
+            h.contains("hotstar") -> mapOf(
+                "Referer" to "https://www.hotstar.com/",
+                "Origin" to "https://www.hotstar.com"
+            )
+            h.contains("jiotv") || h.contains("jiocinema") || h.contains("jio.com") -> mapOf(
+                "Referer" to "https://www.jiocinema.com/",
+                "Origin" to "https://www.jiocinema.com"
+            )
+            h.contains("willow") -> mapOf(
+                "Referer" to "https://www.willow.tv/",
+                "Origin" to "https://www.willow.tv"
+            )
+            h.contains("toffee") -> mapOf(
+                "Referer" to "https://toffeelive.com/",
+                "Origin" to "https://toffeelive.com"
+            )
+            h.contains("aynaott") -> mapOf(
+                "Referer" to "https://aynaott.com/",
+                "Origin" to "https://aynaott.com"
+            )
+            h.contains("zee5") -> mapOf(
+                "Referer" to "https://www.zee5.com/",
+                "Origin" to "https://www.zee5.com"
+            )
+            h.contains("sunnxt") -> mapOf(
+                "Referer" to "https://www.sunnxt.com/",
+                "Origin" to "https://www.sunnxt.com"
+            )
+            h.contains("dazn") -> mapOf(
+                "Referer" to "https://www.dazn.com/",
+                "Origin" to "https://www.dazn.com"
+            )
+            else -> emptyMap()
+        }
+    }
+
+    private fun applyDefaultCdnHeadersIfMissing(request: Request): Request {
+        val urlStr = request.url.toString()
+        if (urlStr.contains("/api/stream-proxy", ignoreCase = true) || isPreSignedStorageUrl(request.url)) {
+            return request
+        }
+        val defaults = defaultCdnHeadersForHost(request.url.host)
+        val curRef = request.header("Referer")?.takeIf { it.isNotBlank() }
+        val curOrigin = request.header("Origin")?.takeIf { it.isNotBlank() }
+        val targetRef = curRef ?: defaults["Referer"]
+        val targetOrigin = curOrigin ?: deriveOriginFromReferer(targetRef) ?: defaults["Origin"]
+        val needRef = curRef == null && !targetRef.isNullOrBlank()
+        val needOrigin = curOrigin == null && !targetOrigin.isNullOrBlank()
+        if (!needRef && !needOrigin) return request
+        return request.newBuilder().apply {
+            if (needRef) header("Referer", targetRef!!)
+            if (needOrigin) header("Origin", targetOrigin!!)
+        }.build()
+    }
+
     private fun deriveOriginFromReferer(referer: String?): String? {
         if (referer.isNullOrBlank()) return null
         return runCatching {
@@ -315,7 +389,47 @@ object PlayerPlaybackNetworking {
         }.getOrNull()
     }
 
-    private fun nextFallbackRequest(request: Request, response: Response, attempt: Int = 0): Request? {
+    private fun requestIdentitySignature(request: Request): String {
+        val ua = request.header("User-Agent").orEmpty().trim().lowercase()
+        val ref = request.header("Referer").orEmpty().trim().lowercase()
+        val origin = request.header("Origin").orEmpty().trim().lowercase()
+        return "$ua|$ref|$origin"
+    }
+
+    private fun buildVariantRequest(
+        base: Request,
+        userAgent: String?,
+        referer: String?,
+        origin: String?,
+        stripAuthAndCookies: Boolean = false
+    ): Request {
+        return base.newBuilder().apply {
+            if (!userAgent.isNullOrBlank()) {
+                header("User-Agent", userAgent)
+            }
+            if (referer.isNullOrBlank()) {
+                removeHeader("Referer")
+            } else {
+                header("Referer", referer)
+            }
+            if (origin.isNullOrBlank()) {
+                removeHeader("Origin")
+            } else {
+                header("Origin", origin)
+            }
+            if (stripAuthAndCookies) {
+                removeHeader("Authorization")
+                removeHeader("Cookie")
+            }
+        }.build()
+    }
+
+    private fun nextFallbackRequest(
+        request: Request,
+        response: Response,
+        attempt: Int,
+        triedSignatures: Set<String>
+    ): Request? {
         val code = response.code
         // Hard-stop account/geo/concurrency/device rejections (401, 451-453, 455-456, 458, 462-463): never blindly retry
         if (code in setOf(401, 451, 452, 453, 455, 456, 458, 462, 463)) return null
@@ -333,104 +447,75 @@ object PlayerPlaybackNetworking {
         }
 
         val ua = request.header("User-Agent").orEmpty()
-        val referer = request.header("Referer")
-        val origin = request.header("Origin")
-
-        if (isUaRejected && !ua.equals(IPTV_PLAYER_USER_AGENT, ignoreCase = true)) {
-            return request.newBuilder()
-                .header("User-Agent", IPTV_PLAYER_USER_AGENT)
-                .build()
-        }
+        val referer = request.header("Referer")?.takeIf { it.isNotBlank() }
+        val origin = request.header("Origin")?.takeIf { it.isNotBlank() }
+        val host = request.url.host.lowercase()
+        val isStrictLive = isLiveOrHeaderSensitiveRequest(request)
+        val isPlayFyHost = isPlayFyCdnHost(host)
+        val isCricfyPlaylistHost = host.contains("alex4528")
 
         // Pre-signed storage URLs reject extra Referer/Origin/Cookie/Authorization headers
         if (code == 403 && isPreSignedStorageUrl(request.url)) {
-            if (!referer.isNullOrBlank() || !origin.isNullOrBlank() ||
+            if (referer != null || origin != null ||
                 !request.header("Authorization").isNullOrBlank() || !request.header("Cookie").isNullOrBlank()
             ) {
-                return request.newBuilder()
-                    .removeHeader("Referer")
-                    .removeHeader("Origin")
-                    .removeHeader("Authorization")
-                    .removeHeader("Cookie")
-                    .build()
+                val stripped = buildVariantRequest(request, ua.ifBlank { DEFAULT_MOBILE_USER_AGENT }, null, null, stripAuthAndCookies = true)
+                if (requestIdentitySignature(stripped) !in triedSignatures) return stripped
+            }
+            return null
+        }
+
+        val defaults = defaultCdnHeadersForHost(host)
+        val effectiveRef = referer ?: defaults["Referer"]
+        val effectiveOrigin = origin ?: deriveOriginFromReferer(effectiveRef) ?: defaults["Origin"]
+
+        val candidates = ArrayList<Request>(8)
+
+        if (isUaRejected) {
+            if (isPlayFyHost) candidates.add(buildVariantRequest(request, PLAYFY_STREAM_UA, effectiveRef, effectiveOrigin))
+            candidates.add(buildVariantRequest(request, IPTV_PLAYER_USER_AGENT, effectiveRef, effectiveOrigin))
+            candidates.add(buildVariantRequest(request, CRICFY_M3U_USER_AGENT, effectiveRef, effectiveOrigin))
+            candidates.add(buildVariantRequest(request, DESKTOP_CHROME_USER_AGENT, effectiveRef, effectiveOrigin))
+        } else {
+            // 1. Ensure matching Origin/Referer (explicit or domain-default) with appropriate UA
+            if (isPlayFyHost) {
+                candidates.add(buildVariantRequest(request, PLAYFY_STREAM_UA, effectiveRef, effectiveOrigin))
+            }
+            if (isCricfyPlaylistHost) {
+                candidates.add(buildVariantRequest(request, CRICFY_M3U_USER_AGENT, effectiveRef, effectiveOrigin))
+            }
+            if (effectiveRef != null || effectiveOrigin != null) {
+                candidates.add(buildVariantRequest(request, ua.ifBlank { DEFAULT_MOBILE_USER_AGENT }, effectiveRef, effectiveOrigin))
+                // 2. Keep valid CDN Referer/Origin and cycle player/browser/okhttp User-Agents
+                candidates.add(buildVariantRequest(request, IPTV_PLAYER_USER_AGENT, effectiveRef, effectiveOrigin))
+                candidates.add(buildVariantRequest(request, DESKTOP_CHROME_USER_AGENT, effectiveRef, effectiveOrigin))
+                candidates.add(buildVariantRequest(request, CRICFY_M3U_USER_AGENT, effectiveRef, effectiveOrigin))
+                candidates.add(buildVariantRequest(request, DEFAULT_MOBILE_USER_AGENT, effectiveRef, effectiveOrigin))
+            } else {
+                candidates.add(buildVariantRequest(request, IPTV_PLAYER_USER_AGENT, null, null))
+                candidates.add(buildVariantRequest(request, DESKTOP_CHROME_USER_AGENT, null, null))
+                candidates.add(buildVariantRequest(request, CRICFY_M3U_USER_AGENT, null, null))
+            }
+            // 3. Final recovery: strip stale/hotlink-rejected Referer & Origin completely
+            if (code == 403 || code == 406 || !isStrictLive) {
+                if (!isStrictLive) {
+                    nativeUaPreferredHosts.add(host)
+                }
+                val strippedPrimaryUa = when {
+                    isPlayFyHost -> PLAYFY_STREAM_UA
+                    isStrictLive -> DEFAULT_MOBILE_USER_AGENT
+                    else -> NATIVE_PLAYER_USER_AGENT
+                }
+                candidates.add(buildVariantRequest(request, strippedPrimaryUa, null, null))
+                candidates.add(buildVariantRequest(request, IPTV_PLAYER_USER_AGENT, null, null))
+                candidates.add(buildVariantRequest(request, DESKTOP_CHROME_USER_AGENT, null, null))
             }
         }
 
-        val isStrictLive = isLiveOrHeaderSensitiveRequest(request)
-        val isPlayFyHost = isPlayFyCdnHost(request.url.host)
-        val isCricfyPlaylistHost = request.url.host.lowercase().contains("alex4528")
-        val hasCustomNonBrowserUa = ua.isNotBlank() && !ua.startsWith("Mozilla/5.0") && !ua.equals(DEFAULT_MOBILE_USER_AGENT, true)
-
-        // Attempt 0: Fill missing Origin from Referer while preserving explicit custom headers.
-        // Only switch to PLAYFY_STREAM_UA on attempt 0 for real PlayFy hosts when no custom UA is already set.
-        if (attempt == 0) {
-            val derivedOrigin = if (origin.isNullOrBlank()) deriveOriginFromReferer(referer) else null
-            val nextUa = when {
-                isCricfyPlaylistHost && code == 406 && !hasCustomNonBrowserUa -> CRICFY_M3U_USER_AGENT
-                isPlayFyHost && !hasCustomNonBrowserUa && !ua.equals(PLAYFY_STREAM_UA, ignoreCase = true) -> PLAYFY_STREAM_UA
-                else -> ua
-            }
-            val builder = request.newBuilder()
-            var modified = false
-            if (!derivedOrigin.isNullOrBlank()) {
-                builder.header("Origin", derivedOrigin)
-                modified = true
-            }
-            if (nextUa != ua) {
-                builder.header("User-Agent", nextUa)
-                modified = true
-            }
-            if (modified) return builder.build()
-        }
-
-        // Attempt 1: Try alternate player/playlist User-Agent while keeping valid Referer/Origin
-        if (attempt == 1) {
-            val nextUa = when {
-                isPlayFyHost -> PLAYFY_STREAM_UA
-                isCricfyPlaylistHost && !ua.equals(CRICFY_M3U_USER_AGENT, true) -> CRICFY_M3U_USER_AGENT
-                isStrictLive && !ua.equals(IPTV_PLAYER_USER_AGENT, true) -> IPTV_PLAYER_USER_AGENT
-                isStrictLive && !ua.equals(CRICFY_M3U_USER_AGENT, true) -> CRICFY_M3U_USER_AGENT
-                else -> NATIVE_PLAYER_USER_AGENT
-            }
-            if (!ua.equals(nextUa, ignoreCase = true)) {
-                return request.newBuilder()
-                    .header("User-Agent", nextUa)
-                    .build()
-            }
-        }
-
-        // Attempt 2: Try Desktop Chrome UA (many sports/ICC/CDN WAFs reject VLC/mobile/okhttp UAs with 403)
-        if (attempt == 2) {
-            val nextUa = when {
-                isPlayFyHost -> PLAYFY_STREAM_UA
-                !ua.equals(DESKTOP_CHROME_USER_AGENT, ignoreCase = true) -> DESKTOP_CHROME_USER_AGENT
-                !ua.equals(CRICFY_M3U_USER_AGENT, ignoreCase = true) -> CRICFY_M3U_USER_AGENT
-                else -> DEFAULT_MOBILE_USER_AGENT
-            }
-            if (!ua.equals(nextUa, ignoreCase = true)) {
-                return request.newBuilder()
-                    .header("User-Agent", nextUa)
-                    .build()
-            }
-        }
-
-        // Attempt 3 (final 403/406 recovery): strip stale/mismatched Referer & Origin even on strict CDNs
-        if (code == 403 || code == 406 || !isStrictLive) {
-            if (!isStrictLive) {
-                nativeUaPreferredHosts.add(request.url.host.lowercase())
-            }
-            val fallbackUa = when {
-                isPlayFyHost -> PLAYFY_STREAM_UA
-                isStrictLive -> DEFAULT_MOBILE_USER_AGENT
-                else -> NATIVE_PLAYER_USER_AGENT
-            }
-            val hadRefOrOrigin = !referer.isNullOrBlank() || !origin.isNullOrBlank()
-            if (hadRefOrOrigin || !ua.equals(fallbackUa, ignoreCase = true)) {
-                return request.newBuilder()
-                    .header("User-Agent", fallbackUa)
-                    .removeHeader("Referer")
-                    .removeHeader("Origin")
-                    .build()
+        // Return the first untried distinct (User-Agent, Referer, Origin) strategy so we never abort prematurely
+        for (cand in candidates) {
+            if (requestIdentitySignature(cand) !in triedSignatures) {
+                return cand
             }
         }
         return null
@@ -499,13 +584,18 @@ object PlayerPlaybackNetworking {
                         .removeHeader("Authorization")
                         .removeHeader("Cookie")
                         .build()
+                } else {
+                    current = applyDefaultCdnHeadersIfMissing(current)
                 }
 
+                val triedSignatures = HashSet<String>(6).apply { add(requestIdentitySignature(current)) }
                 var response = reqChain.proceed(current)
                 var attempts = 0
-                while (!response.isSuccessful && attempts < 4) {
-                    val retryReq = nextFallbackRequest(current, response, attempts) ?: break
+                val maxRetries = if (isStreamProxy) 1 else 5
+                while (!response.isSuccessful && attempts < maxRetries) {
+                    val retryReq = nextFallbackRequest(current, response, attempts, triedSignatures) ?: break
                     response.close()
+                    triedSignatures.add(requestIdentitySignature(retryReq))
                     current = retryReq
                     attempts++
                     response = reqChain.proceed(current)
