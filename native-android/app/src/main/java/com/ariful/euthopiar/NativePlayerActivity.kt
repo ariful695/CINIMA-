@@ -300,7 +300,9 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var prefs: AppPreferences
 
     private val uiHandler = Handler(Looper.getMainLooper())
-    private val prebufferExecutor = Executors.newSingleThreadExecutor()
+    private val prebufferExecutor = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "P2PPrebuffer").apply { isDaemon = true }
+    }
     private val streamProbeExecutor = Executors.newFixedThreadPool(10)
     private var prebufferCancelFlag: AtomicBoolean? = null
 
@@ -4166,10 +4168,33 @@ class NativePlayerActivity : AppCompatActivity() {
                                     highlighted = true,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        prebufferCancelFlag?.set(true)
-                                        uiP2pVisible = false
                                         val targetUrl = currentActiveUrl()
-                                        if (targetUrl.isNotBlank()) startPlaybackUrl(targetUrl)
+                                        if (isP2pStreamUrl(targetUrl)) {
+                                            val engine = com.ariful.euthopiar.data.AvoRepository.torrentEngine(this@NativePlayerActivity)
+                                            val parsed = engine.parseInbuiltTorrentUrl(targetUrl)
+                                            val status = parsed?.let {
+                                                runCatching {
+                                                    engine.getStatus(it.first, it.second, it.third.first, it.third.second)
+                                                }.getOrNull()
+                                            }
+                                            if (status != null && status.ready && status.localStreamUrl.isNotBlank()) {
+                                                prebufferCancelFlag?.set(true)
+                                                uiP2pVisible = false
+                                                uiIsBuffering = true
+                                                activePlaybackUrlOverride = status.localStreamUrl
+                                                startPlaybackUrl(status.localStreamUrl)
+                                            } else {
+                                                Toast.makeText(
+                                                    this@NativePlayerActivity,
+                                                    "Fetching torrent metadata from peers...",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        } else if (targetUrl.isNotBlank()) {
+                                            prebufferCancelFlag?.set(true)
+                                            uiP2pVisible = false
+                                            startPlaybackUrl(targetUrl)
+                                        }
                                     }
                                 )
                                 if (currentFallbackIdx + 1 < fallbackUrls.size) {
@@ -7230,9 +7255,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val probeTargets = candidates.take(10)
         val probeTail = candidates.drop(10)
         val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-            .connectTimeout(3_800, TimeUnit.MILLISECONDS)
-            .readTimeout(4_000, TimeUnit.MILLISECONDS)
-            .callTimeout(5_500, TimeUnit.MILLISECONDS)
+            .connectTimeout(2_000, TimeUnit.MILLISECONDS)
+            .readTimeout(2_400, TimeUnit.MILLISECONDS)
+            .callTimeout(3_000, TimeUnit.MILLISECONDS)
             .build()
         lifecycleScope.launch(Dispatchers.IO) {
             val results = java.util.concurrent.ConcurrentHashMap<Int, Triple<Pair<String, Bundle>, Long, Boolean>>()
@@ -7319,9 +7344,9 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             try {
                 // Wait long enough for mobile TLS handshakes on direct HTTPS mirrors, exiting early as soon as one responds reachable
-                val gotWinner = firstWinnerLatch.await(3_800, TimeUnit.MILLISECONDS)
+                val gotWinner = firstWinnerLatch.await(2_200, TimeUnit.MILLISECONDS)
                 if (gotWinner) {
-                    latch.await(250, TimeUnit.MILLISECONDS)
+                    latch.await(120, TimeUnit.MILLISECONDS)
                 }
             } catch (_: InterruptedException) {
             }
@@ -7547,10 +7572,14 @@ class NativePlayerActivity : AppCompatActivity() {
         val season = parsed.third.first
         val episode = parsed.third.second
         val trackers = parsed.third.third
-        val prebufferMb = runCatching {
-            Uri.parse(torrentStreamUrl).getQueryParameter("prebufferMb")?.toIntOrNull()
-        }.getOrNull() ?: 4
+        val parsedUri = runCatching { Uri.parse(torrentStreamUrl) }.getOrNull()
+        val prebufferMb = if (parsedUri != null && parsedUri.isHierarchical) {
+            runCatching { parsedUri.getQueryParameter("prebufferMb")?.toIntOrNull() }.getOrNull()
+        } else {
+            null
+        } ?: 4
 
+        if (prebufferExecutor.isShutdown || isDestroyed || isFinishing) return
         val cancelled = AtomicBoolean(false)
         prebufferCancelFlag = cancelled
 
@@ -7569,31 +7598,32 @@ class NativePlayerActivity : AppCompatActivity() {
         val prepareError = AtomicBoolean(false)
         val prepareErrMsg = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
-        prebufferExecutor.execute {
-            try {
-                val initStatus = engine.startPrepare(
-                    rawInfoHash = infoHash,
-                    extraTrackers = trackers,
-                    fileIdxParam = fileIdx,
-                    season = season,
-                    episode = episode,
-                    prebufferMb = prebufferMb
-                )
-                if (!initStatus.errorMessage.isNullOrBlank() && initStatus.infoHash.isBlank()) {
-                    prepareErrMsg.set(initStatus.errorMessage)
+        runCatching {
+            prebufferExecutor.execute {
+                try {
+                    val initStatus = engine.startPrepare(
+                        rawInfoHash = infoHash,
+                        extraTrackers = trackers,
+                        fileIdxParam = fileIdx,
+                        season = season,
+                        episode = episode,
+                        prebufferMb = prebufferMb
+                    )
+                    if (!initStatus.errorMessage.isNullOrBlank() && initStatus.infoHash.isBlank()) {
+                        prepareErrMsg.set(initStatus.errorMessage)
+                        prepareError.set(true)
+                    }
+                } catch (t: Throwable) {
+                    prepareErrMsg.set(t.message ?: "Failed to start inbuilt BitTorrent engine.")
                     prepareError.set(true)
+                } finally {
+                    prepareCompleted.set(true)
                 }
-            } catch (t: Throwable) {
-                prepareErrMsg.set(t.message ?: "Failed to start inbuilt BitTorrent engine.")
-                prepareError.set(true)
-            } finally {
-                prepareCompleted.set(true)
             }
-        }
 
-        prebufferExecutor.execute {
-            val startedAt = System.currentTimeMillis()
-            while (!cancelled.get() && !isDestroyed && !isFinishing) {
+            prebufferExecutor.execute {
+                val startedAt = System.currentTimeMillis()
+                while (!cancelled.get() && !isDestroyed && !isFinishing) {
                 val elapsed = System.currentTimeMillis() - startedAt
                 val st = runCatching { engine.getStatus(infoHash, fileIdx, season, episode) }.getOrNull()
                 val metadataReady = st?.ready == true
@@ -7653,6 +7683,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
+                            if (isDestroyed || isFinishing) return@runOnUiThread
                             uiP2pVisible = false
                             uiIsBuffering = true
                             activePlaybackUrlOverride = localStreamUrl
@@ -7665,7 +7696,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     cancelled.set(true)
                     val msg = prepareErrMsg.get() ?: "Inbuilt BitTorrent engine failed to initialize."
                     runOnUiThread {
-                        advanceToNextFallbackOrError(msg)
+                        if (!isDestroyed && !isFinishing) advanceToNextFallbackOrError(msg)
                     }
                     break
                 }
@@ -7673,7 +7704,9 @@ class NativePlayerActivity : AppCompatActivity() {
                     if (!cancelled.get() && !isDestroyed && !isFinishing) {
                         cancelled.set(true)
                         runOnUiThread {
-                            advanceToNextFallbackOrError("P2P swarm did not deliver playable video data in time.")
+                            if (!isDestroyed && !isFinishing) {
+                                advanceToNextFallbackOrError("P2P swarm did not deliver playable video data in time.")
+                            }
                         }
                     }
                     break
@@ -7681,7 +7714,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (elapsed >= 28_000L && peers == 0 && speedKbps == 0L && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
                     cancelled.set(true)
                     runOnUiThread {
-                        advanceToNextFallbackOrError("No P2P swarm peers available.")
+                        if (!isDestroyed && !isFinishing) advanceToNextFallbackOrError("No P2P swarm peers available.")
                     }
                     break
                 }
@@ -7691,6 +7724,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 } catch (_: InterruptedException) {
                     break
                 }
+            }
             }
         }
     }
@@ -7765,9 +7799,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 uiIsBuffering = true
                 showFailoverPill("Connecting to fastest live server...")
                 val failoverClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-                    .connectTimeout(3_800, TimeUnit.MILLISECONDS)
-                    .readTimeout(4_000, TimeUnit.MILLISECONDS)
-                    .callTimeout(5_500, TimeUnit.MILLISECONDS)
+                    .connectTimeout(2_000, TimeUnit.MILLISECONDS)
+                    .readTimeout(2_400, TimeUnit.MILLISECONDS)
+                    .callTimeout(3_000, TimeUnit.MILLISECONDS)
                     .build()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val reachableLatencies = java.util.concurrent.ConcurrentHashMap<Int, Long>()
@@ -7818,12 +7852,12 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     }
                     try {
-                        val gotFirst = firstOk.await(4_000, TimeUnit.MILLISECONDS)
+                        val gotFirst = firstOk.await(2_400, TimeUnit.MILLISECONDS)
                         if (gotFirst) {
                             // Brief grace window to pick the genuinely fastest reachable server among concurrent probes
-                            allDone.await(250, TimeUnit.MILLISECONDS)
+                            allDone.await(120, TimeUnit.MILLISECONDS)
                         } else {
-                            allDone.await(300, TimeUnit.MILLISECONDS)
+                            allDone.await(150, TimeUnit.MILLISECONDS)
                         }
                     } catch (_: InterruptedException) {
                     }

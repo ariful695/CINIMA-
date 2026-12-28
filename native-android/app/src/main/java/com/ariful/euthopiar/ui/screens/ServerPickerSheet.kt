@@ -98,8 +98,8 @@ private class ProbeTiming {
 
 private val sharedProbeClient: OkHttpClient by lazy {
     PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2_500, TimeUnit.MILLISECONDS)
         .eventListenerFactory { call ->
             val timing = call.request().tag(ProbeTiming::class.java)
             object : EventListener() {
@@ -281,9 +281,10 @@ private fun parseSizeGb(sizeLabel: String?): Double? {
 private fun isDirectMp4Source(source: StreamSource): Boolean {
     val p2p = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.startsWith("magnet:", true) || source.url.contains("/api/torrent/stream", true)
     if (p2p || source.url.startsWith("stremio-lazy://", true)) return false
+    val hay = "${source.providerName} ${source.id} ${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
+    if (hay.contains("stravo") || hay.contains("hyper.stravo") || source.id.contains("hyper", true)) return false
     val lowUrl = source.url.lowercase()
     val fmt = source.format.lowercase()
-    val hay = "${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
     val hls = fmt == "hls" || lowUrl.contains(".m3u8") || lowUrl.contains("chunklist") ||
         Regex("/(?:master|playlist)\\.txt(?:\\?|$|&)", RegexOption.IGNORE_CASE).containsMatchIn(lowUrl) ||
         (lowUrl.contains("ferb.st/") && lowUrl.contains(".txt"))
@@ -308,6 +309,7 @@ private fun isPriorityDirectSource(source: StreamSource): Boolean {
     val p2p = isP2pSource(source)
     if (p2p) return false
     val hay = "${source.providerName} ${source.id} ${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
+    if (hay.contains("stravo") || hay.contains("hyper.stravo") || source.id.contains("hyper", true)) return false
     return isPlavioHdSource(source) ||
         hay.contains("cncverse") ||
         hay.contains("desiflix") ||
@@ -379,7 +381,7 @@ private fun autoplayTier(source: StreamSource): Int {
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
-        isStravoOrMoviebox && !isRemux -> 2 // Keep Stravo/MovieBox behind trusted verified addons
+        isStravoOrMoviebox -> 4 // Demoted out of first-tier to late fallback behind all real direct providers
         (directMp4 || isFastDirect) && !isRemux -> 0 // Any fastest direct MP4 or HLS CDN (Plavio, CNCVerse, DesiFlix, HdHub, Nuvio, etc.)
         source.isDirectPlayable && !isRemux -> 1 // Other direct HTTP playable stream
         !isRemux -> 2
@@ -639,9 +641,9 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(2_200, TimeUnit.MILLISECONDS)
-        .readTimeout(2_500, TimeUnit.MILLISECONDS)
-        .callTimeout(3_200, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_800, TimeUnit.MILLISECONDS)
+        .readTimeout(2_000, TimeUnit.MILLISECONDS)
+        .callTimeout(2_500, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -743,14 +745,14 @@ private suspend fun probeTopAutoplayCandidates(
                 firstWinner.complete(Unit)
             } else if (updated.isReachable == true && firstReachableGraceStarted.compareAndSet(false, true)) {
                 launch {
-                    kotlinx.coroutines.delay(140L)
+                    kotlinx.coroutines.delay(120L)
                     firstWinner.complete(Unit)
                 }
             }
         }
     }
 
-    withTimeoutOrNull(2_100L) {
+    withTimeoutOrNull(1_600L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -872,7 +874,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val watcherB = launch {
                 discoveryDone.await()
                 val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
-                withTimeoutOrNull(450L) {
+                withTimeoutOrNull(320L) {
                     snapshotJobs.forEach { it.join() }
                 }
                 if (!winnerSignal.isCompleted) {
@@ -881,9 +883,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             }
             val watcherC = launch {
                 firstDirectSeen.await()
-                // Give parallel direct probes up to 650ms to return a verified 200/206 winner;
+                // Give parallel direct probes up to 500ms to return a verified 200/206 winner;
                 // otherwise launch playback immediately with the top ranked direct stream instead of stalling.
-                kotlinx.coroutines.delay(650L)
+                kotlinx.coroutines.delay(500L)
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
                 }

@@ -59,7 +59,15 @@ object StreamingPlaybackCacheManager {
     @Volatile
     private var sharedBandwidthMeter: DefaultBandwidthMeter? = null
 
-    private val prebufferWarmExecutor = Executors.newSingleThreadExecutor()
+    private val prebufferWarmExecutor = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "StreamWarm").apply { isDaemon = true }
+    }
+    private val maintenanceExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "CacheMaint").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
     private val recentPrewarms = ConcurrentHashMap<String, Long>()
     private val recentMomentPrefetches = ConcurrentHashMap<String, Pair<Long, Long>>() // urlKey -> (resumeMs, atMs)
     private val momentMemoryIndex = ConcurrentHashMap<String, MomentDiskEntry>()
@@ -162,9 +170,18 @@ object StreamingPlaybackCacheManager {
 
     fun createCacheDataSourceFactory(
         context: Context,
-        upstreamFactory: DataSource.Factory
+        upstreamFactory: DataSource.Factory,
+        allowBlockingInit: Boolean = false
     ): DataSource.Factory {
-        val cache = getCache(context) ?: return upstreamFactory
+        val cache = if (allowBlockingInit) {
+            getCache(context)
+        } else {
+            simpleCache ?: run {
+                warmCacheAsync(context)
+                return upstreamFactory
+            }
+        }
+        if (cache == null) return upstreamFactory
         return CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstreamFactory)
@@ -634,7 +651,7 @@ object StreamingPlaybackCacheManager {
             val disguisedFactory = DisguisedHlsDataSource.Factory(okFactory).apply {
                 updateActiveSource(playlistUrl, safeHeaders, emptyList())
             }
-            val cacheDsFactory = createCacheDataSourceFactory(context, disguisedFactory)
+            val cacheDsFactory = createCacheDataSourceFactory(context, disguisedFactory, allowBlockingInit = true)
 
             fun writeUrlToSimpleCache(targetUrl: String, maxBytes: Int = 4 * 1024 * 1024): String? {
                 val ds = cacheDsFactory.createDataSource()
@@ -806,7 +823,7 @@ object StreamingPlaybackCacheManager {
         configureMaxSizeBytes(maxBytes)
         if (!autoCleanup) return
 
-        prebufferWarmExecutor.execute {
+        maintenanceExecutor.execute {
             runCatching {
                 val now = System.currentTimeMillis()
                 val cutoffMs = now - (retentionDays.coerceIn(1, 90) * 24L * 60L * 60L * 1000L)

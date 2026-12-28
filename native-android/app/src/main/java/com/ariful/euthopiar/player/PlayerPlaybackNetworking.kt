@@ -685,7 +685,7 @@ object PlayerPlaybackNetworking {
                 val maxRetries = when {
                     isFastProbe -> if (response.code == 429) 0 else 1
                     isStreamProxy -> 1
-                    else -> 6
+                    else -> 2
                 }
                 while (!response.isSuccessful && attempts < maxRetries) {
                     val retryReq = nextFallbackRequest(current, response, attempts, triedSignatures) ?: break
@@ -719,9 +719,9 @@ object PlayerPlaybackNetworking {
     val streamingHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
@@ -729,9 +729,9 @@ object PlayerPlaybackNetworking {
     val liveHttp1Client: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(9, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
@@ -740,9 +740,9 @@ object PlayerPlaybackNetworking {
             .dispatcher(probeDispatcher)
             .connectionPool(probeConnectionPool)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(2_500, TimeUnit.MILLISECONDS)
-            .readTimeout(2_800, TimeUnit.MILLISECONDS)
-            .callTimeout(3_800, TimeUnit.MILLISECONDS)
+            .connectTimeout(2_000, TimeUnit.MILLISECONDS)
+            .readTimeout(2_400, TimeUnit.MILLISECONDS)
+            .callTimeout(3_000, TimeUnit.MILLISECONDS)
             .build()
     }
 

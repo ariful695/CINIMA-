@@ -691,28 +691,6 @@ object DefaultProviders {
             category = "Anime"
         ),
         ProviderConfig(
-            id = "stremio-stravo",
-            name = "Stravo Direct (Hindi · VegaMovies · MovieBox MP4)",
-            author = "Stravo",
-            description = "Direct HTTPS CDN MP4 streams (VegaMovies/MovieBox mirrors) for Bollywood, Hindi dubbed & English titles.",
-            manifestUrl = "https://stravo.site/local/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Hindi", "Direct MP4", "Dual Audio"),
-            pluginCount = 1,
-            category = "Hindi & Regional"
-        ),
-        ProviderConfig(
-            id = "stremio-hyper",
-            name = "Hyper Direct (DASH HD · Movies & Series)",
-            author = "Stravo",
-            description = "Direct multi-resolution DASH streams for Hindi, Bollywood & global movies and series.",
-            manifestUrl = "https://hyper.stravo.site/local/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Hindi", "Direct HD", "English"),
-            pluginCount = 1,
-            category = "Hindi & Regional"
-        ),
-        ProviderConfig(
             id = "stremio-torrentio",
             name = "Torrentio (Movies, Series & Anime P2P)",
             author = "TheBeastLT",
@@ -898,6 +876,28 @@ object DefaultProviders {
             tags = listOf("Series", "Kodi", "Syncler", "P2P"),
             pluginCount = 1,
             category = "Streams"
+        ),
+        ProviderConfig(
+            id = "stremio-stravo",
+            name = "Stravo Fallback (VegaMovies · MovieBox MP4)",
+            author = "Stravo",
+            description = "Fallback HTTPS CDN MP4 mirrors when primary direct providers are unavailable.",
+            manifestUrl = "https://stravo.site/local/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "Dual Audio", "Fallback"),
+            pluginCount = 1,
+            category = "Fallback"
+        ),
+        ProviderConfig(
+            id = "stremio-hyper",
+            name = "Hyper Fallback (DASH HD)",
+            author = "Stravo",
+            description = "Fallback DASH mirrors for movies and series.",
+            manifestUrl = "https://hyper.stravo.site/local/manifest.json",
+            kind = ProviderKind.STREMIO,
+            tags = listOf("Hindi", "English", "Fallback"),
+            pluginCount = 1,
+            category = "Fallback"
         ),
         ProviderConfig(
             id = "stremio-playfy",
