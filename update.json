@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.412",
-  "latestVersionCode": 412,
+  "latestVersion": "1.2.414",
+  "latestVersionCode": 414,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.412-412/AVOPLAY.apk",
-  "sha256": "99c9f4b93fb14daf6416135771497bd7fdc7a21bdde092eb727faff80ec7dc41",
-  "fileSizeBytes": 57233906,
-  "releaseNotes": "• fix(app): improve media stream handling and subtitle parsing\n• fix(player): improve CDN header injection and live TV UI handling\n• fix(player): import ContentScale in NativePlayerActivity",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.414-414/AVOPLAY.apk",
+  "sha256": "4b8be10fac920fe006cca2651ff3eb1ca28cdf681c08d40920601f23b98c4164",
+  "fileSizeBytes": 67762252,
+  "releaseNotes": "• fix(engine): remove redundant return statement in NuvioJsEngine\n• feat: initialize custom Application class for optimized startup\n• fix(app): improve media stream handling and subtitle parsing",
   "forceUpdate": false,
-  "updatedAt": "2026-12-27T16:03:12.802Z"
+  "updatedAt": "2026-12-28T05:36:47.330Z"
 }
