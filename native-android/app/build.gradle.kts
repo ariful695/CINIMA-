@@ -66,7 +66,20 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            pickFirsts += listOf("**/libjlibtorrent*.so", "**/libtorrent4j*.so", "**/libquickjs*.so")
+            pickFirsts += listOf(
+                "**/libjlibtorrent*.so",
+                "**/libtorrent4j*.so",
+                "**/libquickjs*.so",
+                "**/libffmpeg*.so",
+                "**/libavcodec*.so",
+                "**/libavformat*.so",
+                "**/libavutil*.so",
+                "**/libswresample*.so",
+                "**/libswscale*.so",
+                "**/libdav1d*.so",
+                "**/libmedia3ext*.so",
+                "**/libconscrypt_jni*.so"
+            )
         }
     }
 
@@ -99,17 +112,23 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-brotli:4.12.0")
+    implementation("org.conscrypt:conscrypt-android:2.5.2")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-svg:2.7.0")
 
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
-    implementation("androidx.media3:media3-database:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
-    implementation("androidx.media3:media3-common:1.5.1")
-    implementation("androidx.media3:media3-session:1.5.1")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-dash:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.8.0")
+    implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
+    implementation("androidx.media3:media3-database:1.8.0")
+    implementation("androidx.media3:media3-ui:1.8.0")
+    implementation("androidx.media3:media3-common:1.8.0")
+    implementation("androidx.media3:media3-session:1.8.0")
+
+    // Bundled native FFmpeg audio/video + libdav1d AV1 software decoders (hardware first, seamless FFmpeg fallback)
+    implementation("io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0")
 
     // Inbuilt on-device JavaScript scraper engine (replaces Node.js backend /api/nuvio/streams)
     implementation("io.github.dokar3:quickjs-kt-android:1.0.0-alpha13")

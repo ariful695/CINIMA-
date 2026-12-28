@@ -38,14 +38,14 @@ import java.util.concurrent.atomic.AtomicLong
 object StreamingPlaybackCacheManager {
 
     private const val MIN_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
-    private const val MAX_CACHE_SIZE_BYTES = 2048L * 1024L * 1024L
-    private const val DEFAULT_CACHE_SIZE_BYTES = 500L * 1024L * 1024L
+    private const val MAX_CACHE_SIZE_BYTES = 4096L * 1024L * 1024L
+    private const val DEFAULT_CACHE_SIZE_BYTES = 1024L * 1024L * 1024L
     private const val PREWARM_DEDUP_MS = 60_000L
     private const val MOMENT_PREFETCH_COOLDOWN_MS = 120_000L
-    private const val MAX_MOMENT_FOLDERS = 8
-    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 512 * 1024
-    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 1024 * 1024
-    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 4_500_000L
+    private const val MAX_MOMENT_FOLDERS = 16
+    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 768 * 1024
+    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 1536 * 1024
+    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 6_500_000L
 
     @Volatile
     private var configuredMaxCacheSizeBytes: Long = DEFAULT_CACHE_SIZE_BYTES
@@ -111,16 +111,33 @@ object StreamingPlaybackCacheManager {
     }
 
     @Synchronized
-    fun getCache(context: Context): SimpleCache {
-        return simpleCache ?: run {
-            val cacheDir = File(context.applicationContext.cacheDir, "stream_cache")
-            if (!cacheDir.exists()) cacheDir.mkdirs()
-            val dbProvider = databaseProvider ?: StandaloneDatabaseProvider(context.applicationContext).also {
-                databaseProvider = it
+    fun getCache(context: Context): SimpleCache? {
+        simpleCache?.let { return it }
+        val appCtx = context.applicationContext
+        val cacheDir = File(appCtx.cacheDir, "stream_cache")
+        for (attempt in 0..1) {
+            try {
+                if (!cacheDir.exists()) cacheDir.mkdirs()
+                val dbProvider = databaseProvider ?: StandaloneDatabaseProvider(appCtx).also {
+                    databaseProvider = it
+                }
+                val evictor = LeastRecentlyUsedCacheEvictor(configuredMaxCacheSizeBytes)
+                return SimpleCache(cacheDir, evictor, dbProvider).also { simpleCache = it }
+            } catch (_: Throwable) {
+                simpleCache = null
+                if (attempt == 0) {
+                    runCatching {
+                        databaseProvider = null
+                        cacheDir.listFiles()?.forEach { f ->
+                            if (f.name.endsWith(".uid") || f.name.endsWith(".exi") || f.name.startsWith("cached_content_index")) {
+                                f.delete()
+                            }
+                        }
+                    }
+                }
             }
-            val evictor = LeastRecentlyUsedCacheEvictor(configuredMaxCacheSizeBytes)
-            SimpleCache(cacheDir, evictor, dbProvider).also { simpleCache = it }
         }
+        return null
     }
 
     @Synchronized
@@ -146,8 +163,8 @@ object StreamingPlaybackCacheManager {
     fun createCacheDataSourceFactory(
         context: Context,
         upstreamFactory: DataSource.Factory
-    ): CacheDataSource.Factory {
-        val cache = getCache(context)
+    ): DataSource.Factory {
+        val cache = getCache(context) ?: return upstreamFactory
         return CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstreamFactory)
@@ -240,26 +257,31 @@ object StreamingPlaybackCacheManager {
 
             val urlStr = dataSpec.uri.toString()
             if (urlStr.startsWith("http", true)) {
-                val entry = loadMomentDiskEntry(context, urlStr)
-                if (entry != null && currentPosition < entry.totalLength) {
-                    val matchingSlice = entry.slices.firstOrNull {
-                        currentPosition >= it.start && currentPosition < it.endExclusive
-                    }
-                    if (matchingSlice != null) {
-                        val raf = RandomAccessFile(matchingSlice.file, "r")
-                        raf.seek(currentPosition - matchingSlice.start)
-                        activeRaf = raf
-                        activeSliceEnd = matchingSlice.endExclusive
-                        activeEntry = entry
-                        val availTotal = (entry.totalLength - currentPosition).coerceAtLeast(0L)
-                        val resolved = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                            minOf(dataSpec.length, availTotal)
-                        } else {
-                            availTotal
+                try {
+                    val entry = loadMomentDiskEntry(context, urlStr)
+                    if (entry != null && currentPosition < entry.totalLength) {
+                        val matchingSlice = entry.slices.firstOrNull {
+                            currentPosition >= it.start && currentPosition < it.endExclusive
                         }
-                        bytesRemaining = resolved
-                        return resolved
+                        if (matchingSlice != null && matchingSlice.file.exists()) {
+                            val raf = RandomAccessFile(matchingSlice.file, "r")
+                            val seekOffset = (currentPosition - matchingSlice.start).coerceAtLeast(0L)
+                            raf.seek(seekOffset)
+                            activeRaf = raf
+                            activeSliceEnd = matchingSlice.endExclusive
+                            activeEntry = entry
+                            val availTotal = (entry.totalLength - currentPosition).coerceAtLeast(0L)
+                            val resolved = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                                minOf(dataSpec.length, availTotal)
+                            } else {
+                                availTotal
+                            }
+                            bytesRemaining = resolved
+                            return resolved
+                        }
                     }
+                } catch (_: Throwable) {
+                    closeLocalOnly()
                 }
             }
 
@@ -273,19 +295,23 @@ object StreamingPlaybackCacheManager {
 
             val raf = activeRaf
             if (raf != null && currentPosition < activeSliceEnd) {
-                val sliceAvail = (activeSliceEnd - currentPosition).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                val maxRead = if (bytesRemaining > 0L) {
-                    minOf(length, sliceAvail, bytesRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-                } else {
-                    minOf(length, sliceAvail)
-                }
-                if (maxRead > 0) {
-                    val n = raf.read(buffer, offset, maxRead)
-                    if (n > 0) {
-                        currentPosition += n
-                        if (bytesRemaining > 0L) bytesRemaining -= n
-                        return n
+                try {
+                    val sliceAvail = (activeSliceEnd - currentPosition).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    val maxRead = if (bytesRemaining > 0L) {
+                        minOf(length, sliceAvail, bytesRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    } else {
+                        minOf(length, sliceAvail)
                     }
+                    if (maxRead > 0) {
+                        val n = raf.read(buffer, offset, maxRead)
+                        if (n > 0) {
+                            currentPosition += n
+                            if (bytesRemaining > 0L) bytesRemaining -= n
+                            return n
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Fall through cleanly to upstream socket if cached slice read fails
                 }
                 // Crossed end of cached slice — seamlessly continue via upstream network socket
                 closeLocalOnly()
@@ -359,30 +385,30 @@ object StreamingPlaybackCacheManager {
         val is32BitDevice = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
         val isLowRam = is32BitDevice || (am?.isLowRamDevice == true) || memClassMb <= 192 || memInfo.lowMemory
 
-        // Safe memory cap prevents OutOfMemoryError crashes on 32-bit Android devices while allowing deep read-ahead on 64-bit
+        // Safe memory cap prevents OutOfMemoryError crashes on 32-bit Android devices while allowing deep 96MB read-ahead on 64-bit
         val targetRamMb = if (isLowRam) {
             bufferMbPref.coerceIn(24, 28)
         } else {
-            bufferMbPref.coerceIn(32, 64)
+            bufferMbPref.coerceIn(48, 96)
         }
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
-            isLive -> 6_000
-            isLowRam -> 20_000
-            else -> 30_000
+            isLive -> 8_000
+            isLowRam -> 22_000
+            else -> 35_000
         }
         val maxBufferMs = when {
-            isLive -> 24_000
-            else -> (bufferMbPref * 1_200).coerceIn(60_000, 110_000)
+            isLive -> 28_000
+            else -> (bufferMbPref * 1_400).coerceIn(75_000, 140_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 220 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 200 else startupMs
-        val rebufferMs = if (isLive) 750 else (playStartMs + 750).coerceIn(950, 2_400)
+        val startupMs = if (startupPrebufferSeconds <= 1) 180 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 150 else startupMs
+        val rebufferMs = if (isLive) 650 else (playStartMs + 650).coerceIn(850, 2_200)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
             .setBufferDurationsMs(minBufferMs, maxBufferMs, playStartMs, rebufferMs)
-            .setBackBuffer(if (isLive) 6_000 else 15_000, !isLive)
+            .setBackBuffer(if (isLive) 8_000 else 25_000, !isLive)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }
@@ -776,7 +802,7 @@ object StreamingPlaybackCacheManager {
         maxCacheLimitMb: Int
     ) {
         val appCtx = context.applicationContext
-        val maxBytes = maxCacheLimitMb.coerceIn(250, 2048) * 1024L * 1024L
+        val maxBytes = maxCacheLimitMb.coerceIn(250, 4096) * 1024L * 1024L
         configureMaxSizeBytes(maxBytes)
         if (!autoCleanup) return
 

@@ -498,7 +498,7 @@ fun SettingsScreen(
 
     // Storage & Backup state
     var autoCacheCleanup by remember { mutableStateOf(prefs.getSettingBoolean("auto_cache_cleanup", true)) }
-    var maxCacheLimitMb by remember { mutableIntStateOf(prefs.getSettingInt("max_cache_limit_mb", 500).coerceIn(250, 2048)) }
+    var maxCacheLimitMb by remember { mutableIntStateOf(prefs.getSettingInt("max_cache_limit_mb", 1024).coerceIn(250, 4096)) }
     var cacheRetentionDays by remember { mutableIntStateOf(prefs.getSettingInt("cache_retention_days", 7)) }
     var autoClearP2pOnExit by remember { mutableStateOf(prefs.getSettingBoolean("auto_clear_p2p_exit", true)) }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getSettingBoolean("wifi_only_downloads", true)) }
@@ -623,7 +623,7 @@ fun SettingsScreen(
                 syncPlayback = prefs.getSettingBoolean("cloud_sync_playback", true)
                 syncPlaylists = prefs.getSettingBoolean("cloud_sync_playlists", true)
                 syncAddons = prefs.getSettingBoolean("cloud_sync_addons", true)
-                maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 500).coerceIn(250, 2048)
+                maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 1024).coerceIn(250, 4096)
                 customDownloadDir = prefs.getSettingString("custom_download_dir", "")
                 downloadQuality = prefs.getDownloadQuality()
                 backupDialogTitle = "Backup restored"
@@ -2639,14 +2639,14 @@ fun SettingsScreen(
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             Text("Maximum cache limit: ${if (maxCacheLimitMb >= 1000) "${DecimalFormat("0.0").format(maxCacheLimitMb / 1000.0)} GB" else "$maxCacheLimitMb MB"}", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             EuthopiarChoiceGrid(
-                                options = listOf("250", "500", "1024", "1536", "2048"),
-                                labels = mapOf("250" to "250 MB", "500" to "500 MB", "1024" to "1 GB", "1536" to "1.5 GB", "2048" to "2 GB"),
+                                options = listOf("250", "500", "1024", "1536", "2048", "4096"),
+                                labels = mapOf("250" to "250 MB", "500" to "500 MB", "1024" to "1 GB", "1536" to "1.5 GB", "2048" to "2 GB", "4096" to "4 GB"),
                                 selected = maxCacheLimitMb.toString(),
                                 accent = accent,
                                 controlBg = controlBgColor,
                                 hairline = hairlineColor,
                                 onSelect = {
-                                    val m = (it.toIntOrNull() ?: 500).coerceIn(250, 2048)
+                                    val m = (it.toIntOrNull() ?: 1024).coerceIn(250, 4096)
                                     maxCacheLimitMb = m
                                     prefs.setSettingInt("max_cache_limit_mb", m)
                                     com.ariful.euthopiar.player.StreamingPlaybackCacheManager.runMaintenanceCleanup(context, autoCacheCleanup, cacheRetentionDays, m)

@@ -128,10 +128,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import coil.Coil
-import coil.ImageLoader
-import coil.ImageLoaderFactory
-import coil.decode.SvgDecoder
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -207,49 +203,6 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        Coil.setImageLoader(
-            ImageLoaderFactory {
-                val coilDispatcher = okhttp3.Dispatcher().apply {
-                    maxRequests = 16
-                    maxRequestsPerHost = 4
-                }
-                ImageLoader.Builder(applicationContext)
-                    .components {
-                        add(SvgDecoder.Factory())
-                    }
-                    .diskCache {
-                        coil.disk.DiskCache.Builder()
-                            .directory(java.io.File(applicationContext.cacheDir, "image_cache"))
-                            .maxSizeBytes(40L * 1024L * 1024L)
-                            .build()
-                    }
-                    .okHttpClient {
-                        OkHttpClient.Builder()
-                            .dispatcher(coilDispatcher)
-                            .connectionPool(com.ariful.euthopiar.player.PlayerPlaybackNetworking.sharedConnectionPool)
-                            .dns(com.ariful.euthopiar.player.PlayerPlaybackNetworking.playbackDns)
-                            .connectTimeout(10, TimeUnit.SECONDS)
-                            .readTimeout(15, TimeUnit.SECONDS)
-                            .followRedirects(true)
-                            .followSslRedirects(true)
-                            .addInterceptor { chain ->
-                                val req = chain.request()
-                                val b = req.newBuilder()
-                                if (req.header("User-Agent").isNullOrBlank()) {
-                                    b.header("User-Agent", com.ariful.euthopiar.player.PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
-                                }
-                                if (req.header("Accept").isNullOrBlank()) {
-                                    b.header("Accept", "image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8")
-                                }
-                                chain.proceed(b.build())
-                            }
-                            .build()
-                    }
-                    .crossfade(true)
-                    .build()
-            }
-        )
-
         prefs = AppPreferences(this)
         com.ariful.euthopiar.player.PlayerPlaybackNetworking.configureDohProvider(
             prefs.getSettingString("doh_provider", "CLOUDFLARE")
@@ -258,7 +211,7 @@ class MainActivity : ComponentActivity() {
             context = applicationContext,
             autoCleanup = prefs.getSettingBoolean("auto_cache_cleanup", true),
             retentionDays = prefs.getSettingInt("cache_retention_days", 7),
-            maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 500)
+            maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 1024)
         )
         com.ariful.euthopiar.player.StreamingPlaybackCacheManager.warmCacheAsync(applicationContext)
         AvoRepository.initHttpCache(applicationContext)
@@ -1017,7 +970,11 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_PREFERRED_QUALITY", preferredQuality)
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            Toast.makeText(context, "Unable to open video player.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun launchCapturedProviderPlayer(target: ServerPickerTarget, captured: CapturedStreamProvider) {
@@ -1069,7 +1026,11 @@ private fun AvoPlayNativeApp(
                 }
             }
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            Toast.makeText(context, "Unable to open video player.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun playMediaDirect(target: ServerPickerTarget) {

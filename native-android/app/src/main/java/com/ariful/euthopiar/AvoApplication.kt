@@ -1,0 +1,136 @@
+package com.ariful.euthopiar
+
+import android.app.Application
+import android.content.ComponentCallbacks2
+import coil.Coil
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.SvgDecoder
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.ariful.euthopiar.data.AppPreferences
+import com.ariful.euthopiar.data.AvoRepository
+import com.ariful.euthopiar.data.DefaultProviders
+import com.ariful.euthopiar.player.PlayerPlaybackNetworking
+import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.brotli.BrotliInterceptor
+import org.conscrypt.Conscrypt
+import java.io.File
+import java.security.Security
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Custom Application entry point:
+ * - Installs Conscrypt BoringSSL TLS 1.3 security provider at highest JVM priority for instant HTTPS handshakes
+ * - Configures high-headroom Coil ImageLoader (150MB disk cache, 25% heap memory cache, Brotli, HTTP/2 pooling)
+ * - Pre-warms DoH DNS entries, Media3 SimpleCache, OkHttp 64MB HTTP disk cache, and Nuvio JS repos off the main thread
+ */
+class AvoApplication : Application(), ImageLoaderFactory {
+
+    private val startupExecutor = Executors.newFixedThreadPool(3) { r ->
+        Thread(r, "AvoStartupWarmup").apply { isDaemon = true }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+
+        // Install Conscrypt BoringSSL at priority 1 for fast TLS 1.3 session resumption across Android versions
+        runCatching {
+            Security.insertProviderAt(Conscrypt.newProvider(), 1)
+        }
+
+        val appCtx = applicationContext
+        val prefs = AppPreferences(appCtx)
+        PlayerPlaybackNetworking.configureDohProvider(
+            prefs.getSettingString("doh_provider", "CLOUDFLARE")
+        )
+        StreamingPlaybackCacheManager.runMaintenanceCleanup(
+            context = appCtx,
+            autoCleanup = prefs.getSettingBoolean("auto_cache_cleanup", true),
+            retentionDays = prefs.getSettingInt("cache_retention_days", 7),
+            maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 1024)
+        )
+
+        startupExecutor.execute {
+            runCatching {
+                PlayerPlaybackNetworking.prewarmCriticalDnsAsync()
+            }
+        }
+        startupExecutor.execute {
+            runCatching {
+                StreamingPlaybackCacheManager.warmCacheAsync(appCtx)
+            }
+        }
+        startupExecutor.execute {
+            runCatching {
+                AvoRepository.initHttpCache(appCtx)
+                val repoUrls = DefaultProviders.NUVIO_REPOS.map { it.manifestUrl }
+                AvoRepository.nuvioEngine().prewarmReposAsync(repoUrls)
+            }
+        }
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        val coilDispatcher = Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 8
+        }
+        return ImageLoader.Builder(applicationContext)
+            .components {
+                add(SvgDecoder.Factory())
+            }
+            .memoryCache {
+                MemoryCache.Builder(applicationContext)
+                    .maxSizePercent(0.25)
+                    .strongReferencesEnabled(true)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(applicationContext.cacheDir, "image_cache"))
+                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .build()
+            }
+            .okHttpClient {
+                OkHttpClient.Builder()
+                    .dispatcher(coilDispatcher)
+                    .connectionPool(PlayerPlaybackNetworking.sharedConnectionPool)
+                    .dns(PlayerPlaybackNetworking.playbackDns)
+                    .addInterceptor(BrotliInterceptor)
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .addInterceptor { chain ->
+                        val req = chain.request()
+                        val b = req.newBuilder()
+                        if (req.header("User-Agent").isNullOrBlank()) {
+                            b.header("User-Agent", PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+                        }
+                        if (req.header("Accept").isNullOrBlank()) {
+                            b.header("Accept", "image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8")
+                        }
+                        chain.proceed(b.build())
+                    }
+                    .build()
+            }
+            .allowHardware(true)
+            .crossfade(true)
+            .build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            runCatching { Coil.imageLoader(applicationContext).memoryCache?.trimMemory(level) }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching { Coil.imageLoader(applicationContext).memoryCache?.clear() }
+    }
+}

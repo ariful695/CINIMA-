@@ -1,5 +1,6 @@
 package com.ariful.euthopiar.engine
 
+import android.content.Context
 import android.util.Base64
 import com.ariful.euthopiar.data.StreamResolutionResult
 import com.ariful.euthopiar.data.StreamSource
@@ -7,13 +8,19 @@ import com.ariful.euthopiar.data.SubtitleTrack
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -22,11 +29,13 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.brotli.BrotliInterceptor
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -64,6 +73,7 @@ class InbuiltNuvioJsEngine(
 
     private val httpClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
+            .addInterceptor(BrotliInterceptor)
             .connectTimeout(6_000, TimeUnit.MILLISECONDS)
             .readTimeout(9_000, TimeUnit.MILLISECONDS)
             .writeTimeout(6_000, TimeUnit.MILLISECONDS)
@@ -76,30 +86,73 @@ class InbuiltNuvioJsEngine(
 
     private val textClientsByTimeout = ConcurrentHashMap<Long, OkHttpClient>()
 
-    // Dedicated bounded thread pool so QuickJS VMs never starve Dispatchers.Default / UI / ExoPlayer
-    private val jsThreadSeq = AtomicInteger(1)
-    private val jsDispatcher = Executors.newFixedThreadPool(8) { r ->
-        Thread(r, "InbuiltQuickJS-${jsThreadSeq.getAndIncrement()}").apply {
-            isDaemon = true
-            priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
-        }
-    }.asCoroutineDispatcher()
+    @Volatile
+    private var diskCacheRoot: File? = null
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Separate fast-lane gate from deep-lane gate so slow deep scrapers NEVER starve instant/fast direct streams
-    private val fastRunGate = Semaphore(7)
-    private val deepRunGate = Semaphore(4)
-    private val globalManifestGate = Semaphore(8)
+    fun initPersistence(context: Context) {
+        if (diskCacheRoot != null) return
+        val dir = File(context.applicationContext.cacheDir, "nuvio_js_cache")
+        runCatching {
+            File(dir, "manifests").mkdirs()
+            File(dir, "scripts").mkdirs()
+            diskCacheRoot = dir
+        }
+    }
+
+    // Dedicated single-thread VM lease pool so each QuickJS runtime is created, evaluated, and closed
+    // strictly on the SAME OS thread (QuickJS C JSRuntime crashes with SIGSEGV if touched across pool threads).
+    private val vmThreadSeq = AtomicInteger(1)
+    private val vmPoolSize = 14
+    private val vmPool = Channel<ExecutorCoroutineDispatcher>(vmPoolSize).apply {
+        repeat(vmPoolSize) {
+            trySend(newSingleVmDispatcher())
+        }
+    }
+
+    private fun newSingleVmDispatcher(): ExecutorCoroutineDispatcher =
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "InbuiltQuickJS-${vmThreadSeq.getAndIncrement()}").apply {
+                isDaemon = true
+                priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
+            }
+        }.asCoroutineDispatcher()
+
+    private suspend fun borrowVmDispatcher(): Pair<ExecutorCoroutineDispatcher, Boolean> {
+        val pooled = vmPool.tryReceive().getOrNull()
+        return if (pooled != null) pooled to true else newSingleVmDispatcher() to false
+    }
+
+    private fun returnVmDispatcher(dispatcher: ExecutorCoroutineDispatcher, pooled: Boolean) {
+        if (pooled) {
+            if (!vmPool.trySend(dispatcher).isSuccess) {
+                runCatching { dispatcher.close() }
+            }
+        } else {
+            runCatching { dispatcher.close() }
+        }
+    }
+
+    // Separate script-fetching concurrency from JS VM execution permits so downloading .js files never stalls VMs
+    private val scriptFetchGate = Semaphore(24)
+    private val fastRunGate = Semaphore(14)
+    private val deepRunGate = Semaphore(8)
+    private val globalManifestGate = Semaphore(14)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
     private val scriptCache = ConcurrentHashMap<String, CachedEntry<String>>()
     private val rawResultCache = ConcurrentHashMap<String, CachedEntry<String>>()
     private val cooldownCache = ConcurrentHashMap<String, Long>()
+    private val bgRefreshingKeys = ConcurrentHashMap.newKeySet<String>()
 
-    private val manifestTtlMs = 15L * 60L * 1000L
-    private val scriptTtlMs = 30L * 60L * 1000L
+    private val manifestTtlMs = 20L * 60L * 1000L
+    private val manifestDiskMaxAgeMs = 6L * 60L * 60L * 1000L
+    private val scriptTtlMs = 45L * 60L * 1000L
+    private val scriptDiskRefreshMs = 6L * 60L * 60L * 1000L
+    private val scriptDiskMaxAgeMs = 48L * 60L * 60L * 1000L
     private val resultTtlMs = 3L * 60L * 1000L
-    private val cooldownTtlMs = 60L * 1000L
+    private val cooldownTtlMs = 12L * 1000L
 
     private val defaultUa =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -137,11 +190,76 @@ class InbuiltNuvioJsEngine(
         "cinefreak", "goated", "xpass", "1shows", "redflix", "vidlink", "vidfast", "videasy"
     )
 
+    private fun cacheKeyHash(url: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(StandardCharsets.UTF_8))
+        return digest.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readDiskCache(subDir: String, keyUrl: String, maxAgeMs: Long): Pair<String, Long>? {
+        val root = diskCacheRoot ?: return null
+        val file = File(File(root, subDir), "${cacheKeyHash(keyUrl)}.dat")
+        if (!file.exists() || !file.isFile) return null
+        val ageMs = (System.currentTimeMillis() - file.lastModified()).coerceAtLeast(0L)
+        if (ageMs > maxAgeMs) return null
+        val text = runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
+        if (text.isNullOrBlank()) return null
+        return text to ageMs
+    }
+
+    private fun writeDiskCache(subDir: String, keyUrl: String, content: String) {
+        val root = diskCacheRoot ?: return
+        runCatching {
+            val dir = File(root, subDir).apply { mkdirs() }
+            val file = File(dir, "${cacheKeyHash(keyUrl)}.dat")
+            file.writeText(content, StandardCharsets.UTF_8)
+        }
+    }
+
     fun clearCache() {
         manifestCache.clear()
         scriptCache.clear()
         rawResultCache.clear()
         cooldownCache.clear()
+        runCatching { diskCacheRoot?.deleteRecursively() }
+        diskCacheRoot?.let {
+            runCatching {
+                File(it, "manifests").mkdirs()
+                File(it, "scripts").mkdirs()
+            }
+        }
+    }
+
+    fun prewarmReposAsync(manifestUrls: List<String>) {
+        val cleanUrls = manifestUrls.map { it.trim() }.filter { it.startsWith("http", true) }.distinct()
+        if (cleanUrls.isEmpty()) return
+        backgroundScope.launch {
+            val manifests = cleanUrls.map { url ->
+                async { runCatching { fetchManifest(url) }.getOrNull() }
+            }.awaitAll().filterNotNull()
+
+            // Prewarm top instant/anime scraper .js files into flash cache for 0ms first search
+            val priorityScripts = manifests.flatMap { it.scrapers }
+                .filter { s ->
+                    if (!s.enabled) return@filter false
+                    val sid = s.id.lowercase(Locale.US)
+                    !blockedLiveRegex.containsMatchIn("${s.id} ${s.name} ${s.description}") &&
+                        (sid in instantScraperIds || animeScraperKeywords.containsMatchIn("${s.id} ${s.name}"))
+                }
+                .map { s ->
+                    if (s.filename.startsWith("http", true)) s.filename
+                    else "${s.baseUrl.trimEnd('/')}/${s.filename.trimStart('/')}"
+                }
+                .distinct()
+                .take(40)
+
+            priorityScripts.map { scriptUrl ->
+                async {
+                    scriptFetchGate.withPermit {
+                        runCatching { fetchScriptCode(scriptUrl) }
+                    }
+                }
+            }.awaitAll()
+        }
     }
 
     suspend fun fetchManifest(manifestUrl: String, forceRefresh: Boolean = false): ManifestPayload? =
@@ -153,6 +271,21 @@ class InbuiltNuvioJsEngine(
                 manifestCache[cleanUrl]?.let { cached ->
                     if (now - cached.fetchedAtMs < manifestTtlMs) return@withContext cached.value
                 }
+                readDiskCache("manifests", cleanUrl, manifestDiskMaxAgeMs)?.let { (diskBody, ageMs) ->
+                    parseManifestJson(cleanUrl, diskBody)?.let { parsed ->
+                        manifestCache[cleanUrl] = CachedEntry(now, parsed)
+                        if (ageMs > manifestTtlMs && bgRefreshingKeys.add("m::$cleanUrl")) {
+                            backgroundScope.launch {
+                                try {
+                                    fetchManifest(cleanUrl, forceRefresh = true)
+                                } finally {
+                                    bgRefreshingKeys.remove("m::$cleanUrl")
+                                }
+                            }
+                        }
+                        return@withContext parsed
+                    }
+                }
             }
             val newDeferred = CompletableDeferred<ManifestPayload?>()
             val existing = if (forceRefresh) null else manifestInFlight.putIfAbsent(cleanUrl, newDeferred)
@@ -160,12 +293,15 @@ class InbuiltNuvioJsEngine(
                 return@withContext existing.await()
             }
             try {
+                var rawBody: String? = null
                 val parsed = globalManifestGate.withPermit {
                     val body = httpGetText(cleanUrl, timeoutSec = 7) ?: return@withPermit null
+                    rawBody = body
                     parseManifestJson(cleanUrl, body)
                 }
                 if (parsed != null) {
                     manifestCache[cleanUrl] = CachedEntry(System.currentTimeMillis(), parsed)
+                    rawBody?.let { writeDiskCache("manifests", cleanUrl, it) }
                 }
                 newDeferred.complete(parsed)
                 parsed
@@ -243,12 +379,12 @@ class InbuiltNuvioJsEngine(
         }
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 12
-            isAnime && lane == "fast" -> 18
-            isAnime -> 20
-            lane == "instant" -> 10
-            lane == "fast" -> 16
-            else -> 18
+            isAnime && lane == "instant" -> 22
+            isAnime && lane == "fast" -> 40
+            isAnime -> 42
+            lane == "instant" -> 18
+            lane == "fast" -> 34
+            else -> 36
         }
         val toRun = ordered.take(maxBatch)
         if (toRun.isEmpty()) {
@@ -256,9 +392,9 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 5_500L
-            "fast" -> 7_500L
-            else -> 9_500L
+            "instant" -> 6_000L
+            "fast" -> 8_000L
+            else -> 10_000L
         }
         val laneGate = if (lane == "deep") deepRunGate else fastRunGate
         val collectedSources = mutableListOf<StreamSource>()
@@ -269,7 +405,7 @@ class InbuiltNuvioJsEngine(
 
         val jobs = toRun.map { scraper ->
             async(Dispatchers.IO) {
-                laneGate.withPermit {
+                try {
                     val res = runSingleScraper(
                         scraper = scraper,
                         tmdbId = tmdbId,
@@ -278,9 +414,10 @@ class InbuiltNuvioJsEngine(
                         season = season,
                         episode = episode,
                         lane = lane,
+                        laneGate = laneGate,
                         timeoutMs = execTimeoutMs
                     )
-                    if (res.sources.isEmpty() && res.subtitles.isEmpty()) return@withPermit
+                    if (res.sources.isEmpty() && res.subtitles.isEmpty()) return@async
                     val freshSources = mutableListOf<StreamSource>()
                     val freshSubs = mutableListOf<SubtitleTrack>()
                     synchronized(listLock) {
@@ -301,6 +438,9 @@ class InbuiltNuvioJsEngine(
                     if ((freshSources.isNotEmpty() || freshSubs.isNotEmpty()) && onBatch != null) {
                         onBatch(StreamResolutionResult(freshSources, freshSubs))
                     }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
                 }
             }
         }
@@ -320,6 +460,7 @@ class InbuiltNuvioJsEngine(
         season: Int,
         episode: Int,
         lane: String,
+        laneGate: Semaphore,
         timeoutMs: Long
     ): StreamResolutionResult {
         val scriptUrl = if (scraper.filename.startsWith("http", true)) {
@@ -340,26 +481,33 @@ class InbuiltNuvioJsEngine(
             }
         }
 
-        val code = fetchScriptCode(scriptUrl) ?: run {
+        // Prefetch scraper JS outside JS VM run gates so network downloads don't starve execution slots
+        val code = scriptFetchGate.withPermit {
+            fetchScriptCode(scriptUrl)
+        } ?: run {
             cooldownCache[cooldownKey] = now + cooldownTtlMs
             return StreamResolutionResult(emptyList(), emptyList())
         }
 
-        val rawJson = try {
-            withTimeoutOrNull(timeoutMs) {
-                executeInQuickJs(
-                    code = code,
-                    tmdbId = tmdbId.toString(),
-                    mediaType = mediaType,
-                    season = season,
-                    episode = episode
-                )
+        val rawJson = laneGate.withPermit {
+            try {
+                withTimeoutOrNull(timeoutMs) {
+                    executeInQuickJs(
+                        code = code,
+                        tmdbId = tmdbId.toString(),
+                        mediaType = mediaType,
+                        season = season,
+                        episode = episode
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                if (lane != "instant") {
+                    cooldownCache[cooldownKey] = now + cooldownTtlMs
+                }
+                null
             }
-        } catch (_: Throwable) {
-            if (lane != "instant") {
-                cooldownCache[cooldownKey] = now + cooldownTtlMs
-            }
-            null
         } ?: return StreamResolutionResult(emptyList(), emptyList())
 
         if (rawJson.isBlank() || rawJson == "[]" || rawJson == "null") {
@@ -394,87 +542,91 @@ class InbuiltNuvioJsEngine(
         val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
         val isDisposed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        val quickJs = withContext(jsDispatcher) { QuickJs.create(jsDispatcher) }
+        val (vmDispatcher, isPooled) = borrowVmDispatcher()
         try {
-            // Host HTTP bridge backed by Android OkHttp (runs directly on user IP!)
-            quickJs.asyncFunction("__native_fetch") { args ->
-                if (isDisposed.get()) {
-                    return@asyncFunction """{"ok":false,"status":0,"statusText":"Cancelled","url":"","headers":{},"body":""}"""
-                }
-                val url = args.getOrNull(0)?.toString().orEmpty()
-                val optsJson = args.getOrNull(1)?.toString().orEmpty()
-                executeOkHttpFetch(url, optsJson)
-            }
-
-            // Host Base64 / Crypto bridges
-            quickJs.function("__native_b64_encode") { args ->
-                runCatching {
-                    val s = args.getOrNull(0)?.toString().orEmpty()
-                    Base64.encodeToString(s.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
-                }.getOrDefault("")
-            }
-            quickJs.function("__native_b64_decode") { args ->
-                val s = args.getOrNull(0)?.toString().orEmpty()
-                runCatching {
-                    String(Base64.decode(s, Base64.DEFAULT), StandardCharsets.UTF_8)
-                }.getOrDefault("")
-            }
-            quickJs.function("__native_hash") { args ->
-                runCatching {
-                    val algo = args.getOrNull(0)?.toString().orEmpty().uppercase(Locale.US)
-                    val input = args.getOrNull(1)?.toString().orEmpty()
-                    val jAlgo = when (algo) {
-                        "MD5" -> "MD5"
-                        "SHA1", "SHA-1" -> "SHA-1"
-                        else -> "SHA-256"
-                    }
-                    val digest = MessageDigest.getInstance(jAlgo).digest(input.toByteArray(StandardCharsets.UTF_8))
-                    digest.joinToString("") { "%02x".format(it) }
-                }.getOrDefault("")
-            }
-            quickJs.function("__native_log") { args ->
-                if (!isDisposed.get()) {
-                    val msg = args.getOrNull(0)?.toString().orEmpty()
-                    synchronized(logs) {
-                        if (logs.size < 40) logs.add(msg)
-                    }
-                }
-                ""
-            }
-
-            // Host Jsoup HTML bridge for cheerio.load(html)
-            quickJs.function("__native_html_parse") { args ->
-                if (isDisposed.get()) return@function "0"
-                runCatching {
-                    val html = args.getOrNull(0)?.toString().orEmpty()
-                    val docId = nextId.getAndIncrement()
-                    docs[docId] = Jsoup.parse(html)
-                    docId.toString()
-                }.getOrDefault("0")
-            }
-            quickJs.function("__native_html_select") { args ->
-                if (isDisposed.get()) return@function "[]"
-                val scopeId = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
-                val selector = args.getOrNull(1)?.toString().orEmpty()
-                val isDoc = args.getOrNull(2)?.toString() == "1"
-                val found = mutableListOf<Element>()
-                runCatching {
-                    if (isDoc) {
-                        docs[scopeId]?.select(selector)?.let { found.addAll(it) }
-                    } else {
-                        elementsMap[scopeId]?.forEach { el ->
-                            found.addAll(el.select(selector))
+            return withContext(vmDispatcher) {
+                val quickJs = QuickJs.create(vmDispatcher)
+                try {
+                    // Host HTTP bridge backed by Android OkHttp (runs directly on user IP!)
+                    quickJs.asyncFunction("__native_fetch") { args ->
+                        if (isDisposed.get()) {
+                            return@asyncFunction """{"ok":false,"status":0,"statusText":"Cancelled","url":"","headers":{},"body":""}"""
                         }
+                        val url = args.getOrNull(0)?.toString().orEmpty()
+                        val optsJson = args.getOrNull(1)?.toString().orEmpty()
+                        executeOkHttpFetch(url, optsJson)
                     }
-                }
-                val ids = JSONArray()
-                for (el in found) {
-                    val eid = nextId.getAndIncrement()
-                    elementsMap[eid] = listOf(el)
-                    ids.put(eid)
-                }
-                ids.toString()
-            }
+
+                    // Host Base64 / Crypto bridges
+                    quickJs.function("__native_b64_encode") { args ->
+                        runCatching {
+                            val s = args.getOrNull(0)?.toString().orEmpty()
+                            Base64.encodeToString(s.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
+                        }.getOrDefault("")
+                    }
+                    quickJs.function("__native_b64_decode") { args ->
+                        val s = args.getOrNull(0)?.toString().orEmpty()
+                        runCatching {
+                            String(Base64.decode(s, Base64.DEFAULT), StandardCharsets.UTF_8)
+                        }.getOrDefault("")
+                    }
+                    quickJs.function("__native_hash") { args ->
+                        runCatching {
+                            val algo = args.getOrNull(0)?.toString().orEmpty().uppercase(Locale.US)
+                            val input = args.getOrNull(1)?.toString().orEmpty()
+                            val jAlgo = when (algo) {
+                                "MD5" -> "MD5"
+                                "SHA1", "SHA-1" -> "SHA-1"
+                                else -> "SHA-256"
+                            }
+                            val digest = MessageDigest.getInstance(jAlgo).digest(input.toByteArray(StandardCharsets.UTF_8))
+                            digest.joinToString("") { "%02x".format(it) }
+                        }.getOrDefault("")
+                    }
+                    quickJs.function("__native_log") { args ->
+                        if (!isDisposed.get()) {
+                            val msg = args.getOrNull(0)?.toString().orEmpty()
+                            synchronized(logs) {
+                                if (logs.size < 40) logs.add(msg)
+                            }
+                        }
+                        ""
+                    }
+
+                    // Host Jsoup HTML bridge for cheerio.load(html)
+                    quickJs.function("__native_html_parse") { args ->
+                        if (isDisposed.get() || docs.size >= 48) return@function "0"
+                        runCatching {
+                            val html = args.getOrNull(0)?.toString().orEmpty().take(2_500_000)
+                            val docId = nextId.getAndIncrement()
+                            docs[docId] = Jsoup.parse(html)
+                            docId.toString()
+                        }.getOrDefault("0")
+                    }
+                    quickJs.function("__native_html_select") { args ->
+                        if (isDisposed.get() || elementsMap.size >= 12_000) return@function "[]"
+                        val scopeId = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
+                        val selector = args.getOrNull(1)?.toString().orEmpty()
+                        val isDoc = args.getOrNull(2)?.toString() == "1"
+                        val found = mutableListOf<Element>()
+                        runCatching {
+                            if (isDoc) {
+                                docs[scopeId]?.select(selector)?.let { found.addAll(it) }
+                            } else {
+                                elementsMap[scopeId]?.forEach { el ->
+                                    found.addAll(el.select(selector))
+                                }
+                            }
+                        }
+                        val ids = JSONArray()
+                        for (el in found) {
+                            if (elementsMap.size >= 12_000) break
+                            val eid = nextId.getAndIncrement()
+                            elementsMap[eid] = listOf(el)
+                            ids.put(eid)
+                        }
+                        ids.toString()
+                    }
             quickJs.function("__native_html_text") { args ->
                 if (isDisposed.get()) return@function ""
                 val idsJson = args.getOrNull(0)?.toString().orEmpty()
@@ -565,13 +717,17 @@ class InbuiltNuvioJsEngine(
                 }
             }
             return if (blindFallback) "[]" else result
-        } finally {
-            isDisposed.set(true)
-            withContext(NonCancellable + jsDispatcher) {
-                runCatching { quickJs.close() }
+            } finally {
+                isDisposed.set(true)
+                withContext(NonCancellable) {
+                    runCatching { quickJs.close() }
+                }
+                docs.clear()
+                elementsMap.clear()
             }
-            docs.clear()
-            elementsMap.clear()
+        }
+        } finally {
+            returnVmDispatcher(vmDispatcher, isPooled)
         }
     }
 
@@ -827,14 +983,34 @@ class InbuiltNuvioJsEngine(
         }.getOrNull()
     }
 
-    private fun fetchScriptCode(scriptUrl: String): String? {
+    private fun fetchScriptCode(scriptUrl: String, forceRefresh: Boolean = false): String? {
         val now = System.currentTimeMillis()
-        scriptCache[scriptUrl]?.let { cached ->
-            if (now - cached.fetchedAtMs < scriptTtlMs) return cached.value
+        if (!forceRefresh) {
+            scriptCache[scriptUrl]?.let { cached ->
+                if (now - cached.fetchedAtMs < scriptTtlMs) return cached.value
+            }
+            readDiskCache("scripts", scriptUrl, scriptDiskMaxAgeMs)?.let { (diskBody, ageMs) ->
+                val trimmedDisk = diskBody.trimStart()
+                if (trimmedDisk.length >= 30 && !trimmedDisk.startsWith("<") && !trimmedDisk.startsWith("{")) {
+                    scriptCache[scriptUrl] = CachedEntry(now, diskBody)
+                    if (ageMs > scriptDiskRefreshMs && bgRefreshingKeys.add("s::$scriptUrl")) {
+                        backgroundScope.launch {
+                            try {
+                                fetchScriptCode(scriptUrl, forceRefresh = true)
+                            } finally {
+                                bgRefreshingKeys.remove("s::$scriptUrl")
+                            }
+                        }
+                    }
+                    return diskBody
+                }
+            }
         }
         val body = httpGetText(scriptUrl, timeoutSec = 9) ?: return null
-        if (body.length < 30) return null
+        val trimmed = body.trimStart()
+        if (trimmed.length < 30 || trimmed.startsWith("<") || trimmed.startsWith("{")) return null
         scriptCache[scriptUrl] = CachedEntry(now, body)
+        writeDiskCache("scripts", scriptUrl, body)
         return body
     }
 

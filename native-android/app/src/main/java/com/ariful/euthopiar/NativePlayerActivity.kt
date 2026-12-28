@@ -198,6 +198,7 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.ariful.euthopiar.data.AppPreferences
 import com.ariful.euthopiar.data.AvoRepository
 import com.ariful.euthopiar.data.CapturedStreamProvider
@@ -221,6 +222,7 @@ import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.components.ResilientUrlImage
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1079,7 +1081,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     resolveBestAutoplayStream(lazyLiveRepository, target, preferredQuality)
                 }
-            } catch (_: Exception) {
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
                 null
             }
             if (isFinishing || isDestroyed) return@launch
@@ -1202,7 +1206,9 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
             }
         }
     }
@@ -6314,12 +6320,16 @@ class NativePlayerActivity : AppCompatActivity() {
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )
 
-        cachedDataSourceFactory = StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
-        progressiveMomentFactory = StreamingPlaybackCacheManager.wrapProgressiveWithResumeMoments(this, disguisedFactory)
+        cachedDataSourceFactory = runCatching {
+            StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
+        }.getOrDefault(disguisedFactory)
+        progressiveMomentFactory = runCatching {
+            StreamingPlaybackCacheManager.wrapProgressiveWithResumeMoments(this, disguisedFactory)
+        }.getOrDefault(disguisedFactory)
 
         val hwAccelEnabled = prefs.getSettingBoolean("hardware_accel", true)
         val decoderMode = prefs.getSettingString("player_decoder_mode", if (hwAccelEnabled) "AUTO" else "SOFTWARE").uppercase()
-        val renderersFactory = DefaultRenderersFactory(this)
+        val renderersFactory = NextRenderersFactory(this)
             .setExtensionRendererMode(
                 when (decoderMode) {
                     "SOFTWARE" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
@@ -6491,6 +6501,9 @@ class NativePlayerActivity : AppCompatActivity() {
                         if (!isLive && !isOfflinePlayback && mediaId > 0 && !skipBgDiscovery && fallbackUrls.isEmpty() && liveMirrorDiscoveryJob?.isActive != true) {
                             startBackgroundMirrorDiscovery()
                         }
+                        if (!isOfflinePlayback && currentFallbackIdx + 1 in fallbackUrls.indices) {
+                            warmUpFallbackCandidates()
+                        }
                         uiHandler.removeCallbacks(progressTicker)
                         uiHandler.postDelayed(progressTicker, 15_000L)
                     }
@@ -6558,10 +6571,17 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun warmUpFallbackCandidates() {
-        fallbackUrls.take(1).forEachIndexed { idx, rawFallbackUrl ->
+        val nextStart = (currentFallbackIdx + 1).coerceAtLeast(0)
+        val candidates = if (nextStart < fallbackUrls.size) {
+            (nextStart until minOf(fallbackUrls.size, nextStart + 2)).toList()
+        } else {
+            listOfNotNull(fallbackUrls.indices.firstOrNull())
+        }
+        candidates.forEach { idx ->
+            val rawFallbackUrl = fallbackUrls.getOrNull(idx) ?: return@forEach
             if (rawFallbackUrl.startsWith("stremio-lazy://", ignoreCase = true)) {
                 preResolveLazyMirrorInBackground(idx)
-                return@forEachIndexed
+                return@forEach
             }
             val hdrs = mutableMapOf<String, String>()
             fallbackHeaderBundles.getOrNull(idx)?.let { b ->

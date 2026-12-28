@@ -577,7 +577,7 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 140L,
-    initialSourceTimeoutMs: Long = 6_500L
+    initialSourceTimeoutMs: Long = 5_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -639,9 +639,9 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(3_500, TimeUnit.MILLISECONDS)
-        .readTimeout(4_000, TimeUnit.MILLISECONDS)
-        .callTimeout(5_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(2_200, TimeUnit.MILLISECONDS)
+        .readTimeout(2_500, TimeUnit.MILLISECONDS)
+        .callTimeout(3_200, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -654,6 +654,7 @@ private suspend fun probeTopAutoplayCandidates(
     val topTargetIdx = targets.first().index
     val completed = java.util.concurrent.ConcurrentHashMap<Int, StreamSource>()
     val firstWinner = CompletableDeferred<Unit>()
+    val firstReachableGraceStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     val jobs = targets.map { (idx, src) ->
         launch(Dispatchers.IO) {
@@ -666,6 +667,7 @@ private suspend fun probeTopAutoplayCandidates(
                     .url(cleanUrl)
                     .get()
                     .header("Range", "bytes=0-2047")
+                    .header("X-Avo-Probe", "1")
                     .tag(ProbeTiming::class.java, timing)
                     .apply { safeHeaders.forEach { (k, v) -> header(k, v) } }
                     .build()
@@ -721,11 +723,13 @@ private suspend fun probeTopAutoplayCandidates(
                             src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = null)
                     }
                 }
-            } catch (_: Exception) {
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
                 src.copy(isReachable = null)
             }
             completed[idx] = updated
-            // Fast-winner exit: exit immediately as soon as any fast direct non-MKV candidate responds reachable (no waiting on stalled #0 or slow Hindi mirrors!)
+            // Fast-winner exit: complete immediately on fast non-MKV candidate or after a brief 140ms tie-break once ANY reachable direct candidate responds
             val isFastDirectNonMkv = updated.isReachable == true &&
                 autoplayTier(updated) <= 1 &&
                 autoplayFormatPriority(updated) <= 1 &&
@@ -737,11 +741,16 @@ private suspend fun probeTopAutoplayCandidates(
                 completed.size >= targets.size
             ) {
                 firstWinner.complete(Unit)
+            } else if (updated.isReachable == true && firstReachableGraceStarted.compareAndSet(false, true)) {
+                launch {
+                    kotlinx.coroutines.delay(140L)
+                    firstWinner.complete(Unit)
+                }
             }
         }
     }
 
-    withTimeoutOrNull(4_200L) {
+    withTimeoutOrNull(2_100L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -848,7 +857,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         } finally {
             discoveryDone.complete(Unit)
         }
@@ -863,7 +872,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val watcherB = launch {
                 discoveryDone.await()
                 val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
-                withTimeoutOrNull(1_200L) {
+                withTimeoutOrNull(450L) {
                     snapshotJobs.forEach { it.join() }
                 }
                 if (!winnerSignal.isCompleted) {
@@ -872,9 +881,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             }
             val watcherC = launch {
                 firstDirectSeen.await()
-                // Give parallel direct probes up to 2.0s to find a verified 200/206 winner;
-                // otherwise return immediately with the best direct stream instead of stalling behind deep/P2P waves.
-                kotlinx.coroutines.delay(1_500L)
+                // Give parallel direct probes up to 650ms to return a verified 200/206 winner;
+                // otherwise launch playback immediately with the top ranked direct stream instead of stalling.
+                kotlinx.coroutines.delay(650L)
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
                 }

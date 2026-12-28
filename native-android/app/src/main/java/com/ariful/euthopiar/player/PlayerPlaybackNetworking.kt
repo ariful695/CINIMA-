@@ -31,27 +31,44 @@ object PlayerPlaybackNetworking {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val NATIVE_PLAYER_USER_AGENT = "libmpv"
 
-    val sharedConnectionPool = ConnectionPool(20, 5, TimeUnit.MINUTES)
+    val sharedConnectionPool = ConnectionPool(28, 5, TimeUnit.MINUTES)
 
     val sharedPlaybackDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 40
-            maxRequestsPerHost = 10
+            maxRequests = 64
+            maxRequestsPerHost = 16
         }
     }
 
     val probeDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 8
+            maxRequests = 48
+            maxRequestsPerHost = 12
         }
     }
 
-    private val probeConnectionPool = ConnectionPool(16, 2, TimeUnit.MINUTES)
+    private val probeConnectionPool = ConnectionPool(20, 2, TimeUnit.MINUTES)
 
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val timestampMs: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
-    private const val DNS_CACHE_TTL_MS = 15 * 60 * 1000L
+    private val dnsRefreshing = ConcurrentHashMap.newKeySet<String>()
+    private const val DNS_CACHE_TTL_MS = 30 * 60 * 1000L
+    private const val DNS_STALE_MAX_MS = 6 * 60 * 60 * 1000L
+
+    private val DEFAULT_PREWARM_HOSTS = listOf(
+        "api.themoviedb.org",
+        "image.tmdb.org",
+        "raw.githubusercontent.com",
+        "v3-cinemeta.strem.io",
+        "anime-kitsu.strem.fun",
+        "api.jikan.moe",
+        "torrentio.strem.fun",
+        "mediafusion.elfhosted.com",
+        "comet.elfhosted.com",
+        "webstreamr.hayd.uk",
+        "nuviostreams.hayd.uk",
+        "stremthru.13377001.xyz"
+    )
 
     private val nativeUaPreferredHosts = ConcurrentHashMap.newKeySet<String>()
 
@@ -79,6 +96,15 @@ object PlayerPlaybackNetworking {
         }
     }
 
+    fun prewarmCriticalDnsAsync(extraHosts: List<String> = emptyList()) {
+        val hosts = (DEFAULT_PREWARM_HOSTS + extraHosts).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        hosts.forEach { host ->
+            dnsWorkerPool.execute {
+                runCatching { playbackDns.lookup(host) }
+            }
+        }
+    }
+
     private fun dohEndpointFor(provider: String): String? = when (provider.uppercase()) {
         "OFF", "NONE", "SYSTEM" -> null
         "GOOGLE" -> "https://dns.google/resolve"
@@ -91,10 +117,29 @@ object PlayerPlaybackNetworking {
         override fun lookup(hostname: String): List<InetAddress> {
             val now = System.currentTimeMillis()
             dnsCache[hostname]?.let { cached ->
-                if (now - cached.timestampMs < DNS_CACHE_TTL_MS && cached.addresses.isNotEmpty()) {
-                    return cached.addresses
+                val age = now - cached.timestampMs
+                if (cached.addresses.isNotEmpty()) {
+                    if (age < DNS_CACHE_TTL_MS) return cached.addresses
+                    if (age < DNS_STALE_MAX_MS) {
+                        // Return warm IPs immediately (0ms) and refresh silently in background
+                        if (dnsRefreshing.add(hostname)) {
+                            dnsWorkerPool.execute {
+                                try {
+                                    resolveFreshAndStore(hostname, System.currentTimeMillis())
+                                } catch (_: Throwable) {
+                                } finally {
+                                    dnsRefreshing.remove(hostname)
+                                }
+                            }
+                        }
+                        return cached.addresses
+                    }
                 }
             }
+            return resolveFreshAndStore(hostname, now)
+        }
+
+        private fun resolveFreshAndStore(hostname: String, now: Long): List<InetAddress> {
             if (isLoopbackHost(hostname)) {
                 val loopback = Dns.SYSTEM.lookup(hostname)
                 dnsCache[hostname] = CachedDnsEntry(loopback, now)
@@ -114,27 +159,36 @@ object PlayerPlaybackNetworking {
             }
 
             val resolved: List<InetAddress> = if (dohUrl != null) {
-                // Bound system DNS wait at 1.4s so stalled ISP DNS resolvers don't exhaust OkHttp connect timeouts
-                val future = dnsWorkerPool.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
+                // Race System DNS against speculative DoH fallback so ISP DNS stalls resolve in <=450ms
+                val sysFuture = dnsWorkerPool.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
+                val dohFuture = dnsWorkerPool.submit<List<InetAddress>> {
+                    Thread.sleep(160L)
+                    resolveWithFallbackDoh()
+                }
                 val sys = try {
-                    future.get(1_400L, TimeUnit.MILLISECONDS)
+                    sysFuture.get(450L, TimeUnit.MILLISECONDS)
                 } catch (_: Throwable) {
                     emptyList()
                 }
-                if (sys.isEmpty() || sys.all { it.isLoopbackAddress || it.isAnyLocalAddress }) {
-                    val dohRes = resolveWithFallbackDoh()
+                val validSys = sys.filterNot { it.isLoopbackAddress || it.isAnyLocalAddress }
+                if (validSys.isNotEmpty()) {
+                    dohFuture.cancel(true)
+                    validSys
+                } else {
+                    val dohRes = try {
+                        dohFuture.get(2_800L, TimeUnit.MILLISECONDS)
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
                     if (dohRes.isNotEmpty()) {
                         dohRes
                     } else if (sys.isNotEmpty()) {
                         sys
                     } else {
-                        // Last attempt waiting directly on system DNS before failing
                         runCatching { Dns.SYSTEM.lookup(hostname) }.getOrElse {
                             throw UnknownHostException("Unable to resolve host: $hostname")
                         }
                     }
-                } else {
-                    sys
                 }
             } else {
                 Dns.SYSTEM.lookup(hostname)
@@ -583,7 +637,9 @@ object PlayerPlaybackNetworking {
                     else -> chain
                 }
 
+                val isFastProbe = originalRequest.header("X-Avo-Probe") != null
                 var current = originalRequest.newBuilder().apply {
+                    removeHeader("X-Avo-Probe")
                     if (originalRequest.header("User-Agent").isNullOrBlank()) {
                         header("User-Agent", DEFAULT_MOBILE_USER_AGENT)
                     }
@@ -626,7 +682,11 @@ object PlayerPlaybackNetworking {
                 val triedSignatures = HashSet<String>(8).apply { add(requestIdentitySignature(current)) }
                 var response = reqChain.proceed(current)
                 var attempts = 0
-                val maxRetries = if (isStreamProxy) 1 else 6
+                val maxRetries = when {
+                    isFastProbe -> if (response.code == 429) 0 else 1
+                    isStreamProxy -> 1
+                    else -> 6
+                }
                 while (!response.isSuccessful && attempts < maxRetries) {
                     val retryReq = nextFallbackRequest(current, response, attempts, triedSignatures) ?: break
                     response.close()
@@ -680,9 +740,9 @@ object PlayerPlaybackNetworking {
             .dispatcher(probeDispatcher)
             .connectionPool(probeConnectionPool)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
-            .callTimeout(9, TimeUnit.SECONDS)
+            .connectTimeout(2_500, TimeUnit.MILLISECONDS)
+            .readTimeout(2_800, TimeUnit.MILLISECONDS)
+            .callTimeout(3_800, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -754,7 +814,10 @@ object PlayerPlaybackNetworking {
     fun sanitizeOutboundHeaders(headers: Map<String, String>): Map<String, String> {
         val out = LinkedHashMap<String, String>(headers.size + 2)
         headers.forEach { (k, v) ->
-            if (k.equals("X-Source-Label", ignoreCase = true) || k.equals("X-Server-Name", ignoreCase = true)) return@forEach
+            if (k.equals("X-Source-Label", ignoreCase = true) ||
+                k.equals("X-Server-Name", ignoreCase = true) ||
+                k.equals("X-Avo-Probe", ignoreCase = true)
+            ) return@forEach
             val key = canonicalHeaderName(k)
             val value = cleanHeaderValue(v)
             if (key.isNotBlank() && validHeaderNameRegex.matches(key) && value.isNotBlank()) {

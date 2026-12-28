@@ -10,11 +10,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
+        android:name=".AvoApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="AVOPLAY"
         android:theme="@style/Theme.AVOPLAY"
+        android:largeHeap="true"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true">
 

@@ -152,11 +152,13 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(), true)
                 setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), true)
                 setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), dhtBootstrapNodes)
-                setInteger(settings_pack.int_types.connections_limit.swigValue(), 280)
-                setInteger(settings_pack.int_types.connection_speed.swigValue(), 120)
-                setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)
-                setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 4000)
-                setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 500)
+                setInteger(settings_pack.int_types.connections_limit.swigValue(), 320)
+                setInteger(settings_pack.int_types.connection_speed.swigValue(), 160)
+                setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 100)
+                setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 5000)
+                setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 800)
+                setInteger(settings_pack.int_types.aio_threads.swigValue(), 6)
+                setInteger(settings_pack.int_types.file_pool_size.swigValue(), 64)
                 setInteger(settings_pack.int_types.active_downloads.swigValue(), 4)
                 setInteger(settings_pack.int_types.active_limit.swigValue(), 6)
                 // Prefer TCP over uTP (libtorrent settings_pack::prefer_tcp = 0; peer_proportional = 1)
@@ -340,10 +342,10 @@ class InbuiltTorrentStreamEngine(context: Context) {
 
         if (!entry.expandedAfterHead && hasPiece(handle, entry.firstPiece)) {
             entry.expandedAfterHead = true
-            val aheadPieces = max(3, ceil((16.0 * 1024.0 * 1024.0) / entry.pieceLength).toInt())
+            val aheadPieces = max(4, ceil((24.0 * 1024.0 * 1024.0) / entry.pieceLength).toInt())
             val endAhead = min(entry.lastPiece, entry.firstPiece + aheadPieces)
             for (p in (entry.firstPiece + 1)..endAhead) {
-                val offsetMs = (p - entry.firstPiece) * 350
+                val offsetMs = (p - entry.firstPiece) * 300
                 handle.setPieceDeadline(p, offsetMs, TorrentHandle.ALERT_WHEN_AVAILABLE)
             }
         }
@@ -435,11 +437,11 @@ class InbuiltTorrentStreamEngine(context: Context) {
         if (!handle.isValid || entry.pieceLength <= 0) return
         val seekPiece = ((entry.targetFileOffset + max(0L, startByte)) / entry.pieceLength).toInt()
             .coerceIn(entry.firstPiece, entry.lastPiece)
-        val ahead = max(3, ceil((16.0 * 1024.0 * 1024.0) / entry.pieceLength).toInt())
+        val ahead = max(4, ceil((24.0 * 1024.0 * 1024.0) / entry.pieceLength).toInt())
         val endPiece = min(entry.lastPiece, seekPiece + ahead)
         handle.clearPieceDeadlines()
         for (p in seekPiece..endPiece) {
-            handle.setPieceDeadline(p, (p - seekPiece) * 250, TorrentHandle.ALERT_WHEN_AVAILABLE)
+            handle.setPieceDeadline(p, (p - seekPiece) * 220, TorrentHandle.ALERT_WHEN_AVAILABLE)
         }
     }
 
