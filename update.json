@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.414",
-  "latestVersionCode": 414,
+  "latestVersion": "1.2.415",
+  "latestVersionCode": 415,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.414-414/AVOPLAY.apk",
-  "sha256": "4b8be10fac920fe006cca2651ff3eb1ca28cdf681c08d40920601f23b98c4164",
-  "fileSizeBytes": 67762252,
-  "releaseNotes": "• fix(engine): remove redundant return statement in NuvioJsEngine\n• feat: initialize custom Application class for optimized startup\n• fix(app): improve media stream handling and subtitle parsing",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.415-415/AVOPLAY.apk",
+  "sha256": "eb068d615240af737f0cdceae35710df6e0628e692b74ddbe912de2b28696076",
+  "fileSizeBytes": 67770576,
+  "releaseNotes": "• feat(player): update p2p prebuffering and stream sources\n• fix(engine): remove redundant return statement in NuvioJsEngine\n• feat: initialize custom Application class for optimized startup",
   "forceUpdate": false,
-  "updatedAt": "2026-12-28T05:36:47.330Z"
+  "updatedAt": "2026-12-28T17:58:17.638Z"
 }
