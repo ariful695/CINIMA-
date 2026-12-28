@@ -716,7 +716,7 @@ class InbuiltNuvioJsEngine(
                         .containsMatchIn(line)
                 }
             }
-            return if (blindFallback) "[]" else result
+            if (blindFallback) "[]" else result
             } finally {
                 isDisposed.set(true)
                 withContext(NonCancellable) {
