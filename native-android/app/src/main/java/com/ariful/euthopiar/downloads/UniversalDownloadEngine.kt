@@ -1642,7 +1642,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             return
         }
         if (!initStatus.errorMessage.isNullOrBlank() && initStatus.infoHash.isBlank()) {
-            failJob(job.id, DownloadErrorCode.TORRENT_ERROR, initStatus.errorMessage, runToken)
+            failJob(job.id, DownloadErrorCode.TORRENT_ERROR, initStatus.errorMessage.orEmpty(), runToken)
             return
         }
 
@@ -1655,7 +1655,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
             val st = engine.getStatus(infoHash, fileIdx, season, episode)
             if (!st.errorMessage.isNullOrBlank() && st.infoHash.isBlank()) {
-                failJob(job.id, DownloadErrorCode.TORRENT_ERROR, st.errorMessage, runToken)
+                failJob(job.id, DownloadErrorCode.TORRENT_ERROR, st.errorMessage.orEmpty(), runToken)
                 return
             }
             if (st.ready && st.fileLength > 0L && st.localStreamUrl.isNotBlank()) {

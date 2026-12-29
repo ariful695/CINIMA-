@@ -6106,15 +6106,23 @@ class NativePlayerActivity : AppCompatActivity() {
                 .filter { it.url != candidate.url && com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(it.url) }
                 .map { com.ariful.euthopiar.downloads.DownloadFallbackSource(url = it.url, headers = it.headers) }
             val mirrorFallbacks = fallbackUrls.mapIndexedNotNull { idx, rawFUrl ->
-                val fUrl = rawFUrl.trim()
-                if (fUrl.isBlank() || fUrl == candidate.url || !com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(fUrl)) {
+                val rawTrimmed = rawFUrl.trim()
+                if (rawTrimmed.isBlank()) {
                     null
                 } else {
-                    val fHdrs = fallbackHeaderBundles.getOrNull(idx) ?: emptyMap()
-                    com.ariful.euthopiar.downloads.DownloadFallbackSource(
-                        url = fUrl,
-                        headers = PlayerPlaybackNetworking.sanitizeOutboundHeaders(fHdrs)
-                    )
+                    val bundleHeaders = LinkedHashMap<String, String>()
+                    fallbackHeaderBundles.getOrNull(idx)?.let { b ->
+                        b.keySet().forEach { k -> b.getString(k)?.let { bundleHeaders[k] = it } }
+                    }
+                    val (fUrl, fHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawTrimmed, bundleHeaders)
+                    if (fUrl == candidate.url || !com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(fUrl)) {
+                        null
+                    } else {
+                        com.ariful.euthopiar.downloads.DownloadFallbackSource(
+                            url = fUrl,
+                            headers = PlayerPlaybackNetworking.sanitizeOutboundHeaders(fHeaders)
+                        )
+                    }
                 }
             }.asSequence()
             val fallbacks = (candidateFallbacks + mirrorFallbacks)
