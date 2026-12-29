@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.418",
-  "latestVersionCode": 418,
+  "latestVersion": "1.2.420",
+  "latestVersionCode": 420,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.418-418/AVOPLAY.apk",
-  "sha256": "bc7ac028b4e7af4f19655abea37b142dce1be753a74974eec46f87d719776113",
-  "fileSizeBytes": 67791104,
-  "releaseNotes": "• fix(android): improve player reliability and crash handling\n• fix(player): parse inline headers and fix null safety in downloads\n• feat(downloads): add torrent fallback and stream support",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.420-420/AVOPLAY.apk",
+  "sha256": "f9bedb7c773f27c00a426175eff80d61cbf2ce9438e8fa6ebe0bb08f8c0b01ea",
+  "fileSizeBytes": 67817620,
+  "releaseNotes": "• fix(engine): ensure QuickJs cleanup runs in NonCancellable context\n• feat(providers): add Euthopiar community provider and optimize repository sync\n• fix(android): improve player reliability and crash handling",
   "forceUpdate": false,
-  "updatedAt": "2026-12-29T09:09:19.488Z"
+  "updatedAt": "2026-12-29T16:42:45.580Z"
 }
