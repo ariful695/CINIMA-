@@ -273,7 +273,7 @@ fun SearchScreen(
                 ShimmerBox(modifier = Modifier.height(175.dp))
             }
         } else {
-            items(items, key = { "s-${it.mediaType.value}-${it.id}" }) { item ->
+            items(items.distinctBy { "${it.mediaType.value}-${it.id}" }, key = { "s-${it.mediaType.value}-${it.id}" }) { item ->
                 PosterMediaCard(
                     item = item,
                     isInWatchlist = isInWatchlist(item),

@@ -246,13 +246,25 @@ class DisguisedHlsDataSource(
                         .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                 } else ""
                 val isTsSync = pBuf != null && validLen > 0 && pBuf[prefixOffset] == 0x47.toByte() &&
-                    (validLen <= 188 || pBuf[prefixOffset + 188] == 0x47.toByte())
+                    (validLen <= 188 || (prefixOffset + 188 < prefixLimit && pBuf[prefixOffset + 188] == 0x47.toByte()))
+                val fourcc = if (pBuf != null && validLen >= 8) {
+                    String(pBuf, prefixOffset + 4, 4, Charsets.US_ASCII)
+                } else ""
+                val isMp4Magic = fourcc in setOf("ftyp", "styp", "moof", "moov")
+                val isMkvMagic = pBuf != null && validLen >= 4 &&
+                    pBuf[prefixOffset] == 0x1A.toByte() &&
+                    pBuf[prefixOffset + 1] == 0x45.toByte() &&
+                    pBuf[prefixOffset + 2] == 0xDF.toByte() &&
+                    pBuf[prefixOffset + 3] == 0xA3.toByte()
                 val assignedMime = when {
                     peekText.startsWith("#EXTM3U", ignoreCase = true) -> "application/vnd.apple.mpegurl"
                     peekText.contains("<MPD", ignoreCase = true) -> "application/dash+xml"
                     peekText.startsWith("<!doctype", ignoreCase = true) ||
                         peekText.startsWith("<html", ignoreCase = true) ||
+                        peekText.startsWith("<?xml", ignoreCase = true) ||
                         peekText.startsWith("{\"error\"", ignoreCase = true) -> null
+                    isMp4Magic -> "video/mp4"
+                    isMkvMagic -> "video/x-matroska"
                     isTsSync || isDisguisedExt || isExplicitDisguisedMime -> "video/mp2t"
                     else -> null
                 }

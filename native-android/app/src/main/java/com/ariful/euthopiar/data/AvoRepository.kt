@@ -311,12 +311,40 @@ class AvoRepository(private val prefs: AppPreferences) {
             return base
         }
 
-        private val clientTimeout3s get() = cachedTimeout3s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout3s!! }
-        private val clientTimeout5s get() = cachedTimeout5s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout5s!! }
-        private val clientTimeout7s get() = cachedTimeout7s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout7s!! }
-        private val clientTimeout10s get() = cachedTimeout10s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout10s!! }
-        private val clientTimeout12s get() = cachedTimeout12s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout12s!! }
-        private val clientTimeout15s get() = cachedTimeout15s.takeIf { cachedTimeoutClientsBase === sharedHttpClient } ?: resetTimeoutClientsIfNeeded().let { cachedTimeout15s!! }
+        private fun getOrBuildTimeoutClient(slot: Int): OkHttpClient {
+            val base = sharedHttpClient
+            if (cachedTimeoutClientsBase !== base) {
+                resetTimeoutClientsIfNeeded()
+            }
+            val pick = when (slot) {
+                3 -> cachedTimeout3s
+                5 -> cachedTimeout5s
+                7 -> cachedTimeout7s
+                10 -> cachedTimeout10s
+                12 -> cachedTimeout12s
+                else -> cachedTimeout15s
+            }
+            if (pick != null && cachedTimeoutClientsBase === base) return pick
+            return synchronized(httpCacheLock) {
+                resetTimeoutClientsIfNeeded()
+                val resolved = when (slot) {
+                    3 -> cachedTimeout3s
+                    5 -> cachedTimeout5s
+                    7 -> cachedTimeout7s
+                    10 -> cachedTimeout10s
+                    12 -> cachedTimeout12s
+                    else -> cachedTimeout15s
+                }
+                resolved ?: sharedHttpClient
+            }
+        }
+
+        private val clientTimeout3s get() = getOrBuildTimeoutClient(3)
+        private val clientTimeout5s get() = getOrBuildTimeoutClient(5)
+        private val clientTimeout7s get() = getOrBuildTimeoutClient(7)
+        private val clientTimeout10s get() = getOrBuildTimeoutClient(10)
+        private val clientTimeout12s get() = getOrBuildTimeoutClient(12)
+        private val clientTimeout15s get() = getOrBuildTimeoutClient(15)
 
         private val proxyPreferredStremioHosts = ConcurrentHashMap.newKeySet<String>()
         private val sharedImdbCache = ConcurrentHashMap<String, String>()
@@ -326,10 +354,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val sharedHostTimeoutStreak = ConcurrentHashMap<String, Int>()
         private val sharedLogoCache = ConcurrentHashMap<String, List<String>>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
-        private const val STREMIO_CACHE_TTL_MS = 10 * 60 * 1000L
+        private const val STREMIO_CACHE_TTL_MS = 5 * 60 * 1000L
         private val sharedResolvedStreamsCache = ConcurrentHashMap<String, Pair<Long, StreamResolutionResult>>()
-        private const val RESOLVED_STREAMS_FRESH_TTL_MS = 12 * 60 * 1000L
-        private const val RESOLVED_STREAMS_STALE_TTL_MS = 25 * 60 * 1000L
+        private const val RESOLVED_STREAMS_FRESH_TTL_MS = 4 * 60 * 1000L
+        private const val RESOLVED_STREAMS_STALE_TTL_MS = 10 * 60 * 1000L
         private val cncVerseRequestMutex = Mutex()
         @Volatile
         private var cncVerseCooldownUntilMs: Long = 0L
@@ -2792,8 +2820,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     winner = pxRes.body
                                 }
                             }
-                            if (hasValidStreams(winner)) {
-                                sharedStremioBodyCache[endpointUrl] = System.currentTimeMillis() to winner!!
+                            if (hasValidStreams(winner) && winner != null) {
+                                sharedStremioBodyCache[endpointUrl] = System.currentTimeMillis() to winner
                             }
                             winner
                         }
@@ -2801,8 +2829,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         // Zero-backend direct mode: hit addon directly with zero proxy race/hedge overhead
                         val directRes = getTextWithStatus(endpointUrl, directTimeoutSec)
                         val body = directRes.body
-                        if (hasValidStreams(body)) {
-                            sharedStremioBodyCache[endpointUrl] = now to body!!
+                        if (hasValidStreams(body) && body != null) {
+                            sharedStremioBodyCache[endpointUrl] = now to body
                         }
                         body
                     } else if (hostLower.isNotBlank() && hostLower in proxyPreferredStremioHosts) {
@@ -2828,7 +2856,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val winner = withTimeoutOrNull(raceTimeoutMs) { race.await() }
                         proxyJob.cancel()
                         directJob.cancel()
-                        if (hasValidStreams(winner)) sharedStremioBodyCache[endpointUrl] = now to winner!!
+                        if (hasValidStreams(winner) && winner != null) sharedStremioBodyCache[endpointUrl] = now to winner
                         winner
                     } else {
                         // Hedge direct vs backend proxy only if direct doesn't finish within 1.15s, preventing duplicate Render load
@@ -2875,8 +2903,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 directJob.cancel()
                             }
                         }
-                        if (hasValidStreams(winner)) {
-                            sharedStremioBodyCache[endpointUrl] = now to winner!!
+                        if (hasValidStreams(winner) && winner != null) {
+                            sharedStremioBodyCache[endpointUrl] = now to winner
                         }
                         winner
                     }
@@ -2892,8 +2920,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                     } else {
                         null
                     }
-                    if (hasValidStreams(fetched)) {
-                        sharedStremioBodyCache[endpointUrl] = now to fetched!!
+                    if (hasValidStreams(fetched) && fetched != null) {
+                        sharedStremioBodyCache[endpointUrl] = now to fetched
                     }
                     fetched
                 }
@@ -3108,6 +3136,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                     if (Regex("hubcloud\\.mov", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl) &&
                         !Regex("workers\\.dev|pixeldrain|fsl\\.gigabytes|r2\\.dev|cdn", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)
                     ) {
+                        continue
+                    }
+                    if (com.ariful.euthopiar.player.PlayerPlaybackNetworking.isStreamUrlLikelyExpired(rawUrl)) {
                         continue
                     }
 
@@ -6480,7 +6511,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                     extractTeamPair(otherTitle)
                 }
                 if (otherPair != null) {
-                    if (teamsMatch(pair!!.first, pair.second, otherPair.first, otherPair.second)) return true
+                    val targetPair = pair
+                    if (targetPair != null && teamsMatch(targetPair.first, targetPair.second, otherPair.first, otherPair.second)) return true
                     val otherPairKey = canonicalPairKey(otherPair.first, otherPair.second)
                     if (otherPairKey == targetPairKey) return true
                 }

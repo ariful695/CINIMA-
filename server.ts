@@ -5712,8 +5712,15 @@ async function startServer() {
           !isDash &&
           (ct.includes('text/html') ||
             ct.includes('application/json') ||
+            ct.includes('application/xml') ||
+            ct.includes('text/xml') ||
             /^<!doctype/i.test(headStr) ||
             /^<html/i.test(headStr) ||
+            /^<\?xml/i.test(headStr) ||
+            /^<error/i.test(headStr) ||
+            /<code>expiredrequest/i.test(headStr) ||
+            /access denied/i.test(headStr) ||
+            /please generate link again/i.test(headStr) ||
             /^\{\s*"error"/i.test(headStr));
 
         if (resp.status === 200 || resp.status === 206) {

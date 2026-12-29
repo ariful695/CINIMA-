@@ -331,7 +331,7 @@ fun DownloadsScreen(
                     )
                 }
             } else {
-                items(displayedJobs, key = { it.id }) { job ->
+                items(displayedJobs.distinctBy { it.id }, key = { it.id }) { job ->
                     DownloadJobCard(
                         job = job,
                         accent = accent,

@@ -96,7 +96,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
     private var serverSocket: ServerSocket? = null
     @Volatile
     private var localPort: Int = 0
-    private val serverExecutor: ExecutorService = Executors.newCachedThreadPool { r ->
+    private val serverExecutor: ExecutorService = Executors.newFixedThreadPool(24) { r ->
         Thread(r, "InbuiltTorrentHttp").apply { isDaemon = true }
     }
 
@@ -520,7 +520,11 @@ class InbuiltTorrentStreamEngine(context: Context) {
         while (!sock.isClosed) {
             try {
                 val client = sock.accept()
-                serverExecutor.execute { handleHttpClient(client) }
+                try {
+                    serverExecutor.execute { handleHttpClient(client) }
+                } catch (_: Throwable) {
+                    runCatching { client.close() }
+                }
             } catch (_: Throwable) {
                 if (sock.isClosed) break
             }
@@ -552,15 +556,32 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 val infoHash = normalizeInfoHash(rawInfoHash)
                 val entry = activeTorrents[infoHash]
                 val out = BufferedOutputStream(sock.getOutputStream(), 64 * 1024)
-                if (entry == null || entry.handle == null || entry.targetFileIdx < 0 || entry.targetFileLength <= 0L) {
+                val acquired = if (entry != null) {
+                    synchronized(entry.torrentLock) {
+                        val h = entry.handle
+                        if (activeTorrents[infoHash] === entry &&
+                            h != null &&
+                            h.isValid &&
+                            entry.targetFileIdx >= 0 &&
+                            entry.targetFileLength > 0L
+                        ) {
+                            entry.lastUsedAtMs = System.currentTimeMillis()
+                            entry.activeReaders.incrementAndGet()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                } else {
+                    false
+                }
+                if (entry == null || !acquired) {
                     val msg = "Torrent not ready".toByteArray(StandardCharsets.UTF_8)
                     out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: ${msg.size}\r\nConnection: close\r\n\r\n".toByteArray())
                     out.write(msg)
                     out.flush()
                     return
                 }
-                entry.lastUsedAtMs = System.currentTimeMillis()
-                entry.activeReaders.incrementAndGet()
                 try {
                     val handle = entry.handle ?: return
                     if (!handle.isValid) return
@@ -749,9 +770,9 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 now - entry.lastUsedAtMs > 3L * 60L * 1000L
         }
         for ((hash, entry) in stale) {
-            if (entry.activeReaders.get() > 0) continue
-            activeTorrents.remove(hash)
             synchronized(entry.torrentLock) {
+                if (entry.activeReaders.get() > 0) return@synchronized
+                activeTorrents.remove(hash, entry)
                 runCatching {
                     entry.handle?.let { h ->
                         if (h.isValid) sessionManager?.remove(h)
@@ -765,16 +786,22 @@ class InbuiltTorrentStreamEngine(context: Context) {
             val oldest = activeTorrents.entries
                 .filter { it.key != keepHash && it.value.activeReaders.get() <= 0 }
                 .minByOrNull { it.value.lastUsedAtMs } ?: break
-            activeTorrents.remove(oldest.key)
+            var removed = false
             synchronized(oldest.value.torrentLock) {
-                runCatching {
-                    oldest.value.handle?.let { h ->
-                        if (h.isValid) sessionManager?.remove(h)
+                if (oldest.value.activeReaders.get() <= 0) {
+                    removed = activeTorrents.remove(oldest.key, oldest.value)
+                    if (removed) {
+                        runCatching {
+                            oldest.value.handle?.let { h ->
+                                if (h.isValid) sessionManager?.remove(h)
+                            }
+                            oldest.value.handle = null
+                        }
+                        runCatching { oldest.value.saveDir.deleteRecursively() }
                     }
-                    oldest.value.handle = null
                 }
-                runCatching { oldest.value.saveDir.deleteRecursively() }
             }
+            if (!removed) break
         }
     }
 
@@ -805,6 +832,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
     fun shutdown() {
         started.set(false)
         runCatching { serverSocket?.close() }
+        runCatching { serverExecutor.shutdownNow() }
         synchronized(sessionLock) {
             runCatching { sessionAlertListener?.let { sessionManager?.removeListener(it) } }
             sessionAlertListener = null

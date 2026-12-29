@@ -38,8 +38,9 @@ import java.util.concurrent.atomic.AtomicLong
 object StreamingPlaybackCacheManager {
 
     private const val MIN_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
-    private const val MAX_CACHE_SIZE_BYTES = 4096L * 1024L * 1024L
-    private const val DEFAULT_CACHE_SIZE_BYTES = 1024L * 1024L * 1024L
+    private const val MAX_CACHE_SIZE_BYTES = 2048L * 1024L * 1024L
+    private const val DEFAULT_CACHE_SIZE_BYTES = 512L * 1024L * 1024L
+    private const val MOMENT_MAX_AGE_MS = 4L * 60L * 60L * 1000L
     private const val PREWARM_DEDUP_MS = 60_000L
     private const val MOMENT_PREFETCH_COOLDOWN_MS = 120_000L
     private const val MAX_MOMENT_FOLDERS = 16
@@ -169,6 +170,61 @@ object StreamingPlaybackCacheManager {
         }
     }
 
+    fun isManifestPlaylistUrl(url: String): Boolean {
+        val clean = url.substringBefore('#').substringBefore('?').lowercase()
+        val full = url.lowercase()
+        return clean.endsWith(".m3u8") ||
+            clean.endsWith(".m3u") ||
+            clean.endsWith(".mpd") ||
+            clean.endsWith("/master.txt") ||
+            clean.endsWith("/playlist.txt") ||
+            (clean.contains("ferb.st/") && clean.endsWith(".txt")) ||
+            full.contains(".m3u8?") ||
+            full.contains(".mpd?") ||
+            full.contains("format=m3u8") ||
+            full.contains("chunklist")
+    }
+
+    /**
+     * Never serve or store HLS/DASH playlists inside SimpleCache: master/variant playlists often reuse
+     * static URLs while issuing short-lived segment tokens, so reading a cached playlist days or hours
+     * later causes every segment request to fail with 403/410. Media segments still use SimpleCache.
+     */
+    private class ManifestBypassCacheDataSource(
+        private val cacheDs: DataSource,
+        private val directDs: DataSource
+    ) : DataSource {
+        private var activeDs: DataSource = directDs
+        private val listeners = mutableListOf<TransferListener>()
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            listeners.add(transferListener)
+            cacheDs.addTransferListener(transferListener)
+            directDs.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val uriStr = dataSpec.uri.toString()
+            activeDs = if (isManifestPlaylistUrl(uriStr) || dataSpec.uri.scheme.equals("file", true) || dataSpec.uri.scheme.equals("content", true)) {
+                directDs
+            } else {
+                cacheDs
+            }
+            return activeDs.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            activeDs.read(buffer, offset, length)
+
+        override fun getUri(): Uri? = activeDs.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> = activeDs.responseHeaders
+
+        override fun close() {
+            runCatching { activeDs.close() }
+        }
+    }
+
     fun createCacheDataSourceFactory(
         context: Context,
         upstreamFactory: DataSource.Factory,
@@ -183,10 +239,16 @@ object StreamingPlaybackCacheManager {
             }
         }
         if (cache == null) return upstreamFactory
-        return CacheDataSource.Factory()
+        val cacheDsFactory = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        return DataSource.Factory {
+            ManifestBypassCacheDataSource(
+                cacheDs = cacheDsFactory.createDataSource(),
+                directDs = upstreamFactory.createDataSource()
+            )
+        }
     }
 
     /**
@@ -211,9 +273,11 @@ object StreamingPlaybackCacheManager {
     }
 
     private fun loadMomentDiskEntry(context: Context, urlStr: String): MomentDiskEntry? {
+        if (PlayerPlaybackNetworking.isStreamUrlLikelyExpired(urlStr)) return null
         val key = canonicalMomentKey(urlStr)
+        val now = System.currentTimeMillis()
         momentMemoryIndex[key]?.let { mem ->
-            if (mem.slices.all { it.file.exists() && it.file.length() > 0L }) {
+            if (now - mem.savedAtMs <= MOMENT_MAX_AGE_MS && mem.slices.all { it.file.exists() && it.file.length() > 0L }) {
                 return mem
             }
             momentMemoryIndex.remove(key)
@@ -221,6 +285,10 @@ object StreamingPlaybackCacheManager {
         val dir = File(File(context.applicationContext.cacheDir, "resume_moments"), key)
         val metaFile = File(dir, "meta.txt")
         if (!metaFile.exists()) return null
+        if (now - metaFile.lastModified() > MOMENT_MAX_AGE_MS) {
+            runCatching { dir.deleteRecursively() }
+            return null
+        }
         return try {
             val lines = metaFile.readLines().map { it.trim() }.filter { it.isNotEmpty() }
             val totalLength = lines.firstOrNull()?.toLongOrNull() ?: return null
@@ -239,7 +307,7 @@ object StreamingPlaybackCacheManager {
                 }
             }
             if (slices.isEmpty()) return null
-            MomentDiskEntry(totalLength, slices, dir.lastModified()).also {
+            MomentDiskEntry(totalLength, slices, metaFile.lastModified()).also {
                 momentMemoryIndex[key] = it
             }
         } catch (_: Throwable) {
@@ -893,11 +961,6 @@ object StreamingPlaybackCacheManager {
                 )
             }
         }
-    }
-
-    fun isManifestPlaylistUrl(url: String): Boolean {
-        val low = url.lowercase()
-        return low.contains(".m3u8") || low.contains(".mpd") || low.contains("chunklist")
     }
 
     fun clearP2pTempCache(context: Context) {

@@ -188,24 +188,26 @@ class MusicPlayerController(
             scope.launch { playPrevious() }
         }
 
-        val sessionToken = SessionToken(appContext, ComponentName(appContext, MusicPlaybackService::class.java))
-        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
-        controllerFuture = future
+        runCatching {
+            val sessionToken = SessionToken(appContext, ComponentName(appContext, MusicPlaybackService::class.java))
+            val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+            controllerFuture = future
 
-        future.addListener({
-            try {
-                val controller = future.get()
-                mediaController = controller
-                attachControllerListener(controller)
-                pendingMediaItem?.let { item ->
-                    pendingMediaItem = null
-                    controller.setMediaItem(item)
-                    controller.prepare()
-                    controller.play()
+            future.addListener({
+                try {
+                    val controller = future.get()
+                    mediaController = controller
+                    attachControllerListener(controller)
+                    pendingMediaItem?.let { item ->
+                        pendingMediaItem = null
+                        controller.setMediaItem(item)
+                        controller.prepare()
+                        controller.play()
+                    }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
-            }
-        }, ContextCompat.getMainExecutor(appContext))
+            }, ContextCompat.getMainExecutor(appContext))
+        }
 
         progressJob = scope.launch {
             var sleepAccumMs = 0L
@@ -216,35 +218,40 @@ class MusicPlayerController(
                 lastLoopAtMs = now
 
                 val mc = mediaController
+                var playingNow = false
                 if (mc != null) {
-                    if (mc.currentPosition >= 0L) {
+                    runCatching {
                         val pos = mc.currentPosition
-                        currentPosMs = pos
-                        playbackSnapshotPosMs = pos
-                        playbackSnapshotElapsedMs = now
-                        playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
-                    }
-                    if (mc.duration > 0L) {
-                        durationMs = mc.duration
-                        backfillDurationFromMs(mc.duration)
-                    }
-                    if (sleepTimerRemainingMs > 0L && mc.isPlaying) {
-                        sleepAccumMs += elapsedMs
-                        if (sleepAccumMs >= 1_000L) {
-                            val wholeSecondsMs = (sleepAccumMs / 1_000L) * 1_000L
-                            sleepAccumMs -= wholeSecondsMs
-                            val nextRemaining = (sleepTimerRemainingMs - wholeSecondsMs).coerceAtLeast(0L)
-                            sleepTimerRemainingMs = nextRemaining
-                            if (nextRemaining == 0L) {
-                                mc.pause()
-                                persistPlaybackSnapshot()
-                            }
+                        if (pos >= 0L) {
+                            currentPosMs = pos
+                            playbackSnapshotPosMs = pos
+                            playbackSnapshotElapsedMs = now
+                            playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
                         }
-                    } else {
-                        sleepAccumMs = 0L
+                        val dur = mc.duration
+                        if (dur > 0L) {
+                            durationMs = dur
+                            backfillDurationFromMs(dur)
+                        }
+                        playingNow = mc.isPlaying
+                        if (sleepTimerRemainingMs > 0L && playingNow) {
+                            sleepAccumMs += elapsedMs
+                            if (sleepAccumMs >= 1_000L) {
+                                val wholeSecondsMs = (sleepAccumMs / 1_000L) * 1_000L
+                                sleepAccumMs -= wholeSecondsMs
+                                val nextRemaining = (sleepTimerRemainingMs - wholeSecondsMs).coerceAtLeast(0L)
+                                sleepTimerRemainingMs = nextRemaining
+                                if (nextRemaining == 0L) {
+                                    mc.pause()
+                                    persistPlaybackSnapshot()
+                                }
+                            }
+                        } else {
+                            sleepAccumMs = 0L
+                        }
                     }
                 }
-                delay(if (mc?.isPlaying == true) 50L else 200L)
+                delay(if (playingNow) 50L else 200L)
             }
         }
     }
@@ -902,13 +909,15 @@ class MusicPlayerController(
     fun seekTo(positionMs: Long) {
         val mc = mediaController ?: return
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
-        mc.seekTo(clamped)
-        currentPosMs = clamped
-        playbackSnapshotPosMs = clamped
-        playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
-        playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
-        seekSequence++
-        persistPlaybackSnapshot()
+        runCatching {
+            mc.seekTo(clamped)
+            currentPosMs = clamped
+            playbackSnapshotPosMs = clamped
+            playbackSnapshotElapsedMs = SystemClock.elapsedRealtime()
+            playbackSpeed = mc.playbackParameters.speed.coerceIn(0.25f, 3f)
+            seekSequence++
+            persistPlaybackSnapshot()
+        }
     }
 
     fun skipBy(deltaMs: Long) {
@@ -1141,13 +1150,15 @@ class MusicPlayerController(
     }
 
     fun pauseForVideoPlayback() {
-        if (mediaController?.isPlaying == true) {
-            mediaController?.pause()
+        runCatching {
+            if (mediaController?.isPlaying == true) {
+                mediaController?.pause()
+            }
         }
     }
 
     fun release() {
-        stopAudioVisualizer()
+        runCatching { stopAudioVisualizer() }
         progressJob?.cancel()
         resolveJob?.cancel()
         radioJob?.cancel()
@@ -1155,7 +1166,7 @@ class MusicPlayerController(
         scope.coroutineContext[Job]?.cancel()
         MusicPlaybackService.onSkipNextRequested = null
         MusicPlaybackService.onSkipPreviousRequested = null
-        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture?.let { runCatching { MediaController.releaseFuture(it) } }
         controllerFuture = null
         mediaController = null
     }

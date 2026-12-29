@@ -562,13 +562,16 @@ class AppPreferences(context: Context) {
         return try {
             val arr = JSONArray(raw)
             val now = System.currentTimeMillis()
-            val maxAgeMs = 7L * 24L * 60L * 60L * 1000L
+            val maxAgeMs = 2L * 60L * 60L * 1000L
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 if (o.optString("key") != progressKey) continue
                 val url = o.optString("url").trim()
                 val capturedAt = o.optLong("capturedAtMs", 0L)
-                if (url.isBlank() || (capturedAt > 0L && now - capturedAt > maxAgeMs)) continue
+                if (url.isBlank() ||
+                    (capturedAt > 0L && now - capturedAt > maxAgeMs) ||
+                    com.ariful.euthopiar.player.PlayerPlaybackNetworking.isStreamUrlLikelyExpired(url, now)
+                ) continue
                 val headers = buildMap<String, String> {
                     o.optJSONObject("headers")?.let { hObj ->
                         val it = hObj.keys()
@@ -621,7 +624,7 @@ class AppPreferences(context: Context) {
         if (entry.key.isBlank() || entry.url.isBlank()) return
         try {
             val now = System.currentTimeMillis()
-            val maxAgeMs = 7L * 24L * 60L * 60L * 1000L
+            val maxAgeMs = 2L * 60L * 60L * 1000L
             val existingRaw = prefs.getString(profileKey("captured_providers_json"), null)
             val existingArr = if (!existingRaw.isNullOrBlank()) JSONArray(existingRaw) else JSONArray()
             val items = mutableListOf<JSONObject>()

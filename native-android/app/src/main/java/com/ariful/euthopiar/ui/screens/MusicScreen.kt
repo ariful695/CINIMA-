@@ -879,7 +879,7 @@ fun MusicScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(artistDiscography, key = { "art-alb-${it.id}" }) { alb ->
+                                        items(artistDiscography.distinctBy { it.id }, key = { "art-alb-${it.id}" }) { alb ->
                                             Column(
                                                 modifier = Modifier
                                                     .width(136.dp)
@@ -1201,7 +1201,7 @@ fun MusicScreen(
                             }
                             "artists" -> {
                                 val sortedArtists = if (librarySortMode == "title") artists.sortedBy { it.name.lowercase() } else artists
-                                items(sortedArtists, key = { "lib-art-${it.id}" }) { artist ->
+                                items(sortedArtists.distinctBy { it.id }, key = { "lib-art-${it.id}" }) { artist ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1252,7 +1252,7 @@ fun MusicScreen(
                                     }
                                     if (selectedPlaylist.tracks.isEmpty()) item(key = "emptyPlaylist") {
                                         Text("This playlist is empty. Add songs using the + option on any track.", color = MetrolistSubText, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-                                    } else items(selectedPlaylist.tracks, key = { "playlist-${selectedPlaylist.id}-${it.id}" }) { track ->
+                                    } else items(selectedPlaylist.tracks.distinctBy { it.id }, key = { "playlist-${selectedPlaylist.id}-${it.id}" }) { track ->
                                         MusicTrackRow(
                                             track = track, isCurrent = controller.currentTrack?.id == track.id,
                                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
@@ -1268,7 +1268,7 @@ fun MusicScreen(
                                         Text("Create your first playlist using the + button above.", color = MetrolistSubText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                                     }
                                 } else {
-                                    items(playlists, key = { "saved-playlist-${it.id}" }) { playlist ->
+                                    items(playlists.distinctBy { it.id }, key = { "saved-playlist-${it.id}" }) { playlist ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
                                                 .clip(RoundedCornerShape(12.dp))
@@ -1296,7 +1296,7 @@ fun MusicScreen(
                                     item(key = "libAllPlaylistsTitle") {
                                         Text("Playlists", color = Color.White, fontSize = 19.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
                                     }
-                                    items(playlists.take(4), key = { "lib-all-pl-${it.id}" }) { playlist ->
+                                    items(playlists.distinctBy { it.id }.take(4), key = { "lib-all-pl-${it.id}" }) { playlist ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                                                 .clip(RoundedCornerShape(12.dp))
@@ -1321,7 +1321,7 @@ fun MusicScreen(
                                     item(key = "libAllLikedTitle") {
                                         Text("Saved Songs", color = Color.White, fontSize = 19.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
                                     }
-                                    items(likedTracks.take(8), key = { "lib-all-liked-${it.id}" }) { track ->
+                                    items(likedTracks.distinctBy { it.id }.take(8), key = { "lib-all-liked-${it.id}" }) { track ->
                                         MusicTrackRow(
                                             track = track, isCurrent = controller.currentTrack?.id == track.id,
                                             isPlaying = controller.currentTrack?.id == track.id && controller.isPlaying,
@@ -1616,7 +1616,7 @@ fun MusicScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(recentlyPlayedList, key = { "kl-${it.id}" }) { track ->
+                                        items(recentlyPlayedList.distinctBy { it.id }, key = { "kl-${it.id}" }) { track ->
                                             val isCur = controller.currentTrack?.id == track.id
                                             Column(
                                                 modifier = Modifier
@@ -1689,7 +1689,7 @@ fun MusicScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(personalMix.take(12), key = { "mfy-${it.id}" }) { track ->
+                                        items(personalMix.distinctBy { it.id }.take(12), key = { "mfy-${it.id}" }) { track ->
                                             Column(
                                                 modifier = Modifier
                                                     .width(136.dp)
@@ -1750,7 +1750,7 @@ fun MusicScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(albums, key = { "home-alb-${it.id}" }) { album ->
+                                        items(albums.distinctBy { it.id }, key = { "home-alb-${it.id}" }) { album ->
                                             val albumTap = rememberSpringTapModifier(onClick = { openAlbumDetail(album) }, scaleDown = 0.96f)
                                             Column(
                                                 modifier = Modifier
@@ -1799,7 +1799,7 @@ fun MusicScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        items(artists, key = { it.id }) { artist ->
+                                        items(artists.distinctBy { it.id }, key = { it.id }) { artist ->
                                             val artistTap = rememberSpringTapModifier(onClick = { openArtistDetail(artist) }, scaleDown = 0.94f)
                                             Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1876,7 +1876,7 @@ fun MusicScreen(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            items(flixDiscover.playlists, key = { "pl-${it.id}" }) { pl ->
+                                            items(flixDiscover.playlists.distinctBy { it.id }, key = { "pl-${it.id}" }) { pl ->
                                                 Column(
                                                     modifier = Modifier
                                                         .width(142.dp)
@@ -1947,7 +1947,7 @@ fun MusicScreen(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
                                 )
                             }
-                            items(songs, key = { it.id }) { track ->
+                            items(songs.distinctBy { it.id }, key = { it.id }) { track ->
                                 MusicTrackRow(
                                     track = track,
                                     isCurrent = controller.currentTrack?.id == track.id,
@@ -2099,7 +2099,7 @@ fun MusicScreen(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(displayQueue, key = { "q-${it.id}" }) { t ->
+                        items(displayQueue.distinctBy { it.id }, key = { "q-${it.id}" }) { t ->
                             val active = controller.currentTrack?.id == t.id
                             Row(
                                 modifier = Modifier
@@ -3237,7 +3237,7 @@ fun MusicNowPlayingSheet(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         contentPadding = PaddingValues(bottom = 12.dp)
                                     ) {
-                                        items(modalQueue, key = { "ml-q-${it.id}" }) { t ->
+                                        items(modalQueue.distinctBy { it.id }, key = { "ml-q-${it.id}" }) { t ->
                                             val active = controller.currentTrack?.id == t.id
                                             Row(
                                                 modifier = Modifier
@@ -3703,9 +3703,10 @@ fun MusicNowPlayingSheet(
                                         }
                                     }
 
-                                    if (!controller.errorMessage.isNullOrBlank()) {
+                                    val errText = controller.errorMessage
+                                    if (!errText.isNullOrBlank()) {
                                         Text(
-                                            text = controller.errorMessage!!,
+                                            text = errText,
                                             color = Color(0xFFFCA5A5),
                                             fontSize = 12.sp,
                                             modifier = Modifier.padding(top = 8.dp)

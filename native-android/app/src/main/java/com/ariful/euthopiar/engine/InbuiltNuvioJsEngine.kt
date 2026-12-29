@@ -103,7 +103,7 @@ class InbuiltNuvioJsEngine(
     // Dedicated single-thread VM lease pool so each QuickJS runtime is created, evaluated, and closed
     // strictly on the SAME OS thread (QuickJS C JSRuntime crashes with SIGSEGV if touched across pool threads).
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = 14
+    private val vmPoolSize = 6
     private val vmPool = Channel<ExecutorCoroutineDispatcher>(vmPoolSize).apply {
         repeat(vmPoolSize) {
             trySend(newSingleVmDispatcher())
@@ -119,8 +119,7 @@ class InbuiltNuvioJsEngine(
         }.asCoroutineDispatcher()
 
     private suspend fun borrowVmDispatcher(): Pair<ExecutorCoroutineDispatcher, Boolean> {
-        val pooled = vmPool.tryReceive().getOrNull()
-        return if (pooled != null) pooled to true else newSingleVmDispatcher() to false
+        return vmPool.receive() to true
     }
 
     private fun returnVmDispatcher(dispatcher: ExecutorCoroutineDispatcher, pooled: Boolean) {
@@ -134,10 +133,10 @@ class InbuiltNuvioJsEngine(
     }
 
     // Separate script-fetching concurrency from JS VM execution permits so downloading .js files never stalls VMs
-    private val scriptFetchGate = Semaphore(24)
-    private val fastRunGate = Semaphore(14)
-    private val deepRunGate = Semaphore(8)
-    private val globalManifestGate = Semaphore(14)
+    private val scriptFetchGate = Semaphore(18)
+    private val fastRunGate = Semaphore(6)
+    private val deepRunGate = Semaphore(4)
+    private val globalManifestGate = Semaphore(12)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -595,16 +594,16 @@ class InbuiltNuvioJsEngine(
 
                     // Host Jsoup HTML bridge for cheerio.load(html)
                     quickJs.function("__native_html_parse") { args ->
-                        if (isDisposed.get() || docs.size >= 48) return@function "0"
+                        if (isDisposed.get() || docs.size >= 36) return@function "0"
                         runCatching {
-                            val html = args.getOrNull(0)?.toString().orEmpty().take(2_500_000)
+                            val html = args.getOrNull(0)?.toString().orEmpty().take(1_200_000)
                             val docId = nextId.getAndIncrement()
                             docs[docId] = Jsoup.parse(html)
                             docId.toString()
                         }.getOrDefault("0")
                     }
                     quickJs.function("__native_html_select") { args ->
-                        if (isDisposed.get() || elementsMap.size >= 12_000) return@function "[]"
+                        if (isDisposed.get() || elementsMap.size >= 8_000) return@function "[]"
                         val scopeId = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                         val selector = args.getOrNull(1)?.toString().orEmpty()
                         val isDoc = args.getOrNull(2)?.toString() == "1"
@@ -620,7 +619,7 @@ class InbuiltNuvioJsEngine(
                         }
                         val ids = JSONArray()
                         for (el in found) {
-                            if (elementsMap.size >= 12_000) break
+                            if (elementsMap.size >= 8_000) break
                             val eid = nextId.getAndIncrement()
                             elementsMap[eid] = listOf(el)
                             ids.put(eid)
@@ -659,7 +658,7 @@ class InbuiltNuvioJsEngine(
                 if (elementsMap[id]?.firstOrNull()?.hasClass(cls) == true) "1" else "0"
             }
             quickJs.function("__native_html_parent") { args ->
-                if (isDisposed.get()) return@function "[]"
+                if (isDisposed.get() || elementsMap.size >= 8_000) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val p = elementsMap[id]?.firstOrNull()?.parent() ?: return@function "[]"
                 val pid = nextId.getAndIncrement()
@@ -667,10 +666,12 @@ class InbuiltNuvioJsEngine(
                 JSONArray().put(pid).toString()
             }
             quickJs.function("__native_html_children") { args ->
-                if (isDisposed.get()) return@function "[]"
+                if (isDisposed.get() || elementsMap.size >= 8_000) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val out = JSONArray()
-                elementsMap[id]?.firstOrNull()?.children()?.forEach { ch ->
+                val children = elementsMap[id]?.firstOrNull()?.children() ?: return@function "[]"
+                for (ch in children) {
+                    if (elementsMap.size >= 8_000) break
                     val cid = nextId.getAndIncrement()
                     elementsMap[cid] = listOf(ch)
                     out.put(cid)

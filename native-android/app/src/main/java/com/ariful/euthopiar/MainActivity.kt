@@ -94,6 +94,7 @@ import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.player.PlayerLaunchPayloadCache
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.DownloadQualityCandidate
 import com.ariful.euthopiar.ui.components.DownloadQualityPickerOverlay
@@ -280,7 +281,9 @@ class MainActivity : ComponentActivity() {
         if (::updateManager.isInitialized) {
             updateManager.release()
         }
-        musicController.release()
+        if (::musicController.isInitialized) {
+            musicController.release()
+        }
     }
 }
 
@@ -781,24 +784,28 @@ private fun AvoPlayNativeApp(
         val title = if (item.mediaType == MediaType.TV && item.seasonNumber != null && item.episodeNumber != null) {
             "${item.title} · S${item.seasonNumber} E${item.episodeNumber}"
         } else item.title
-        context.startActivity(Intent(context, NativePlayerActivity::class.java).apply {
-            putExtra("EXTRA_URL", uri.toString())
-            putExtra("EXTRA_FORMAT", "progressive")
-            putExtra("EXTRA_TITLE", title)
-            putExtra("EXTRA_IS_LIVE", false)
-            putExtra("EXTRA_IS_OFFLINE", true)
-            putExtra("EXTRA_SKIP_BG_DISCOVERY", true)
-            putExtra("EXTRA_RESPECT_USER_SELECTION", true)
-            putExtra("EXTRA_PROVIDER_NAME", "Offline Download")
-            putExtra("EXTRA_MEDIA_ID", item.mediaId)
-            putExtra("EXTRA_MEDIA_TYPE", item.mediaType.value)
-            putExtra("EXTRA_MEDIA_TITLE", item.title)
-            putExtra("EXTRA_POSTER_PATH", item.posterPath)
-            putExtra("EXTRA_BACKDROP_PATH", item.backdropPath)
-            putExtra("EXTRA_SEASON_NUM", item.seasonNumber ?: 0)
-            putExtra("EXTRA_EPISODE_NUM", item.episodeNumber ?: 0)
-            putExtra("EXTRA_EPISODE_TITLE", item.episodeTitle)
-        })
+        try {
+            context.startActivity(Intent(context, NativePlayerActivity::class.java).apply {
+                putExtra("EXTRA_URL", uri.toString())
+                putExtra("EXTRA_FORMAT", "progressive")
+                putExtra("EXTRA_TITLE", title)
+                putExtra("EXTRA_IS_LIVE", false)
+                putExtra("EXTRA_IS_OFFLINE", true)
+                putExtra("EXTRA_SKIP_BG_DISCOVERY", true)
+                putExtra("EXTRA_RESPECT_USER_SELECTION", true)
+                putExtra("EXTRA_PROVIDER_NAME", "Offline Download")
+                putExtra("EXTRA_MEDIA_ID", item.mediaId)
+                putExtra("EXTRA_MEDIA_TYPE", item.mediaType.value)
+                putExtra("EXTRA_MEDIA_TITLE", item.title)
+                putExtra("EXTRA_POSTER_PATH", item.posterPath)
+                putExtra("EXTRA_BACKDROP_PATH", item.backdropPath)
+                putExtra("EXTRA_SEASON_NUM", item.seasonNumber ?: 0)
+                putExtra("EXTRA_EPISODE_NUM", item.episodeNumber ?: 0)
+                putExtra("EXTRA_EPISODE_TITLE", item.episodeTitle)
+            })
+        } catch (_: Exception) {
+            Toast.makeText(context, "Unable to open offline video player.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun removeDownloadedVideo(item: DownloadedVideo) {
@@ -930,22 +937,30 @@ private fun AvoPlayNativeApp(
             val langTag = src.audioLanguage.takeIf { it.isNotBlank() && !it.equals("Original", true) }
             listOfNotNull("${src.providerName} (${src.quality})", langTag).joinToString(" · ")
         }
+        val primaryHeadersBundle = if (selected.headers.isNotEmpty()) {
+            Bundle().apply { selected.headers.forEach { (k, v) -> putString(k, v) } }
+        } else null
+        val payloadId = PlayerLaunchPayloadCache.put(
+            PlayerLaunchPayloadCache.Payload(
+                fallbackUrls = fallbacks,
+                fallbackFormats = ArrayList(fallbackSources.map { it.format }),
+                fallbackProviderNames = ArrayList(fallbackSources.map(formatLabelWithLang)),
+                fallbackServerLanguages = ArrayList(fallbackSources.map { it.audioLanguage }),
+                fallbackHeaderBundles = fallbackHeaderBundles,
+                primaryHeaders = primaryHeadersBundle,
+                subtitleUrls = subUrls,
+                subtitleLabels = subLabels,
+                subtitleLangs = subLangs
+            )
+        )
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra(PlayerLaunchPayloadCache.EXTRA_PAYLOAD_ID, payloadId)
             putExtra("EXTRA_URL", selected.url)
             putExtra("EXTRA_FORMAT", selected.format)
             putExtra("EXTRA_PROVIDER_NAME", formatLabelWithLang(selected))
             putExtra("EXTRA_PRIMARY_SERVER_LANGUAGE", selected.audioLanguage)
             putExtra("EXTRA_RESPECT_USER_SELECTION", true)
             putExtra("EXTRA_SKIP_BG_DISCOVERY", fallbackSources.size >= 4)
-            putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", ArrayList(fallbackSources.map { it.format }))
-            putStringArrayListExtra(
-                "EXTRA_FALLBACK_PROVIDER_NAMES",
-                ArrayList(fallbackSources.map(formatLabelWithLang))
-            )
-            putStringArrayListExtra(
-                "EXTRA_FALLBACK_SERVER_LANGUAGES",
-                ArrayList(fallbackSources.map { it.audioLanguage })
-            )
             putExtra("EXTRA_TITLE", title)
             putExtra("EXTRA_IS_LIVE", false)
             putExtra("EXTRA_START_POS_MS", target.effectiveInitialTimeMs)
@@ -953,11 +968,6 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_RELEASE_DATE", target.item.releaseDate)
             putExtra("EXTRA_ORIGINAL_LANGUAGE", target.item.originalLanguage)
             putIntegerArrayListExtra("EXTRA_GENRE_IDS", ArrayList(target.item.genreIds))
-            putStringArrayListExtra("EXTRA_FALLBACK_URLS", fallbacks)
-            putParcelableArrayListExtra("EXTRA_FALLBACK_HEADER_BUNDLES", fallbackHeaderBundles)
-            putStringArrayListExtra("EXTRA_SUBTITLE_URLS", subUrls)
-            putStringArrayListExtra("EXTRA_SUBTITLE_LABELS", subLabels)
-            putStringArrayListExtra("EXTRA_SUBTITLE_LANGS", subLangs)
             putExtra("EXTRA_MEDIA_ID", target.item.id)
             putExtra("EXTRA_MEDIA_TYPE", target.item.mediaType.value)
             putExtra("EXTRA_MEDIA_TITLE", target.item.title)
@@ -967,11 +977,6 @@ private fun AvoPlayNativeApp(
             putExtra("EXTRA_EPISODE_NUM", target.episodeNumber ?: 0)
             putExtra("EXTRA_EPISODE_TITLE", target.episodeTitle)
             putExtra("EXTRA_PREFERRED_QUALITY", preferredQuality)
-            if (selected.headers.isNotEmpty()) {
-                val bundle = Bundle()
-                selected.headers.forEach { (k, v) -> bundle.putString(k, v) }
-                putExtra("EXTRA_HEADERS", bundle)
-            }
         }
         try {
             context.startActivity(intent)
@@ -1070,12 +1075,15 @@ private fun AvoPlayNativeApp(
         } else {
             "movie:${target.item.id}"
         }
+        triggerAutoplayPrefetch(repository, target, preferredQuality)
         val captured = prefs.getCapturedProvider(progressKey)
-        if (captured != null && captured.url.startsWith("http", ignoreCase = true)) {
+        if (captured != null &&
+            captured.url.startsWith("http", ignoreCase = true) &&
+            !com.ariful.euthopiar.player.PlayerPlaybackNetworking.isStreamUrlLikelyExpired(captured.url)
+        ) {
             launchCapturedProviderPlayer(target, captured)
             return
         }
-        triggerAutoplayPrefetch(repository, target, preferredQuality)
         launchDeferredStreamPlayer(target)
     }
 
@@ -1164,7 +1172,33 @@ private fun AvoPlayNativeApp(
         }
 
         val liveDisplayTitle = eventItem?.title?.takeIf { it.isNotBlank() } ?: channel.name
+        val primaryLiveHeaders = if (channel.headers.isNotEmpty()) {
+            Bundle().apply {
+                channel.headers.forEach { (k, v) ->
+                    if (!k.equals("X-Source-Label", true) &&
+                        !k.equals("X-Feed-Language", true) &&
+                        !k.equals("X-Server-Name", true)
+                    ) {
+                        val sk = sanitizeHeaderText(k)
+                        val sv = sanitizeHeaderText(v)
+                        if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) putString(sk, sv)
+                    }
+                }
+            }.takeIf { !it.isEmpty }
+        } else null
+        val livePayloadId = PlayerLaunchPayloadCache.put(
+            PlayerLaunchPayloadCache.Payload(
+                fallbackUrls = cleanFallbackUrls,
+                fallbackFormats = fallbackFormats,
+                fallbackProviderNames = fallbackNames,
+                fallbackServerLanguages = fallbackLanguages,
+                fallbackHeaderBundles = fallbackHeaderBundles,
+                fallbackDrmJsons = fallbackDrmJsons,
+                primaryHeaders = primaryLiveHeaders
+            )
+        )
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
+            putExtra(PlayerLaunchPayloadCache.EXTRA_PAYLOAD_ID, livePayloadId)
             putExtra("EXTRA_URL", primaryUrl)
             putExtra("EXTRA_FORMAT", channel.format)
             putExtra("EXTRA_TITLE", liveDisplayTitle)
@@ -1188,26 +1222,6 @@ private fun AvoPlayNativeApp(
                 putExtra("EXTRA_LIVE_IMAGE_URL", channel.logo.orEmpty())
                 putExtra("EXTRA_LIVE_LEAGUE", channel.group.ifBlank { channel.playlistName })
                 putExtra("EXTRA_LIVE_CATEGORY", channel.group)
-            }
-            putStringArrayListExtra("EXTRA_FALLBACK_URLS", cleanFallbackUrls)
-            putStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES", fallbackNames)
-            putStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES", fallbackLanguages)
-            putParcelableArrayListExtra("EXTRA_FALLBACK_HEADER_BUNDLES", fallbackHeaderBundles)
-            putStringArrayListExtra("EXTRA_FALLBACK_FORMATS", fallbackFormats)
-            putStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS", fallbackDrmJsons)
-            if (channel.headers.isNotEmpty()) {
-                val bundle = Bundle()
-                channel.headers.forEach { (k, v) ->
-                    if (!k.equals("X-Source-Label", true) &&
-                        !k.equals("X-Feed-Language", true) &&
-                        !k.equals("X-Server-Name", true)
-                    ) {
-                        val sk = sanitizeHeaderText(k)
-                        val sv = sanitizeHeaderText(v)
-                        if (sk.isNotBlank() && sv.isNotBlank() && sv.length <= 2048) bundle.putString(sk, sv)
-                    }
-                }
-                if (!bundle.isEmpty) putExtra("EXTRA_HEADERS", bundle)
             }
             channel.drm?.let { d ->
                 putExtra("EXTRA_DRM_TYPE", d.type)

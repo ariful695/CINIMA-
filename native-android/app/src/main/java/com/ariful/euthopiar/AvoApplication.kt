@@ -18,9 +18,13 @@ import okhttp3.OkHttpClient
 import okhttp3.brotli.BrotliInterceptor
 import org.conscrypt.Conscrypt
 import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.security.Security
+import java.util.Date
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Custom Application entry point:
@@ -37,6 +41,8 @@ class AvoApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
 
+        installSafeCrashHandler()
+
         // Install Conscrypt BoringSSL at priority 1 for fast TLS 1.3 session resumption across Android versions
         runCatching {
             Security.insertProviderAt(Conscrypt.newProvider(), 1)
@@ -44,15 +50,19 @@ class AvoApplication : Application(), ImageLoaderFactory {
 
         val appCtx = applicationContext
         val prefs = AppPreferences(appCtx)
-        PlayerPlaybackNetworking.configureDohProvider(
-            prefs.getSettingString("doh_provider", "CLOUDFLARE")
-        )
-        StreamingPlaybackCacheManager.runMaintenanceCleanup(
-            context = appCtx,
-            autoCleanup = prefs.getSettingBoolean("auto_cache_cleanup", true),
-            retentionDays = prefs.getSettingInt("cache_retention_days", 7),
-            maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 1024)
-        )
+        runCatching {
+            PlayerPlaybackNetworking.configureDohProvider(
+                prefs.getSettingString("doh_provider", "CLOUDFLARE")
+            )
+        }
+        runCatching {
+            StreamingPlaybackCacheManager.runMaintenanceCleanup(
+                context = appCtx,
+                autoCleanup = prefs.getSettingBoolean("auto_cache_cleanup", true),
+                retentionDays = prefs.getSettingInt("cache_retention_days", 7),
+                maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 1024)
+            )
+        }
 
         startupExecutor.execute {
             runCatching {
@@ -84,7 +94,7 @@ class AvoApplication : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(applicationContext)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.18)
                     .strongReferencesEnabled(true)
                     .build()
             }
@@ -122,10 +132,31 @@ class AvoApplication : Application(), ImageLoaderFactory {
             .build()
     }
 
+    private fun installSafeCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            // Known Android framework OEM bug where slow native GC finalizers kill healthy apps
+            if (thread.name == "FinalizerWatchdogDaemon" && throwable is TimeoutException) {
+                return@setDefaultUncaughtExceptionHandler
+            }
+            runCatching {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val report = "Time: ${Date()}\nThread: ${thread.name}\n$sw"
+                File(filesDir, "last_crash.txt").writeText(report.take(32_000))
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             runCatching { Coil.imageLoader(applicationContext).memoryCache?.trimMemory(level) }
+        }
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            runCatching { Coil.imageLoader(applicationContext).memoryCache?.clear() }
         }
     }
 

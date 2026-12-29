@@ -178,7 +178,9 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                                 }
                             }
                             if (!response.isSuccessful && response.code != 206) {
-                                val definitivelyDead = response.code in listOf(404, 410, 451)
+                                val errCt = response.header("Content-Type").orEmpty().lowercase()
+                                val definitivelyDead = response.code in listOf(404, 410, 451) ||
+                                    (response.code == 403 && (PlayerPlaybackNetworking.isPreSignedStorageUrl(response.request.url) || errCt.contains("xml") || errCt.contains("html") || errCt.contains("json")))
                                 return@withContext source.copy(
                                     pingMs = headerTimeMs,
                                     connectMs = connectMs,
@@ -204,15 +206,9 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                                             .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                                         val isHls = headStr.startsWith("#EXTM3U", ignoreCase = true)
                                         val isDash = headStr.contains("<MPD", ignoreCase = true)
+                                        isHtmlOrJson = !isHls && !isDash && isNonPlayableErrorPayload(ct, headStr)
                                         if (isHls) detectedFormat = "hls"
                                         else if (isDash) detectedFormat = "dash"
-                                        isHtmlOrJson = !isHls && !isDash && (
-                                            ct.contains("text/html") ||
-                                                ct.contains("application/json") ||
-                                                headStr.startsWith("<!doctype", ignoreCase = true) ||
-                                                headStr.startsWith("<html", ignoreCase = true) ||
-                                                headStr.startsWith("{\"error\"", ignoreCase = true)
-                                            )
                                         if (isHtmlOrJson) break
                                     }
                                     bytesRead += count
@@ -236,6 +232,24 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
             }
         }
     }.awaitAll()
+}
+
+private fun isNonPlayableErrorPayload(contentType: String, headStr: String): Boolean {
+    val ct = contentType.lowercase()
+    val headLow = headStr.trimStart('\uFEFF', ' ', '\t', '\r', '\n').lowercase()
+    if (headLow.startsWith("#extm3u") || headLow.contains("<mpd")) return false
+    return ct.contains("text/html") ||
+        ct.contains("application/json") ||
+        ct.contains("application/xml") ||
+        ct.contains("text/xml") ||
+        headLow.startsWith("<!doctype") ||
+        headLow.startsWith("<html") ||
+        headLow.startsWith("<?xml") ||
+        headLow.startsWith("<error") ||
+        headLow.startsWith("{\"error\"") ||
+        headLow.contains("<code>expiredrequest") ||
+        headLow.contains("access denied") ||
+        headLow.contains("please generate link again")
 }
 
 private fun isPlavioHdSource(source: StreamSource): Boolean {
@@ -499,7 +513,7 @@ private data class CachedAutoplayEntry(
 private val autoplayCache = ConcurrentHashMap<String, CachedAutoplayEntry>()
 private val autoplayInFlight = ConcurrentHashMap<String, CompletableDeferred<AutoplayStreamSelection?>>()
 private val autoplayPrefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-private const val AUTOPLAY_CACHE_TTL_MS = 30 * 60 * 1000L
+private const val AUTOPLAY_CACHE_TTL_MS = 4 * 60 * 1000L
 
 private fun autoplayCacheKey(target: ServerPickerTarget, preferredQuality: String): String =
     "${target.item.mediaType.value}:${target.item.id}:s${target.seasonNumber ?: 0}:e${target.episodeNumber ?: 0}:$preferredQuality"
@@ -541,7 +555,9 @@ fun triggerAutoplayPrefetch(
     val now = System.currentTimeMillis()
     autoplayCache[key]?.let { existing ->
         val ttl = AUTOPLAY_CACHE_TTL_MS
-        if (now - existing.cachedAtMs < ttl) {
+        if (now - existing.cachedAtMs < ttl &&
+            !PlayerPlaybackNetworking.isStreamUrlLikelyExpired(existing.selection.selected.url, now)
+        ) {
             prewarmSelectionStreams(existing.selection)
             return
         }
@@ -585,7 +601,9 @@ suspend fun resolveBestAutoplayStream(
     val now = System.currentTimeMillis()
     autoplayCache[key]?.let { cached ->
         val ttl = AUTOPLAY_CACHE_TTL_MS
-        if (now - cached.cachedAtMs < ttl) {
+        if (now - cached.cachedAtMs < ttl &&
+            !PlayerPlaybackNetworking.isStreamUrlLikelyExpired(cached.selection.selected.url, now)
+        ) {
             prewarmSelectionStreams(cached.selection)
             return cached.selection
         }
@@ -690,13 +708,9 @@ private suspend fun probeTopAutoplayCandidates(
                         !isDashManifest &&
                         totalSizeBytes != null &&
                         totalSizeBytes in 1L until minMovieProbeBytes
-                    val isHtmlOrJson = !isHlsManifest && !isDashManifest && (
-                        ct.contains("text/html") ||
-                            ct.contains("application/json") ||
-                            head.startsWith("<!doctype", ignoreCase = true) ||
-                            head.startsWith("<html", ignoreCase = true) ||
-                            head.startsWith("{\"error\"", ignoreCase = true)
-                        )
+                    val isHtmlOrJson = !isHlsManifest && !isDashManifest && isNonPlayableErrorPayload(ct, head)
+                    val isExpiredPreSigned = res.code == 403 &&
+                        (isHtmlOrJson || PlayerPlaybackNetworking.isPreSignedStorageUrl(res.request.url))
                     val resolvedFormat = when {
                         isHlsManifest -> "hls"
                         isDashManifest -> "dash"
@@ -713,6 +727,8 @@ private suspend fun probeTopAutoplayCandidates(
                                 responseMs = elapsedMs,
                                 isReachable = true
                             )
+                        isExpiredPreSigned ->
+                            src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = false)
                         res.code in listOf(401, 403, 429) && !isHtmlOrJson ->
                             src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = null)
                         res.code in listOf(401, 403, 405, 416, 501) && isHtmlOrJson ->
@@ -745,14 +761,14 @@ private suspend fun probeTopAutoplayCandidates(
                 firstWinner.complete(Unit)
             } else if (updated.isReachable == true && firstReachableGraceStarted.compareAndSet(false, true)) {
                 launch {
-                    kotlinx.coroutines.delay(120L)
+                    kotlinx.coroutines.delay(140L)
                     firstWinner.complete(Unit)
                 }
             }
         }
     }
 
-    withTimeoutOrNull(1_600L) {
+    withTimeoutOrNull(2_300L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -795,7 +811,8 @@ private suspend fun resolveBestAutoplayStreamUncached(
             !isP2pSource(src) &&
             src.isDirectPlayable &&
             src.url.startsWith("http", ignoreCase = true) &&
-            !src.url.startsWith("stremio-lazy://", ignoreCase = true)
+            !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
+            !PlayerPlaybackNetworking.isStreamUrlLikelyExpired(src.url)
 
     // Collect emissions and probe EVERY newly arrived batch concurrently — never blocking batch #2 behind batch #1!
     val resolverJob = launch {
@@ -883,9 +900,10 @@ private suspend fun resolveBestAutoplayStreamUncached(
             }
             val watcherC = launch {
                 firstDirectSeen.await()
-                // Give parallel direct probes up to 500ms to return a verified 200/206 winner;
-                // otherwise launch playback immediately with the top ranked direct stream instead of stalling.
-                kotlinx.coroutines.delay(500L)
+                // Give parallel direct probes up to 1.8s so TLS + Range verification actually completes
+                // and picks a verified 200/206 winner instead of launching an untested dead/403 URL.
+                // Any fast reachable server still wins immediately via winnerSignal.
+                kotlinx.coroutines.delay(1_800L)
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
                 }

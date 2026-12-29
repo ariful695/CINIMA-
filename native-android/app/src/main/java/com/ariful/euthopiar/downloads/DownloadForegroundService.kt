@@ -56,7 +56,12 @@ class DownloadForegroundService : Service() {
         super.onCreate()
         createChannel()
         acquireLocks()
-        promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0))
+        val promoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0))
+        if (!promoted) {
+            releaseLocks()
+            runCatching { stopSelf() }
+            return
+        }
         observeEngine()
     }
 
@@ -77,8 +82,8 @@ class DownloadForegroundService : Service() {
                 val running = list.filter { it.state.isRunning }
                 if (running.isEmpty()) {
                     releaseLocks()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    runCatching { stopSelf() }
                     return@collectLatest
                 }
                 val now = System.currentTimeMillis()
@@ -92,8 +97,10 @@ class DownloadForegroundService : Service() {
                 val pct = if (!indeterminate) ((doneBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
                 val title = if (running.size == 1) running.first().title
                 else "Downloading ${running.size} items in app vault"
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NOTIF_ID, buildNotification(title, pct, indeterminate, totalSpeed, running.size))
+                runCatching {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(NOTIF_ID, buildNotification(title, pct, indeterminate, totalSpeed, running.size))
+                }
             }
         }
     }
@@ -142,26 +149,47 @@ class DownloadForegroundService : Service() {
             .build()
     }
 
-    private fun promoteForeground(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID, notification)
+    private fun promoteForeground(notification: Notification): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            true
+        } catch (_: Throwable) {
+            false
         }
+    }
+
+    override fun onTimeout(startId: Int) {
+        handleForegroundTimeout(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        handleForegroundTimeout(startId)
+    }
+
+    private fun handleForegroundTimeout(startId: Int) {
+        releaseLocks()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf(startId) }
     }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "App Vault Downloads",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "High-speed offline downloads stored privately inside AVOPLAY"
-                setShowBadge(false)
+            runCatching {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    "App Vault Downloads",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "High-speed offline downloads stored privately inside AVOPLAY"
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(ch)
             }
-            nm.createNotificationChannel(ch)
         }
     }
 

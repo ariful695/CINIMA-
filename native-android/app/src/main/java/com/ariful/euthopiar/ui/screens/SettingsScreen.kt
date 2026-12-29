@@ -1956,9 +1956,10 @@ fun SettingsScreen(
                                     contentAlignment = Alignment.Center
                                 ) { Text("Test", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                             }
-                            if (!healthStatus.isNullOrBlank()) {
-                                val statusColor = if (healthStatus!!.startsWith("Unreachable")) Color(0xFFFF5E6A) else AvoColors.Emerald
-                                Text(healthStatus!!, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            val statusText = healthStatus
+                            if (!statusText.isNullOrBlank()) {
+                                val statusColor = if (statusText.startsWith("Unreachable")) Color(0xFFFF5E6A) else AvoColors.Emerald
+                                Text(statusText, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
 
@@ -2095,10 +2096,11 @@ fun SettingsScreen(
                                     ) {
                                         Text("Verify $debridProvider Key", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    if (!debridTestResult.isNullOrBlank()) {
+                                    val debridResultText = debridTestResult
+                                    if (!debridResultText.isNullOrBlank()) {
                                         Text(
-                                            debridTestResult!!,
-                                            color = if (debridTestResult!!.startsWith("Connected")) AvoColors.Emerald else Color(0xFFFCA5A5),
+                                            debridResultText,
+                                            color = if (debridResultText.startsWith("Connected")) AvoColors.Emerald else Color(0xFFFCA5A5),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium
                                         )
@@ -2441,7 +2443,7 @@ fun SettingsScreen(
                                 item(key = "customGroupLabel") {
                                     Text("Custom Installed Providers (${filteredCustom.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
-                                items(filteredCustom, key = { it.id }) { p ->
+                                items(filteredCustom.distinctBy { it.id }, key = { it.id }) { p ->
                                     val expandable = p.kind == ProviderKind.NUVIO || p.kind == ProviderKind.CLOUDSTREAM
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         ProviderCard(
@@ -2471,7 +2473,7 @@ fun SettingsScreen(
                                     val nuvioScrapersTotal = filteredNuvio.sumOf { maxOf(1, it.pluginCount) }
                                     Text("Nuvio Scraper Repositories (${filteredNuvio.size} repos · $nuvioScrapersTotal scrapers)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
-                                items(filteredNuvio, key = { it.id }) { p ->
+                                items(filteredNuvio.distinctBy { it.id }, key = { it.id }) { p ->
                                     ProviderCard(
                                         provider = p,
                                         enabled = !disabledProviderIds.contains(p.id),
@@ -2489,7 +2491,7 @@ fun SettingsScreen(
                                     val csPluginsTotal = filteredCloudStream.sumOf { maxOf(1, it.pluginCount) }
                                     Text("CloudStream Hindi, Bengali & Anime Repos (${filteredCloudStream.size} repos · $csPluginsTotal plugins)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
-                                items(filteredCloudStream, key = { it.id }) { p ->
+                                items(filteredCloudStream.distinctBy { it.id }, key = { it.id }) { p ->
                                     ProviderCard(
                                         provider = p,
                                         enabled = !disabledProviderIds.contains(p.id),
@@ -2506,7 +2508,7 @@ fun SettingsScreen(
                                 item(key = "stGroupLabel") {
                                     Text("Stremio, Direct, Anime & Live Addons (${filteredStremio.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
-                                items(filteredStremio, key = { it.id }) { p ->
+                                items(filteredStremio.distinctBy { it.id }, key = { it.id }) { p ->
                                     ProviderCard(
                                         provider = p,
                                         enabled = !disabledProviderIds.contains(p.id),
@@ -2533,7 +2535,7 @@ fun SettingsScreen(
                             }
                         } else {
                             LazyRow(contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(watchlist, key = { "wl-${it.mediaType.value}-${it.id}" }) { item ->
+                                items(watchlist.distinctBy { "${it.mediaType.value}-${it.id}" }, key = { "wl-${it.mediaType.value}-${it.id}" }) { item ->
                                     PosterMediaCard(item = item, isInWatchlist = true, onCardClick = { onOpenDetails(item) }, onQuickPlay = { onQuickPlay(item) }, onToggleWatchlist = { onToggleWatchlist(item) })
                                 }
                             }
@@ -2559,7 +2561,7 @@ fun SettingsScreen(
                                 }
                             }
                             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(continueWatching, key = { it.key }) { progress ->
+                                items(continueWatching.distinctBy { it.key }, key = { it.key }) { progress ->
                                     LandscapeContinueCard(progress = progress, onResume = { onResumeProgress(progress) }, onRemove = { onRemoveProgress(progress.key) })
                                 }
                             }

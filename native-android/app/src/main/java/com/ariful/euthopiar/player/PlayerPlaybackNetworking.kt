@@ -720,17 +720,17 @@ object PlayerPlaybackNetworking {
         playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(16, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
-    // Dedicated HTTP/1.1 fallback client used ONLY when a live stream hits transient HTTP/2 errors
+    // Dedicated HTTP/1.1 fallback client used when Live or VOD streams hit transient HTTP/2 errors
     val liveHttp1Client: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
+            .readTimeout(14, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
@@ -744,6 +744,42 @@ object PlayerPlaybackNetworking {
             .readTimeout(2_400, TimeUnit.MILLISECONDS)
             .callTimeout(3_000, TimeUnit.MILLISECONDS)
             .build()
+    }
+
+    fun isStreamUrlLikelyExpired(rawUrl: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val clean = rawUrl.trim().substringBefore('|').substringBefore('#')
+        if (!clean.startsWith("http", ignoreCase = true)) return false
+        return try {
+            val uri = Uri.parse(clean)
+            if (!uri.isHierarchical) return false
+            val skewNowMs = nowMs + 45_000L
+            for (paramName in uri.queryParameterNames) {
+                val low = paramName.lowercase()
+                if (low == "exp" || low == "expires" || low == "expire" || low == "e") {
+                    val v = uri.getQueryParameter(paramName)?.trim()?.toLongOrNull() ?: continue
+                    val expMs = when {
+                        v in 1_500_000_000L..4_000_000_000L -> v * 1000L
+                        v in 1_500_000_000_000L..4_000_000_000_000L -> v
+                        else -> continue
+                    }
+                    if (expMs < skewNowMs) return true
+                }
+            }
+            val amzDate = uri.getQueryParameter("X-Amz-Date") ?: uri.getQueryParameter("x-amz-date")
+            val amzExp = (uri.getQueryParameter("X-Amz-Expires") ?: uri.getQueryParameter("x-amz-expires"))?.toLongOrNull()
+            if (!amzDate.isNullOrBlank() && amzExp != null && amzExp > 0L) {
+                val sdf = java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }
+                val parsed = sdf.parse(amzDate.trim())
+                if (parsed != null && parsed.time + amzExp * 1000L < skewNowMs) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun canonicalHeaderName(rawKey: String): String {

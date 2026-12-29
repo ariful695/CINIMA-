@@ -93,7 +93,8 @@ class UpdateRepository(context: Context) {
                     }
                     val parsed = parseUpdateConfig(body)
                     if (parsed != null) {
-                        if (bestConfig == null || parsed.latestVersionCode > bestConfig!!.latestVersionCode) {
+                        val currentBest = bestConfig
+                        if (currentBest == null || parsed.latestVersionCode > currentBest.latestVersionCode) {
                             bestConfig = parsed
                             bestConfigJson = body
                         }

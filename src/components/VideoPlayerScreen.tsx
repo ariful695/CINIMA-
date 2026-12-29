@@ -2178,7 +2178,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
         }
         parallelProbeInFlightRef.current = true;
         const probeAbort = new AbortController();
-        const probeTimer = window.setTimeout(() => probeAbort.abort(), 1300);
+        const probeTimer = window.setTimeout(() => probeAbort.abort(), 2400);
         try {
           const resp = await fetch(resolveApiUrl('/api/stream-probe'), {
             method: 'POST',
@@ -2191,8 +2191,8 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
                 headers: s.headers,
                 format: s.format,
               })),
-              timeoutMs: 950,
-              earlyExitMs: 100,
+              timeoutMs: 1850,
+              earlyExitMs: 140,
               isMovie: session.mediaType === 'movie',
             }),
           });

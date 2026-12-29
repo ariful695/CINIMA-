@@ -217,6 +217,7 @@ import com.ariful.euthopiar.data.SkipSegmentsResult
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.player.DisguisedHlsDataSource
 import com.ariful.euthopiar.player.MasqueradedMimeDataSource
+import com.ariful.euthopiar.player.PlayerLaunchPayloadCache
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
@@ -605,13 +606,16 @@ class NativePlayerActivity : AppCompatActivity() {
                 revertFromTranscodeQuality()
                 return@Runnable
             }
-            // Check whether ExoPlayer's buffer is filling OR active network bytes are arriving (for MKV/MP4 headers where bufferedPosition stays 0ms)
+            // Before the first frame plays, only extend briefly if real buffered media duration grew (never on trickle throughput).
+            // Once playback has already started mid-movie, allow longer throughput-aware extensions to survive network dips.
             val currentBuffered = active.bufferedPosition.coerceAtLeast(0L)
-            val isNetworkActive = StreamingPlaybackCacheManager.isActivelyReceivingBytes(3_500L)
-            if ((currentBuffered > lastBufferedSnapshotMs + 300L || isNetworkActive) && bufferingExtensionCount < 4) {
+            val bufferedGrew = currentBuffered > lastBufferedSnapshotMs + 500L
+            val isNetworkActive = hasPlayedCurrentServer && StreamingPlaybackCacheManager.isActivelyReceivingBytes(3_500L)
+            val maxExtensions = if (hasPlayedCurrentServer) 4 else 1
+            if ((bufferedGrew || isNetworkActive) && bufferingExtensionCount < maxExtensions) {
                 lastBufferedSnapshotMs = currentBuffered
                 bufferingExtensionCount++
-                uiHandler.postDelayed(bufferingTimeout, 8_000L)
+                uiHandler.postDelayed(bufferingTimeout, if (hasPlayedCurrentServer) 8_000L else 4_500L)
                 return@Runnable
             }
             val preserved = capturePreservedPositionMs()
@@ -867,13 +871,14 @@ class NativePlayerActivity : AppCompatActivity() {
         isOfflinePlayback = intent.getBooleanExtra("EXTRA_IS_OFFLINE", false) || isLocalOfflineUrl(streamUrl)
         respectUserSelection = isOfflinePlayback || intent.getBooleanExtra("EXTRA_RESPECT_USER_SELECTION", true)
         skipBgDiscovery = isOfflinePlayback || intent.getBooleanExtra("EXTRA_SKIP_BG_DISCOVERY", false)
-        val rawFallbackFormats = intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
-        val rawFallbackProviderNames = intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
-        val rawFallbackProviderLanguages = intent.getStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES") ?: emptyList()
+        val launchPayload = PlayerLaunchPayloadCache.peek(intent.getStringExtra(PlayerLaunchPayloadCache.EXTRA_PAYLOAD_ID))
+        val rawFallbackFormats = launchPayload?.fallbackFormats ?: intent.getStringArrayListExtra("EXTRA_FALLBACK_FORMATS") ?: emptyList()
+        val rawFallbackProviderNames = launchPayload?.fallbackProviderNames ?: intent.getStringArrayListExtra("EXTRA_FALLBACK_PROVIDER_NAMES") ?: emptyList()
+        val rawFallbackProviderLanguages = launchPayload?.fallbackServerLanguages ?: intent.getStringArrayListExtra("EXTRA_FALLBACK_SERVER_LANGUAGES") ?: emptyList()
         startPosMs = intent.getLongExtra("EXTRA_START_POS_MS", 0L).coerceAtLeast(0L)
-        val rawFallbackUrls = intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS") ?: emptyList()
+        val rawFallbackUrls = launchPayload?.fallbackUrls ?: intent.getStringArrayListExtra("EXTRA_FALLBACK_URLS") ?: emptyList()
         @Suppress("DEPRECATION")
-        val rawFallbackHeaderBundles = intent.getParcelableArrayListExtra<Bundle>("EXTRA_FALLBACK_HEADER_BUNDLES") ?: arrayListOf()
+        val rawFallbackHeaderBundles = launchPayload?.fallbackHeaderBundles ?: intent.getParcelableArrayListExtra<Bundle>("EXTRA_FALLBACK_HEADER_BUNDLES") ?: arrayListOf()
 
         // Parse primary & fallback ClearKey DRM configurations
         primaryDrm = parseDrmFromIntent(
@@ -881,7 +886,7 @@ class NativePlayerActivity : AppCompatActivity() {
             licenseUrl = intent.getStringExtra("EXTRA_DRM_LICENSE_URL"),
             ckBundle = intent.getBundleExtra("EXTRA_DRM_CLEAR_KEYS")
         )
-        val rawFallbackDrms = (intent.getStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS") ?: emptyList()).map { jsonRaw ->
+        val rawFallbackDrms = (launchPayload?.fallbackDrmJsons ?: intent.getStringArrayListExtra("EXTRA_FALLBACK_DRM_JSONS") ?: emptyList()).map { jsonRaw ->
             parseDrmJson(jsonRaw)
         }
 
@@ -985,7 +990,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         }
 
-        intent.getBundleExtra("EXTRA_HEADERS")?.let { bundle ->
+        (launchPayload?.primaryHeaders ?: intent.getBundleExtra("EXTRA_HEADERS"))?.let { bundle ->
             for (key in bundle.keySet()) {
                 bundle.getString(key)?.let {
                     customHeaders[key] = it
@@ -994,9 +999,9 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         }
 
-        val subUrls = intent.getStringArrayListExtra("EXTRA_SUBTITLE_URLS") ?: emptyList()
-        val subLabels = intent.getStringArrayListExtra("EXTRA_SUBTITLE_LABELS") ?: emptyList()
-        val subLangs = intent.getStringArrayListExtra("EXTRA_SUBTITLE_LANGS") ?: emptyList()
+        val subUrls = launchPayload?.subtitleUrls ?: intent.getStringArrayListExtra("EXTRA_SUBTITLE_URLS") ?: emptyList()
+        val subLabels = launchPayload?.subtitleLabels ?: intent.getStringArrayListExtra("EXTRA_SUBTITLE_LABELS") ?: emptyList()
+        val subLangs = launchPayload?.subtitleLangs ?: intent.getStringArrayListExtra("EXTRA_SUBTITLE_LANGS") ?: emptyList()
         subtitleConfigs = subUrls.mapIndexedNotNull { idx, subUrl ->
             val trimmedSub = subUrl.trim()
             if (trimmedSub.isBlank() ||
@@ -1032,8 +1037,9 @@ class NativePlayerActivity : AppCompatActivity() {
             beginProviderDiscovery()
         } else {
             initPlayer()
-            // Do NOT flood the network/Render with a full mirror rescan at t=0ms on manual selection or cached return!
-            // Quiet backup discovery runs after STATE_READY if fewer than 3 backups exist, or immediately if playback fails.
+            if (!isLive && !isOfflinePlayback && mediaId > 0 && !skipBgDiscovery && fallbackUrls.size < 4 && liveMirrorDiscoveryJob?.isActive != true) {
+                startBackgroundMirrorDiscovery()
+            }
         }
         if (!isLive && episodeNumber > 0 && seasonNumber > 0) {
             loadSkipSegmentsAsync()
@@ -1141,13 +1147,15 @@ class NativePlayerActivity : AppCompatActivity() {
             fallbackHeaderBundles = ArrayList(alternatives.map { source ->
                 Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
             })
-            // resolveBestAutoplayStream already selected and probed the fastest direct provider;
-            // start playback immediately instead of blocking behind another multi-server probe pass.
-            respectUserSelection = true
+            // Only skip player-level health verification when the autoplay probe actually confirmed this stream is reachable (200/206);
+            // otherwise let beginServerHealthCheck verify alternatives instead of stalling on a blind URL.
+            respectUserSelection = selected.isReachable == true || alternatives.isEmpty()
             uiProviderDiscovery = false
             refreshUiMirrorInfo()
             initPlayer()
-            // Backup discovery runs quietly after STATE_READY only when fewer than 3 backup mirrors are available
+            if (!isLive && !isOfflinePlayback && mediaId > 0 && !skipBgDiscovery && alternatives.size < 5 && liveMirrorDiscoveryJob?.isActive != true) {
+                startBackgroundMirrorDiscovery(target)
+            }
         }
     }
 
@@ -6348,7 +6356,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val throughputListener = StreamingPlaybackCacheManager.createThroughputListener()
         val bandwidthMeter = StreamingPlaybackCacheManager.getBandwidthMeter(this)
         val liveAwareCallFactory = okhttp3.Call.Factory { req ->
-            val targetClient = if (isLive && useLiveHttp1ForCurrent) {
+            val targetClient = if (useLiveHttp1ForCurrent) {
                 PlayerPlaybackNetworking.liveHttp1Client
             } else {
                 PlayerPlaybackNetworking.streamingHttpClient
@@ -6377,7 +6385,7 @@ class NativePlayerActivity : AppCompatActivity() {
             StreamingPlaybackCacheManager.createCacheDataSourceFactory(
                 context = this,
                 upstreamFactory = disguisedFactory,
-                allowBlockingInit = true
+                allowBlockingInit = false
             )
         }.getOrDefault(disguisedFactory)
         progressiveMomentFactory = runCatching {
@@ -6467,15 +6475,16 @@ class NativePlayerActivity : AppCompatActivity() {
                         val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
                         val isSeekingOrResuming = !isLive && (pendingInitialResumeMs >= 4_000L || activeSeekPendingMs >= 4_000L)
                         val stallTimeoutMs = when {
-                            isLive && isProxyOrRemux -> 14_000L
-                            isLive -> 8_500L
-                            isLocalTorrent -> 28_000L
-                            isCloudTranscode -> 26_000L
-                            !isLive && hasPlayedCurrentServer -> 22_000L
-                            isSeekingOrResuming -> 18_000L
-                            hasBackup && isProxyOrRemux -> 20_000L
-                            hasBackup -> 18_000L
-                            else -> 22_000L
+                            isLive && isProxyOrRemux -> 12_000L
+                            isLive -> 8_000L
+                            isLocalTorrent -> 26_000L
+                            isCloudTranscode -> 22_000L
+                            !isLive && hasPlayedCurrentServer -> 18_000L
+                            hasBackup && isProxyOrRemux -> 14_000L
+                            hasBackup && isSeekingOrResuming -> 12_000L
+                            hasBackup -> 9_500L
+                            isSeekingOrResuming -> 15_000L
+                            else -> 14_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         if (!uiP2pVisible) {
@@ -6944,7 +6953,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 causeSummary.contains("EOFException", true)
             )
 
-        if (isLive && !isHardDeadHttp && !http1Retried && isTransientIoOrHttp2) {
+        if (!isHardDeadHttp && !http1Retried && isTransientIoOrHttp2) {
             http1Retried = true
             useLiveHttp1ForCurrent = true
             val cur = currentActiveUrl()
@@ -6953,7 +6962,7 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        if (!isHardDeadHttp && !mimeSniffRetried && (isFormatError || (isLive && isTransientIoOrHttp2))) {
+        if (!isHardDeadHttp && !mimeSniffRetried && (isFormatError || isTransientIoOrHttp2)) {
             mimeSniffRetried = true
             sniffMimeAndRetryCurrentServer(error)
             return
@@ -6983,7 +6992,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         recordServerResult(currentActiveUrl(), false)
-        if (currentFallbackIdx < 0 && capturedFromCacheMode && isHardDeadHttp) {
+        if (currentFallbackIdx < 0 && capturedFromCacheMode && (isHardDeadHttp || isHttpBlocked)) {
             prefs.removeCapturedProvider(currentProgressStorageKey())
         }
         val msg = formatPlaybackErrorDetail(error)
@@ -7030,6 +7039,20 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun submitProbeTask(onSkipped: (() -> Unit)? = null, block: () -> Unit) {
+        if (isFinishing || isDestroyed || streamProbeExecutor.isShutdown) {
+            onSkipped?.invoke()
+            return
+        }
+        try {
+            streamProbeExecutor.execute(block)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            onSkipped?.invoke()
+        } catch (_: Throwable) {
+            onSkipped?.invoke()
+        }
+    }
+
     private fun sniffMimeAndRetryCurrentServer(originalError: PlaybackException) {
         val rawUrl = currentActiveUrl()
         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, customHeaders)
@@ -7042,7 +7065,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             return
         }
-        streamProbeExecutor.execute {
+        submitProbeTask {
             var detectedMime: String? = null
             var forceRemuxNeeded = false
             var isDeadHtmlOrJson = false
@@ -7061,7 +7084,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     return ct to buf.copyOf(total)
                 }
 
-                val probeClient = if (isLive && useLiveHttp1ForCurrent) {
+                val probeClient = if (useLiveHttp1ForCurrent) {
                     PlayerPlaybackNetworking.liveHttp1Client
                 } else {
                     PlayerPlaybackNetworking.probeHttpClient
@@ -7100,14 +7123,22 @@ class NativePlayerActivity : AppCompatActivity() {
                         String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8)
                             .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                     } else ""
-                    val isHtmlOrJson = (headStr.startsWith("<!doctype", true) ||
-                        headStr.startsWith("<html", true) ||
-                        headStr.startsWith("<head", true) ||
-                        headStr.startsWith("{\"error\"", true) ||
-                        ct.contains("application/json")) &&
-                        !headStr.contains("#EXTM3U", true) &&
-                        !headStr.contains("#EXT-X-", true) &&
-                        !headStr.contains("<MPD", true)
+                    val headLow = headStr.lowercase()
+                    val isHtmlOrJson = (headLow.startsWith("<!doctype") ||
+                        headLow.startsWith("<html") ||
+                        headLow.startsWith("<head") ||
+                        headLow.startsWith("<?xml") ||
+                        headLow.startsWith("<error") ||
+                        headLow.contains("<code>expiredrequest") ||
+                        headLow.contains("access denied") ||
+                        headLow.contains("please generate link again") ||
+                        headLow.startsWith("{\"error\"") ||
+                        ct.contains("application/json") ||
+                        ct.contains("application/xml") ||
+                        ct.contains("text/xml")) &&
+                        !headLow.contains("#extm3u") &&
+                        !headLow.contains("#ext-x-") &&
+                        !headLow.contains("<mpd")
                     if (isHtmlOrJson) {
                         isDeadHtmlOrJson = true
                     } else {
@@ -7298,7 +7329,7 @@ class NativePlayerActivity : AppCompatActivity() {
             val firstWinnerLatch = java.util.concurrent.CountDownLatch(1)
             val winnerFound = AtomicBoolean(false)
             probeTargets.forEachIndexed { originalIndex, candidate ->
-                streamProbeExecutor.execute {
+                submitProbeTask(onSkipped = { latch.countDown() }) {
                     try {
                         val (rawCandidateUrl, bundleHeaders) = candidate
                         val headerMap = mutableMapOf<String, String>()
@@ -7334,12 +7365,20 @@ class NativePlayerActivity : AppCompatActivity() {
                                             synchronized(formatsByUrl) { formatsByUrl[rawCandidateUrl] = "dash" }
                                         }
                                         val isPlaylistOrMpd = peekStr.startsWith("#EXTM3U", true) || peekStr.contains("<MPD", true)
+                                        val peekLow = peekStr.lowercase()
                                         val isBadBody = !isPlaylistOrMpd && (
                                             ct.contains("text/html") ||
                                                 ct.contains("application/json") ||
-                                                peekStr.startsWith("<!doctype", true) ||
-                                                peekStr.startsWith("<html", true) ||
-                                                peekStr.startsWith("{\"error\"", true)
+                                                ct.contains("application/xml") ||
+                                                ct.contains("text/xml") ||
+                                                peekLow.startsWith("<!doctype") ||
+                                                peekLow.startsWith("<html") ||
+                                                peekLow.startsWith("<?xml") ||
+                                                peekLow.startsWith("<error") ||
+                                                peekLow.contains("<code>expiredrequest") ||
+                                                peekLow.contains("access denied") ||
+                                                peekLow.contains("please generate link again") ||
+                                                peekLow.startsWith("{\"error\"")
                                             ) || (peekStr.contains("/test/segment_", true) && peekStr.contains("#EXT-X-PLAYLIST-TYPE:VOD", true))
                                         reachable = !isBadBody
                                         if (isBadBody) deadUrls.add(rawCandidateUrl)
@@ -7347,9 +7386,9 @@ class NativePlayerActivity : AppCompatActivity() {
                                         val errCt = response.header("Content-Type").orEmpty().lowercase()
                                         val softOk = !errCt.contains("text/html") && response.code in listOf(405, 416, 501)
                                         reachable = softOk
-                                        // Only blacklist genuinely gone URLs (404/410/451). Never drop 401/403 during fast Range probing
-                                        // so ExoPlayer still tries direct HTTPS mirrors before falling back to P2P.
-                                        if (!softOk && response.code in listOf(404, 410, 451)) {
+                                        val isPreSigned403 = response.code == 403 &&
+                                            PlayerPlaybackNetworking.isPreSignedStorageUrl(response.request.url)
+                                        if (!softOk && (isPreSigned403 || response.code in listOf(404, 410, 451))) {
                                             deadUrls.add(rawCandidateUrl)
                                         }
                                     }
@@ -7841,9 +7880,9 @@ class NativePlayerActivity : AppCompatActivity() {
                     val allDone = java.util.concurrent.CountDownLatch(batch.size)
                     val firstOk = java.util.concurrent.CountDownLatch(1)
                     batch.forEach { idx ->
-                        streamProbeExecutor.execute {
+                        submitProbeTask(onSkipped = { allDone.countDown() }) {
                             try {
-                                val rawUrl = fallbackUrls.getOrNull(idx) ?: return@execute
+                                val rawUrl = fallbackUrls.getOrNull(idx) ?: return@submitProbeTask
                                 val hdrMap = mutableMapOf<String, String>()
                                 fallbackHeaderBundles.getOrNull(idx)?.let { b ->
                                     b.keySet().forEach { k -> b.getString(k)?.let { hdrMap[k] = it } }
@@ -7861,10 +7900,15 @@ class NativePlayerActivity : AppCompatActivity() {
                                         val buf = ByteArray(1024)
                                         val n = try { resp.body?.byteStream()?.read(buf) ?: 0 } catch (_: Exception) { 0 }
                                         val head = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
+                                        val headLow = head.lowercase()
                                         val isBad = !head.startsWith("#EXTM3U", true) && !head.contains("<MPD", true) && (
                                             ct.contains("text/html") || ct.contains("application/json") ||
-                                                head.startsWith("<!doctype", true) || head.startsWith("<html", true) ||
-                                                head.startsWith("{\"error\"", true)
+                                                ct.contains("application/xml") || ct.contains("text/xml") ||
+                                                headLow.startsWith("<!doctype") || headLow.startsWith("<html") ||
+                                                headLow.startsWith("<?xml") || headLow.startsWith("<error") ||
+                                                headLow.contains("<code>expiredrequest") ||
+                                                headLow.contains("access denied") ||
+                                                headLow.startsWith("{\"error\"")
                                             )
                                         if (!isBad) {
                                             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNs)
@@ -8229,8 +8273,13 @@ class NativePlayerActivity : AppCompatActivity() {
             putExtra("EXTRA_PROVIDER_DISCOVERY", true)
             putExtra("EXTRA_PREFERRED_QUALITY", uiPreferredQualityPref)
         }
-        startActivity(nextIntent)
-        finish()
+        try {
+            startActivity(nextIntent)
+            finish()
+        } catch (_: Exception) {
+            nextEpLaunched = false
+            Toast.makeText(this, "Unable to launch next episode.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun searchOnlineSubtitlesNow() {
@@ -8346,25 +8395,30 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        deactivateLongPress2xSpeed()
+        runCatching { deactivateLongPress2xSpeed() }
         providerDiscoveryJob?.cancel()
         liveMirrorDiscoveryJob?.cancel()
         lazyResolveJob?.cancel()
         prebufferCancelFlag?.set(true)
-        prebufferExecutor.shutdownNow()
-        StreamingPlaybackCacheManager.setActivePlaybackStreaming(false)
+        runCatching { prebufferExecutor.shutdownNow() }
+        runCatching { StreamingPlaybackCacheManager.setActivePlaybackStreaming(false) }
         uiHandler.removeCallbacks(telemetryTicker)
         uiHandler.removeCallbacks(progressTicker)
         uiHandler.removeCallbacks(bufferingTimeout)
         failoverDismissRunnable?.let { uiHandler.removeCallbacks(it) }
-        streamProbeExecutor.shutdownNow()
-        saveCurrentProgress(allowMomentPrefetch = true)
-        if (prefs.getSettingBoolean("auto_clear_p2p_exit", true)) {
-            StreamingPlaybackCacheManager.clearP2pTempCache(this)
+        runCatching { streamProbeExecutor.shutdownNow() }
+        if (::prefs.isInitialized) {
+            runCatching { saveCurrentProgress(allowMomentPrefetch = true) }
+            if (runCatching { prefs.getSettingBoolean("auto_clear_p2p_exit", true) }.getOrDefault(true)) {
+                runCatching { StreamingPlaybackCacheManager.clearP2pTempCache(this) }
+            }
         }
-        player?.audioSessionId?.let { AudioFxManager.detachIfSession(it) }
-        super.onDestroy()
-        player?.release()
+        runCatching { player?.audioSessionId?.let { AudioFxManager.detachIfSession(it) } }
+        if (::playerView.isInitialized) {
+            runCatching { playerView.player = null }
+        }
+        runCatching { player?.release() }
         player = null
+        super.onDestroy()
     }
 }

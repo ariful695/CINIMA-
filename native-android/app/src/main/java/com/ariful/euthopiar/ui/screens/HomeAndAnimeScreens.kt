@@ -528,7 +528,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(smartContinueWatching, key = { it.key }) { progress ->
+                        items(smartContinueWatching.distinctBy { it.key }, key = { it.key }) { progress ->
                             LandscapeContinueCard(
                                 progress = progress,
                                 onResume = { onResumeProgress(progress) },

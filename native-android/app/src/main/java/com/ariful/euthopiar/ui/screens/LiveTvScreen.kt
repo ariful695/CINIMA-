@@ -1747,7 +1747,7 @@ fun LiveTvScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             contentPadding = PaddingValues(horizontal = 16.dp)
                                         ) {
-                                            items(combinedHubTiles, key = { "club-${it.id}" }) { tile ->
+                                            items(combinedHubTiles.distinctBy { it.id }, key = { "club-${it.id}" }) { tile ->
                                                 val isFavTile = tile.id == "Favorites" || favoriteChannelIds.contains(tile.id)
                                                 AllClubsSquareTile(
                                                     tile = tile,
@@ -2173,7 +2173,7 @@ private fun LiveTvServerPickerSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         val langTabs = listOf("All") + feedLanguages
-                        items(langTabs, key = { it }) { langOpt ->
+                        items(langTabs.distinctBy { it }, key = { it }) { langOpt ->
                             val isSel = sheetLanguageFilter.equals(langOpt, true)
                             val (_, bBorder, bText) = if (langOpt == "All") {
                                 Triple(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.86f))
