@@ -99,13 +99,14 @@ data class DownloadQualityCandidate(
 
 fun isDownloadableHttpUrl(url: String, isP2P: Boolean = false): Boolean {
     val clean = url.trim()
-    if (clean.isBlank() || isP2P) return false
-    if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) return false
-    if (clean.contains("/api/torrent/stream", true) || clean.startsWith("inbuilt-torrent://", true)) return false
+    if (clean.isBlank()) return false
     if (clean.contains("/embed", true)) return false
     if (clean.contains("youtube.com/watch", true)) return false
     if (Regex("fyvio\\.[^/]+\\.qzz\\.io|songoku\\.qzz\\.io", RegexOption.IGNORE_CASE).containsMatchIn(clean)) return false
-    return true
+    if (clean.startsWith("inbuilt-torrent://", true) || clean.startsWith("magnet:", true)) return true
+    if (clean.contains("/api/torrent/stream", true)) return true
+    if (isP2P) return false
+    return clean.startsWith("http://", true) || clean.startsWith("https://", true)
 }
 
 fun inferQualityRankFromText(text: String): Int {
@@ -183,6 +184,10 @@ fun buildCandidatesFromStreamSources(sources: List<StreamSource>): List<Download
         .distinctBy { it.url.substringBefore('#').trim() }
     if (valid.isEmpty()) return emptyList()
     val ranked = valid.mapIndexed { idx, src ->
+        val isP2pSrc = src.isP2P ||
+            src.url.startsWith("inbuilt-torrent://", true) ||
+            src.url.startsWith("magnet:", true) ||
+            src.url.contains("/api/torrent/stream", true)
         val rank = inferQualityRankFromText("${src.quality} ${src.label} ${src.url}")
         val tag = when {
             rank >= 2160 -> "4K"
@@ -191,20 +196,25 @@ fun buildCandidatesFromStreamSources(sources: List<StreamSource>): List<Download
             rank >= 720 -> "720p"
             rank >= 480 -> "480p"
             rank >= 360 -> "360p"
-            else -> src.quality.ifBlank { "AUTO" }
+            else -> src.quality.ifBlank { if (isP2pSrc) "P2P" else "AUTO" }
         }
         val title = qualityLabelForRank(rank, src.quality.ifBlank { src.label.ifBlank { "Mirror ${idx + 1}" } })
         val detail = listOfNotNull(
             src.providerName.takeIf { it.isNotBlank() } ?: src.label.takeIf { it.isNotBlank() },
             src.audioLanguage.takeIf { it.isNotBlank() && !it.equals("Original", true) },
             src.sizeLabel?.takeIf { it.isNotBlank() },
-            src.format.uppercase().takeIf { it.isNotBlank() }
+            if (isP2pSrc) "P2P" else src.format.uppercase().takeIf { it.isNotBlank() }
         ).joinToString(" · ")
-        DownloadQualityCandidate(
+        val isRemux = src.url.contains("remux=1", true)
+        val directPriority = (if (!isP2pSrc) 1 else 0) * 10000 +
+            (if (!isRemux) 1 else 0) * 2000 +
+            (if (src.isVerified) 1 else 0) * 500 +
+            rank
+        directPriority to DownloadQualityCandidate(
             id = "src_${idx}_${src.url.hashCode()}",
             label = title,
             qualityTag = tag,
-            detail = detail.ifBlank { "Direct app-vault stream" },
+            detail = detail.ifBlank { if (isP2pSrc) "App Vault P2P stream" else "Direct app-vault stream" },
             url = src.url.trim(),
             headers = src.headers,
             selectedVariantId = "__auto_best__",
@@ -212,7 +222,8 @@ fun buildCandidatesFromStreamSources(sources: List<StreamSource>): List<Download
             sizeBytes = -1L,
             qualityRank = rank
         )
-    }.sortedWith(compareByDescending<DownloadQualityCandidate> { it.qualityRank }.thenBy { it.label })
+    }.sortedWith(compareByDescending<Pair<Int, DownloadQualityCandidate>> { it.first }.thenBy { it.second.label })
+        .map { it.second }
 
     return ranked.mapIndexed { idx, c ->
         c.copy(isRecommended = idx == 0)

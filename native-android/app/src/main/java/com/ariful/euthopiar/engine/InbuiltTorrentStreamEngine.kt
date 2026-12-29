@@ -384,24 +384,27 @@ class InbuiltTorrentStreamEngine(context: Context) {
             val priorities = Priority.array(Priority.IGNORE, numFiles)
             priorities[chosenIdx] = Priority.TOP_PRIORITY
             handle.prioritizeFiles(priorities)
-            // Phase 1 (Focused Fast-Start): piece #0 urgent + piece #1 + single EOF moov piece for MP4
+            // Phase 1 (Focused Fast-Start): piece #0 urgent + piece #1/#2 + single EOF moov piece for MP4
             handle.setPieceDeadline(entry.firstPiece, 0, TorrentHandle.ALERT_WHEN_AVAILABLE)
             if (entry.firstPiece + 1 <= entry.lastPiece) {
-                handle.setPieceDeadline(entry.firstPiece + 1, 450, TorrentHandle.ALERT_WHEN_AVAILABLE)
+                handle.setPieceDeadline(entry.firstPiece + 1, 120, TorrentHandle.ALERT_WHEN_AVAILABLE)
+            }
+            if (entry.firstPiece + 2 <= entry.lastPiece) {
+                handle.setPieceDeadline(entry.firstPiece + 2, 260, TorrentHandle.ALERT_WHEN_AVAILABLE)
             }
             val needsTail = Regex("\\.(mp4|m4v|mov)$", RegexOption.IGNORE_CASE).containsMatchIn(entry.targetFileName) &&
                 entry.targetFileLength > 3L * 1024L * 1024L
             if (needsTail && entry.lastPiece > entry.firstPiece + 1) {
-                handle.setPieceDeadline(entry.lastPiece, 250, TorrentHandle.ALERT_WHEN_AVAILABLE)
+                handle.setPieceDeadline(entry.lastPiece, 150, TorrentHandle.ALERT_WHEN_AVAILABLE)
             }
         }
 
         if (!entry.expandedAfterHead && hasPiece(handle, entry.firstPiece, entry.numPieces)) {
             entry.expandedAfterHead = true
-            val aheadPieces = max(4, ceil((24.0 * 1024.0 * 1024.0) / entry.pieceLength).toInt())
+            val aheadPieces = max(8, ceil((24.0 * 1024.0 * 1024.0) / entry.pieceLength).toInt())
             val endAhead = min(entry.lastPiece, entry.firstPiece + aheadPieces)
             for (p in (entry.firstPiece + 1)..endAhead) {
-                val offsetMs = (p - entry.firstPiece) * 300
+                val offsetMs = (p - entry.firstPiece) * 140
                 handle.setPieceDeadline(p, offsetMs, TorrentHandle.ALERT_WHEN_AVAILABLE)
             }
         }
@@ -431,7 +434,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 speedKbps = speedKbps,
                 prebufferedBytes = 0L,
                 targetBytes = entry.prebufferTargetBytes,
-                minReadyBytes = 128L * 1024L,
+                minReadyBytes = max(1024L * 1024L, min(entry.prebufferTargetBytes, 2L * 1024L * 1024L)),
                 headReady = false,
                 tailReady = false,
                 launchProgressPct = if (peers > 0) 15 else 4,
@@ -446,25 +449,26 @@ class InbuiltTorrentStreamEngine(context: Context) {
         val tailReady = !needsTail || hasPiece(handle, entry.lastPiece, entry.numPieces)
 
         var contiguousPieces = 0
-        val maxCheck = min(entry.lastPiece, entry.firstPiece + 16)
+        val maxCheck = min(entry.lastPiece, entry.firstPiece + 24)
         for (p in entry.firstPiece..maxCheck) {
             if (hasPiece(handle, p, entry.numPieces)) contiguousPieces++ else break
         }
         val contiguousBytes = min(entry.targetFileLength, contiguousPieces.toLong() * entry.pieceLength.toLong())
         val totalDone = st.totalPayloadDownload().coerceAtLeast(0L)
-        val minReady = min(entry.targetFileLength.coerceAtLeast(1L), 128L * 1024L)
+        val minReadyFloor = max(1024L * 1024L, min(entry.prebufferTargetBytes, 2L * 1024L * 1024L))
+        val minReady = min(entry.targetFileLength.coerceAtLeast(1L), minReadyFloor)
         val displayBytes = if (contiguousBytes > 0L) contiguousBytes else min((minReady * 72L) / 100L, totalDone)
 
         val diskFile = resolveTargetDiskFile(handle, entry)
         val diskFlushed = diskFile != null && diskFile.exists() && diskFile.length() > 0L
 
-        val readyToPlay = headReady && diskFlushed && (tailReady || contiguousBytes >= 1024L * 1024L) &&
-            (contiguousBytes >= minReady || displayBytes >= minReady)
+        val hasMinimumContiguous = (entry.lastPiece <= entry.firstPiece) || contiguousPieces >= 2 || contiguousBytes >= minReady
+        val readyToPlay = headReady && tailReady && diskFlushed && hasMinimumContiguous && contiguousBytes >= minReady
         val launchPct = when {
             readyToPlay -> 100
             headReady && !diskFlushed -> 94
             headReady && !tailReady -> 90
-            minReady > 0L -> ((displayBytes * 100L) / minReady).toInt().coerceIn(4, 72)
+            minReady > 0L -> ((displayBytes * 100L) / minReady).toInt().coerceIn(4, 88)
             else -> 100
         }
 
@@ -506,7 +510,7 @@ class InbuiltTorrentStreamEngine(context: Context) {
             }
             for (p in seekPiece..endPiece) {
                 runCatching {
-                    handle.setPieceDeadline(p, (p - seekPiece) * 220, TorrentHandle.ALERT_WHEN_AVAILABLE)
+                    handle.setPieceDeadline(p, (p - seekPiece) * 140, TorrentHandle.ALERT_WHEN_AVAILABLE)
                 }
             }
         }

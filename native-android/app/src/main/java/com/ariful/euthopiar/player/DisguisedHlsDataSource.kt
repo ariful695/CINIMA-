@@ -149,12 +149,7 @@ class DisguisedHlsDataSource(
 
         if (mightBeDisguised) {
             val probeBuf = ByteArray(2048)
-            var bytesRead = 0
-            while (bytesRead < probeBuf.size) {
-                val n = upstream.read(probeBuf, bytesRead, probeBuf.size - bytesRead)
-                if (n <= 0) break
-                bytesRead += n
-            }
+            val bytesRead = upstream.read(probeBuf, 0, probeBuf.size).coerceAtLeast(0)
             if (bytesRead > 0) {
                 val fourcc = if (bytesRead >= 8) String(probeBuf, 4, 4, Charsets.US_ASCII) else ""
                 val headStr = String(probeBuf, 0, minOf(bytesRead, 256), Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')

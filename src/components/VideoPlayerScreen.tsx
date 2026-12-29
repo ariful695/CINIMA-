@@ -5383,6 +5383,7 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
             <video
               ref={videoRef}
               playsInline
+              preload="auto"
               crossOrigin={
               !isLive &&
               subtitles.length > 0 &&
@@ -5409,7 +5410,9 @@ export const VideoPlayerScreen: React.FC<VideoPlayerScreenProps> = ({ session })
               }
             }}
             onLoadedData={(e) => {
-              setIsBuffering(false);
+              if (e.currentTarget.readyState >= 3) {
+                setIsBuffering(false);
+              }
               tryApplyResumeSeek(e.currentTarget);
             }}
             onCanPlay={(e) => {

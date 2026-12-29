@@ -367,25 +367,31 @@ private fun AvoPlayNativeApp(
         }
         if (wasPreseeded && downloadPickerCandidates.isNotEmpty()) {
             val top = downloadPickerCandidates.firstOrNull() ?: return@LaunchedEffect
-            if (top.url.contains(".m3u8", true) || top.url.contains(".mpd", true)) {
-                downloadPickerLoading = true
-                downloadPickerStatus = "Checking HLS/DASH resolution tiers..."
-                try {
-                    val probed = downloadEngine.probeSourceForQualityPicker(top.url, top.headers)
-                    if (probed.variants.isNotEmpty()) {
-                        val variantCandidates = buildCandidatesFromVariants(
-                            baseUrl = probed.resolvedUrl.ifBlank { top.url },
-                            headers = top.headers,
-                            variants = probed.variants,
-                            sourceLabel = top.detail.substringBefore(" · ")
-                        )
-                        downloadPickerCandidates = variantCandidates + downloadPickerCandidates.drop(1)
+            downloadPickerLoading = true
+            downloadPickerStatus = if (top.url.contains(".m3u8", true) || top.url.contains(".mpd", true)) {
+                "Checking HLS/DASH resolution tiers..."
+            } else {
+                "Checking file size & stream info..."
+            }
+            try {
+                val probed = downloadEngine.probeSourceForQualityPicker(top.url, top.headers)
+                if (probed.variants.isNotEmpty()) {
+                    val variantCandidates = buildCandidatesFromVariants(
+                        baseUrl = probed.resolvedUrl.ifBlank { top.url },
+                        headers = top.headers,
+                        variants = probed.variants,
+                        sourceLabel = top.detail.substringBefore(" · ")
+                    )
+                    downloadPickerCandidates = variantCandidates + downloadPickerCandidates.drop(1)
+                } else if (probed.contentLength > 0L) {
+                    downloadPickerCandidates = downloadPickerCandidates.mapIndexed { idx, c ->
+                        if (idx == 0) c.copy(sizeBytes = probed.contentLength) else c
                     }
-                } catch (_: Exception) {
-                } finally {
-                    downloadPickerLoading = false
-                    downloadPickerStatus = ""
                 }
+            } catch (_: Exception) {
+            } finally {
+                downloadPickerLoading = false
+                downloadPickerStatus = ""
             }
             return@LaunchedEffect
         }
@@ -393,33 +399,58 @@ private fun AvoPlayNativeApp(
         downloadPickerError = null
         downloadPickerLoading = true
         downloadPickerStatus = "Finding downloadable qualities..."
-        var probedMasterUrl: String? = null
+        val probedUrls = hashSetOf<String>()
+        val accumulatedSources = linkedMapOf<String, StreamSource>()
+        var expandedVariants: List<DownloadQualityCandidate> = emptyList()
+        var expandedParentUrl: String? = null
         try {
             repository.resolveStreamsProgressive(target).collect { res ->
-                val normalizedSources = res.sources.map { s ->
+                res.sources.forEach { s ->
                     val fixedUrl = normalizeStreamUrl(s.url)
-                    if (fixedUrl != s.url) s.copy(url = fixedUrl) else s
+                    val normalized = if (fixedUrl != s.url) s.copy(url = fixedUrl) else s
+                    val key = normalized.url.substringBefore('#').trim()
+                    if (key.isNotBlank()) accumulatedSources[key] = normalized
                 }
-                val streamCandidates = buildCandidatesFromStreamSources(normalizedSources)
-                if (streamCandidates.isNotEmpty() && probedMasterUrl == null) {
-                    downloadPickerCandidates = streamCandidates
-                    downloadPickerStatus = "Checking HLS/DASH resolution tiers..."
-                    val top = streamCandidates.firstOrNull() ?: return@collect
-                    if (top.url.contains(".m3u8", true) || top.url.contains(".mpd", true)) {
-                        probedMasterUrl = top.url
-                        val probed = downloadEngine.probeSourceForQualityPicker(top.url, top.headers)
-                        if (probed.variants.isNotEmpty()) {
-                            val variantCandidates = buildCandidatesFromVariants(
-                                baseUrl = probed.resolvedUrl.ifBlank { top.url },
-                                headers = top.headers,
-                                variants = probed.variants,
-                                sourceLabel = top.detail.substringBefore(" · ")
-                            )
-                            downloadPickerCandidates = (variantCandidates + streamCandidates.drop(1))
+                val streamCandidates = buildCandidatesFromStreamSources(accumulatedSources.values.toList())
+                if (streamCandidates.isEmpty()) return@collect
+
+                val merged = if (expandedVariants.isNotEmpty() && expandedParentUrl != null) {
+                    expandedVariants + streamCandidates.filter { it.url != expandedParentUrl }
+                } else {
+                    streamCandidates
+                }
+                downloadPickerCandidates = merged
+
+                val probeTarget = streamCandidates.firstOrNull {
+                    it.url !in probedUrls && (it.url.contains(".m3u8", true) || it.url.contains(".mpd", true))
+                } ?: streamCandidates.firstOrNull { it.url !in probedUrls }
+
+                if (probeTarget != null && probedUrls.size < 2 && expandedVariants.isEmpty()) {
+                    probedUrls.add(probeTarget.url)
+                    downloadPickerStatus = if (probeTarget.url.contains(".m3u8", true) || probeTarget.url.contains(".mpd", true)) {
+                        "Checking HLS/DASH resolution tiers..."
+                    } else {
+                        "Verifying downloadable mirror..."
+                    }
+                    val probed = downloadEngine.probeSourceForQualityPicker(probeTarget.url, probeTarget.headers)
+                    if (probed.errorMessage != null && streamCandidates.size > 1) {
+                        accumulatedSources.remove(probeTarget.url.substringBefore('#').trim())
+                        val cleaned = buildCandidatesFromStreamSources(accumulatedSources.values.toList())
+                        if (cleaned.isNotEmpty()) downloadPickerCandidates = cleaned
+                    } else if (probed.variants.isNotEmpty()) {
+                        expandedParentUrl = probeTarget.url
+                        expandedVariants = buildCandidatesFromVariants(
+                            baseUrl = probed.resolvedUrl.ifBlank { probeTarget.url },
+                            headers = probeTarget.headers,
+                            variants = probed.variants,
+                            sourceLabel = probeTarget.detail.substringBefore(" · ")
+                        )
+                        downloadPickerCandidates = expandedVariants + streamCandidates.filter { it.url != probeTarget.url }
+                    } else if (probed.contentLength > 0L) {
+                        downloadPickerCandidates = downloadPickerCandidates.map { c ->
+                            if (c.url == probeTarget.url) c.copy(sizeBytes = probed.contentLength) else c
                         }
                     }
-                } else if (streamCandidates.isNotEmpty() && downloadPickerCandidates.none { it.selectedVariantId != null && it.selectedVariantId != "__auto_best__" }) {
-                    downloadPickerCandidates = streamCandidates
                 }
             }
             if (downloadPickerCandidates.isEmpty()) {
@@ -1554,6 +1585,13 @@ private fun AvoPlayNativeApp(
                 } else {
                     target.item.title
                 }
+                val fallbackSources = downloadPickerCandidates
+                    .asSequence()
+                    .filter { it.url != candidate.url && com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(it.url) }
+                    .distinctBy { it.url.substringBefore('#').trim() }
+                    .take(8)
+                    .map { com.ariful.euthopiar.downloads.DownloadFallbackSource(url = it.url, headers = it.headers) }
+                    .toList()
                 runCatching {
                     downloadEngine.enqueueUrl(
                         url = candidate.url,
@@ -1562,7 +1600,7 @@ private fun AvoPlayNativeApp(
                         turboMode = turbo,
                         selectedVariantId = candidate.selectedVariantId,
                         selectedVariantLabel = candidate.selectedVariantLabel,
-                        fallbackSources = emptyList(),
+                        fallbackSources = fallbackSources,
                         meta = DownloadMediaMeta(
                             mediaId = target.item.id,
                             mediaType = target.item.mediaType,

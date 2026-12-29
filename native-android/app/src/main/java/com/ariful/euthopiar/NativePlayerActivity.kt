@@ -6101,6 +6101,26 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         try {
             val engine = com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(applicationContext)
+            val candidateFallbacks = uiDownloadCandidates
+                .asSequence()
+                .filter { it.url != candidate.url && com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(it.url) }
+                .map { com.ariful.euthopiar.downloads.DownloadFallbackSource(url = it.url, headers = it.headers) }
+            val mirrorFallbacks = fallbackUrls.mapIndexedNotNull { idx, rawFUrl ->
+                val fUrl = rawFUrl.trim()
+                if (fUrl.isBlank() || fUrl == candidate.url || !com.ariful.euthopiar.ui.components.isDownloadableHttpUrl(fUrl)) {
+                    null
+                } else {
+                    val fHdrs = fallbackHeaderBundles.getOrNull(idx) ?: emptyMap()
+                    com.ariful.euthopiar.downloads.DownloadFallbackSource(
+                        url = fUrl,
+                        headers = PlayerPlaybackNetworking.sanitizeOutboundHeaders(fHdrs)
+                    )
+                }
+            }.asSequence()
+            val fallbacks = (candidateFallbacks + mirrorFallbacks)
+                .distinctBy { it.url.substringBefore('#').trim() }
+                .take(8)
+                .toList()
             engine.enqueueUrl(
                 url = candidate.url,
                 title = streamTitle.ifBlank { "AVOPLAY Media" },
@@ -6108,7 +6128,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 turboMode = turboMode,
                 selectedVariantId = candidate.selectedVariantId,
                 selectedVariantLabel = candidate.selectedVariantLabel,
-                fallbackSources = emptyList(),
+                fallbackSources = fallbacks,
                 meta = com.ariful.euthopiar.downloads.DownloadMediaMeta(
                     mediaId = mediaId,
                     mediaType = com.ariful.euthopiar.data.MediaType.from(mediaTypeRaw),
@@ -6346,7 +6366,11 @@ class NativePlayerActivity : AppCompatActivity() {
             )
 
         cachedDataSourceFactory = runCatching {
-            StreamingPlaybackCacheManager.createCacheDataSourceFactory(this, disguisedFactory)
+            StreamingPlaybackCacheManager.createCacheDataSourceFactory(
+                context = this,
+                upstreamFactory = disguisedFactory,
+                allowBlockingInit = true
+            )
         }.getOrDefault(disguisedFactory)
         progressiveMomentFactory = runCatching {
             StreamingPlaybackCacheManager.wrapProgressiveWithResumeMoments(this, disguisedFactory)
@@ -6377,7 +6401,7 @@ class NativePlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
-            .setSeekParameters(SeekParameters.EXACT)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .build()
@@ -6481,7 +6505,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     activeSeekPendingMs = expectedResume
                                     lastSeekInvocationAtMs = System.currentTimeMillis()
                                     seekSettlingUntilMs = System.currentTimeMillis() + 3_500L
-                                    exo.setSeekParameters(SeekParameters.EXACT)
+                                    exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                     exo.seekTo(expectedResume)
                                 }
                             } else {
@@ -7527,7 +7551,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             val mediaSource = sourceFactory?.createMediaSource(mediaItem)
-            exo.setSeekParameters(SeekParameters.EXACT)
+            exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (mediaSource != null) {
                 if (safeStartPos > 0L) {
                     exo.setMediaSource(mediaSource, safeStartPos)
@@ -7675,8 +7699,8 @@ class NativePlayerActivity : AppCompatActivity() {
 
                 val isP2pReady = localStreamUrl.isNotBlank() && (
                     readyToPlay ||
-                        (metadataReady && headReady && (tailReady || elapsed >= 2_500L) && displayBytes >= minReady) ||
-                        (elapsed >= 16_000L && headReady && displayBytes >= 64 * 1024L)
+                        (metadataReady && headReady && tailReady && displayBytes >= minReady) ||
+                        (elapsed >= 22_000L && headReady && tailReady && displayBytes >= minOf(minReady, 512L * 1024L))
                     )
 
                 if (isP2pReady) {

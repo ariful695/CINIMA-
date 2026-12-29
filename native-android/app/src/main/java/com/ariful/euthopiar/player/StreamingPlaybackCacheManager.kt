@@ -43,8 +43,9 @@ object StreamingPlaybackCacheManager {
     private const val PREWARM_DEDUP_MS = 60_000L
     private const val MOMENT_PREFETCH_COOLDOWN_MS = 120_000L
     private const val MAX_MOMENT_FOLDERS = 16
-    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 768 * 1024
-    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 1536 * 1024
+    private const val PROGRESSIVE_HEAD_TAIL_BYTES = 1024 * 1024
+    private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 2560 * 1024
+    private const val CONTINUATION_PREFETCH_BYTES = 768 * 1024
     private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 6_500_000L
 
     @Volatile
@@ -260,13 +261,69 @@ object StreamingPlaybackCacheManager {
         private var activeEntry: MomentDiskEntry? = null
         private var lastOpenUri: Uri? = null
 
+        @Volatile
+        private var continuationData: ByteArray? = null
+
+        @Volatile
+        private var continuationStart: Long = -1L
+
+        @Volatile
+        private var continuationReadPos: Int = 0
+
+        @Volatile
+        private var continuationScheduledStart: Long = -1L
+
         override fun addTransferListener(transferListener: TransferListener) {
             transferListeners.add(transferListener)
             upstream.addTransferListener(transferListener)
         }
 
+        private fun triggerContinuationPrefetch(
+            urlStr: String,
+            specHeaders: Map<String, String>,
+            rangeStart: Long,
+            totalLength: Long
+        ) {
+            if (rangeStart <= 0L || rangeStart >= totalLength || continuationScheduledStart == rangeStart) return
+            continuationScheduledStart = rangeStart
+            val rangeEnd = minOf(totalLength - 1L, rangeStart + CONTINUATION_PREFETCH_BYTES.toLong() - 1L)
+            if (rangeEnd < rangeStart) return
+            prebufferWarmExecutor.execute {
+                runCatching {
+                    val (cleanUrl, inlineHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(urlStr)
+                    val mergedHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(inlineHeaders + specHeaders)
+                    val reqBuilder = Request.Builder()
+                        .url(cleanUrl)
+                        .header("Range", "bytes=$rangeStart-$rangeEnd")
+                        .header("Accept-Encoding", "identity")
+                    mergedHeaders.forEach { (k, v) ->
+                        if (!k.equals("Range", true) && !k.equals("Host", true)) {
+                            runCatching { reqBuilder.header(k, v) }
+                        }
+                    }
+                    if (mergedHeaders.keys.none { it.equals("User-Agent", true) }) {
+                        reqBuilder.header("User-Agent", PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+                    }
+                    PlayerPlaybackNetworking.streamingHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                        if (res.code == 206 || (res.code == 200 && rangeStart == 0L)) {
+                            val bytes = res.body?.bytes()
+                            if (bytes != null && bytes.isNotEmpty() && continuationScheduledStart == rangeStart) {
+                                continuationStart = rangeStart
+                                continuationReadPos = 0
+                                continuationData = bytes
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         override fun open(dataSpec: DataSpec): Long {
             closeLocalOnly()
+            continuationData = null
+            continuationStart = -1L
+            continuationReadPos = 0
+            continuationScheduledStart = -1L
             upstreamOpened = false
             currentSpec = dataSpec
             lastOpenUri = dataSpec.uri
@@ -294,6 +351,15 @@ object StreamingPlaybackCacheManager {
                                 availTotal
                             }
                             bytesRemaining = resolved
+                            // Warm TLS/TCP + continuation bytes asynchronously so boundary crossing has zero stall
+                            if (activeSliceEnd < entry.totalLength) {
+                                triggerContinuationPrefetch(
+                                    urlStr = urlStr,
+                                    specHeaders = dataSpec.httpRequestHeaders,
+                                    rangeStart = activeSliceEnd,
+                                    totalLength = entry.totalLength
+                                )
+                            }
                             return resolved
                         }
                     }
@@ -328,10 +394,39 @@ object StreamingPlaybackCacheManager {
                         }
                     }
                 } catch (_: Throwable) {
-                    // Fall through cleanly to upstream socket if cached slice read fails
+                    // Fall through cleanly to continuation buffer or upstream socket if cached slice read fails
                 }
-                // Crossed end of cached slice — seamlessly continue via upstream network socket
                 closeLocalOnly()
+                if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+            }
+
+            // Consume asynchronously pre-warmed continuation bytes before opening upstream Range socket
+            val prefetched = continuationData
+            if (prefetched != null && continuationStart >= 0L && !upstreamOpened) {
+                val expectedOffset = (currentPosition - continuationStart).toInt()
+                if (expectedOffset in 0 until prefetched.size) {
+                    val avail = prefetched.size - expectedOffset
+                    val maxCopy = if (bytesRemaining > 0L) {
+                        minOf(length, avail, bytesRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    } else {
+                        minOf(length, avail)
+                    }
+                    if (maxCopy > 0) {
+                        System.arraycopy(prefetched, expectedOffset, buffer, offset, maxCopy)
+                        currentPosition += maxCopy
+                        continuationReadPos = expectedOffset + maxCopy
+                        if (bytesRemaining > 0L) bytesRemaining -= maxCopy
+                        if (continuationReadPos >= prefetched.size) {
+                            continuationData = null
+                        }
+                        return maxCopy
+                    }
+                } else {
+                    continuationData = null
+                }
+            }
+
+            if (!upstreamOpened) {
                 if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
                 val spec = currentSpec ?: return C.RESULT_END_OF_INPUT
                 val nextSpec = spec.buildUpon()
@@ -376,6 +471,9 @@ object StreamingPlaybackCacheManager {
 
         override fun close() {
             closeLocalOnly()
+            continuationData = null
+            continuationStart = -1L
+            continuationScheduledStart = -1L
             if (upstreamOpened) {
                 upstreamOpened = false
                 runCatching { upstream.close() }
@@ -418,9 +516,9 @@ object StreamingPlaybackCacheManager {
             isLive -> 28_000
             else -> (bufferMbPref * 1_400).coerceIn(75_000, 140_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 180 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 150 else startupMs
-        val rebufferMs = if (isLive) 650 else (playStartMs + 650).coerceIn(850, 2_200)
+        val startupMs = if (startupPrebufferSeconds <= 1) 900 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 600 else startupMs
+        val rebufferMs = if (isLive) 1_100 else (playStartMs + 600).coerceIn(1_500, 2_800)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)

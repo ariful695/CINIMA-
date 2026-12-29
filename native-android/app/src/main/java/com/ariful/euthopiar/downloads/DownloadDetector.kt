@@ -38,7 +38,10 @@ object DownloadDetector {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) return DownloadSourceType.UNKNOWN
         val lower = trimmed.lowercase(Locale.US)
-        if (lower.startsWith("magnet:") || lower.endsWith(".torrent") ||
+        if (lower.startsWith("inbuilt-torrent://") ||
+            lower.startsWith("magnet:") ||
+            lower.contains("/api/torrent/stream") ||
+            lower.endsWith(".torrent") ||
             (lower.startsWith("file://") && lower.contains(".torrent"))
         ) {
             return DownloadSourceType.TORRENT
@@ -83,12 +86,12 @@ object DownloadDetector {
         val lower = trimmed.lowercase(Locale.US)
 
         // 1. Scheme check
-        if (lower.startsWith("magnet:")) {
+        if (lower.startsWith("inbuilt-torrent://") || lower.startsWith("magnet:") || lower.contains("/api/torrent/stream")) {
             return DetectionResult(
                 type = DownloadSourceType.TORRENT,
                 finalUrl = trimmed,
-                errorCode = DownloadErrorCode.TORRENT_ERROR,
-                errorMessage = "Magnet/P2P downloads require an embedded native torrent engine (jlibtorrent) which isn't bundled in this build. Paste a Direct MP4, HLS (.m3u8), or DASH (.mpd) URL instead."
+                mimeType = "video/mp4",
+                containerExt = "mp4"
             )
         }
         val scheme = lower.substringBefore("://", missingDelimiterValue = "")
@@ -105,7 +108,7 @@ object DownloadDetector {
                 type = DownloadSourceType.TORRENT,
                 finalUrl = trimmed,
                 errorCode = DownloadErrorCode.TORRENT_ERROR,
-                errorMessage = "Local .torrent files require jlibtorrent. Paste a Direct MP4, HLS (.m3u8), or DASH (.mpd) URL instead."
+                errorMessage = "Local .torrent files require a magnet link or HTTP URL."
             )
         }
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
@@ -113,7 +116,7 @@ object DownloadDetector {
                 type = DownloadSourceType.UNKNOWN,
                 finalUrl = trimmed,
                 errorCode = DownloadErrorCode.UNSUPPORTED_SOURCE,
-                errorMessage = "Unsupported URL scheme. Only http:// and https:// URLs can be downloaded directly."
+                errorMessage = "Unsupported URL scheme. Only http://, https://, and P2P links can be downloaded."
             )
         }
 
@@ -243,10 +246,18 @@ object DownloadDetector {
                 val vlcUaHeaders = LinkedHashMap(safeHeaders).apply {
                     put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
                 }
+                val desktopUaHeaders = LinkedHashMap(safeHeaders).apply {
+                    put("User-Agent", com.ariful.euthopiar.player.PlayerPlaybackNetworking.DESKTOP_CHROME_USER_AGENT)
+                }
                 val probeHeadersList = buildList {
                     add(safeHeaders)
-                    if (httpCode in setOf(403, 454, 457, 461)) add(vlcUaHeaders)
-                    if ((httpCode == 401 || httpCode == 403) && strippedHeaders.size < safeHeaders.size) add(strippedHeaders)
+                    if (httpCode in setOf(403, 406, 454, 457, 461)) {
+                        add(desktopUaHeaders)
+                        add(vlcUaHeaders)
+                    }
+                    if ((httpCode == 401 || httpCode == 403 || httpCode == 406) && strippedHeaders.size < safeHeaders.size) {
+                        add(strippedHeaders)
+                    }
                 }
                 for ((attemptIdx, probeHeaders) in probeHeadersList.withIndex()) {
                     try {

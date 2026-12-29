@@ -369,25 +369,37 @@ function buildFetchableStreamUrl(
   if (trimmed.startsWith('blob:')) {
     return trimmed;
   }
-  if (trimmed.startsWith('/api/stream-proxy')) {
+  const sameOriginApiPath = (() => {
+    if (trimmed.startsWith('/api/')) return trimmed;
     try {
       const parsed = new URL(trimmed, window.location.origin);
-      if (isSegment && !parsed.searchParams.has('seg')) {
-        parsed.searchParams.set('seg', '1');
+      if (parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/')) {
+        return `${parsed.pathname}${parsed.search}`;
       }
-      if (parentProxyUrl) {
-        const inherited = extractProxyHeaderParams(parentProxyUrl);
-        inherited.forEach((v, k) => {
-          if (!parsed.searchParams.has(k)) parsed.searchParams.set(k, v);
-        });
-      }
-      return `${parsed.pathname}${parsed.search}`;
     } catch {
-      return trimmed;
+      // Ignore parse error
     }
-  }
-  if (trimmed.startsWith('/api/')) {
-    return trimmed;
+    return null;
+  })();
+  if (sameOriginApiPath) {
+    if (sameOriginApiPath.startsWith('/api/stream-proxy')) {
+      try {
+        const parsed = new URL(sameOriginApiPath, window.location.origin);
+        if (isSegment && !parsed.searchParams.has('seg')) {
+          parsed.searchParams.set('seg', '1');
+        }
+        if (parentProxyUrl) {
+          const inherited = extractProxyHeaderParams(parentProxyUrl);
+          inherited.forEach((v, k) => {
+            if (!parsed.searchParams.has(k)) parsed.searchParams.set(k, v);
+          });
+        }
+        return `${parsed.pathname}${parsed.search}`;
+      } catch {
+        return sameOriginApiPath;
+      }
+    }
+    return sameOriginApiPath;
   }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     const params = new URLSearchParams();
@@ -556,7 +568,7 @@ function srtToVtt(raw: string): string {
 function unwrapProxyUrl(url: string): string {
   try {
     const parsed = new URL(url, window.location.origin);
-    if (parsed.pathname === '/api/stream-proxy') {
+    if (parsed.pathname === '/api/stream-proxy' || parsed.pathname === '/api/proxy') {
       return parsed.searchParams.get('url') || url;
     }
   } catch {
@@ -1320,7 +1332,8 @@ class OfflineDownloadService {
     let probedTotalBytes = 0;
     let supportsRangeSplit = false;
 
-    if (!isRemux) {
+    const isP2pStream = fetchUrl.includes('/api/torrent/stream');
+    if (!isRemux && !isP2pStream) {
       try {
         const probeRes = await fetchWithRetry(
           fetchUrl,
@@ -1506,7 +1519,11 @@ class OfflineDownloadService {
       headers['Range'] = `bytes=${resumeOffset}-`;
     }
 
-    const res = await fetchWithRetry(fetchUrl, { headers }, { maxRetries: 3, timeoutMs: 25000, callerSignal: signal });
+    const res = await fetchWithRetry(
+      fetchUrl,
+      { headers },
+      { maxRetries: 3, timeoutMs: isP2pStream ? 50000 : 25000, callerSignal: signal }
+    );
     if (!res.ok) {
       throw new Error(`Stream server returned HTTP ${res.status}`);
     }

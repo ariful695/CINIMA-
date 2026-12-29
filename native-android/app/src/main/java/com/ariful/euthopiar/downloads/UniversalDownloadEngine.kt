@@ -127,6 +127,13 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         .followSslRedirects(true)
         .build()
 
+    private val torrentLocalHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(90, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val jobsLock = Mutex()
     private val activeRunners = ConcurrentHashMap<String, Job>()
     private val cancellingRunners = ConcurrentHashMap<String, Job>()
@@ -209,15 +216,36 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         }.getOrDefault(emptyMap())
     }
 
+    private fun isValidQueueUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.startsWith("http://", true) ||
+            trimmed.startsWith("https://", true) ||
+            trimmed.startsWith("inbuilt-torrent://", true) ||
+            trimmed.startsWith("magnet:", true)
+    }
+
     private fun unwrapProxyUrlAndHeaders(
         rawUrl: String,
         headers: Map<String, String>
     ): Pair<String, Map<String, String>> {
-        val (parsedUrl, baseHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl.trim(), headers)
-        val mergedHeaders = linkedMapOf<String, String>().apply { putAll(baseHeaders) }
-        val cleanUrl = if (parsedUrl.contains("/api/stream-proxy", true)) {
+        var curUrl = rawUrl.trim()
+        val mergedHeaders = linkedMapOf<String, String>()
+        val (_, initHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(curUrl, headers)
+        mergedHeaders.putAll(initHeaders)
+
+        repeat(2) {
+            val (parsedUrl, parsedHdrs) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(curUrl, emptyMap())
+            parsedHdrs.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank() && mergedHeaders.keys.none { it.equals(k, ignoreCase = true) }) {
+                    mergedHeaders[k] = v
+                }
+            }
+            if (!parsedUrl.contains("/api/stream-proxy", true) && !parsedUrl.contains("/api/proxy", true)) {
+                curUrl = parsedUrl
+                return@repeat
+            }
             val proxyUri = runCatching { Uri.parse(parsedUrl) }.getOrNull()
-            if (proxyUri != null) {
+            if (proxyUri != null && proxyUri.isHierarchical) {
                 fun putIfMissing(headerName: String, value: String?) {
                     val clean = value?.trim().orEmpty()
                     if (clean.isNotBlank() && mergedHeaders.keys.none { it.equals(headerName, ignoreCase = true) }) {
@@ -236,10 +264,17 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         ?: proxyUri.getQueryParameter("userAgent")
                         ?: proxyUri.getQueryParameter("user-agent")
                 )
+                val target = proxyUri.getQueryParameter("url")
+                    ?: proxyUri.getQueryParameter("target")
+                if (!target.isNullOrBlank() && isValidQueueUrl(target)) {
+                    curUrl = target.trim()
+                    return@repeat
+                }
             }
-            proxyUri?.getQueryParameter("url")?.takeIf { it.startsWith("http", true) } ?: parsedUrl
-        } else parsedUrl
-        return cleanUrl to PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+            curUrl = parsedUrl
+            return@repeat
+        }
+        return curUrl to PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
     }
 
     suspend fun probeSourceForQualityPicker(
@@ -258,7 +293,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 supportsRanges = false,
                 variants = emptyList()
             )
-        val finalUrl = detection.finalUrl.ifBlank { cleanUrl }
+        var finalUrl = detection.finalUrl.ifBlank { cleanUrl }
         if (detection.errorCode != null) {
             return@withContext ProbedSourceInfo(
                 type = detection.type,
@@ -271,13 +306,15 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         }
         val variants = when (detection.type) {
             DownloadSourceType.HLS -> {
-                val text = fetchText(finalUrl, cleanHeaders)
-                val parsed = text?.let { DownloadParsers.parseHlsPlaylist(it, finalUrl) }
+                val res = fetchTextWithResult(finalUrl, cleanHeaders)
+                finalUrl = res.finalUrl.ifBlank { finalUrl }
+                val parsed = res.body?.let { DownloadParsers.parseHlsPlaylist(it, finalUrl) }
                 if (parsed is HlsPlaylistResult.Master) parsed.variants else emptyList()
             }
             DownloadSourceType.DASH -> {
-                val xml = fetchText(finalUrl, cleanHeaders)
-                val manifest = xml?.let { DownloadParsers.parseDashManifest(it, finalUrl) }
+                val res = fetchTextWithResult(finalUrl, cleanHeaders)
+                finalUrl = res.finalUrl.ifBlank { finalUrl }
+                val manifest = res.body?.let { DownloadParsers.parseDashManifest(it, finalUrl) }
                 manifest?.variants.orEmpty()
             }
             else -> emptyList()
@@ -383,7 +420,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 val (fbUrl, fbHeaders) = unwrapProxyUrlAndHeaders(fb.url, fb.headers)
                 DownloadFallbackSource(url = fbUrl, headers = fbHeaders)
             }
-            .filter { it.url.startsWith("http", true) && it.url != cleanUrl }
+            .filter { isValidQueueUrl(it.url) && it.url != cleanUrl }
             .distinctBy { it.url.substringBefore('#').trim() }
             .take(8)
         val id = "dl_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
@@ -762,6 +799,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 DownloadSourceType.HLS -> runHlsDownload(job, jobDir, runToken)
                 DownloadSourceType.DASH -> runDashDownload(job, jobDir, runToken)
                 DownloadSourceType.ICY -> runIcyRecording(job, jobDir)
+                DownloadSourceType.TORRENT -> runTorrentDownload(job, jobDir, runToken)
                 else -> failJob(
                     job.id,
                     DownloadErrorCode.UNSUPPORTED_SOURCE,
@@ -1327,8 +1365,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         job: DownloadJob,
         partFile: File,
         finalFile: File,
-        runToken: Long
+        runToken: Long,
+        clientOverride: OkHttpClient? = null
     ) {
+        val activeClient = clientOverride ?: httpClient
+        val maxRetries = if (clientOverride != null) 12 else MAX_RETRIES_PER_PIECE
         val existingLen = if (partFile.exists()) partFile.length() else 0L
         putJob(
             job.copy(
@@ -1336,7 +1377,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 bytesDone = existingLen,
                 activeConnections = 1,
                 maxConnections = 1,
-                activeLimitReason = if (existingLen > 0L) "Resuming stream..." else "Single stream"
+                activeLimitReason = if (existingLen > 0L) "Resuming stream..." else if (clientOverride != null) "P2P sequential stream" else "Single stream"
             ),
             forcePersist = true,
             forceEmit = true
@@ -1344,11 +1385,20 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
         var attempts = 0
         var stripRefOrigin = false
-        while (attempts <= MAX_RETRIES_PER_PIECE && currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
+        var forceDesktopUa = false
+        while (attempts <= maxRetries && currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
             val resumeFrom = if (partFile.exists()) partFile.length() else 0L
-            val activeHeaders = if (stripRefOrigin) {
-                job.headers.filterKeys { k -> !k.equals("Referer", true) && !k.equals("Origin", true) }
-            } else job.headers
+            val activeHeaders = LinkedHashMap<String, String>(job.headers.size + 1).apply {
+                job.headers.forEach { (k, v) ->
+                    if (!stripRefOrigin || (!k.equals("Referer", true) && !k.equals("Origin", true))) {
+                        put(k, v)
+                    }
+                }
+                if (forceDesktopUa) {
+                    keys.filter { it.equals("User-Agent", true) }.forEach { remove(it) }
+                    put("User-Agent", PlayerPlaybackNetworking.DESKTOP_CHROME_USER_AGENT)
+                }
+            }
             val reqBuilder = Request.Builder()
                 .url(job.resolvedUrl)
                 .header("Accept-Encoding", "identity")
@@ -1361,7 +1411,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             }
 
             try {
-                httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                activeClient.newCall(reqBuilder.build()).execute().use { res ->
                     if (!isCurrentRun(job.id, runToken) || !currentCoroutineContext().isActive) return
                     if (res.code == 416) {
                         if (job.bytesTotal > 0L && resumeFrom >= job.bytesTotal) {
@@ -1380,7 +1430,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                             // Stale or mismatched .part file: discard and restart from byte 0.
                             runCatching { partFile.delete() }
                             attempts++
-                            if (attempts > MAX_RETRIES_PER_PIECE) {
+                            if (attempts > maxRetries) {
                                 failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server rejected byte range (HTTP 416).", runToken)
                                 return
                             }
@@ -1394,13 +1444,22 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
                         return
                     }
-                    if (res.code == 403 || res.code == 454 || res.code == 457 || res.code == 461) {
+                    if (res.code == 403 || res.code == 406 || res.code == 454 || res.code == 457 || res.code == 461) {
                         attempts++
                         val canStrip = !stripRefOrigin && job.headers.keys.any {
                             it.equals("Referer", true) || it.equals("Origin", true)
                         }
-                        if (canStrip || attempts <= 2) {
-                            if (canStrip && attempts >= 1) stripRefOrigin = true
+                        if (canStrip) {
+                            stripRefOrigin = true
+                            delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
+                            return@use
+                        }
+                        if (!forceDesktopUa) {
+                            forceDesktopUa = true
+                            delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
+                            return@use
+                        }
+                        if (attempts <= 3) {
                             delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
                             return@use
                         }
@@ -1410,7 +1469,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
                         val waitMs = parseRetryAfterMs(res.header("Retry-After"), attempts)
                         attempts++
-                        if (attempts > MAX_RETRIES_PER_PIECE) {
+                        if (attempts > maxRetries) {
                             failJob(job.id, DownloadErrorCode.HTTP_5XX, "Server error HTTP ${res.code}.", runToken)
                             return
                         }
@@ -1507,7 +1566,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     }
                     if (total > 0L && done < total) {
                         attempts++
-                        if (attempts > MAX_RETRIES_PER_PIECE) {
+                        if (attempts > maxRetries) {
                             failJob(job.id, DownloadErrorCode.VERIFY_FAILED, "Stream ended early (${formatByteSize(done)} / ${formatByteSize(total)}).", runToken)
                             return
                         }
@@ -1532,7 +1591,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             } catch (e: IOException) {
                 if (!currentCoroutineContext().isActive || !isCurrentRun(job.id, runToken)) return
                 attempts++
-                if (attempts > MAX_RETRIES_PER_PIECE) {
+                if (attempts > maxRetries) {
                     failJob(job.id, DownloadErrorCode.NETWORK, e.localizedMessage ?: "Single-stream failed.", runToken)
                     return
                 }
@@ -1542,13 +1601,157 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     }
 
     // ──────────────────────────────────────────────────────────────────────────
+    // INBUILT P2P / TORRENT ENGINE (On-device libtorrent4j sequential vault save)
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private suspend fun runTorrentDownload(initialJob: DownloadJob, jobDir: File, runToken: Long) {
+        var job = initialJob
+        putJob(
+            job.copy(state = DownloadState.RESOLVING, activeLimitReason = "Connecting to P2P swarm..."),
+            forceEmit = true
+        )
+        val engine = com.ariful.euthopiar.data.AvoRepository.torrentEngine(appContext)
+        val parsed = engine.parseInbuiltTorrentUrl(job.sourceUrl)
+            ?: engine.parseInbuiltTorrentUrl(job.resolvedUrl)
+        if (parsed == null) {
+            failJob(job.id, DownloadErrorCode.TORRENT_ERROR, "Invalid torrent or magnet link.", runToken)
+            return
+        }
+        val infoHash = parsed.first
+        val fileIdx = parsed.second
+        val season = parsed.third.first
+        val episode = parsed.third.second
+        val trackers = parsed.third.third
+
+        val initStatus = runCatching {
+            engine.startPrepare(
+                rawInfoHash = infoHash,
+                extraTrackers = trackers,
+                fileIdxParam = fileIdx,
+                season = season,
+                episode = episode,
+                prebufferMb = 8
+            )
+        }.getOrElse { err ->
+            failJob(
+                job.id,
+                DownloadErrorCode.TORRENT_ERROR,
+                err.localizedMessage ?: "Failed to start BitTorrent engine.",
+                runToken
+            )
+            return
+        }
+        if (!initStatus.errorMessage.isNullOrBlank() && initStatus.infoHash.isBlank()) {
+            failJob(job.id, DownloadErrorCode.TORRENT_ERROR, initStatus.errorMessage, runToken)
+            return
+        }
+
+        val startedAt = System.currentTimeMillis()
+        var lastUiUpdateMs = 0L
+        var readyStatus: com.ariful.euthopiar.engine.InbuiltTorrentStreamEngine.PrebufferStatus? = null
+        while (currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
+            val curState = synchronized(jobsById) { jobsById[job.id]?.state }
+            if (curState == DownloadState.PAUSED || curState == DownloadState.CANCELED) return
+
+            val st = engine.getStatus(infoHash, fileIdx, season, episode)
+            if (!st.errorMessage.isNullOrBlank() && st.infoHash.isBlank()) {
+                failJob(job.id, DownloadErrorCode.TORRENT_ERROR, st.errorMessage, runToken)
+                return
+            }
+            if (st.ready && st.fileLength > 0L && st.localStreamUrl.isNotBlank()) {
+                readyStatus = st
+                break
+            }
+            val now = System.currentTimeMillis()
+            val elapsed = now - startedAt
+            if (elapsed - lastUiUpdateMs >= 750L || lastUiUpdateMs == 0L) {
+                lastUiUpdateMs = elapsed
+                val speedText = if (st.speedKbps > 0L) " · ${st.speedKbps} KB/s" else ""
+                putJob(
+                    job.copy(
+                        state = DownloadState.RESOLVING,
+                        activeLimitReason = "Swarm: ${st.peers} peers · ${st.seeders} seeds$speedText"
+                    ),
+                    forceEmit = true
+                )
+            }
+            if (elapsed >= 60_000L) {
+                failJob(
+                    job.id,
+                    DownloadErrorCode.TORRENT_NO_METADATA,
+                    "P2P torrent metadata timed out (no reachable seeds).",
+                    runToken
+                )
+                return
+            }
+            delay(300L)
+        }
+        val finalStatus = readyStatus ?: return
+        if (!isCurrentRun(job.id, runToken)) return
+
+        val freeBytes = runCatching { StatFs(appContext.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        val required = (finalStatus.fileLength * 1.05).toLong()
+        if (freeBytes < required) {
+            failJob(
+                job.id,
+                DownloadErrorCode.NO_SPACE,
+                "Needs ${formatByteSize(required)} free in app storage (${formatByteSize(freeBytes)} available).",
+                runToken
+            )
+            return
+        }
+
+        val detectedExt = finalStatus.fileName
+            .substringAfterLast('.', "")
+            .lowercase(Locale.US)
+            .takeIf { it in setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "ts") }
+            ?: job.containerExt.ifBlank { "mkv" }
+        val detectedMime = when (detectedExt) {
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "avi" -> "video/x-msvideo"
+            "mov" -> "video/quicktime"
+            "ts" -> "video/mp2t"
+            else -> "video/mp4"
+        }
+        val cleanTitle = if (job.title == "Media Download" && finalStatus.fileName.isNotBlank()) {
+            finalStatus.fileName.substringBeforeLast('.')
+        } else {
+            job.title
+        }
+        val safeName = sanitizeDownloadFileName(cleanTitle, detectedExt)
+        val finalFile = File(jobDir, safeName)
+        val partFile = File(jobDir, "$safeName.part")
+
+        job = job.copy(
+            resolvedUrl = finalStatus.localStreamUrl,
+            bytesTotal = finalStatus.fileLength,
+            supportsRanges = true,
+            containerExt = detectedExt,
+            mimeType = detectedMime,
+            fileName = safeName,
+            title = cleanTitle
+        )
+        putJob(job, forcePersist = true, forceEmit = true)
+        runDirectSingleStream(
+            job = job,
+            partFile = partFile,
+            finalFile = finalFile,
+            runToken = runToken,
+            clientOverride = torrentLocalHttpClient
+        )
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
     // HLS (.m3u8) ENGINE (Parallel segments + AES-128 + Live recording)
     // ──────────────────────────────────────────────────────────────────────────
 
     private suspend fun runHlsDownload(initialJob: DownloadJob, jobDir: File, runToken: Long) = coroutineScope {
         var job = initialJob
         putJob(job.copy(state = DownloadState.RESOLVING, activeLimitReason = "Parsing HLS playlist..."), forceEmit = true)
-        val (playlistText, playlistCode) = fetchTextWithStatus(job.resolvedUrl, job.headers)
+        val playlistRes = fetchTextWithResult(job.resolvedUrl, job.headers)
+        val playlistText = playlistRes.body
+        val playlistCode = playlistRes.statusCode
         if (playlistText == null) {
             if (isCurrentRun(job.id, runToken) && isActive) {
                 val detail = if (playlistCode > 0) " (HTTP $playlistCode)" else ""
@@ -1557,9 +1760,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             return@coroutineScope
         }
 
-        var mediaUrl = job.resolvedUrl
+        var mediaUrl = playlistRes.finalUrl.ifBlank { job.resolvedUrl }
         var mediaBody = playlistText
-        val parsed = DownloadParsers.parseHlsPlaylist(playlistText, job.resolvedUrl)
+        val parsed = DownloadParsers.parseHlsPlaylist(playlistText, mediaUrl)
         if (parsed is HlsPlaylistResult.Master) {
             if (parsed.variants.isEmpty()) {
                 failJob(job.id, DownloadErrorCode.MANIFEST_INVALID, "No playable streams found in HLS master playlist.", runToken)
@@ -1587,7 +1790,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             mediaUrl = selected.url
             job = job.copy(selectedVariantId = selected.id, selectedVariantLabel = selected.label)
             putJob(job, forcePersist = true)
-            val (variantBody, variantCode) = fetchTextWithStatus(mediaUrl, job.headers)
+            val variantRes = fetchTextWithResult(mediaUrl, job.headers)
+            val variantBody = variantRes.body
+            val variantCode = variantRes.statusCode
             if (variantBody == null) {
                 if (isCurrentRun(job.id, runToken) && isActive) {
                     val detail = if (variantCode > 0) " (HTTP $variantCode)" else ""
@@ -1595,6 +1800,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 }
                 return@coroutineScope
             }
+            mediaUrl = variantRes.finalUrl.ifBlank { mediaUrl }
             mediaBody = variantBody
         }
 
@@ -1852,7 +2058,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     private suspend fun runDashDownload(initialJob: DownloadJob, jobDir: File, runToken: Long) = coroutineScope {
         var job = initialJob
         putJob(job.copy(state = DownloadState.RESOLVING, activeLimitReason = "Parsing DASH manifest..."), forceEmit = true)
-        val (xml, xmlCode) = fetchTextWithStatus(job.resolvedUrl, job.headers)
+        val xmlRes = fetchTextWithResult(job.resolvedUrl, job.headers)
+        val xml = xmlRes.body
+        val xmlCode = xmlRes.statusCode
         if (xml == null) {
             if (isCurrentRun(job.id, runToken) && isActive) {
                 val detail = if (xmlCode > 0) " (HTTP $xmlCode)" else ""
@@ -1860,7 +2068,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             }
             return@coroutineScope
         }
-        val manifest = DownloadParsers.parseDashManifest(xml, job.resolvedUrl)
+        val effectiveMpdUrl = xmlRes.finalUrl.ifBlank { job.resolvedUrl }
+        val manifest = DownloadParsers.parseDashManifest(xml, effectiveMpdUrl)
         if (manifest.hasDrm) {
             failJob(job.id, DownloadErrorCode.DRM_PROTECTED, manifest.drmMessage, runToken)
             return@coroutineScope
@@ -1891,9 +2100,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
         val videoRepId = chosen.url.substringAfter("#rep=", "")
         val audioRepId = chosen.audioUrl?.substringAfter("#rep=", "").orEmpty()
-        val videoTrack = DownloadParsers.resolveDashTrackSegments(xml, job.resolvedUrl, videoRepId, TrackType.VIDEO)
+        val videoTrack = DownloadParsers.resolveDashTrackSegments(xml, effectiveMpdUrl, videoRepId, TrackType.VIDEO)
         val audioTrack = if (audioRepId.isNotBlank()) {
-            DownloadParsers.resolveDashTrackSegments(xml, job.resolvedUrl, audioRepId, TrackType.AUDIO)
+            DownloadParsers.resolveDashTrackSegments(xml, effectiveMpdUrl, audioRepId, TrackType.AUDIO)
         } else null
 
         if (videoTrack.segments.isEmpty()) {
@@ -2406,19 +2615,36 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         return null
     }
 
+    private data class FetchedTextResult(
+        val body: String?,
+        val statusCode: Int,
+        val finalUrl: String
+    )
+
     private fun fetchText(url: String, headers: Map<String, String>): String? {
-        return fetchTextWithStatus(url, headers).first
+        return fetchTextWithResult(url, headers).body
     }
 
     private fun fetchTextWithStatus(url: String, headers: Map<String, String>): Pair<String?, Int> {
+        val res = fetchTextWithResult(url, headers)
+        return res.body to res.statusCode
+    }
+
+    private fun fetchTextWithResult(url: String, headers: Map<String, String>): FetchedTextResult {
         var lastCode = 0
+        var lastUrl = url
         val cleanHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(headers)
         val strippedHeaders = cleanHeaders.filterKeys { k ->
             !k.equals("Referer", true) && !k.equals("Origin", true)
         }
+        val desktopHeaders = LinkedHashMap<String, String>(cleanHeaders).apply {
+            keys.filter { it.equals("User-Agent", true) }.toList().forEach { remove(it) }
+            put("User-Agent", PlayerPlaybackNetworking.DESKTOP_CHROME_USER_AGENT)
+        }
         val attempts: List<Pair<OkHttpClient, Map<String, String>>> = listOf(
             httpClient to cleanHeaders,
             PlayerPlaybackNetworking.streamingHttpClient to cleanHeaders,
+            PlayerPlaybackNetworking.streamingHttpClient to desktopHeaders,
             PlayerPlaybackNetworking.streamingHttpClient to strippedHeaders
         )
         for ((idx, pair) in attempts.withIndex()) {
@@ -2428,11 +2654,12 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 applyHeaders(reqBuilder, hdrs)
                 client.newCall(reqBuilder.build()).execute().use { res ->
                     lastCode = res.code
+                    lastUrl = res.request.url.toString().ifBlank { url }
                     if (res.isSuccessful) {
                         val body = res.body?.string()
-                        if (!body.isNullOrBlank()) return body to res.code
+                        if (!body.isNullOrBlank()) return FetchedTextResult(body, res.code, lastUrl)
                     } else if (res.code == 404 || res.code == 410) {
-                        return null to res.code
+                        return FetchedTextResult(null, res.code, lastUrl)
                     }
                 }
             } catch (_: Exception) {
@@ -2442,7 +2669,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 runCatching { Thread.sleep(250L * (idx + 1)) }
             }
         }
-        return null to lastCode
+        return FetchedTextResult(null, lastCode, lastUrl)
     }
 
     private fun verifyIfRangeMatches(job: DownloadJob): Boolean {
@@ -2603,9 +2830,15 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         if (cur.state == DownloadState.PAUSED || cur.state == DownloadState.CANCELED || cur.state == DownloadState.COMPLETED) {
             return
         }
-        // Never silently wipe downloaded bytes and switch to another server/quality behind the user's back.
-        // Keep the job on the exact server the user chose so they can retry or manually pick another server.
-        val canFallback = false
+        // Automatically rotate to backup mirrors only before meaningful byte/segment progress exists,
+        // or keep the exact job on disk once substantial partial data is saved for user resume.
+        val isTerminalAbort = code == DownloadErrorCode.NO_SPACE ||
+            code == DownloadErrorCode.CANCELED ||
+            code == DownloadErrorCode.STORAGE_DENIED
+        val canFallback = !isTerminalAbort &&
+            cur.fallbackSources.isNotEmpty() &&
+            cur.bytesDone < 512L * 1024L &&
+            cur.segmentsDoneCount == 0
         if (canFallback) {
             val next = cur.fallbackSources.first()
             val remaining = cur.fallbackSources.drop(1)
@@ -2801,7 +3034,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         for (fi in 0 until fbArr.length()) {
                             val fo = fbArr.optJSONObject(fi) ?: continue
                             val fu = fo.optString("u")
-                            if (fu.startsWith("http", true)) {
+                            if (isValidQueueUrl(fu)) {
                                 val fhObj = fo.optJSONObject("h")
                                 val fh = linkedMapOf<String, String>()
                                 fhObj?.keys()?.forEach { k -> fh[k] = fhObj.optString(k) }
