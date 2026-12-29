@@ -1014,7 +1014,7 @@ class InbuiltNuvioJsEngine(
         return parsed
     }
 
-    private fun createWarmScriptVm(
+    private suspend fun createWarmScriptVm(
         slot: VmSlot,
         scriptKey: String,
         generation: Long,
@@ -1266,7 +1266,9 @@ class InbuiltNuvioJsEngine(
             quickJs.evaluate<Any?>(wrappedCode)
             return WarmScriptVm(scriptKey, generation, quickJs, stateRef)
         } catch (t: Throwable) {
-            runCatching { quickJs.close() }
+            withContext(NonCancellable) {
+                runCatching { quickJs.close() }
+            }
             throw t
         }
     }
