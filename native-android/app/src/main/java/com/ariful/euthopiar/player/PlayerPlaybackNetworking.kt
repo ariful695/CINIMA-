@@ -47,8 +47,6 @@ object PlayerPlaybackNetworking {
         }
     }
 
-    private val probeConnectionPool = ConnectionPool(20, 2, TimeUnit.MINUTES)
-
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val timestampMs: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val dnsRefreshing = ConcurrentHashMap.newKeySet<String>()
@@ -62,11 +60,21 @@ object PlayerPlaybackNetworking {
         "v3-cinemeta.strem.io",
         "anime-kitsu.strem.fun",
         "api.jikan.moe",
+        "www.movy.sc",
+        "api.wecollege.net",
+        "db.wecollege.net",
+        "bingr.st",
+        "7movies.mn",
+        "player.cinezo.live",
+        "punkflix.net",
+        "vidbolt.xyz",
+        "net11.cc",
+        "4khdhub.lol",
+        "arrowtv.net",
+        "sub.vdrk.site",
         "torrentio.strem.fun",
         "mediafusion.elfhosted.com",
         "comet.elfhosted.com",
-        "webstreamr.hayd.uk",
-        "nuviostreams.hayd.uk",
         "stremthru.13377001.xyz"
     )
 
@@ -738,7 +746,7 @@ object PlayerPlaybackNetworking {
     val probeHttpClient: OkHttpClient by lazy {
         playbackHttpClient.newBuilder()
             .dispatcher(probeDispatcher)
-            .connectionPool(probeConnectionPool)
+            .connectionPool(sharedConnectionPool)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(2_000, TimeUnit.MILLISECONDS)
             .readTimeout(2_400, TimeUnit.MILLISECONDS)

@@ -595,7 +595,7 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 140L,
-    initialSourceTimeoutMs: Long = 5_500L
+    initialSourceTimeoutMs: Long = 9_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -659,9 +659,9 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(1_800, TimeUnit.MILLISECONDS)
-        .readTimeout(2_000, TimeUnit.MILLISECONDS)
-        .callTimeout(2_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_500, TimeUnit.MILLISECONDS)
+        .readTimeout(1_600, TimeUnit.MILLISECONDS)
+        .callTimeout(2_000, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -702,7 +702,7 @@ private suspend fun probeTopAutoplayCandidates(
                     val head = if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
                     val isHlsManifest = head.startsWith("#EXTM3U", ignoreCase = true)
                     val isDashManifest = head.contains("<MPD", ignoreCase = true)
-                    val minMovieProbeBytes = if (isAnimeTarget) 75L * 1024L * 1024L else 140L * 1024L * 1024L
+                    val minMovieProbeBytes = if (isAnimeTarget) 75L * 1024L * 1024L else 95L * 1024L * 1024L
                     val isTinyMovieTrailer = isMovieTarget &&
                         !isHlsManifest &&
                         !isDashManifest &&
@@ -761,14 +761,14 @@ private suspend fun probeTopAutoplayCandidates(
                 firstWinner.complete(Unit)
             } else if (updated.isReachable == true && firstReachableGraceStarted.compareAndSet(false, true)) {
                 launch {
-                    kotlinx.coroutines.delay(140L)
+                    kotlinx.coroutines.delay(75L)
                     firstWinner.complete(Unit)
                 }
             }
         }
     }
 
-    withTimeoutOrNull(2_300L) {
+    withTimeoutOrNull(1_800L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -900,10 +900,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             }
             val watcherC = launch {
                 firstDirectSeen.await()
-                // Give parallel direct probes up to 1.8s so TLS + Range verification actually completes
-                // and picks a verified 200/206 winner instead of launching an untested dead/403 URL.
-                // Any fast reachable server still wins immediately via winnerSignal.
-                kotlinx.coroutines.delay(1_800L)
+                // Give parallel direct probes up to 1.2s so TLS + Range verification picks a fast
+                // reachable 200/206 winner without unnecessarily stalling playback start.
+                kotlinx.coroutines.delay(1_200L)
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
                 }
@@ -926,17 +925,27 @@ private suspend fun resolveBestAutoplayStreamUncached(
         .distinctBy { it.url.trim().lowercase() }
         .map { probeCache[it.url.trim()] ?: it }
 
-    val candidatePool = if (realDirectAll.isNotEmpty()) {
-        realDirectAll
-    } else {
-        latest.sources
-            .filter {
-                !isBlockedTubeSource(it) &&
-                    AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
-                    !isP2pSource(it) &&
-                    it.isDirectPlayable
-            }
-            .distinctBy { it.url.trim().lowercase() }
+    val nonP2pFallbackPool = latest.sources
+        .filter {
+            !isBlockedTubeSource(it) &&
+                AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
+                !isP2pSource(it) &&
+                it.isDirectPlayable
+        }
+        .distinctBy { it.url.trim().lowercase() }
+
+    val p2pFallbackPool = latest.sources
+        .filter {
+            !isBlockedTubeSource(it) &&
+                AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
+                isP2pSource(it)
+        }
+        .distinctBy { it.url.trim().lowercase() }
+
+    val candidatePool = when {
+        realDirectAll.isNotEmpty() -> realDirectAll
+        nonP2pFallbackPool.isNotEmpty() -> nonP2pFallbackPool
+        else -> p2pFallbackPool
     }
     if (candidatePool.isEmpty()) return@coroutineScope null
 

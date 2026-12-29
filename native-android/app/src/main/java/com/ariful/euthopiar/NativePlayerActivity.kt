@@ -1087,7 +1087,12 @@ class NativePlayerActivity : AppCompatActivity() {
         providerDiscoveryJob = lifecycleScope.launch {
             val selection = try {
                 withContext(Dispatchers.IO) {
-                    resolveBestAutoplayStream(lazyLiveRepository, target, preferredQuality)
+                    resolveBestAutoplayStream(
+                        repository = lazyLiveRepository,
+                        target = target,
+                        preferredQuality = preferredQuality,
+                        initialSourceTimeoutMs = 9_500L
+                    )
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -1097,7 +1102,7 @@ class NativePlayerActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return@launch
             if (selection == null) {
                 uiProviderDiscovery = false
-                showPlaybackError("No playable direct stream was found. Try another server.")
+                showPlaybackError("No playable stream was found for this title. Tap Retry or choose another server.")
                 return@launch
             }
             val selected = selection.selected

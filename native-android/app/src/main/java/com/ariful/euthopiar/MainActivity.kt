@@ -271,6 +271,9 @@ class MainActivity : ComponentActivity() {
         if (::updateManager.isInitialized) {
             updateManager.onHostResumed()
         }
+        runCatching {
+            AvoRepository.refreshAllProviderReposAsync(applicationContext, force = false)
+        }
     }
 
     override fun onDestroy() {

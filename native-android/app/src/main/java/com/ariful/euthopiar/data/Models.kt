@@ -421,6 +421,17 @@ data class RepoPluginDisplayItem(
 object DefaultProviders {
     val NUVIO_REPOS = listOf(
         ProviderConfig(
+            id = "nuvio-euthopiar-community",
+            name = "Euthopiar Community",
+            author = "TheARCreactorGUY",
+            description = "Latest 15-scraper bundle: Movy, Bingr, 4KHDHub, NetMirror (Net77), UHDMovies, Freekz, VegaMovies, 7Movies, FMovies, HDHub4u, NetOut, ArrowTV, Racz, 1TamilMV & Movies4u (Cinezo/Punkflix/Vidbolt/Vidnest).",
+            manifestUrl = "https://raw.githubusercontent.com/TheARCreactorGUY/Plugins/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "English", "Anime", "Dual Audio"),
+            pluginCount = 15,
+            category = "Nuvio"
+        ),
+        ProviderConfig(
             id = "nuvio-cb-providers",
             name = "CB-Providers",
             author = "SA7ANI",
