@@ -4124,11 +4124,17 @@ class AvoRepository(private val prefs: AppPreferences) {
             // Inbuilt on-device QuickJS Nuvio Waves (zero backend)
             val instantDone = CompletableDeferred<Unit>()
             val fastDone = CompletableDeferred<Unit>()
+            val quickNuvioImdbDeferred = async {
+                item.imdbId?.takeIf { it.startsWith("tt", true) }
+                    ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
+                    ?: withTimeoutOrNull(260L) { imdbJob.await() }.orEmpty()
+            }
 
-            // Wave 0B: Instant-Lane inbuilt QuickJS Nuvio scrapers
+            // Wave 0B: Instant-Lane inbuilt QuickJS Nuvio scrapers (runs at t=0ms cleanly on isolated instantRunGate)
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
+                        val nuvioImdb = quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
                             tmdbId = item.id,
@@ -4141,7 +4147,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             disabledIds = disabledIds,
                             claimedScriptKeys = claimedNuvioScripts,
                             year = year,
-                            imdbId = item.imdbId.orEmpty(),
+                            imdbId = nuvioImdb,
                             originalLanguage = item.originalLanguage,
                             onBatch = { batch ->
                                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
@@ -4160,10 +4166,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime repos) runs concurrently (claimedScriptKeys prevents dupes)
+            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) waits briefly so instant scrapers get clean network/CPU headroom
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
+                        withTimeoutOrNull(1_400L) { instantDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(120L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
                             tmdbId = item.id,
@@ -4176,7 +4184,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             disabledIds = disabledIds,
                             claimedScriptKeys = claimedNuvioScripts,
                             year = year,
-                            imdbId = item.imdbId.orEmpty(),
+                            imdbId = nuvioImdb,
                             originalLanguage = item.originalLanguage,
                             onBatch = { batch ->
                                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
@@ -4195,10 +4203,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 fastDone.complete(Unit)
             }
 
-            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos runs immediately in parallel
+            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos runs after instant priority scrapers start/settle
             if (generalUrls.isNotEmpty()) {
                 launch {
                     try {
+                        withTimeoutOrNull(2_200L) { instantDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(120L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
                             tmdbId = item.id,
@@ -4211,7 +4221,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             disabledIds = disabledIds,
                             claimedScriptKeys = claimedNuvioScripts,
                             year = year,
-                            imdbId = item.imdbId.orEmpty(),
+                            imdbId = nuvioImdb,
                             originalLanguage = item.originalLanguage,
                             onBatch = { batch ->
                                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
@@ -4251,11 +4261,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers (runs immediately on isolated deepRunGate)
+            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers (runs after priority instant/fast settle so they never starve instant Euthopiar/Anime scrapers)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(200L) { instantDone.await() }
+                        withTimeoutOrNull(2_400L) { instantDone.await() }
+                        withTimeoutOrNull(1_200L) { fastDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(150L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
                             tmdbId = item.id,
@@ -4268,7 +4280,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             disabledIds = disabledIds,
                             claimedScriptKeys = claimedNuvioScripts,
                             year = year,
-                            imdbId = item.imdbId.orEmpty(),
+                            imdbId = nuvioImdb,
                             originalLanguage = item.originalLanguage,
                             onBatch = { batch ->
                                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {

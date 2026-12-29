@@ -47,7 +47,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -105,10 +107,10 @@ class InbuiltNuvioJsEngine(
     private val httpClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
             .addInterceptor(BrotliInterceptor)
-            .connectTimeout(6_000, TimeUnit.MILLISECONDS)
-            .readTimeout(9_000, TimeUnit.MILLISECONDS)
-            .writeTimeout(6_000, TimeUnit.MILLISECONDS)
-            .callTimeout(12_000, TimeUnit.MILLISECONDS)
+            .connectTimeout(4_500, TimeUnit.MILLISECONDS)
+            .readTimeout(7_500, TimeUnit.MILLISECONDS)
+            .writeTimeout(5_000, TimeUnit.MILLISECONDS)
+            .callTimeout(9_500, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -191,8 +193,8 @@ class InbuiltNuvioJsEngine(
     // Each QuickJS C JSRuntime stays strictly bound to its single owning OS thread while keeping
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = 10
-    private val maxWarmVmsPerSlot = 5
+    private val vmPoolSize = 14
+    private val maxWarmVmsPerSlot = 6
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
 
@@ -271,7 +273,7 @@ class InbuiltNuvioJsEngine(
                 scraperStats[k] = ScraperPerfStat(
                     ewmaLatencyMs = item.optLong("ewma", 0L).coerceIn(0L, 30_000L),
                     successes = item.optInt("ok", 0).coerceAtLeast(0),
-                    consecutiveFailures = item.optInt("fail", 0).coerceIn(0, 10),
+                    consecutiveFailures = item.optInt("fail", 0).coerceIn(0, 1),
                     lastSuccessMs = item.optLong("ts", 0L).coerceAtLeast(0L)
                 )
             }
@@ -329,8 +331,9 @@ class InbuiltNuvioJsEngine(
         return nextFails
     }
 
-    // Separate script-fetching concurrency from JS VM execution permits so downloading .js files never stalls VMs
+    // Dedicated per-lane concurrency gates so wave bursts never starve instant Euthopiar/Anime scrapers
     private val scriptFetchGate = Semaphore(24)
+    private val instantRunGate = Semaphore(12)
     private val fastRunGate = Semaphore(10)
     private val deepRunGate = Semaphore(6)
     private val globalManifestGate = Semaphore(16)
@@ -350,7 +353,7 @@ class InbuiltNuvioJsEngine(
     private val autoUpdateThrottleMs = 10L * 60L * 1000L
     private val autoUpdateIntervalMs = 30L * 60L * 1000L
     private val resultTtlMs = 3L * 60L * 1000L
-    private val cooldownTtlMs = 12L * 1000L
+    private val cooldownTtlMs = 8L * 1000L
 
     private val defaultUa =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -369,6 +372,7 @@ class InbuiltNuvioJsEngine(
     )
     private val instantScraperIds = setOf(
         "movy", "bingr", "net77", "freekz", "7movies", "fmovies", "netout", "arrowtv",
+        "racz", "uhdmovies", "vegamovies", "movies4u",
         "castle", "cb-castle", "desiflix", "cb-desiflix", "netmirror", "cb-netmirror",
         "hindmoviez", "cb-hindmoviez", "4khdhub", "cb-4khdhub", "hdhub4u", "cb-hdhub4u",
         "vidrock", "vixsrc", "toonstream", "cb-toonstream", "puretoons", "cb-puretoons",
@@ -379,11 +383,11 @@ class InbuiltNuvioJsEngine(
         "animesalt", "cb-animesalt", "toonhub", "animelok"
     )
     private val fastScraperIds = instantScraperIds + setOf(
-        "uhdmovies", "racz", "1tamilmv",
-        "einthusan", "cb-einthusan", "hdplay4u", "cb-hdplay4u", "vegamovies", "cb-vegamovies",
+        "1tamilmv",
+        "einthusan", "cb-einthusan", "hdplay4u", "cb-hdplay4u", "cb-vegamovies",
         "nuvio-vegamovies", "multimovies", "cb-multimovies", "playimdb", "cb-playimdb",
         "movieblast", "cb-movieblast", "allmovieland", "cb-allmovieland", "cinemacity",
-        "cinestream", "flixindia", "hdmovie2", "movies4u", "streamflix", "cb-streamflix",
+        "cinestream", "flixindia", "hdmovie2", "streamflix", "cb-streamflix",
         "ls2allanimes", "cb-ls2allanimes", "animedekho", "anizen", "cb-anizen", "zinkmovies",
         "xdmovies", "dooflix", "ctgmovies", "cb-ctgmovies", "moonflix", "peachify", "cb-peachify",
         "gramcinema", "cb-gramcinema", "hdghartv", "cb-hdghartv", "fibwatch", "cb-fibwatch",
@@ -780,10 +784,11 @@ class InbuiltNuvioJsEngine(
         val ordered = candidates.sortedWith(
             compareBy<ScraperMeta>(
                 { s ->
-                    if (!isAnime) 0
-                    else {
-                        val txt = "${s.id} ${s.name}"
-                        if (animeScraperKeywords.containsMatchIn(txt) || s.supportedTypes.any { it.equals("anime", true) }) 0 else 1
+                    val isEuthopiar = s.baseUrl.contains("TheARCreactorGUY/Plugins", ignoreCase = true)
+                    when {
+                        isAnime && (animeScraperKeywords.containsMatchIn("${s.id} ${s.name}") || s.supportedTypes.any { it.equals("anime", true) }) -> 0
+                        isEuthopiar -> if (isAnime) 1 else 0
+                        else -> if (isAnime) 2 else 1
                     }
                 },
                 { s ->
@@ -791,8 +796,8 @@ class InbuiltNuvioJsEngine(
                     if (cooldownUntil > System.currentTimeMillis()) return@compareBy 3
                     val stat = scraperStats[scraperScriptUrl(s).lowercase(Locale.US)]
                     when {
-                        stat == null || stat.consecutiveFailures == 0 -> 0
-                        stat.consecutiveFailures <= 2 -> 1
+                        stat == null || stat.consecutiveFailures <= 1 -> 0
+                        stat.consecutiveFailures <= 3 -> 1
                         else -> 2
                     }
                 },
@@ -804,10 +809,10 @@ class InbuiltNuvioJsEngine(
         )
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 28
+            isAnime && lane == "instant" -> 32
             isAnime && lane == "fast" -> 44
-            isAnime -> 42
-            lane == "instant" -> 26
+            isAnime -> 40
+            lane == "instant" -> 30
             lane == "fast" -> 40
             else -> 36
         }
@@ -817,16 +822,20 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 6_000L
-            "fast" -> 8_000L
-            else -> 10_000L
+            "instant" -> 9_500L
+            "fast" -> 10_500L
+            else -> 12_000L
         }
         val graceMs = when (lane) {
-            "instant" -> 1_400L
-            "fast" -> 1_800L
-            else -> 2_200L
+            "instant" -> 2_200L
+            "fast" -> 2_200L
+            else -> 2_600L
         }
-        val laneGate = if (lane == "deep") deepRunGate else fastRunGate
+        val laneGate = when (lane) {
+            "instant" -> instantRunGate
+            "deep" -> deepRunGate
+            else -> fastRunGate
+        }
         val collectedSources = mutableListOf<StreamSource>()
         val collectedSubs = mutableListOf<SubtitleTrack>()
         val seenUrls = hashSetOf<String>()
@@ -881,9 +890,9 @@ class InbuiltNuvioJsEngine(
                     }
                     if (freshSources.isNotEmpty()) {
                         val hitScrapers = scrapersWithHits.incrementAndGet()
-                        if ((hitScrapers >= 2 && uniqueSourceCount >= 4) ||
-                            hitScrapers >= 3 ||
-                            (lane == "instant" && hitScrapers >= 1 && uniqueSourceCount >= 6)
+                        if ((hitScrapers >= 3 && uniqueSourceCount >= 6) ||
+                            hitScrapers >= 4 ||
+                            (lane == "instant" && hitScrapers >= 2 && uniqueSourceCount >= 10)
                         ) {
                             if (graceStarted.compareAndSet(false, true)) {
                                 val tJob = launch {
@@ -905,7 +914,7 @@ class InbuiltNuvioJsEngine(
             }
         }
 
-        withTimeoutOrNull(execTimeoutMs + 2_000L) {
+        withTimeoutOrNull(execTimeoutMs + 6_500L) {
             earlyExitSignal.await()
         }
         graceTimerJob.get()?.cancel()
@@ -977,8 +986,10 @@ class InbuiltNuvioJsEngine(
                 }.also { res ->
                     if (res == null) {
                         val fails = recordScraperFailure(statKey)
-                        if (lane != "instant" || fails >= 3) {
-                            cooldownCache[cooldownKey] = System.currentTimeMillis() + if (fails >= 3) 45_000L else cooldownTtlMs
+                        if (lane != "instant" && fails >= 3) {
+                            cooldownCache[cooldownKey] = System.currentTimeMillis() + 20_000L
+                        } else if (fails >= 5) {
+                            cooldownCache[cooldownKey] = System.currentTimeMillis() + cooldownTtlMs
                         }
                     }
                 }
@@ -986,8 +997,8 @@ class InbuiltNuvioJsEngine(
                 throw c
             } catch (_: Throwable) {
                 val fails = recordScraperFailure(statKey)
-                if (lane != "instant" || fails >= 3) {
-                    cooldownCache[cooldownKey] = System.currentTimeMillis() + if (fails >= 3) 45_000L else cooldownTtlMs
+                if (lane != "instant" && fails >= 3) {
+                    cooldownCache[cooldownKey] = System.currentTimeMillis() + 20_000L
                 }
                 null
             }
@@ -1142,6 +1153,89 @@ class InbuiltNuvioJsEngine(
                     Base64.encodeToString(plain, Base64.NO_WRAP)
                 }.getOrElse { "__ERR__:${it.message.orEmpty()}" }
             }
+            quickJs.function("__native_cryptojs_aes") { args ->
+                runCatching {
+                    val modeOp = args.getOrNull(0)?.toString().orEmpty() // "enc" | "dec"
+                    val cipherMode = args.getOrNull(1)?.toString().orEmpty().uppercase(Locale.US) // CBC | ECB
+                    val padMode = args.getOrNull(2)?.toString().orEmpty().uppercase(Locale.US) // PKCS7 | NOPADDING
+                    val keyB64 = args.getOrNull(3)?.toString().orEmpty()
+                    val ivB64 = args.getOrNull(4)?.toString().orEmpty()
+                    val dataB64 = args.getOrNull(5)?.toString().orEmpty()
+                    val passphrase = args.getOrNull(6)?.toString().orEmpty()
+                    val usePassphrase = args.getOrNull(7)?.toString() == "1"
+
+                    var keyBytes = if (keyB64.isNotEmpty()) Base64.decode(keyB64, Base64.DEFAULT) else ByteArray(0)
+                    var ivBytes = if (ivB64.isNotEmpty()) Base64.decode(ivB64, Base64.DEFAULT) else ByteArray(0)
+                    var inputBytes = if (dataB64.isNotEmpty()) Base64.decode(dataB64, Base64.DEFAULT) else ByteArray(0)
+                    var saltPrefix: ByteArray? = null
+
+                    if (usePassphrase) {
+                        val md5 = MessageDigest.getInstance("MD5")
+                        val passBytes = passphrase.toByteArray(StandardCharsets.UTF_8)
+                        val salt = if (modeOp == "dec" && inputBytes.size >= 16 &&
+                            inputBytes.copyOfRange(0, 8).contentEquals("Salted__".toByteArray(StandardCharsets.ISO_8859_1))
+                        ) {
+                            val s = inputBytes.copyOfRange(8, 16)
+                            inputBytes = inputBytes.copyOfRange(16, inputBytes.size)
+                            s
+                        } else if (modeOp == "enc") {
+                            ByteArray(8).also { secureRandom.nextBytes(it) }.also { s ->
+                                saltPrefix = "Salted__".toByteArray(StandardCharsets.ISO_8859_1) + s
+                            }
+                        } else ByteArray(0)
+
+                        val keyAndIv = ByteArray(48)
+                        var offset = 0
+                        var prev = ByteArray(0)
+                        while (offset < 48) {
+                            md5.reset()
+                            if (prev.isNotEmpty()) md5.update(prev)
+                            md5.update(passBytes)
+                            if (salt.isNotEmpty()) md5.update(salt)
+                            prev = md5.digest()
+                            val take = minOf(prev.size, 48 - offset)
+                            System.arraycopy(prev, 0, keyAndIv, offset, take)
+                            offset += take
+                        }
+                        keyBytes = keyAndIv.copyOfRange(0, 32)
+                        ivBytes = keyAndIv.copyOfRange(32, 48)
+                    } else if (keyBytes.size !in setOf(16, 24, 32)) {
+                        keyBytes = keyBytes.copyOf(if (keyBytes.size <= 16) 16 else if (keyBytes.size <= 24) 24 else 32)
+                    }
+
+                    val mName = if (cipherMode == "ECB") "ECB" else "CBC"
+                    val pName = if (padMode == "NOPADDING") "NoPadding" else "PKCS5Padding"
+                    val cipher = Cipher.getInstance("AES/$mName/$pName")
+                    val op = if (modeOp == "enc") Cipher.ENCRYPT_MODE else Cipher.DECRYPT_MODE
+                    if (mName == "ECB") {
+                        cipher.init(op, SecretKeySpec(keyBytes, "AES"))
+                    } else {
+                        val normIv = if (ivBytes.size == 16) ivBytes else ivBytes.copyOf(16)
+                        cipher.init(op, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(normIv))
+                    }
+                    val outBytes = cipher.doFinal(inputBytes)
+                    val finalOut = saltPrefix?.let { it + outBytes } ?: outBytes
+                    Base64.encodeToString(finalOut, Base64.NO_WRAP)
+                }.getOrElse { "__ERR__:${it.message.orEmpty()}" }
+            }
+            quickJs.function("__native_crypto_hmac") { args ->
+                runCatching {
+                    val algo = args.getOrNull(0)?.toString().orEmpty().uppercase(Locale.US)
+                    val keyB64 = args.getOrNull(1)?.toString().orEmpty()
+                    val dataB64 = args.getOrNull(2)?.toString().orEmpty()
+                    val jAlgo = when (algo) {
+                        "MD5", "HMACMD5" -> "HmacMD5"
+                        "SHA1", "HMACSHA1" -> "HmacSHA1"
+                        "SHA512", "HMACSHA512" -> "HmacSHA512"
+                        else -> "HmacSHA256"
+                    }
+                    val keyBytes = if (keyB64.isNotEmpty()) Base64.decode(keyB64, Base64.DEFAULT) else ByteArray(0)
+                    val dataBytes = if (dataB64.isNotEmpty()) Base64.decode(dataB64, Base64.DEFAULT) else ByteArray(0)
+                    val mac = Mac.getInstance(jAlgo)
+                    mac.init(SecretKeySpec(keyBytes, jAlgo))
+                    Base64.encodeToString(mac.doFinal(dataBytes), Base64.NO_WRAP)
+                }.getOrElse { "__ERR__:${it.message.orEmpty()}" }
+            }
             quickJs.function("__native_log") { args ->
                 val state = stateRef.get()
                 if (state != null && !state.isDisposed.get()) {
@@ -1244,6 +1338,59 @@ class InbuiltNuvioJsEngine(
                     val cid = state.nextId.getAndIncrement()
                     state.elementsMap[cid] = listOf(ch)
                     out.put(cid)
+                }
+                out.toString()
+            }
+            quickJs.function("__native_html_nav") { args ->
+                val state = stateRef.get()
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 8_000) return@function "[]"
+                val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
+                val op = args.getOrNull(1)?.toString().orEmpty()
+                val sel = args.getOrNull(2)?.toString().orEmpty().trim()
+                val el = state.elementsMap[id]?.firstOrNull() ?: return@function "[]"
+                val results = mutableListOf<Element>()
+                runCatching {
+                    when (op) {
+                        "next" -> {
+                            val n = el.nextElementSibling()
+                            if (n != null && (sel.isEmpty() || n.`is`(sel))) results.add(n)
+                        }
+                        "prev" -> {
+                            val p = el.previousElementSibling()
+                            if (p != null && (sel.isEmpty() || p.`is`(sel))) results.add(p)
+                        }
+                        "nextAll" -> {
+                            var cur = el.nextElementSibling()
+                            while (cur != null) {
+                                if (sel.isEmpty() || cur.`is`(sel)) results.add(cur)
+                                cur = cur.nextElementSibling()
+                            }
+                        }
+                        "siblings" -> {
+                            el.siblingElements().forEach { s ->
+                                if (sel.isEmpty() || s.`is`(sel)) results.add(s)
+                            }
+                        }
+                        "closest" -> {
+                            if (sel.isNotEmpty()) el.closest(sel)?.let { results.add(it) }
+                        }
+                        "filter" -> {
+                            if (sel.isEmpty() || el.`is`(sel)) results.add(el)
+                        }
+                        "not" -> {
+                            if (sel.isNotEmpty() && !el.`is`(sel)) results.add(el)
+                        }
+                        "is" -> {
+                            if (sel.isNotEmpty() && el.`is`(sel)) results.add(el)
+                        }
+                    }
+                }
+                val out = JSONArray()
+                for (r in results) {
+                    if (state.elementsMap.size >= 8_000) break
+                    val rid = state.nextId.getAndIncrement()
+                    state.elementsMap[rid] = listOf(r)
+                    out.put(rid)
                 }
                 out.toString()
             }
@@ -1413,9 +1560,10 @@ class InbuiltNuvioJsEngine(
             }
 
             val req = reqBuilder.build()
+            val hasRangeProbe = !req.header("Range").isNullOrBlank()
             val manualRedirect = opts?.optString("redirect")?.equals("manual", ignoreCase = true) == true
             val client = if (manualRedirect) noRedirectHttpClient else httpClient
-            val canRetry = method == "GET" || method == "HEAD"
+            val canRetry = (method == "GET" || method == "HEAD") && !hasRangeProbe
             val maxAttempts = if (canRetry) 2 else 1
             var lastErr: Exception? = null
             for (attempt in 1..maxAttempts) {
@@ -1431,9 +1579,34 @@ class InbuiltNuvioJsEngine(
                             }
                             respHeaders.put(lower, value)
                         }
-                        val bodyStr = if (method == "HEAD") "" else runCatching {
-                            resp.body?.string().orEmpty()
-                        }.getOrDefault("")
+                        val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                        val isBinaryMedia = contentType.startsWith("video/") ||
+                            contentType.startsWith("audio/") ||
+                            contentType.startsWith("application/octet-stream") ||
+                            contentType.startsWith("binary/")
+                        // Never drain multi-GB MP4/MKV/TS streams when a CDN ignores Range or returns binary video!
+                        val bodyLimitBytes = when {
+                            method == "HEAD" -> 0
+                            hasRangeProbe || isBinaryMedia -> 4_096
+                            else -> 2_500_000
+                        }
+                        val bodyStr = if (bodyLimitBytes <= 0) {
+                            ""
+                        } else {
+                            runCatching {
+                                val src = resp.body?.source() ?: return@runCatching ""
+                                val out = java.io.ByteArrayOutputStream(minOf(bodyLimitBytes, 8192))
+                                val buf = ByteArray(4096)
+                                var remaining = bodyLimitBytes
+                                while (remaining > 0) {
+                                    val n = src.read(buf, 0, minOf(buf.size, remaining))
+                                    if (n == -1) break
+                                    out.write(buf, 0, n)
+                                    remaining -= n
+                                }
+                                String(out.toByteArray(), StandardCharsets.UTF_8)
+                            }.getOrDefault("")
+                        }
                         return@withContext JSONObject().apply {
                             put("ok", resp.isSuccessful)
                             put("status", resp.code)
@@ -1499,9 +1672,14 @@ class InbuiltNuvioJsEngine(
             val titleStr = raw.optString("title")
             val descStr = raw.optString("description")
             val qualRaw = raw.optString("quality")
+            val sizeRaw = raw.optString("size").trim().takeIf { it.isNotBlank() }
+            val rawLang = raw.optString("language").trim()
+            val audioObj = raw.optJSONObject("audio")
+            val audioPrimary = audioObj?.optString("primary").orEmpty()
+            val rawTypeFmt = raw.optString("format").ifBlank { raw.optString("type") }.trim()
             val hints = raw.optJSONObject("behaviorHints")
             val hintFile = hints?.optString("filename").orEmpty()
-            val combinedText = "$nameStr $titleStr $descStr $qualRaw $hintFile"
+            val combinedText = "$nameStr $titleStr $descStr $qualRaw $hintFile $rawLang $audioPrimary"
 
             if (blockedTubeRegex.containsMatchIn("$streamUrl $combinedText $cleanName")) continue
             if (blockedLiveRegex.containsMatchIn(combinedText)) continue
@@ -1511,7 +1689,8 @@ class InbuiltNuvioJsEngine(
                 !Regex("\\.(mp4|mkv|webm|m3u8)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl)
             ) continue
 
-            val isHls = streamUrl.contains(".m3u8", true) ||
+            val isHls = rawTypeFmt.equals("hls", true) || rawTypeFmt.equals("m3u8", true) ||
+                streamUrl.contains(".m3u8", true) ||
                 Regex("/m3u8(?:/|\\?|$)|\\b(m3u8|hls)\\b", RegexOption.IGNORE_CASE).containsMatchIn("$streamUrl $combinedText")
             val quality = extractQualityLabel("$qualRaw $combinedText")
             val lang = extractAudioLanguage(combinedText, scraper.contentLanguage)
@@ -1542,7 +1721,8 @@ class InbuiltNuvioJsEngine(
             }
             if (displayLabel.isBlank()) displayLabel = "$fallbackTitle · $quality"
 
-            val isMkv = !isHls && Regex("\\.(mkv|avi|flv|wmv)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl)
+            val isMkv = !isHls && (rawTypeFmt.equals("mkv", true) ||
+                Regex("\\.(mkv|avi|flv|wmv)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl))
 
             sources.add(
                 StreamSource(
@@ -1553,6 +1733,7 @@ class InbuiltNuvioJsEngine(
                     url = streamUrl,
                     format = if (isHls) "hls" else if (isMkv) "mkv" else "mp4",
                     audioLanguage = lang,
+                    sizeLabel = sizeRaw,
                     isDirectPlayable = true,
                     isVerified = true,
                     note = "Inbuilt QuickJS · $cleanName · $lang · $quality",
@@ -2040,27 +2221,116 @@ class InbuiltNuvioJsEngine(
                 }
             };
 
+            class Headers {
+                constructor(init) {
+                    this._map = {};
+                    if (!init) return;
+                    if (init instanceof Headers || typeof init.forEach === 'function') {
+                        init.forEach((v, k) => this.set(k, v));
+                    } else if (Array.isArray(init)) {
+                        init.forEach((p) => { if (Array.isArray(p) && p.length >= 2) this.set(p[0], p[1]); });
+                    } else if (typeof init === 'object') {
+                        Object.keys(init).forEach((k) => this.set(k, init[k]));
+                    }
+                }
+                append(k, v) { var lk = String(k || '').toLowerCase(); this._map[lk] = this._map[lk] ? (this._map[lk] + ', ' + String(v)) : String(v); }
+                set(k, v) { this._map[String(k || '').toLowerCase()] = String(v); }
+                get(k) { var lk = String(k || '').toLowerCase(); return Object.prototype.hasOwnProperty.call(this._map, lk) ? this._map[lk] : null; }
+                has(k) { return Object.prototype.hasOwnProperty.call(this._map, String(k || '').toLowerCase()); }
+                delete(k) { delete this._map[String(k || '').toLowerCase()]; }
+                forEach(cb) { Object.keys(this._map).forEach((k) => cb(this._map[k], k, this)); }
+                keys() { return Object.keys(this._map)[Symbol.iterator](); }
+                values() { return Object.keys(this._map).map((k) => this._map[k])[Symbol.iterator](); }
+                entries() { return Object.keys(this._map).map((k) => [k, this._map[k]])[Symbol.iterator](); }
+            }
+            globalThis.Headers = Headers;
+
+            class AbortController {
+                constructor() {
+                    var self = this;
+                    this.signal = {
+                        aborted: false,
+                        reason: undefined,
+                        onabort: null,
+                        addEventListener: function() {},
+                        removeEventListener: function() {}
+                    };
+                }
+                abort(reason) {
+                    if (this.signal.aborted) return;
+                    this.signal.aborted = true;
+                    this.signal.reason = reason || new Error('Aborted');
+                    if (typeof this.signal.onabort === 'function') {
+                        try { this.signal.onabort({ type: 'abort' }); } catch(e) {}
+                    }
+                }
+            }
+            globalThis.AbortController = AbortController;
+
             async function fetch(url, opts) {
-                var raw = await __native_fetch(String(url || ''), opts ? JSON.stringify(opts) : '{}');
+                var cleanOpts = {};
+                if (opts && typeof opts === 'object') {
+                    if (opts.signal && opts.signal.aborted) {
+                        throw new Error('The operation was aborted.');
+                    }
+                    Object.keys(opts).forEach(function(k) {
+                        if (k === 'signal') return;
+                        if (k === 'headers' && opts.headers) {
+                            if (typeof opts.headers.forEach === 'function') {
+                                var ho = {};
+                                opts.headers.forEach(function(v, hk) { ho[hk] = v; });
+                                cleanOpts.headers = ho;
+                            } else {
+                                cleanOpts.headers = opts.headers;
+                            }
+                        } else {
+                            cleanOpts[k] = opts[k];
+                        }
+                    });
+                }
+                var raw = await __native_fetch(String(url || ''), opts ? JSON.stringify(cleanOpts) : '{}');
                 var parsed = JSON.parse(raw || '{}');
                 var hdrs = parsed.headers || {};
                 var bodyStr = String(parsed.body || '');
-                return {
-                    ok: !!parsed.ok,
-                    status: parsed.status || 0,
-                    statusText: parsed.statusText || '',
-                    url: parsed.url || String(url || ''),
-                    headers: {
-                        get: function(k) { return hdrs[String(k || '').toLowerCase()] || null; },
-                        has: function(k) { return Object.prototype.hasOwnProperty.call(hdrs, String(k || '').toLowerCase()); },
-                        forEach: function(cb) { Object.keys(hdrs).forEach(function(k) { cb(hdrs[k], k); }); }
-                    },
-                    text: async function() { return bodyStr; },
-                    json: async function() { return JSON.parse(bodyStr); }
-                };
+                function makeRes() {
+                    var resObj = {
+                        ok: !!parsed.ok,
+                        status: parsed.status || 0,
+                        statusText: parsed.statusText || '',
+                        url: parsed.url || String(url || ''),
+                        headers: {
+                            get: function(k) { return hdrs[String(k || '').toLowerCase()] || null; },
+                            has: function(k) { return Object.prototype.hasOwnProperty.call(hdrs, String(k || '').toLowerCase()); },
+                            forEach: function(cb) { Object.keys(hdrs).forEach(function(k) { cb(hdrs[k], k); }); }
+                        },
+                        body: {
+                            cancel: function() { return Promise.resolve(); },
+                            getReader: function() {
+                                return {
+                                    read: async function() { return { done: true, value: undefined }; },
+                                    cancel: async function() {}
+                                };
+                            }
+                        },
+                        text: async function() { return bodyStr; },
+                        json: async function() { return JSON.parse(bodyStr); },
+                        arrayBuffer: async function() { return new TextEncoder().encode(bodyStr).buffer; },
+                        clone: function() { return makeRes(); }
+                    };
+                    return resObj;
+                }
+                return makeRes();
             }
 
             function __wrapCheerio(ids, isDoc) {
+                var navMany = function(op, sel) {
+                    var out = [];
+                    for (var i = 0; i < ids.length; i++) {
+                        var sub = JSON.parse(__native_html_nav(String(ids[i]), op, String(sel || '')) || '[]');
+                        out = out.concat(sub);
+                    }
+                    return __wrapCheerio(out, false);
+                };
                 var obj = {
                     length: ids.length,
                     find: function(sel) {
@@ -2074,12 +2344,35 @@ class InbuiltNuvioJsEngine(
                     text: function() { return __native_html_text(JSON.stringify(ids)); },
                     html: function() { return ids.length ? __native_html_html(String(ids[0])) : ''; },
                     attr: function(name) { return ids.length ? (__native_html_attr(String(ids[0]), String(name)) || undefined) : undefined; },
+                    data: function(name) { return obj.attr('data-' + String(name || '')); },
                     hasClass: function(cls) { return ids.length ? (__native_html_has_class(String(ids[0]), String(cls)) === '1') : false; },
                     first: function() { return __wrapCheerio(ids.length ? [ids[0]] : [], false); },
                     last: function() { return __wrapCheerio(ids.length ? [ids[ids.length - 1]] : [], false); },
-                    eq: function(idx) { return __wrapCheerio(idx >= 0 && idx < ids.length ? [ids[idx]] : [], false); },
+                    eq: function(idx) { var j = idx < 0 ? ids.length + idx : idx; return __wrapCheerio(j >= 0 && j < ids.length ? [ids[j]] : [], false); },
+                    get: function(idx) { return arguments.length ? (idx < 0 ? ids[ids.length + idx] : ids[idx]) : ids.slice(); },
+                    slice: function(start, end) { return __wrapCheerio(ids.slice(start, end), false); },
                     parent: function() { return __wrapCheerio(ids.length ? JSON.parse(__native_html_parent(String(ids[0])) || '[]') : [], false); },
-                    children: function() { return __wrapCheerio(ids.length ? JSON.parse(__native_html_children(String(ids[0])) || '[]') : [], false); },
+                    children: function(sel) {
+                        var ch = __wrapCheerio(ids.length ? JSON.parse(__native_html_children(String(ids[0])) || '[]') : [], false);
+                        return sel ? ch.filter(sel) : ch;
+                    },
+                    next: function(sel) { return navMany('next', sel); },
+                    prev: function(sel) { return navMany('prev', sel); },
+                    nextAll: function(sel) { return navMany('nextAll', sel); },
+                    siblings: function(sel) { return navMany('siblings', sel); },
+                    closest: function(sel) { return navMany('closest', sel); },
+                    not: function(sel) { return navMany('not', sel); },
+                    is: function(sel) { return navMany('is', sel).length > 0; },
+                    filter: function(selOrFn) {
+                        if (typeof selOrFn === 'function') {
+                            var keep = [];
+                            for (var i = 0; i < ids.length; i++) {
+                                if (selOrFn.call(ids[i], i, ids[i])) keep.push(ids[i]);
+                            }
+                            return __wrapCheerio(keep, false);
+                        }
+                        return navMany('filter', selOrFn);
+                    },
                     each: function(cb) {
                         for (var i = 0; i < ids.length; i++) {
                             if (cb.call(ids[i], i, ids[i]) === false) break;
@@ -2111,6 +2404,140 @@ class InbuiltNuvioJsEngine(
                 }
             };
 
+            function __wa(u8) {
+                var arr = u8 instanceof Uint8Array ? u8 : new Uint8Array(0);
+                return {
+                    __isWordArray: true,
+                    __u8: arr,
+                    sigBytes: arr.length,
+                    words: (function() {
+                        var w = [];
+                        for (var i = 0; i < arr.length; i += 4) {
+                            w.push(((arr[i] || 0) << 24) | ((arr[i + 1] || 0) << 16) | ((arr[i + 2] || 0) << 8) | (arr[i + 3] || 0));
+                        }
+                        return w;
+                    })(),
+                    toString: function(enc) {
+                        if (enc && typeof enc.stringify === 'function') return enc.stringify(this);
+                        return CryptoJS.enc.Hex.stringify(this);
+                    }
+                };
+            }
+            function __toWordBytes(v, fallbackEnc) {
+                if (!v) return new Uint8Array(0);
+                if (v.__u8) return v.__u8;
+                if (v.ciphertext && v.ciphertext.__u8) return v.ciphertext.__u8;
+                if (Array.isArray(v.words)) {
+                    var sb = typeof v.sigBytes === 'number' ? v.sigBytes : v.words.length * 4;
+                    var out = new Uint8Array(sb);
+                    for (var i = 0; i < sb; i++) out[i] = (v.words[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff;
+                    return out;
+                }
+                if (typeof v === 'string') {
+                    if (fallbackEnc === 'base64') return __b64ToU8(v);
+                    return new TextEncoder().encode(v);
+                }
+                return new Uint8Array(0);
+            }
+            var CryptoJS = {
+                lib: {
+                    WordArray: {
+                        create: function(wordsOrU8, sigBytes) {
+                            if (wordsOrU8 instanceof Uint8Array || ArrayBuffer.isView(wordsOrU8)) {
+                                var view = __toU8(wordsOrU8);
+                                return __wa(typeof sigBytes === 'number' ? view.slice(0, sigBytes) : view);
+                            }
+                            if (Array.isArray(wordsOrU8)) {
+                                var sb = typeof sigBytes === 'number' ? sigBytes : wordsOrU8.length * 4;
+                                var u = new Uint8Array(sb);
+                                for (var i = 0; i < sb; i++) u[i] = (wordsOrU8[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff;
+                                return __wa(u);
+                            }
+                            return __wa(new Uint8Array(0));
+                        },
+                        random: function(nBytes) {
+                            return __wa(__b64ToU8(__native_crypto_random_bytes(String(nBytes || 16))));
+                        }
+                    }
+                },
+                enc: {
+                    Utf8: {
+                        parse: function(s) { return __wa(new TextEncoder().encode(String(s == null ? '' : s))); },
+                        stringify: function(wa) { return new TextDecoder().decode(__toWordBytes(wa, 'utf8')); }
+                    },
+                    Latin1: {
+                        parse: function(s) {
+                            var str = String(s == null ? '' : s), u = new Uint8Array(str.length);
+                            for (var i = 0; i < str.length; i++) u[i] = str.charCodeAt(i) & 0xff;
+                            return __wa(u);
+                        },
+                        stringify: function(wa) {
+                            var u = __toWordBytes(wa, 'utf8'), o = '';
+                            for (var i = 0; i < u.length; i++) o += String.fromCharCode(u[i]);
+                            return o;
+                        }
+                    },
+                    Base64: {
+                        parse: function(s) { return __wa(__b64ToU8(String(s || ''))); },
+                        stringify: function(wa) { return __u8ToB64(__toWordBytes(wa, 'base64')); }
+                    },
+                    Hex: {
+                        parse: function(hex) {
+                            var h = String(hex || '').replace(/[^0-9a-f]/gi, '');
+                            var u = new Uint8Array(h.length >> 1);
+                            for (var i = 0; i < u.length; i++) u[i] = parseInt(h.substr(i * 2, 2), 16) || 0;
+                            return __wa(u);
+                        },
+                        stringify: function(wa) {
+                            var u = __toWordBytes(wa, 'utf8'), hex = '';
+                            for (var i = 0; i < u.length; i++) hex += ('0' + u[i].toString(16)).slice(-2);
+                            return hex;
+                        }
+                    }
+                },
+                mode: { CBC: { __name: 'CBC' }, ECB: { __name: 'ECB' } },
+                pad: { Pkcs7: { __name: 'PKCS7' }, NoPadding: { __name: 'NOPADDING' } },
+                MD5: function(msg) { return CryptoJS.enc.Hex.parse(__native_hash('MD5', typeof msg === 'string' ? msg : CryptoJS.enc.Utf8.stringify(msg))); },
+                SHA1: function(msg) { return CryptoJS.enc.Hex.parse(__native_hash('SHA-1', typeof msg === 'string' ? msg : CryptoJS.enc.Utf8.stringify(msg))); },
+                SHA256: function(msg) { return CryptoJS.enc.Hex.parse(__native_hash('SHA-256', typeof msg === 'string' ? msg : CryptoJS.enc.Utf8.stringify(msg))); },
+                SHA512: function(msg) { return CryptoJS.enc.Hex.parse(__native_hash('SHA-512', typeof msg === 'string' ? msg : CryptoJS.enc.Utf8.stringify(msg))); },
+                HmacMD5: function(msg, key) { return __wa(__b64ToU8(__native_crypto_hmac('MD5', __u8ToB64(__toWordBytes(key, 'utf8')), __u8ToB64(__toWordBytes(msg, 'utf8'))))); },
+                HmacSHA1: function(msg, key) { return __wa(__b64ToU8(__native_crypto_hmac('SHA1', __u8ToB64(__toWordBytes(key, 'utf8')), __u8ToB64(__toWordBytes(msg, 'utf8'))))); },
+                HmacSHA256: function(msg, key) { return __wa(__b64ToU8(__native_crypto_hmac('SHA256', __u8ToB64(__toWordBytes(key, 'utf8')), __u8ToB64(__toWordBytes(msg, 'utf8'))))); },
+                HmacSHA512: function(msg, key) { return __wa(__b64ToU8(__native_crypto_hmac('SHA512', __u8ToB64(__toWordBytes(key, 'utf8')), __u8ToB64(__toWordBytes(msg, 'utf8'))))); },
+                AES: {
+                    encrypt: function(message, key, cfg) {
+                        var m = (cfg && cfg.mode && cfg.mode.__name) || 'CBC';
+                        var p = (cfg && cfg.padding && cfg.padding.__name) || 'PKCS7';
+                        var isPass = typeof key === 'string';
+                        var ptB64 = __u8ToB64(__toWordBytes(message, 'utf8'));
+                        var keyB64 = isPass ? '' : __u8ToB64(__toWordBytes(key, 'utf8'));
+                        var ivB64 = cfg && cfg.iv ? __u8ToB64(__toWordBytes(cfg.iv, 'utf8')) : '';
+                        var resB64 = __native_cryptojs_aes('enc', m, p, keyB64, ivB64, ptB64, isPass ? key : '', isPass ? '1' : '0');
+                        if (!resB64 || resB64.indexOf('__ERR__:') === 0) throw new Error(resB64 || 'AES encrypt failed');
+                        var ctWa = __wa(__b64ToU8(resB64));
+                        return {
+                            ciphertext: ctWa,
+                            toString: function(fmt) { return fmt && fmt.stringify ? fmt.stringify(ctWa) : resB64; }
+                        };
+                    },
+                    decrypt: function(cipherParams, key, cfg) {
+                        var m = (cfg && cfg.mode && cfg.mode.__name) || 'CBC';
+                        var p = (cfg && cfg.padding && cfg.padding.__name) || 'PKCS7';
+                        var isPass = typeof key === 'string';
+                        var ctB64 = typeof cipherParams === 'string'
+                            ? cipherParams
+                            : __u8ToB64(__toWordBytes(cipherParams && (cipherParams.ciphertext || cipherParams), 'base64'));
+                        var keyB64 = isPass ? '' : __u8ToB64(__toWordBytes(key, 'utf8'));
+                        var ivB64 = cfg && cfg.iv ? __u8ToB64(__toWordBytes(cfg.iv, 'utf8')) : '';
+                        var resB64 = __native_cryptojs_aes('dec', m, p, keyB64, ivB64, ctB64, isPass ? key : '', isPass ? '1' : '0');
+                        if (!resB64 || resB64.indexOf('__ERR__:') === 0) return __wa(new Uint8Array(0));
+                        return __wa(__b64ToU8(resB64));
+                    }
+                }
+            };
+            globalThis.CryptoJS = CryptoJS;
+
             var __crypto = {
                 createHash: function(algo) {
                     var data = '';
@@ -2124,6 +2551,7 @@ class InbuiltNuvioJsEngine(
             function require(mod) {
                 var m = String(mod || '').toLowerCase();
                 if (m === 'cheerio' || m === 'cheerio-without-node-native') return __cheerio;
+                if (m === 'crypto-js') return CryptoJS;
                 if (m === 'crypto') return __crypto;
                 if (m === 'buffer') return { Buffer: Buffer };
                 if (m === 'url') return { URL: URL, URLSearchParams: URLSearchParams };

@@ -595,7 +595,7 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 140L,
-    initialSourceTimeoutMs: Long = 9_500L
+    initialSourceTimeoutMs: Long = 13_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -659,9 +659,9 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(1_500, TimeUnit.MILLISECONDS)
-        .readTimeout(1_600, TimeUnit.MILLISECONDS)
-        .callTimeout(2_000, TimeUnit.MILLISECONDS)
+        .connectTimeout(2_000, TimeUnit.MILLISECONDS)
+        .readTimeout(2_200, TimeUnit.MILLISECONDS)
+        .callTimeout(2_800, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -768,7 +768,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(1_800L) {
+    withTimeoutOrNull(2_400L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -782,13 +782,12 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 260L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 8_500L
+    initialSourceTimeoutMs: Long = 13_500L
 ): AutoplayStreamSelection? = coroutineScope {
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val probeCache = ConcurrentHashMap<String, StreamSource>()
     val probeInFlight = ConcurrentHashMap.newKeySet<String>()
     val winnerSignal = CompletableDeferred<StreamSource>()
-    val firstDirectSeen = CompletableDeferred<Unit>()
     val discoveryDone = CompletableDeferred<Unit>()
     val probeJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
     val isMovie = target.item.mediaType == MediaType.MOVIE
@@ -834,7 +833,6 @@ private suspend fun resolveBestAutoplayStreamUncached(
                         !probeCache.containsKey(key) && probeInFlight.add(key)
                     }
                 if (unprobedDirect.isNotEmpty()) {
-                    firstDirectSeen.complete(Unit)
                     val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = "Auto")
                     val diverseBatch = buildList {
                         val seenProviders = HashSet<String>()
@@ -891,18 +889,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val watcherB = launch {
                 discoveryDone.await()
                 val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
-                withTimeoutOrNull(320L) {
+                withTimeoutOrNull(1_800L) {
                     snapshotJobs.forEach { it.join() }
                 }
-                if (!winnerSignal.isCompleted) {
-                    raceResult.complete(null)
-                }
-            }
-            val watcherC = launch {
-                firstDirectSeen.await()
-                // Give parallel direct probes up to 1.2s so TLS + Range verification picks a fast
-                // reachable 200/206 winner without unnecessarily stalling playback start.
-                kotlinx.coroutines.delay(1_200L)
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
                 }
@@ -912,7 +901,6 @@ private suspend fun resolveBestAutoplayStreamUncached(
             } finally {
                 watcherA.cancel()
                 watcherB.cancel()
-                watcherC.cancel()
             }
         }
     } finally {
