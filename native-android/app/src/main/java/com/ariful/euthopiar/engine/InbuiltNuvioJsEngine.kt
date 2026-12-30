@@ -108,10 +108,10 @@ class InbuiltNuvioJsEngine(
     private val httpClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
             .addInterceptor(BrotliInterceptor)
-            .connectTimeout(4_500, TimeUnit.MILLISECONDS)
-            .readTimeout(7_500, TimeUnit.MILLISECONDS)
-            .writeTimeout(5_000, TimeUnit.MILLISECONDS)
-            .callTimeout(9_500, TimeUnit.MILLISECONDS)
+            .connectTimeout(3_000, TimeUnit.MILLISECONDS)
+            .readTimeout(5_000, TimeUnit.MILLISECONDS)
+            .writeTimeout(4_000, TimeUnit.MILLISECONDS)
+            .callTimeout(6_500, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -195,8 +195,8 @@ class InbuiltNuvioJsEngine(
     // Each QuickJS C JSRuntime stays strictly bound to its single owning OS thread while keeping
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = 10
-    private val maxWarmVmsPerSlot = 2
+    private val vmPoolSize = 14
+    private val maxWarmVmsPerSlot = 3
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
 
@@ -334,11 +334,11 @@ class InbuiltNuvioJsEngine(
     }
 
     // Dedicated per-lane concurrency gates so wave bursts never starve instant Euthopiar/Anime scrapers
-    private val scriptFetchGate = Semaphore(24)
-    private val instantRunGate = Semaphore(10)
-    private val fastRunGate = Semaphore(6)
-    private val deepRunGate = Semaphore(4)
-    private val globalManifestGate = Semaphore(16)
+    private val scriptFetchGate = Semaphore(32)
+    private val instantRunGate = Semaphore(14)
+    private val fastRunGate = Semaphore(10)
+    private val deepRunGate = Semaphore(6)
+    private val globalManifestGate = Semaphore(24)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -347,15 +347,15 @@ class InbuiltNuvioJsEngine(
     private val cooldownCache = ConcurrentHashMap<String, Long>()
     private val bgRefreshingKeys = ConcurrentHashMap.newKeySet<String>()
 
-    private val manifestTtlMs = 10L * 60L * 1000L
+    private val manifestTtlMs = 20L * 60L * 1000L
     private val manifestDiskMaxAgeMs = 7L * 24L * 60L * 60L * 1000L
-    private val scriptTtlMs = 30L * 60L * 1000L
-    private val scriptDiskRefreshMs = 30L * 60L * 1000L
+    private val scriptTtlMs = 60L * 60L * 1000L
+    private val scriptDiskRefreshMs = 45L * 60L * 1000L
     private val scriptDiskMaxAgeMs = 14L * 24L * 60L * 60L * 1000L
     private val autoUpdateThrottleMs = 10L * 60L * 1000L
     private val autoUpdateIntervalMs = 30L * 60L * 1000L
-    private val resultTtlMs = 3L * 60L * 1000L
-    private val cooldownTtlMs = 8L * 1000L
+    private val resultTtlMs = 10L * 60L * 1000L
+    private val cooldownTtlMs = 25L * 1000L
 
     private val defaultUa =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -753,7 +753,7 @@ class InbuiltNuvioJsEngine(
         val uniqueManifests = manifestUrls.map { it.trim() }.filter { it.startsWith("http", true) }.distinct()
         val manifests = uniqueManifests.map { url ->
             async(Dispatchers.IO) {
-                withTimeoutOrNull(if (lane == "instant") 4_500L else 6_800L) {
+                withTimeoutOrNull(if (lane == "instant") 2_600L else 4_000L) {
                     fetchManifest(url)
                 }
             }
@@ -817,12 +817,12 @@ class InbuiltNuvioJsEngine(
         )
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 32
-            isAnime && lane == "fast" -> 44
-            isAnime -> 40
-            lane == "instant" -> 30
-            lane == "fast" -> 40
-            else -> 36
+            isAnime && lane == "instant" -> 42
+            isAnime && lane == "fast" -> 52
+            isAnime -> 46
+            lane == "instant" -> 40
+            lane == "fast" -> 50
+            else -> 44
         }
         val toRun = ordered.take(maxBatch)
         if (toRun.isEmpty()) {
@@ -830,14 +830,14 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 6_800L
-            "fast" -> 8_500L
-            else -> 10_000L
+            "instant" -> 4_800L
+            "fast" -> 6_000L
+            else -> 7_500L
         }
         val graceMs = when (lane) {
-            "instant" -> 950L
-            "fast" -> 1_400L
-            else -> 1_800L
+            "instant" -> 1_100L
+            "fast" -> 1_200L
+            else -> 1_400L
         }
         val laneGate = when (lane) {
             "instant" -> instantRunGate
@@ -858,6 +858,7 @@ class InbuiltNuvioJsEngine(
 
         val jobs = toRun.map { scraper ->
             async(Dispatchers.IO) {
+                val scriptKey = "${scraper.baseUrl}/${scraper.filename}".lowercase(Locale.US)
                 try {
                     val res = runSingleScraper(
                         scraper = scraper,
@@ -898,9 +899,9 @@ class InbuiltNuvioJsEngine(
                     }
                     if (freshSources.isNotEmpty()) {
                         val hitScrapers = scrapersWithHits.incrementAndGet()
-                        if ((lane == "instant" && (hitScrapers >= 2 || uniqueSourceCount >= 4)) ||
-                            (hitScrapers >= 3 && uniqueSourceCount >= 6) ||
-                            hitScrapers >= 4
+                        if ((lane == "instant" && (hitScrapers >= 5 || uniqueSourceCount >= 12)) ||
+                            (hitScrapers >= 5 && uniqueSourceCount >= 10) ||
+                            hitScrapers >= 7
                         ) {
                             if (graceStarted.compareAndSet(false, true)) {
                                 val tJob = launch {
@@ -912,6 +913,7 @@ class InbuiltNuvioJsEngine(
                         }
                     }
                 } catch (c: CancellationException) {
+                    claimedScriptKeys?.remove(scriptKey)
                     throw c
                 } catch (_: Throwable) {
                 } finally {
@@ -922,7 +924,7 @@ class InbuiltNuvioJsEngine(
             }
         }
 
-        withTimeoutOrNull(execTimeoutMs + 6_500L) {
+        withTimeoutOrNull(execTimeoutMs + 2_200L) {
             earlyExitSignal.await()
         }
         graceTimerJob.get()?.cancel()

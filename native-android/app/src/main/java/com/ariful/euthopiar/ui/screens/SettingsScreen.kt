@@ -3823,7 +3823,7 @@ private fun ProviderCard(
                 Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(statusColor))
                 Text(statusText, color = statusColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (onToggleExpand != null && displayCount > 1) {
+            if (onToggleExpand != null) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -3834,7 +3834,8 @@ private fun ProviderCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("$displayCount $noun", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    val expandLabel = if (displayCount > 1) "$displayCount $noun" else "View $noun"
+                    Text(expandLabel, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     Icon(
                         imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
                         contentDescription = if (isExpanded) "Hide $noun" else "View $noun",

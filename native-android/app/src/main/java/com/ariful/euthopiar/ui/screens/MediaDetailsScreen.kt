@@ -309,9 +309,6 @@ fun MediaDetailsScreen(
         isLoadingDetails,
         isLoadingSeason
     ) {
-        if (isLoadingDetails && activeItem.imdbId.isNullOrBlank() && activeItem.genreIds.isEmpty()) {
-            return@LaunchedEffect
-        }
         if (activeItem.mediaType == MediaType.TV && isLoadingSeason && resumeProgress?.episodeNumber == null) {
             return@LaunchedEffect
         }

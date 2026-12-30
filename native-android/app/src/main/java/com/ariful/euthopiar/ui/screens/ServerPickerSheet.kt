@@ -523,7 +523,7 @@ private data class CachedAutoplayEntry(
 private val autoplayCache = ConcurrentHashMap<String, CachedAutoplayEntry>()
 private val autoplayInFlight = ConcurrentHashMap<String, CompletableDeferred<AutoplayStreamSelection?>>()
 private val autoplayPrefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-private const val AUTOPLAY_CACHE_TTL_MS = 4 * 60 * 1000L
+private const val AUTOPLAY_CACHE_TTL_MS = 10 * 60 * 1000L
 
 private fun autoplayCacheKey(target: ServerPickerTarget, preferredQuality: String): String =
     "${target.item.mediaType.value}:${target.item.id}:s${target.seasonNumber ?: 0}:e${target.episodeNumber ?: 0}:$preferredQuality"
@@ -609,7 +609,7 @@ suspend fun resolveBestAutoplayStream(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 220L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 8_500L
+    initialSourceTimeoutMs: Long = 5_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -652,6 +652,7 @@ suspend fun resolveBestAutoplayStream(
         )
         if (resolved != null) {
             autoplayCache[key] = CachedAutoplayEntry(System.currentTimeMillis(), resolved)
+            prewarmSelectionStreams(resolved)
         }
         deferred.complete(resolved)
         resolved
@@ -673,16 +674,21 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(1_600, TimeUnit.MILLISECONDS)
-        .readTimeout(1_600, TimeUnit.MILLISECONDS)
-        .callTimeout(2_200, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_200, TimeUnit.MILLISECONDS)
+        .readTimeout(1_200, TimeUnit.MILLISECONDS)
+        .callTimeout(1_750, TimeUnit.MILLISECONDS)
         .build()
-    val targets = candidates.withIndex().filter { (_, src) ->
+    val eligible = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
             !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
             src.url.startsWith("http", ignoreCase = true) &&
             src.isReachable == null
-    }.take(8)
+    }
+    val healthyFirst = eligible.filterNot { (_, src) ->
+        StreamAcceleratorEngine.isHostCoolingDown(src.url) ||
+            StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
+    }
+    val targets = (if (healthyFirst.isNotEmpty()) healthyFirst else eligible).take(8)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -774,14 +780,14 @@ private suspend fun probeTopAutoplayCandidates(
                 firstWinner.complete(Unit)
             } else if (updated.isReachable == true && firstReachableGraceStarted.compareAndSet(false, true)) {
                 launch {
-                    kotlinx.coroutines.delay(65L)
+                    kotlinx.coroutines.delay(40L)
                     firstWinner.complete(Unit)
                 }
             }
         }
     }
 
-    withTimeoutOrNull(1_850L) {
+    withTimeoutOrNull(1_400L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -795,7 +801,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
     preferredQuality: String,
     plavioWaitTimeoutMs: Long = 220L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 8_500L
+    initialSourceTimeoutMs: Long = 5_500L
 ): AutoplayStreamSelection? = coroutineScope {
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val probeCache = ConcurrentHashMap<String, StreamSource>()
@@ -915,13 +921,13 @@ private suspend fun resolveBestAutoplayStreamUncached(
                                         episode = parsed.third.second,
                                         prebufferMb = 3
                                     )
-                                    val deadline = System.currentTimeMillis() + 6_500L
+                                    val deadline = System.currentTimeMillis() + 4_500L
                                     while (!winnerSignal.isCompleted && System.currentTimeMillis() < deadline) {
                                         val st = torrentEngine.getStatus(parsed.first, parsed.second, parsed.third.first, parsed.third.second)
                                         if (st.readyToPlay || (st.ready && st.headReady && st.tailReady && st.prebufferedBytes >= st.minReadyBytes)) {
                                             val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
                                             // Tiny tie-breaker so an instant direct hit arriving together still wins cleanly
-                                            kotlinx.coroutines.delay(120L)
+                                            kotlinx.coroutines.delay(80L)
                                             val won = src.copy(isReachable = true, responseMs = elapsed, pingMs = elapsed)
                                             probeCache[src.url.trim()] = won
                                             winnerSignal.complete(won)
@@ -958,7 +964,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val watcherB = launch {
                 discoveryDone.await()
                 val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
-                withTimeoutOrNull(800L) {
+                withTimeoutOrNull(400L) {
                     snapshotJobs.forEach { it.join() }
                 }
                 if (!winnerSignal.isCompleted) {
@@ -969,7 +975,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             // launch the best direct link immediately instead of stalling until deep/P2P waves time out.
             val watcherC = launch {
                 firstDirectArrived.await()
-                kotlinx.coroutines.delay(1_150L)
+                kotlinx.coroutines.delay(650L)
                 if (!winnerSignal.isCompleted) {
                     val directReady = latest.sources
                         .filter(::isRealDirectHttp)
@@ -1008,7 +1014,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             preferredQuality = preferredQuality
         ).take(6)
         if (remainingUnprobed.isNotEmpty()) {
-            val secondChance = withTimeoutOrNull(1_400L) {
+            val secondChance = withTimeoutOrNull(900L) {
                 probeTopAutoplayCandidates(
                     candidates = remainingUnprobed,
                     preferredQuality = preferredQuality,

@@ -226,8 +226,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val sharedDispatcher: okhttp3.Dispatcher by lazy {
             okhttp3.Dispatcher().apply {
-                maxRequests = 72
-                maxRequestsPerHost = 20
+                maxRequests = 128
+                maxRequestsPerHost = 28
             }
         }
 
@@ -299,12 +299,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (cachedTimeoutClientsBase !== base) {
                 synchronized(httpCacheLock) {
                     if (cachedTimeoutClientsBase !== base) {
-                        cachedTimeout3s = base.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
-                        cachedTimeout5s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
-                        cachedTimeout7s = base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(9, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
-                        cachedTimeout10s = base.newBuilder().connectTimeout(7, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
-                        cachedTimeout12s = base.newBuilder().connectTimeout(7, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS).callTimeout(18, TimeUnit.SECONDS).build()
-                        cachedTimeout15s = base.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(17, TimeUnit.SECONDS).callTimeout(22, TimeUnit.SECONDS).build()
+                        cachedTimeout3s = base.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(3000, TimeUnit.MILLISECONDS).callTimeout(4000, TimeUnit.MILLISECONDS).build()
+                        cachedTimeout5s = base.newBuilder().connectTimeout(3000, TimeUnit.MILLISECONDS).readTimeout(5000, TimeUnit.MILLISECONDS).callTimeout(6500, TimeUnit.MILLISECONDS).build()
+                        cachedTimeout7s = base.newBuilder().connectTimeout(3500, TimeUnit.MILLISECONDS).readTimeout(7000, TimeUnit.MILLISECONDS).callTimeout(8500, TimeUnit.MILLISECONDS).build()
+                        cachedTimeout10s = base.newBuilder().connectTimeout(4500, TimeUnit.MILLISECONDS).readTimeout(10000, TimeUnit.MILLISECONDS).callTimeout(12000, TimeUnit.MILLISECONDS).build()
+                        cachedTimeout12s = base.newBuilder().connectTimeout(5000, TimeUnit.MILLISECONDS).readTimeout(12000, TimeUnit.MILLISECONDS).callTimeout(14000, TimeUnit.MILLISECONDS).build()
+                        cachedTimeout15s = base.newBuilder().connectTimeout(6000, TimeUnit.MILLISECONDS).readTimeout(15000, TimeUnit.MILLISECONDS).callTimeout(18000, TimeUnit.MILLISECONDS).build()
                         cachedTimeoutClientsBase = base
                     }
                 }
@@ -355,10 +355,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val sharedHostTimeoutStreak = ConcurrentHashMap<String, Int>()
         private val sharedLogoCache = ConcurrentHashMap<String, List<String>>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
-        private const val STREMIO_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val STREMIO_CACHE_TTL_MS = 12 * 60 * 1000L
         private val sharedResolvedStreamsCache = ConcurrentHashMap<String, Pair<Long, StreamResolutionResult>>()
-        private const val RESOLVED_STREAMS_FRESH_TTL_MS = 4 * 60 * 1000L
-        private const val RESOLVED_STREAMS_STALE_TTL_MS = 10 * 60 * 1000L
+        private const val RESOLVED_STREAMS_FRESH_TTL_MS = 10 * 60 * 1000L
+        private const val RESOLVED_STREAMS_STALE_TTL_MS = 45 * 60 * 1000L
         private val cncVerseRequestMutex = Mutex()
         @Volatile
         private var cncVerseCooldownUntilMs: Long = 0L
@@ -2053,7 +2053,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val tmdbExtJob = async {
-            withTimeoutOrNull(3_800L) {
+            withTimeoutOrNull(2_800L) {
                 runCatching {
                     val extJson = getTmdbJson("/${item.mediaType.value}/${item.id}/external_ids")
                     extJson?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
@@ -2062,7 +2062,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
         val cineJob = async {
             val cineType = if (item.mediaType == MediaType.TV) "series" else "movie"
-            val body = getText("https://v3-cinemeta.strem.io/catalog/$cineType/top/search=${encode(item.title)}.json", 5)
+            val body = getText("https://v3-cinemeta.strem.io/catalog/$cineType/top/search=${encode(item.title)}.json", 4)
                 ?: return@async null
             try {
                 val metas = JSONObject(body).optJSONArray("metas") ?: return@async null
@@ -2087,8 +2087,32 @@ class AvoRepository(private val prefs: AppPreferences) {
             null
         }
 
-        val resolved = tmdbExtJob.await() ?: cineJob.await()
+        // Race TMDB and Cinemeta instead of blocking on a slow TMDB response before reading Cinemeta.
+        // Give TMDB a brief 120ms tie-breaker if Cinemeta arrives first so canonical IDs stay preferred.
+        val race = CompletableDeferred<String?>()
+        val remaining = java.util.concurrent.atomic.AtomicInteger(2)
+        val tmdbWatcher = launch {
+            val tmdbId = tmdbExtJob.await()
+            if (tmdbId != null) {
+                race.complete(tmdbId)
+            } else if (remaining.decrementAndGet() == 0) {
+                race.complete(null)
+            }
+        }
+        val cineWatcher = launch {
+            val cineId = cineJob.await()
+            if (cineId != null) {
+                val tmdbWinner = withTimeoutOrNull(120L) { tmdbExtJob.await() }
+                race.complete(tmdbWinner ?: cineId)
+            } else if (remaining.decrementAndGet() == 0) {
+                race.complete(null)
+            }
+        }
+        val resolved = race.await()
+        tmdbWatcher.cancel()
+        cineWatcher.cancel()
         if (resolved != null) {
+            tmdbExtJob.cancel()
             cineJob.cancel()
             imdbCache[cacheKey] = resolved
             sharedImdbCache[cacheKey] = resolved
@@ -2812,10 +2836,10 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val isPlavioOrCnc = isPlavio || isCncVerse
         val directTimeoutSec = when {
-            isPlavio -> 8L
-            isCncVerse -> 6L
-            isStravoOrHyper -> 6L
-            else -> 6L
+            isPlavio -> 5L
+            isCncVerse -> 4L
+            isStravoOrHyper -> 4L
+            else -> 4L
         }
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || addon.id in setOf(
@@ -2837,15 +2861,15 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val cacheTtlMs = if (isCncVerse) 30 * 60 * 1000L else STREMIO_CACHE_TTL_MS
         val proxyTimeoutSec = when {
-            isPlavio -> 13L
-            isCncVerse -> 9L
-            else -> 8L
+            isPlavio -> 8L
+            isCncVerse -> 6L
+            else -> 5L
         }
         val raceTimeoutMs = when {
-            isPlavio -> 13_000L
-            isCncVerse -> 9_500L
-            isStravoOrHyper -> 9_000L
-            else -> 8_000L
+            isPlavio -> 8_000L
+            isCncVerse -> 6_000L
+            isStravoOrHyper -> 5_500L
+            else -> 5_000L
         }
 
         suspend fun trySingleSegment(seg: String): String? = coroutineScope {
@@ -2942,8 +2966,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         if (hasValidStreams(winner) && winner != null) sharedStremioBodyCache[endpointUrl] = now to winner
                         winner
                     } else {
-                        // Hedge direct vs backend proxy only if direct doesn't finish within 1.15s, preventing duplicate Render load
-                        val hedgeDelayMs = 1_150L
+                        // Hedge direct vs backend proxy quickly if direct doesn't finish within 700ms
+                        val hedgeDelayMs = 700L
                         val directJob = async { getTextWithStatus(endpointUrl, directTimeoutSec) }
                         val fastRes = withTimeoutOrNull(hedgeDelayMs) { directJob.await() }
                         var winner = fastRes?.body
@@ -3996,6 +4020,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                     !isStravoFallbackAddon(it) &&
                     it.id !in synclerWeydKodiIds &&
                     !it.id.equals("stremio-youtube-cinema", true)
+            }.sortedBy { addon ->
+                com.ariful.euthopiar.engine.StreamAcceleratorEngine.hostScoreForSort(addon.manifestUrl)
             }
         } else {
             emptyList()
@@ -4081,10 +4107,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val imdbD = async {
                                 item.imdbId?.takeIf { it.startsWith("tt", true) }
                                     ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                    ?: withTimeoutOrNull(240L) { imdbJob.await() }
+                                    ?: withTimeoutOrNull(120L) { imdbJob.await() }
                             }
                             val kitsuD = async {
-                                if (isAnimeMedia) withTimeoutOrNull(240L) { kitsuJob?.await() } else null
+                                if (isAnimeMedia) withTimeoutOrNull(120L) { kitsuJob?.await() } else null
                             }
                             imdbD.await() to kitsuD.await()
                         }
@@ -4117,18 +4143,22 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 val imdbD = async {
                                     item.imdbId?.takeIf { it.startsWith("tt", true) }
                                         ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                        ?: withTimeoutOrNull(280L) { imdbJob.await() }
+                                        ?: withTimeoutOrNull(120L) { imdbJob.await() }
                                 }
                                 val kitsuD = async {
-                                    if (isAnimeMedia) withTimeoutOrNull(280L) { kitsuJob?.await() } else null
+                                    if (isAnimeMedia) withTimeoutOrNull(120L) { kitsuJob?.await() } else null
                                 }
                                 imdbD.await() to kitsuD.await()
                             }
                             val resolvedImdb = resolvedPair.first
                             val resolvedKitsu = resolvedPair.second
                             val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb, kitsuId = resolvedKitsu)
-                            val directGate = Semaphore(10)
-                            otherDirectAddons.map { addon ->
+                            val (unhealthyDirect, healthyDirect) = otherDirectAddons.partition { addon ->
+                                com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostCoolingDown(addon.manifestUrl) ||
+                                    com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(addon.manifestUrl)
+                            }
+                            val directGate = Semaphore(16)
+                            healthyDirect.map { addon ->
                                 async {
                                     directGate.withPermit {
                                         try {
@@ -4144,6 +4174,25 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     }
                                 }
                             }.awaitAll()
+                            if (unhealthyDirect.isNotEmpty()) {
+                                val coldGate = Semaphore(3)
+                                unhealthyDirect.map { addon ->
+                                    async {
+                                        coldGate.withPermit {
+                                            try {
+                                                val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, sharedLazyMapping, kitsuId = resolvedKitsu)
+                                                if (list.isNotEmpty()) {
+                                                    plavioCompleted.set(true)
+                                                    emitBatch(list, emptyList(), forceEmit = true)
+                                                }
+                                            } catch (c: kotlinx.coroutines.CancellationException) {
+                                                throw c
+                                            } catch (_: Throwable) {
+                                            }
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
                             emitBatch(emptyList(), emptyList(), forceEmit = true)
                         } catch (c: kotlinx.coroutines.CancellationException) {
                             throw c
@@ -4159,7 +4208,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             val quickNuvioImdbDeferred = async {
                 item.imdbId?.takeIf { it.startsWith("tt", true) }
                     ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                    ?: withTimeoutOrNull(260L) { imdbJob.await() }.orEmpty()
+                    ?: withTimeoutOrNull(120L) { imdbJob.await() }.orEmpty()
             }
 
             // Wave 0B: Instant-Lane inbuilt QuickJS Nuvio scrapers (runs at t=0ms cleanly on isolated instantRunGate)
@@ -4202,8 +4251,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(600L) { instantDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(120L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
+                        withTimeoutOrNull(160L) { instantDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(60L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
                             tmdbId = item.id,
@@ -4239,8 +4288,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (generalUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(1_050L) { instantDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(120L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
+                        withTimeoutOrNull(260L) { instantDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(60L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
                             tmdbId = item.id,
@@ -4272,8 +4321,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (enabledCloudStream.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(220L) { fastDone.await() }
-                        val csGate = Semaphore(6)
+                        withTimeoutOrNull(100L) { fastDone.await() }
+                        val csGate = Semaphore(10)
                         val reposWithPlugins = enabledCloudStream.map { repo ->
                             async {
                                 csGate.withPermit {
@@ -4297,9 +4346,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(1_400L) { instantDone.await() }
-                        withTimeoutOrNull(700L) { fastDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(150L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
+                        withTimeoutOrNull(380L) { instantDone.await() }
+                        withTimeoutOrNull(220L) { fastDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(80L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
                             tmdbId = item.id,
@@ -4336,12 +4385,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     return@launch
                 }
                 val startWaitMs = System.currentTimeMillis()
-                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 850L) {
+                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 320L) {
                     if (plavioCompleted.get() && instantDone.isCompleted) break
-                    kotlinx.coroutines.delay(40L)
+                    kotlinx.coroutines.delay(30L)
                 }
                 if (directSourceArrived.isCompleted) {
-                    kotlinx.coroutines.delay(50L)
+                    kotlinx.coroutines.delay(20L)
                 }
                 directWaveDone.complete(Unit)
             }
@@ -4385,7 +4434,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
                             { epMappingJob.await() }
                         } else null
-                        val stremioGate = Semaphore(8)
+                        val stremioGate = Semaphore(14)
                         torrentStremioAddons.map { addon ->
                             async {
                                 stremioGate.withPermit {
@@ -4618,7 +4667,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
         if (finalSnapshot != null) {
             sharedResolvedStreamsCache[cacheKey] = System.currentTimeMillis() to finalSnapshot
-            if (sharedResolvedStreamsCache.size > 40) {
+            if (sharedResolvedStreamsCache.size > 120) {
                 val oldestKey = sharedResolvedStreamsCache.entries.minByOrNull { it.value.first }?.key
                 if (oldestKey != null) sharedResolvedStreamsCache.remove(oldestKey)
             }

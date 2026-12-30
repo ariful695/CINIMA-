@@ -1120,7 +1120,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         repository = lazyLiveRepository,
                         target = target,
                         preferredQuality = preferredQuality,
-                        initialSourceTimeoutMs = 8_500L
+                        initialSourceTimeoutMs = 5_500L
                     )
                 }
             } catch (c: CancellationException) {
