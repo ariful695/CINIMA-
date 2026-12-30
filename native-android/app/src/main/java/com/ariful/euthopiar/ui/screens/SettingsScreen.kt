@@ -449,6 +449,7 @@ fun SettingsScreen(
     var playerLoadingAnimation by remember { mutableStateOf(prefs.getPlayerLoadingAnimationEnabled()) }
     var seekSeconds by remember { mutableIntStateOf(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)) }
     var autoPlayNext by remember { mutableStateOf(prefs.getSettingBoolean("auto_play_next", true)) }
+    var autoDownloadNextEp by remember { mutableStateOf(prefs.getSettingBoolean("auto_download_next_ep", true)) }
     var nextEpisodeCountdown by remember { mutableIntStateOf(prefs.getSettingInt("next_episode_countdown", 8).coerceIn(3, 15)) }
     var autoSkipIntro by remember { mutableStateOf(prefs.getSettingBoolean("auto_skip_intro", false)) }
     var introDurationSec by remember { mutableIntStateOf(prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240)) }
@@ -601,6 +602,7 @@ fun SettingsScreen(
                 p2pTorrentProfile = prefs.getSettingString("p2p_torrent_profile", "BALANCED")
                 p2pCacheSize = prefs.getSettingString("p2p_cache_size", "MB_512")
                 autoPlayNext = prefs.getSettingBoolean("auto_play_next", true)
+                autoDownloadNextEp = prefs.getSettingBoolean("auto_download_next_ep", true)
                 autoSkipIntro = prefs.getSettingBoolean("auto_skip_intro", false)
                 seekSeconds = prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)
                 subtitleSize = prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32)
@@ -1278,6 +1280,10 @@ fun SettingsScreen(
                                 EuthopiarStepperRow("Next episode countdown", "Seconds before starting next episode", nextEpisodeCountdown, "s", 3, 15, 1, controlBgColor, hairlineColor) {
                                     nextEpisodeCountdown = it; prefs.setSettingInt("next_episode_countdown", it)
                                 }
+                            }
+                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
+                            EuthopiarSwitchRow("Auto-download next episode", "Silently saves the next episode while watching for instant offline play", autoDownloadNextEp, accent) {
+                                autoDownloadNextEp = it; prefs.setSettingBoolean("auto_download_next_ep", it)
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarSwitchRow("Auto-skip intro", "Shows/skips opening sequence on supported episodes", autoSkipIntro, accent) {

@@ -246,8 +246,10 @@ fun DownloadsScreen(
                     },
                     onPauseAll = { engine.pauseAllActive() },
                     onResumeAll = { engine.resumeAllPaused() },
+                    onRetryFailed = { engine.retryAllFailed() },
                     hasRunning = activeJobs.any { it.state.isRunning },
-                    hasPaused = activeJobs.any { it.state == DownloadState.PAUSED }
+                    hasPaused = activeJobs.any { it.state == DownloadState.PAUSED },
+                    hasFailed = failedJobs.any { it.state == DownloadState.FAILED }
                 )
             }
 
@@ -637,6 +639,7 @@ private fun LiveSpeedWaveGraph(
 // HERO CARD
 // ──────────────────────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VaultHeroWaveCard(
     stats: VaultStorageStats,
@@ -647,9 +650,11 @@ private fun VaultHeroWaveCard(
     accent: Color,
     hasRunning: Boolean,
     hasPaused: Boolean,
+    hasFailed: Boolean,
     onToggleTurbo: () -> Unit,
     onPauseAll: () -> Unit,
-    onResumeAll: () -> Unit
+    onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit
 ) {
     val usageFraction = if (stats.appTotalBytes > 0L) {
         (stats.vaultUsedBytes.toFloat() / stats.appTotalBytes.toFloat()).coerceIn(0.02f, 1f)
@@ -721,7 +726,10 @@ private fun VaultHeroWaveCard(
                     color = Color.White.copy(alpha = 0.62f),
                     fontSize = 12.sp
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -775,6 +783,22 @@ private fun VaultHeroWaveCard(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, null, tint = AvoColors.Emerald, modifier = Modifier.size(13.dp))
                             Text("Resume All", color = AvoColors.Emerald, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (hasFailed) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0x33EF4444))
+                                .border(1.dp, Color(0x66EF4444), RoundedCornerShape(50))
+                                .clickable { onRetryFailed() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(13.dp))
+                            Text("Retry Failed", color = Color(0xFFFECACA), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
