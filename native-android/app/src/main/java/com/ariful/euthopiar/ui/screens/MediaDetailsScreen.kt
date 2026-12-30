@@ -127,18 +127,6 @@ fun MediaDetailsScreen(
             }
         } else null
     }
-    val episodeJobsMap = remember(allDownloadJobs, seedItem.id, selectedSeason) {
-        allDownloadJobs
-            .filter { j ->
-                j.meta.mediaId == seedItem.id &&
-                    j.meta.seasonNumber == selectedSeason &&
-                    (j.meta.episodeNumber ?: 0) > 0 &&
-                    j.state != com.ariful.euthopiar.downloads.DownloadState.CANCELED
-            }
-            .associateBy { it.meta.episodeNumber ?: 0 }
-    }
-    var seasonBatchStatus by remember(seedItem.id, selectedSeason) { mutableStateOf<String?>(null) }
-
     var details by remember(seedItem.id, seedItem.mediaType) {
         mutableStateOf(MediaDetails(item = seedItem))
     }
@@ -160,6 +148,17 @@ fun MediaDetailsScreen(
     var selectedSeason by remember(seedItem.id, seedItem.mediaType) {
         mutableIntStateOf(resumeProgress?.seasonNumber ?: 1)
     }
+    val episodeJobsMap = remember(allDownloadJobs, seedItem.id, selectedSeason) {
+        allDownloadJobs
+            .filter { j ->
+                j.meta.mediaId == seedItem.id &&
+                    j.meta.seasonNumber == selectedSeason &&
+                    (j.meta.episodeNumber ?: 0) > 0 &&
+                    j.state != com.ariful.euthopiar.downloads.DownloadState.CANCELED
+            }
+            .associateBy { it.meta.episodeNumber ?: 0 }
+    }
+    var seasonBatchStatus by remember(seedItem.id, selectedSeason) { mutableStateOf<String?>(null) }
     var episodes by remember(seedItem.id, seedItem.mediaType) { mutableStateOf<List<Episode>>(emptyList()) }
     var isLoadingSeason by remember(seedItem.id, seedItem.mediaType) { mutableStateOf(false) }
 

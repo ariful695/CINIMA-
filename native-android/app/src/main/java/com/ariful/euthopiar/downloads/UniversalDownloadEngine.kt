@@ -691,7 +691,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 val e = t.episodeNumber ?: return@forEach
                 if (hasActiveOrCompletedEpisode(t.item.id, s, e)) {
                     queuedCount++
-                    onEpisodeQueued(queuedCount, total)
+                    val snapCount = queuedCount
+                    withContext(Dispatchers.Main) { onEpisodeQueued(snapCount, total) }
                     return@forEach
                 }
                 val collected = mutableListOf<com.ariful.euthopiar.data.StreamSource>()
@@ -740,10 +741,13 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     )
                     if (id != null) {
                         queuedCount++
-                        onEpisodeQueued(queuedCount, total)
+                        val snapCount = queuedCount
+                        withContext(Dispatchers.Main) { onEpisodeQueued(snapCount, total) }
                     }
                 }
             }
+            val finalCount = queuedCount
+            withContext(Dispatchers.Main) { onEpisodeQueued(finalCount, total) }
         }
     }
 

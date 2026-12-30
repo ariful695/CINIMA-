@@ -1187,12 +1187,12 @@ private fun AvoPlayNativeApp(
         val order = cleanFallbackUrls.indices.sortedBy { idx ->
             com.ariful.euthopiar.engine.StreamAcceleratorEngine.hostScoreForSort(cleanFallbackUrls[idx])
         }
-        val sortedFallbackUrls = order.map { cleanFallbackUrls[it] }
-        val sortedFallbackFormats = order.map { fallbackFormats.getOrNull(it).orEmpty() }
-        val sortedFallbackNames = order.map { fallbackNames.getOrNull(it).orEmpty() }
-        val sortedFallbackLanguages = order.map { fallbackLanguages.getOrNull(it).orEmpty() }
-        val sortedFallbackHeaders = order.map { fallbackHeaderBundles.getOrNull(it) ?: Bundle() }
-        val sortedFallbackDrms = order.map { fallbackDrmJsons.getOrNull(it).orEmpty() }
+        val sortedFallbackUrls = ArrayList(order.map { cleanFallbackUrls[it] })
+        val sortedFallbackFormats = ArrayList(order.map { fallbackFormats.getOrNull(it).orEmpty() })
+        val sortedFallbackNames = ArrayList(order.map { fallbackNames.getOrNull(it).orEmpty() })
+        val sortedFallbackLanguages = ArrayList(order.map { fallbackLanguages.getOrNull(it).orEmpty() })
+        val sortedFallbackHeaders = ArrayList(order.map { fallbackHeaderBundles.getOrNull(it) ?: Bundle() })
+        val sortedFallbackDrms = ArrayList(order.map { fallbackDrmJsons.getOrNull(it).orEmpty() })
 
         runCatching {
             com.ariful.euthopiar.engine.StreamAcceleratorEngine.prewarmLinkAsync(
