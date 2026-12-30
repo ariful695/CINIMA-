@@ -226,8 +226,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val sharedDispatcher: okhttp3.Dispatcher by lazy {
             okhttp3.Dispatcher().apply {
-                maxRequests = 128
-                maxRequestsPerHost = 28
+                maxRequests = 64
+                maxRequestsPerHost = 16
             }
         }
 
@@ -4157,7 +4157,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostCoolingDown(addon.manifestUrl) ||
                                     com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(addon.manifestUrl)
                             }
-                            val directGate = Semaphore(16)
+                            val directGate = Semaphore(10)
                             healthyDirect.map { addon ->
                                 async {
                                     directGate.withPermit {
@@ -4322,7 +4322,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 launch {
                     try {
                         withTimeoutOrNull(100L) { fastDone.await() }
-                        val csGate = Semaphore(10)
+                        val csGate = Semaphore(6)
                         val reposWithPlugins = enabledCloudStream.map { repo ->
                             async {
                                 csGate.withPermit {
@@ -4434,7 +4434,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         val lazyEpMap: (suspend () -> EpisodeMappingInfo)? = if (epMappingJob != null) {
                             { epMappingJob.await() }
                         } else null
-                        val stremioGate = Semaphore(14)
+                        val stremioGate = Semaphore(8)
                         torrentStremioAddons.map { addon ->
                             async {
                                 stremioGate.withPermit {

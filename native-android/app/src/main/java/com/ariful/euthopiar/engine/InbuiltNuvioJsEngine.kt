@@ -1,6 +1,8 @@
 package com.ariful.euthopiar.engine
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.util.Base64
 import com.ariful.euthopiar.data.StreamResolutionResult
 import com.ariful.euthopiar.data.StreamSource
@@ -146,7 +148,8 @@ class InbuiltNuvioJsEngine(
         val scriptKey: String,
         val generation: Long,
         val quickJs: QuickJs,
-        val stateRef: AtomicReference<VmInvocationState?>
+        val stateRef: AtomicReference<VmInvocationState?>,
+        @Volatile var lastUsedAtMs: Long = System.currentTimeMillis()
     )
 
     private inner class VmSlot(val index: Int) {
@@ -169,6 +172,11 @@ class InbuiltNuvioJsEngine(
     private val statsDirty = AtomicBoolean(false)
     private val statsSaveScheduled = AtomicBoolean(false)
 
+    private val is32BitProcess: Boolean = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+
+    @Volatile
+    private var isLowMemoryDevice: Boolean = is32BitProcess
+
     private fun currentScriptGeneration(scriptUrl: String): Long {
         val local = scriptGenerations[scriptUrl]?.get() ?: 0L
         return globalCacheEpoch.get() * 1_000_000L + local
@@ -179,8 +187,18 @@ class InbuiltNuvioJsEngine(
     }
 
     fun initPersistence(context: Context) {
+        val appCtx = context.applicationContext
+        val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        runCatching { am?.getMemoryInfo(memInfo) }
+        val totalMb = if (memInfo.totalMem > 0L) memInfo.totalMem / (1024L * 1024L) else 0L
+        isLowMemoryDevice = is32BitProcess ||
+            am?.isLowRamDevice == true ||
+            (am?.memoryClass ?: 256) <= 192 ||
+            (totalMb in 1L..3200L)
+
         if (diskCacheRoot != null) return
-        val dir = File(context.applicationContext.cacheDir, "nuvio_js_cache")
+        val dir = File(appCtx.cacheDir, "nuvio_js_cache")
         runCatching {
             File(dir, "manifests").mkdirs()
             File(dir, "scripts").mkdirs()
@@ -194,9 +212,11 @@ class InbuiltNuvioJsEngine(
     // Dedicated single-thread VM lease pool with per-slot warm QuickJS VMs:
     // Each QuickJS C JSRuntime stays strictly bound to its single owning OS thread while keeping
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
+    // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = 14
-    private val maxWarmVmsPerSlot = 3
+    private val vmPoolSize = if (is32BitProcess) 4 else 6
+    private val warmVmIdleTtlMs = 4L * 60L * 1000L
+    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 1 else 2
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
 
@@ -333,12 +353,12 @@ class InbuiltNuvioJsEngine(
         return nextFails
     }
 
-    // Dedicated per-lane concurrency gates so wave bursts never starve instant Euthopiar/Anime scrapers
-    private val scriptFetchGate = Semaphore(32)
-    private val instantRunGate = Semaphore(14)
-    private val fastRunGate = Semaphore(10)
-    private val deepRunGate = Semaphore(6)
-    private val globalManifestGate = Semaphore(24)
+    // Dedicated per-lane concurrency gates sized for low-memory stability without starving instant Euthopiar/Anime scrapers
+    private val scriptFetchGate = Semaphore(14)
+    private val instantRunGate = Semaphore(6)
+    private val fastRunGate = Semaphore(4)
+    private val deepRunGate = Semaphore(2)
+    private val globalManifestGate = Semaphore(10)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -1023,7 +1043,7 @@ class InbuiltNuvioJsEngine(
             val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
             recordScraperSuccess(statKey, elapsedMs)
             rawResultCache[cacheKey] = CachedEntry(now, rawJson)
-            if (rawResultCache.size > 300) {
+            if (rawResultCache.size > 120) {
                 val iter = rawResultCache.keys.iterator()
                 if (iter.hasNext()) {
                     iter.next()
@@ -1445,6 +1465,18 @@ class InbuiltNuvioJsEngine(
         val slot = borrowVmSlot(scriptKey)
         try {
             return withContext(slot.dispatcher) {
+                val nowMs = System.currentTimeMillis()
+                // Evict stale warm VMs before acquiring/creating a runtime to keep native RAM bounded
+                val staleKeys = slot.warmVms.entries
+                    .filter { (k, vm) -> k != scriptKey && nowMs - vm.lastUsedAtMs > warmVmIdleTtlMs }
+                    .map { it.key }
+                staleKeys.forEach { staleKey ->
+                    slot.warmVms.remove(staleKey)?.let { staleVm ->
+                        slot.loadedScripts.remove(staleKey)
+                        withContext(NonCancellable) { runCatching { staleVm.quickJs.close() } }
+                    }
+                }
+
                 val expectedGen = currentScriptGeneration(scriptKey)
                 val existingVm = slot.warmVms[scriptKey]
                 val reusableVm = if (existingVm != null && existingVm.generation != expectedGen) {
@@ -1453,15 +1485,16 @@ class InbuiltNuvioJsEngine(
                     withContext(NonCancellable) { runCatching { existingVm.quickJs.close() } }
                     null
                 } else {
-                    existingVm
+                    existingVm?.apply { lastUsedAtMs = nowMs }
                 }
+                val warmCap = effectiveMaxWarmVmsPerSlot()
                 val activeVm: WarmScriptVm = if (reusableVm != null) {
                     reusableVm
                 } else {
                     val created = createWarmScriptVm(slot, scriptKey, expectedGen, code)
                     slot.warmVms[scriptKey] = created
                     slot.loadedScripts.add(scriptKey)
-                    while (slot.warmVms.size > maxWarmVmsPerSlot) {
+                    while (slot.warmVms.size > warmCap) {
                         val eldestKey = slot.warmVms.keys.firstOrNull() ?: break
                         if (eldestKey == scriptKey && slot.warmVms.size <= 1) break
                         val evicted = slot.warmVms.remove(eldestKey)
@@ -1609,7 +1642,7 @@ class InbuiltNuvioJsEngine(
                         val bodyLimitBytes = when {
                             method == "HEAD" -> 0
                             hasRangeProbe || isBinaryMedia -> 4_096
-                            else -> 2_000_000
+                            else -> 1_200_000
                         }
                         val bodyStr = if (bodyLimitBytes <= 0) {
                             ""

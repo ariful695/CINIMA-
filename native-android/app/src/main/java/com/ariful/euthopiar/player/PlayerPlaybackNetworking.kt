@@ -31,19 +31,25 @@ object PlayerPlaybackNetworking {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val NATIVE_PLAYER_USER_AGENT = "libmpv"
 
-    val sharedConnectionPool = ConnectionPool(28, 5, TimeUnit.MINUTES)
+    private val is32BitDevice: Boolean = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+
+    val sharedConnectionPool = ConnectionPool(
+        if (is32BitDevice) 18 else 28,
+        if (is32BitDevice) 4 else 5,
+        TimeUnit.MINUTES
+    )
 
     val sharedPlaybackDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 16
+            maxRequests = if (is32BitDevice) 48 else 64
+            maxRequestsPerHost = if (is32BitDevice) 12 else 16
         }
     }
 
     val probeDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = 48
-            maxRequestsPerHost = 12
+            maxRequests = if (is32BitDevice) 32 else 48
+            maxRequestsPerHost = if (is32BitDevice) 8 else 12
         }
     }
 
@@ -88,8 +94,19 @@ object PlayerPlaybackNetworking {
             .build()
     }
 
-    private val dnsWorkerPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
-        Thread(r, "SplitHorizonDns").apply { isDaemon = true }
+    private val dnsWorkerPool = java.util.concurrent.ThreadPoolExecutor(
+        4,
+        10,
+        30L,
+        TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue()
+    ) { r ->
+        Thread(r, "SplitHorizonDns").apply {
+            isDaemon = true
+            priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
+        }
+    }.apply {
+        allowCoreThreadTimeOut(true)
     }
 
     @Volatile

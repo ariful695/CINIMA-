@@ -94,8 +94,8 @@ class AvoApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val coilDispatcher = Dispatcher().apply {
-            maxRequests = 48
-            maxRequestsPerHost = 12
+            maxRequests = 24
+            maxRequestsPerHost = 8
         }
         return ImageLoader.Builder(applicationContext)
             .components {
@@ -103,7 +103,7 @@ class AvoApplication : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(applicationContext)
-                    .maxSizePercent(0.24)
+                    .maxSizePercent(0.16)
                     .strongReferencesEnabled(true)
                     .build()
             }

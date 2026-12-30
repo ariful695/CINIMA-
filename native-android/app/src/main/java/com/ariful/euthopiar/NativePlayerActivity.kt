@@ -7955,16 +7955,29 @@ class NativePlayerActivity : AppCompatActivity() {
             beginLoadUrl(nextUrl)
         }
         if (nextIdx < fallbackUrls.size) {
-            // Parallel-probe up to 6 untried direct mirrors so dead ones are skipped in bulk (<1s) instead of tried one by one
-            if (!isLive && untriedDirect.size >= 2) {
-                val batch = untriedDirect.take(8)
+            // Parallel-probe untried direct mirrors so dead ones are skipped in bulk (<1.5s) instead of stalling sequentially.
+            // For Live TV, probe only across distinct hosts (up to 4) to avoid triggering single-account concurrent session locks.
+            val probeCandidates = if (isLive) {
+                untriedDirect
+                    .distinctBy { idx ->
+                        val raw = fallbackUrls.getOrNull(idx).orEmpty()
+                        runCatching { Uri.parse(raw.substringBefore('|')).host.orEmpty().lowercase() }
+                            .getOrDefault(raw)
+                    }
+                    .take(4)
+            } else {
+                untriedDirect.take(8)
+            }
+            if (probeCandidates.size >= 2) {
+                val batch = probeCandidates
                 uiErrorMsg = null
                 uiIsBuffering = true
-                showFailoverPill("Connecting to fastest live server...")
+                showFailoverPill(if (isLive) "Finding fastest live backup..." else "Connecting to fastest live server...")
+                val probeWaitMs = if (isLive) 1_600L else 2_000L
                 val failoverClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-                    .connectTimeout(2_000, TimeUnit.MILLISECONDS)
-                    .readTimeout(2_400, TimeUnit.MILLISECONDS)
-                    .callTimeout(3_000, TimeUnit.MILLISECONDS)
+                    .connectTimeout(probeWaitMs, TimeUnit.MILLISECONDS)
+                    .readTimeout(if (isLive) 1_800L else 2_400L, TimeUnit.MILLISECONDS)
+                    .callTimeout(if (isLive) 2_200L else 3_000L, TimeUnit.MILLISECONDS)
                     .build()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val reachableLatencies = java.util.concurrent.ConcurrentHashMap<Int, Long>()
@@ -8612,16 +8625,27 @@ class NativePlayerActivity : AppCompatActivity() {
         runCatching { streamProbeExecutor.shutdownNow() }
         if (::prefs.isInitialized) {
             runCatching { saveCurrentProgress(allowMomentPrefetch = true) }
-            if (runCatching { prefs.getSettingBoolean("auto_clear_p2p_exit", true) }.getOrDefault(true)) {
-                runCatching { StreamingPlaybackCacheManager.clearP2pTempCache(this) }
-            }
         }
+        // Detach and release ExoPlayer BEFORE deleting any temp cache directories so open codecs/file descriptors close cleanly first
         runCatching { player?.audioSessionId?.let { AudioFxManager.detachIfSession(it) } }
         if (::playerView.isInitialized) {
             runCatching { playerView.player = null }
         }
+        runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
+        if (::prefs.isInitialized &&
+            runCatching { prefs.getSettingBoolean("auto_clear_p2p_exit", true) }.getOrDefault(true)
+        ) {
+            val appCtx = applicationContext
+            Thread(
+                { runCatching { StreamingPlaybackCacheManager.clearP2pTempCache(appCtx) } },
+                "AvoP2pTempClean"
+            ).apply {
+                isDaemon = true
+                start()
+            }
+        }
         super.onDestroy()
     }
 }

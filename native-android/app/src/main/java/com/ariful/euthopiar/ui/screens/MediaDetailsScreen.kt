@@ -302,12 +302,9 @@ fun MediaDetailsScreen(
 
     LaunchedEffect(
         activeItem.id,
-        activeItem.imdbId,
-        activeItem.genreIds.size,
         primaryPlayTarget.seasonNumber,
         primaryPlayTarget.episodeNumber,
-        isLoadingDetails,
-        isLoadingSeason
+        if (activeItem.mediaType == MediaType.TV) isLoadingSeason else false
     ) {
         if (activeItem.mediaType == MediaType.TV && isLoadingSeason && resumeProgress?.episodeNumber == null) {
             return@LaunchedEffect

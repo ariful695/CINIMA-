@@ -1,7 +1,9 @@
 package com.ariful.euthopiar.engine
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.AnnounceEntry
@@ -40,6 +42,9 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
@@ -130,13 +135,32 @@ class InbuiltTorrentStreamEngine(context: Context) {
     @Volatile
     private var liveTrackers: List<String> = emptyList()
 
+    private val isLowMemoryOr32Bit: Boolean = run {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        runCatching { am?.getMemoryInfo(memInfo) }
+        val totalMb = if (memInfo.totalMem > 0L) memInfo.totalMem / (1024L * 1024L) else 0L
+        Build.SUPPORTED_64_BIT_ABIS.isEmpty() ||
+            am?.isLowRamDevice == true ||
+            (am?.memoryClass ?: 256) <= 192 ||
+            (totalMb in 1L..3200L)
+    }
+
     private var sessionManager: SessionManager? = null
     private var sessionAlertListener: AlertListener? = null
     private var serverSocket: ServerSocket? = null
     @Volatile
     private var localPort: Int = 0
-    private val serverExecutor: ExecutorService = Executors.newFixedThreadPool(32) { r ->
+    private val serverExecutor: ExecutorService = ThreadPoolExecutor(
+        2,
+        if (isLowMemoryOr32Bit) 8 else 14,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(64)
+    ) { r ->
         Thread(r, "InbuiltTorrentHttp").apply { isDaemon = true }
+    }.apply {
+        allowCoreThreadTimeOut(true)
     }
     private val bgExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "InbuiltTorrentBg").apply { isDaemon = true }
@@ -257,18 +281,18 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 // DHT bootstrap routers
                 setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), dhtBootstrapNodes)
 
-                // Swarm capacity, handshake velocity, request pipelining & timeouts
-                setInteger(settings_pack.int_types.connections_limit.swigValue(), 450)
-                setInteger(settings_pack.int_types.connection_speed.swigValue(), 250)
-                setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 150)
+                // Swarm capacity, handshake velocity, request pipelining & timeouts (scaled for 32-bit/low-RAM stability)
+                setInteger(settings_pack.int_types.connections_limit.swigValue(), if (isLowMemoryOr32Bit) 96 else 160)
+                setInteger(settings_pack.int_types.connection_speed.swigValue(), if (isLowMemoryOr32Bit) 50 else 80)
+                setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), if (isLowMemoryOr32Bit) 40 else 60)
                 setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 8)
                 setInteger(settings_pack.int_types.request_timeout.swigValue(), 10)
-                setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 8000)
-                setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
-                setInteger(settings_pack.int_types.aio_threads.swigValue(), 6)
-                setInteger(settings_pack.int_types.file_pool_size.swigValue(), 64)
-                setInteger(settings_pack.int_types.active_downloads.swigValue(), 4)
-                setInteger(settings_pack.int_types.active_limit.swigValue(), 8)
+                setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), if (isLowMemoryOr32Bit) 1200 else 2500)
+                setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), if (isLowMemoryOr32Bit) 300 else 500)
+                setInteger(settings_pack.int_types.aio_threads.swigValue(), if (isLowMemoryOr32Bit) 2 else 3)
+                setInteger(settings_pack.int_types.file_pool_size.swigValue(), if (isLowMemoryOr32Bit) 12 else 24)
+                setInteger(settings_pack.int_types.active_downloads.swigValue(), 2)
+                setInteger(settings_pack.int_types.active_limit.swigValue(), 4)
                 // suggest_read_cache = 1
                 setInteger(settings_pack.int_types.suggest_mode.swigValue(), 1)
                 // peer_proportional = 1 balances TCP + uTP fairly across CGNAT/mobile networks
@@ -512,31 +536,43 @@ class InbuiltTorrentStreamEngine(context: Context) {
             val trackers = buildMergedTrackerList(extraTrackers)
             synchronized(entry.torrentLock) {
                 if (entry.handle == null || entry.handle?.isValid != true) {
-                    val sm = sessionManager ?: return errorStatus(infoHash, "Torrent session unavailable")
-                    if (!sm.isRunning) return errorStatus(infoHash, "Torrent session restarting...")
-                    val sha1 = Sha1Hash.fromBytes(hexToBytes(infoHash))
-                    val existingHandle = runCatching { sm.find(sha1) }.getOrNull()
-                    val handle = if (existingHandle != null && existingHandle.isValid) {
-                        existingHandle
-                    } else {
-                        val params = buildAddTorrentParams(infoHash, trackers, entry.saveDir)
-                        val ec = error_code()
-                        val nativeHandle = sm.swig().add_torrent(params.swig(), ec)
-                        if (ec.value() != 0) {
-                            return errorStatus(infoHash, ec.message() ?: "Failed to add torrent to libtorrent")
+                    val handle = synchronized(sessionLock) {
+                        val sm = sessionManager ?: return@synchronized null
+                        if (!sm.isRunning) return@synchronized null
+                        val sha1 = Sha1Hash.fromBytes(hexToBytes(infoHash))
+                        val existingHandle = runCatching { sm.find(sha1) }.getOrNull()
+                        if (existingHandle != null && existingHandle.isValid) {
+                            existingHandle
+                        } else {
+                            val params = buildAddTorrentParams(infoHash, trackers, entry.saveDir)
+                            val ec = error_code()
+                            val nativeHandle = sm.swig().add_torrent(params.swig(), ec)
+                            if (ec.value() != 0) {
+                                return@synchronized null
+                            }
+                            if (nativeHandle != null && nativeHandle.is_valid()) {
+                                TorrentHandle(nativeHandle)
+                            } else {
+                                runCatching { sm.find(sha1) }.getOrNull()
+                            }
                         }
-                        if (nativeHandle != null && nativeHandle.is_valid()) TorrentHandle(nativeHandle) else runCatching { sm.find(sha1) }.getOrNull()
-                    }
+                    } ?: return errorStatus(infoHash, "Failed to add torrent to libtorrent")
                     entry.handle = handle
                     entry.trackersAddedCount = trackers.size
-                    handle?.let { h ->
+                    runCatching {
                         trackers.forEach { tr ->
-                            runCatching { h.addTracker(AnnounceEntry(tr)) }
+                            runCatching { handle.addTracker(AnnounceEntry(tr)) }
                         }
-                        runCatching { h.resume() }
-                        runCatching { h.forceReannounce(0) }
-                        runCatching { h.swig().force_dht_announce() }
-                        runCatching { h.swig().force_lsd_announce() }
+                        if (handle.isValid) {
+                            handle.resume()
+                            handle.forceReannounce(0)
+                            synchronized(sessionLock) {
+                                if (handle.isValid) {
+                                    runCatching { handle.swig().force_dht_announce() }
+                                    runCatching { handle.swig().force_lsd_announce() }
+                                }
+                            }
+                        }
                     }
                 } else {
                     entry.handle?.let { h ->
@@ -547,8 +583,12 @@ class InbuiltTorrentStreamEngine(context: Context) {
                             entry.trackersAddedCount = max(entry.trackersAddedCount, trackers.size)
                             runCatching { h.resume() }
                             runCatching { h.forceReannounce(0) }
-                            runCatching { h.swig().force_dht_announce() }
-                            runCatching { h.swig().force_lsd_announce() }
+                            synchronized(sessionLock) {
+                                if (h.isValid) {
+                                    runCatching { h.swig().force_dht_announce() }
+                                    runCatching { h.swig().force_lsd_announce() }
+                                }
+                            }
                         }
                     }
                 }
@@ -1041,17 +1081,31 @@ class InbuiltTorrentStreamEngine(context: Context) {
                         return
                     }
 
-                    // Event-driven wait for the first requested piece & disk flush BEFORE writing HTTP 200/206 headers
+                    // Event-driven wait for the first requested piece & disk flush BEFORE writing HTTP 200/206 headers.
+                    // Bound wait strictly under player's local-torrent stall timeout (26s) and return clean 503 Retry-After if pending.
                     val firstNeededPiece = ((entry.targetFileOffset + start) / entry.pieceLength).toInt()
                         .coerceIn(entry.firstPiece, entry.lastPiece)
                     val waitStart = System.currentTimeMillis()
-                    while (started.get() && !hasPieceLocked(entry, firstNeededPiece) && System.currentTimeMillis() - waitStart < 35_000L && !sock.isClosed) {
+                    var lastWaitBoostMs = waitStart
+                    while (started.get() && !hasPieceLocked(entry, firstNeededPiece) && System.currentTimeMillis() - waitStart < 14_000L && !sock.isClosed) {
+                        val nowWait = System.currentTimeMillis()
+                        if (nowWait - lastWaitBoostMs >= 3_000L) {
+                            lastWaitBoostMs = nowWait
+                            boostPiecesForByteRange(entry, start)
+                        }
                         waitForPieceUpdate(entry, 150L)
+                    }
+                    if (!hasPieceLocked(entry, firstNeededPiece)) {
+                        val msg = "Requested torrent piece still buffering".toByteArray(StandardCharsets.UTF_8)
+                        out.write("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: ${msg.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(msg)
+                        out.flush()
+                        return
                     }
                     var diskFile = synchronized(entry.torrentLock) { resolveTargetDiskFile(handle, entry) }
                     val flushWaitStart = System.currentTimeMillis()
                     while (started.get() && (diskFile == null || !diskFile.exists() || diskFile.length() <= 0L) &&
-                        System.currentTimeMillis() - flushWaitStart < 8_000L && !sock.isClosed
+                        System.currentTimeMillis() - flushWaitStart < 5_000L && !sock.isClosed
                     ) {
                         Thread.sleep(50L)
                         diskFile = synchronized(entry.torrentLock) { resolveTargetDiskFile(handle, entry) }
@@ -1088,7 +1142,13 @@ class InbuiltTorrentStreamEngine(context: Context) {
                                 boostPiecesForByteRange(entry, pos)
                             }
                             val pieceWaitStart = System.currentTimeMillis()
-                            while (started.get() && !hasPieceLocked(entry, curPiece) && System.currentTimeMillis() - pieceWaitStart < 45_000L && !sock.isClosed) {
+                            var lastMidBoostMs = pieceWaitStart
+                            while (started.get() && !hasPieceLocked(entry, curPiece) && System.currentTimeMillis() - pieceWaitStart < 16_000L && !sock.isClosed) {
+                                val nowMid = System.currentTimeMillis()
+                                if (nowMid - lastMidBoostMs >= 3_000L) {
+                                    lastMidBoostMs = nowMid
+                                    boostPiecesForByteRange(entry, pos)
+                                }
                                 waitForPieceUpdate(entry, 150L)
                             }
                             if (!hasPieceLocked(entry, curPiece)) break
@@ -1193,18 +1253,20 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 if (entry.activeReaders.get() > 0) return@synchronized
                 activeTorrents.remove(hash, entry)
                 notifyPieceWaiters(entry)
-                runCatching {
-                    entry.handle?.let { h ->
-                        if (h.isValid) sessionManager?.remove(h)
+                synchronized(sessionLock) {
+                    runCatching {
+                        entry.handle?.let { h ->
+                            if (h.isValid) sessionManager?.remove(h)
+                        }
+                        entry.handle = null
                     }
-                    entry.handle = null
                 }
                 runCatching { entry.saveDir.deleteRecursively() }
             }
         }
         while (activeTorrents.size > 3) {
             val oldest = activeTorrents.entries
-                .filter { it.key != keepHash && it.value.activeReaders.get() <= 0 }
+                .filter { it.key != keepHash && it.value.activeReaders.get() <= 0 && (now - it.value.lastUsedAtMs > 60_000L) }
                 .minByOrNull { it.value.lastUsedAtMs } ?: break
             var removed = false
             synchronized(oldest.value.torrentLock) {
@@ -1212,11 +1274,13 @@ class InbuiltTorrentStreamEngine(context: Context) {
                     removed = activeTorrents.remove(oldest.key, oldest.value)
                     if (removed) {
                         notifyPieceWaiters(oldest.value)
-                        runCatching {
-                            oldest.value.handle?.let { h ->
-                                if (h.isValid) sessionManager?.remove(h)
+                        synchronized(sessionLock) {
+                            runCatching {
+                                oldest.value.handle?.let { h ->
+                                    if (h.isValid) sessionManager?.remove(h)
+                                }
+                                oldest.value.handle = null
                             }
-                            oldest.value.handle = null
                         }
                         runCatching { oldest.value.saveDir.deleteRecursively() }
                     }
@@ -1255,16 +1319,17 @@ class InbuiltTorrentStreamEngine(context: Context) {
         runCatching { serverSocket?.close() }
         runCatching { serverExecutor.shutdownNow() }
         runCatching { bgExecutor.shutdownNow() }
+        val entriesSnapshot = activeTorrents.values.toList()
+        entriesSnapshot.forEach { entry ->
+            notifyPieceWaiters(entry)
+            synchronized(entry.torrentLock) {
+                entry.handle = null
+            }
+        }
+        activeTorrents.clear()
         synchronized(sessionLock) {
             runCatching { sessionAlertListener?.let { sessionManager?.removeListener(it) } }
             sessionAlertListener = null
-            activeTorrents.values.forEach { entry ->
-                notifyPieceWaiters(entry)
-                synchronized(entry.torrentLock) {
-                    entry.handle = null
-                }
-            }
-            activeTorrents.clear()
             runCatching { sessionManager?.stop() }
             sessionManager = null
         }

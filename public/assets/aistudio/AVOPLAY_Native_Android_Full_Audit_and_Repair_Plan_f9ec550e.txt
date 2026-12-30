@@ -1,0 +1,847 @@
+AVOPLAY Native Android — সম্পূর্ণ কোড অডিট ও মেরামত পরিকল্পনা
+
+রিপোজিটরি: ariful695/CINIMA-
+অডিটের লক্ষ্য: native-android/ Kotlin অ্যাপ
+পরীক্ষিত main revision: fda1e16f7264156e1f478a4fde98caadfe251a3a
+অডিটের তারিখ: ৩০ ডিসেম্বর ২০২৬
+অবস্থা: Static source-code audit; কোনো source file পরিবর্তন, commit বা
+push করা হয়নি।
+
+------------------------------------------------------------------------
+
+1. Executive summary
+
+AVOPLAY-এর ধীর movie/provider startup, P2P prebuffering সমস্যা, download
+failure, Live TV instability এবং crash—এগুলোকে আলাদা আলাদা UI সমস্যা
+হিসেবে দেখা উচিত নয়। এগুলো একাধিক subsystem-এর resource management,
+timeout policy, network validation, cancellation এবং lifecycle
+coordination-এর সঙ্গে সম্পর্কিত হতে পারে।
+
+অডিটে প্রধানত নিচের অংশগুলো দেখা হয়েছে:
+
+-   ServerPickerSheet.kt — provider resolution, source ranking ও probing
+-   InbuiltTorrentStreamEngine.kt — torrent metadata, peer/piece
+    scheduling, local HTTP streaming
+-   StreamAcceleratorEngine.kt — stream acceleration / warmup logic
+-   NativePlayerActivity.kt — Media3 playback lifecycle, P2P handoff,
+    live playback
+-   PlayerPlaybackNetworking.kt — network client ও stream handling
+-   StreamingPlaybackCacheManager.kt — playback cache
+-   UniversalDownloadEngine.kt — direct, range, HLS/DASH ও torrent
+    download flow
+-   DownloadForegroundService.kt — background download lifecycle
+-   LiveTvScreen.kt — live channel/source UI and resolution
+-   InbuiltNuvioJsEngine.kt — JavaScript runtime pool
+-   AndroidManifest.xml, app/build.gradle.kts — app/runtime
+    configuration
+
+সীমাবদ্ধতা: এটি source-code review। বাস্তব ফোনে profiling, Logcat, native
+tombstone, network trace এবং repeatable test ছাড়া কোনো সম্ভাব্য কারণকে
+নিশ্চিত runtime root cause বলা যাবে না। নিচে প্রতিটি finding-এর confidence
+আলাদা করে বোঝানো হয়েছে।
+
+------------------------------------------------------------------------
+
+2. অগ্রাধিকারভিত্তিক finding
+
+  ----------------------------------------------------------------------------
+  ID                সমস্যা                  অগ্রাধিকার         প্রমাণের ধরন
+  ----------------- ---------------------- ----------------- -----------------
+  AVO-01            JavaScript runtime     Critical risk     Source
+                    pool ও native resource                   configuration
+                    pressure                                 
+
+  AVO-02            Torrent engine-এর বড়   Critical risk     Source
+                    worker/connection                        configuration
+                    configuration                            
+
+  AVO-03            Provider startup probe High              Source logic
+                    ও discovery-এর অপেক্ষা                    
+
+  AVO-04            P2P readiness-এর       High              Source logic
+                    একাধিক শর্ত ও দীর্ঘ wait                   
+
+  AVO-05            P2P local HTTP         High              Source logic
+                    response/piece failure                   
+                    handling                                 
+
+  AVO-06            Download HTTP Range    High              Source logic
+                    validation অসম্পূর্ণ                        
+
+  AVO-07            Download cancel/delete High              Source logic
+                    lifecycle race সম্ভাবনা                   
+
+  AVO-08            Live playback timeout  High              Source
+                    aggressive হতে পারে                      configuration
+
+  AVO-09            Player/torrent/cache   High              Source logic;
+                    lifecycle coordination                   runtime
+                                                             confirmation
+                                                             needed
+
+  AVO-10            Native automated test  High              Repository tree
+                    suite অনুপস্থিত                            inspection
+  ----------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+
+3. Movie ও provider অনেক সময় নিয়ে play হওয়ার কারণ
+
+3.1 Provider discovery এবং source verification একই startup path-এ
+
+ServerPickerSheet.kt-এর resolveBestAutoplayStreamUncached() function-এ
+provider result progressive ভাবে collect করা হয়। নতুন direct source এলে
+source probe চালানো হয়, তারপর reachable source ranking করে winner
+নির্বাচন করা হয়।
+
+পরীক্ষিত logic-এ দেখা গেছে:
+
+-   Initial source timeout default: 5,500 ms
+-   Direct source probe batch-এ সর্বোচ্চ 8টি candidate নেওয়া হয়।
+-   Direct probe concurrency সীমিত।
+-   Probe response-এর প্রথম অংশে সর্বোচ্চ 64 KB পর্যন্ত পড়া হয়।
+-   Discovery শেষ হওয়ার পর probe job join-এর জন্য অতিরিক্ত 400 ms পর্যন্ত
+    অপেক্ষা করা হয়।
+-   Direct source এসে probe আটকে গেলে 650 ms পরে
+    unverified-but-not-known-bad direct fallback নেওয়ার watcher আছে।
+-   Direct source না পাওয়া গেলে second-chance probe-এ 900 ms পর্যন্ত সময়
+    যেতে পারে।
+-   P2P race কেবল নির্দিষ্ট high-seeder inbuilt torrent source-গুলোর জন্য শুরু
+    হয়।
+
+এগুলো সবসময় ভুল নয়। কিন্তু provider discovery ধীর হলে বা probe endpoint
+WAF/CDN-এর কারণে উত্তর না দিলে startup latency বেড়ে যায়। কোনো source
+বাস্তবে playable হলেও probe result null থাকলে selection policy-র কারণে
+দেরি হতে পারে।
+
+3.2 Probe quality বনাম actual playback quality
+
+64 KB probe দিয়ে একটি source-এর initial response সম্পর্কে ধারণা পাওয়া যায়।
+কিন্তু এটি নিশ্চিত করে না যে:
+
+-   পুরো movie stream ধারাবাহিকভাবে দ্রুত চলবে;
+-   HLS playlist-এর পরের segment পাওয়া যাবে;
+-   CDN signed URL পুরো playback সময় valid থাকবে;
+-   audio/video track বা codec Media3 decode করতে পারবে;
+-   server byte-range request ঠিকভাবে মানবে।
+
+যা করতে হবে:
+
+1.  Provider discovery, URL validation এবং playback startup আলাদা stage
+    করতে হবে।
+2.  First playable direct source পাওয়া গেলে deep benchmark-এর জন্য
+    playback আটকে রাখা যাবে না।
+3.  Probe result-কে verified, unverified, unreachable, expired,
+    unsupported—এই state-এ আলাদা করতে হবে।
+4.  Provider health cache-এর TTL থাকতে হবে; expired URL দীর্ঘ সময় cache
+    করা যাবে না।
+5.  Actual playback startup ও first-frame time থেকে provider score
+    update করতে হবে।
+6.  Source selection-এ provider preference, language, quality এবং
+    observed health-এর পৃথক weight রাখতে হবে।
+7.  Timeout হলে cancellation নিশ্চিত করতে হবে; পুরোনো probe job পরের
+    playback-এ চলতে পারবে না।
+8.  PALVIO HD preference বজায় থাকবে, কিন্তু নিশ্চিতভাবে dead/expired
+    source-কে শুধু provider priority-এর কারণে winner করা যাবে না।
+
+3.3 Provider resolution-এর জন্য প্রস্তাবিত timing model
+
+এগুলো implementation target, বর্তমান measured performance নয়:
+
+-   প্রথম usable direct candidate দেখানোর লক্ষ্য: যত দ্রুত পাওয়া যায়, ideally
+    1–2 seconds-এর মধ্যে।
+-   Background provider discovery: UI/playback startup block না করে
+    চলবে।
+-   Source probe: ছোট connect/header budget; deep verification
+    background-এ।
+-   Playback first-frame: আলাদা metric।
+-   Provider failure: সীমিত retry, তারপর পরবর্তী candidate।
+-   একই URL-এ duplicate probe: একটিমাত্র in-flight operation।
+
+------------------------------------------------------------------------
+
+4. P2P prebuffering ধীর বা কাজ না করার সম্ভাব্য কারণ
+
+4.1 Readiness criteria বেশি কঠোর
+
+InbuiltTorrentStreamEngine.kt-এ torrent playback-ready হওয়ার আগে একাধিক
+শর্ত যাচাই করা হয়। এর মধ্যে head/initial piece, contiguous data, disk
+flush এবং MP4-এর ক্ষেত্রে tail/index data-র readiness থাকতে পারে।
+
+ফলে:
+
+-   Peer connected হলেও playable data না এলে player অপেক্ষা করে।
+-   Data এসে memory/disk flush না হলে ready state বিলম্বিত হতে পারে।
+-   MP4-এর index/moov data tail-এ থাকলে শুরুতে অতিরিক্ত piece দরকার হতে
+    পারে।
+-   Torrent-এর piece order এবং media container layout অনুযায়ী একই
+    prebuffer size সব ফাইলে সমান কার্যকর হবে না।
+
+4.2 P2P source race সীমিত
+
+ServerPickerSheet.kt-এর autoplay resolver high-seeder inbuilt torrent
+source-কে direct source-এর সঙ্গে race করে। শর্তে seeders threshold রয়েছে
+এবং সর্বোচ্চ অল্প কয়েকটি source নেওয়া হয়।
+
+সম্ভাব্য প্রভাব:
+
+-   Seeders metadata অনুপস্থিত/ভুল হলে source race-এ ঢুকবে না।
+-   12-এর কম seeder হলেও বাস্তবে দ্রুত peer থাকা torrent বাদ পড়তে পারে।
+-   Metadata fetch শুরু হওয়ার আগেই direct source selection শেষ হয়ে গেলে
+    P2P warmup cancel হতে পারে।
+-   Resolver cleanup-এ probe job cancel হলে P2P preparation-ও থেমে যেতে
+    পারে।
+
+4.3 Local HTTP server-এর missing piece wait
+
+Torrent engine local HTTP streaming server দিয়ে Media3-কে data দেয়।
+Missing piece-এর জন্য অপেক্ষার দীর্ঘ timeout থাকলে player-এর read call আটকে
+যেতে পারে। Peer unavailable হলে একই read দীর্ঘক্ষণ ঝুলে থাকা সম্ভব।
+
+যা করতে হবে:
+
+1.  Piece request-কে deadline-aware করতে হবে।
+2.  Initial playback piece-কে সর্বোচ্চ priority দিতে হবে।
+3.  Head piece, current playback window এবং MP4 index/tail piece-এর
+    আলাদা priority রাখতে হবে।
+4.  Piece না এলে player thread-এ অনির্দিষ্ট/দীর্ঘ blocking নয়; bounded
+    timeout ও recoverable error দিতে হবে।
+5.  Peer/seed count-এর পাশাপাশি বাস্তব piece arrival rate এবং download
+    throughput মাপতে হবে।
+6.  Metadata acquisition, torrent preparation এবং playback prebuffer
+    state পৃথক রাখতে হবে।
+7.  Playback বন্ধ হলে সংশ্লিষ্ট torrent job সত্যিই cancel হবে কি না তা
+    নির্ধারণ করতে হবে; শুধু UI job cancel করলেই হবে না।
+8.  একই infohash/file-এর concurrent request deduplicate করতে হবে।
+9.  Low-memory device-এ connection/worker limit কমাতে হবে।
+10. Torrent data cache clear করার আগে active readers এবং torrent
+    session-এর ownership নিশ্চিত করতে হবে।
+
+4.4 P2P HTTP response ও range correctness
+
+Local HTTP server-এ কোনো requested range-এর সব piece পাওয়া না গেলে
+response মাঝপথে শেষ হওয়ার ঝুঁকি পরীক্ষা করতে হবে। Content-Length,
+Content-Range, actual bytes sent এবং client cancellation—এগুলো একসঙ্গে
+consistent থাকতে হবে।
+
+প্রয়োজনীয় আচরণ:
+
+-   Range request valid হলে সঠিক 206 ও Content-Range দিতে হবে।
+-   Requested range পুরোপুরি serve করা সম্ভব না হলে response-কে সফলভাবে
+    সম্পূর্ণ হয়েছে বলে দেখানো যাবে না।
+-   Client disconnect হলে piece wait cancel করতে হবে।
+-   Piece timeout-এ deterministic error দিতে হবে।
+-   Concurrent seek/range request একে অপরের state corrupt করতে পারবে না।
+
+------------------------------------------------------------------------
+
+5. Crash ও stability
+
+5.1 JavaScript runtime pool
+
+InbuiltNuvioJsEngine.kt-এ QuickJS runtime pool configuration দেখা হয়েছে।
+পরীক্ষিত configuration-এ 14টি dedicated VM thread এবং প্রতি slot-এ সর্বোচ্চ
+3টি warm VM রাখার ব্যবস্থা রয়েছে—অর্থাৎ configuration অনুযায়ী সর্বোচ্চ 42টি
+warm VM-এর ধারণক্ষমতা হতে পারে।
+
+এটি একা প্রমাণ করে না যে 42টি VM সবসময় তৈরি থাকে। কিন্তু একাধিক provider
+resolve বা দীর্ঘসময় app ব্যবহারের সময় memory pressure বাড়াতে পারে।
+
+মেরামত:
+
+-   Device RAM class অনুযায়ী pool size নির্ধারণ।
+-   একসঙ্গে সীমিত সংখ্যক JS execution।
+-   Warm VM idle TTL।
+-   Memory pressure-এ idle VM release।
+-   Runtime creation/destruction counter।
+-   Script timeout এবং cancellation।
+-   Provider failure হলেও VM leak হচ্ছে কি না পরীক্ষা।
+-   App background/foreground transition-এ pool lifecycle test।
+
+5.2 Torrent worker ও connection configuration
+
+InbuiltTorrentStreamEngine.kt-এ HTTP server worker, connection এবং disk
+I/O thread-এর বড় configuration দেখা গেছে; source review-এ 32 worker, 450
+connection limit এবং 6টি disk I/O thread-এর মতো settings পাওয়া গেছে।
+
+এগুলো maximum/configured capacity—সব worker সবসময় active, এমন দাবি নয়।
+তবুও Redmi 9A-এর মতো সীমিত CPU/RAM ডিভাইসে এগুলো stress তৈরি করতে পারে।
+
+মেরামত:
+
+-   Low-RAM device profile।
+-   Bounded executor এবং backpressure।
+-   Per-torrent এবং global connection cap।
+-   Idle socket timeout।
+-   Worker queue size limit।
+-   Disk I/O batching।
+-   Native session cleanup ও shutdown test।
+
+5.3 Player lifecycle
+
+NativePlayerActivity.kt-এ player, P2P stream এবং cache cleanup-এর
+lifecycle coordination পরীক্ষা করা প্রয়োজন। Activity destroy-এর সময় P2P
+temp cache clear করার path আছে, যা auto_clear_p2p_exit setting-এর ওপর
+নির্ভর করে।
+
+যদি player-এর active data reader, torrent session বা local HTTP server
+তখনও ব্যবহার করছে, cache deletion-এর সঙ্গে race হতে পারে।
+
+মেরামত:
+
+-   Player lifecycle-এর জন্য একক owner/controller।
+-   onStop, onDestroy, source switch এবং explicit exit-এর পৃথক semantics।
+-   Player release-এর আগে listener/job cancel।
+-   Local HTTP reader বন্ধ হওয়ার পর temporary file cleanup।
+-   Torrent session বন্ধ করার নিয়ম স্পষ্ট করা।
+-   Rapid open/close ও rotate/background stress test।
+
+5.4 Crash-এর নিশ্চিত কারণ বের করতে যা লাগবে
+
+Source review থেকে crash নিশ্চিত করা যায় না। প্রয়োজন:
+
+-   FATAL EXCEPTION stack trace।
+-   AndroidRuntime log।
+-   libtorrent/JNI crash হলে native tombstone।
+-   OutOfMemoryError বা low-memory kill record।
+-   MediaCodec/Media3 decoder error।
+-   Crash-এর সময় কোন screen/source active ছিল।
+-   Device model, Android version এবং free storage।
+
+------------------------------------------------------------------------
+
+6. Download engine-এর সমস্যা ও মেরামত
+
+প্রধান ফাইল: UniversalDownloadEngine.kt
+
+6.1 HTTP Range validation
+
+Parallel download code HTTP 206 response গ্রহণ করে, কিন্তু returned
+Content-Range requested byte offset-এর সঙ্গে সম্পূর্ণ মেলে কি না—এটি
+কঠোরভাবে যাচাই করা দরকার।
+
+Single-stream resume-এও একই validation দরকার।
+
+করণীয়:
+
+-   Requested start offset == returned Content-Range start।
+-   Returned end offset valid এবং requested end অতিক্রম করছে না।
+-   Total size সব chunk-এ consistent।
+-   ETag/Last-Modified বদলে গেলে পুরোনো partial file resume না করা।
+-   Range support না থাকলে clean single-stream restart।
+-   Unexpected 200 response এলে partial data append না করা।
+-   File completion-এর আগে expected byte count যাচাই।
+
+6.2 Parallel chunk corruption prevention
+
+Chunk worker-গুলো একই file channel-এ positional write করে। Chunk
+allocation, retry, stolen chunk, cancellation এবং fallback একসঙ্গে ঘটলে
+byte ownership ঠিক আছে কি না পরীক্ষা করতে হবে।
+
+করণীয়:
+
+-   প্রতিটি chunk-এর exact [start,end] invariant।
+-   Chunk overlap/duplicate write test।
+-   Retry-এর আগে chunk completion snapshot।
+-   Worker cancel হলে in-flight request cancel।
+-   Fallback-এর আগে সব worker join।
+-   Sparse .part file মুছে fresh single-stream শুরু।
+-   Final file-এর size ও optional checksum verify।
+
+6.3 Cancel/delete race
+
+deleteJob() active runner cancel করে directory delete করার path আছে।
+Runner ও file handle সম্পূর্ণ বন্ধ হওয়ার আগে deletion শুরু হলে race হতে পারে।
+
+করণীয়:
+
+1.  Job state CANCELING করা।
+2.  Active OkHttp call cancel।
+3.  Coroutine/job completion-এর জন্য join করা।
+4.  File channel/stream close নিশ্চিত করা।
+5.  তারপর .part এবং job directory delete করা।
+6.  Persisted state update করা।
+7.  App restart-এর পর orphan .part recovery/cleanup চালানো।
+
+6.4 Resume এবং signed URL
+
+Provider-এর signed URL মেয়াদ শেষ হলে resume request 403/401 দিতে পারে।
+শুধু User-Agent বা Referer বদলালে সব ক্ষেত্রে সমাধান হবে না।
+
+করণীয়:
+
+-   Expired URL detect।
+-   Original source resolver থেকে fresh URL নেওয়া।
+-   ETag/Last-Modified/size match না করলে restart।
+-   Resume attempt সীমিত রাখা।
+-   Retry-After সম্মান করা।
+-   User-কে actionable error দেখানো।
+
+6.5 HLS ও DASH
+
+HLS/DASH download-এ নিচের পরীক্ষা প্রয়োজন:
+
+-   Relative segment URL resolve।
+-   AES-128 key fetch/decrypt।
+-   Byte-range segment।
+-   Discontinuity।
+-   Live playlist refresh/recording stop।
+-   Audio/video rendition selection।
+-   DASH initialization segment।
+-   Segment retry এবং duplicate segment prevention।
+-   Muxing শেষে container validation।
+
+6.6 Torrent download
+
+Torrent download-এ metadata timeout, no-seed, file selection, disk-space
+check, local stream transfer এবং pause/resume একসঙ্গে পরীক্ষা করতে হবে।
+
+Pause করলে torrent session-কে অপ্রয়োজনীয়ভাবে destroy না করে download
+state ঠিকভাবে persist করতে হবে। Cancel করলে active local stream ও
+torrent reader বন্ধ করতে হবে।
+
+------------------------------------------------------------------------
+
+7. Live TV কেন পড়ে যায় বা বন্ধ হয়
+
+প্রধান ফাইল: LiveTvScreen.kt, NativePlayerActivity.kt
+
+7.1 Aggressive buffering timeout
+
+NativePlayerActivity.kt-এ live playback buffering timeout প্রায় 8 seconds
+এবং proxy/remux path-এ প্রায় 12 seconds-এর মতো configuration দেখা গেছে।
+
+দুর্বল network, CDN delay বা HLS segment generation ধীর হলে কার্যকর
+stream-ও premature failure হিসেবে ধরা হতে পারে।
+
+মেরামত:
+
+-   Live এবং VOD-এর জন্য পৃথক LoadControl/timeout policy।
+-   Initial startup timeout ও mid-playback rebuffer timeout পৃথক।
+-   Recent throughput এবং segment duration অনুযায়ী adaptive threshold।
+-   সাময়িক stall হলে source switch-এর আগে bounded recovery।
+-   Live edge distance ও playlist freshness monitor।
+-   Source switch করলে headers, DRM config, MIME type এবং live flags
+    অক্ষুণ্ণ রাখা।
+
+7.2 Failover ভুলভাবে trigger হওয়া
+
+HTTP status বা playlist response পাওয়া মানেই channel playable নয়। আবার
+একটি segment দেরিতে এলেই server dead নয়।
+
+করণীয়:
+
+-   Playlist fetch success।
+-   Segment fetch success।
+-   First decoded frame।
+-   Sustained segment arrival।
+-   Decoder error।
+-   Rebuffer duration।
+
+এগুলো পৃথক health signal হতে হবে।
+
+7.3 Live TV test cases
+
+-   Valid HLS stream।
+-   Slow HLS playlist।
+-   Missing segment।
+-   403 signed URL।
+-   404/410 expired feed।
+-   Temporary CDN 5xx।
+-   Audio-only/unsupported codec।
+-   Network switch Wi-Fi থেকে mobile data।
+-   Channel switch দ্রুত বারবার।
+-   App background/foreground।
+-   Primary feed fail হলে backup feed।
+-   Backup feed-এর আলাদা Referer/User-Agent/DRM।
+
+------------------------------------------------------------------------
+
+8. Media3 / ExoPlayer উন্নয়ন
+
+8.1 Player ownership
+
+একটি playback session-এর জন্য একটি স্পষ্ট owner/controller রাখতে হবে। UI
+screen, repository এবং P2P engine যেন একই player-কে স্বাধীনভাবে release
+বা replace না করে।
+
+8.2 Buffer policy
+
+একই buffer configuration সব ক্ষেত্রে ব্যবহার করা উচিত নয়।
+
+-   VOD direct HTTP/HLS
+-   Live HLS
+-   P2P local HTTP
+-   Slow network
+-   Low-RAM device
+
+প্রতিটির জন্য পৃথক policy দরকার। Buffer বাড়ালেই playback দ্রুত হবে না; বেশি
+buffer RAM usage বাড়াতে পারে।
+
+8.3 Error classification
+
+Player error-কে অন্তত নিচের শ্রেণিতে ভাগ করতে হবে:
+
+-   DNS/connectivity
+-   HTTP authorization/expired URL
+-   HTTP server error
+-   HLS/DASH manifest parse
+-   Segment read
+-   Unsupported container/codec
+-   Decoder initialization
+-   DRM/license
+-   P2P local server timeout
+-   User cancellation
+
+প্রতিটি error-এর recovery strategy আলাদা হতে হবে।
+
+8.4 Position-preserving failover
+
+এক source থেকে অন্য source-এ যাওয়ার সময়:
+
+-   Current playback position সংরক্ষণ।
+-   Live stream হলে live edge বা offset policy নির্ধারণ।
+-   Audio/subtitle selection পুনরুদ্ধার।
+-   Playback speed পুনরুদ্ধার।
+-   Old player/source request cancel।
+-   নতুন source prepare হওয়ার পর সঠিক অবস্থানে seek।
+-   পুরোনো callback নতুন session-এর state overwrite করতে পারবে না।
+
+------------------------------------------------------------------------
+
+9. Device-aware performance profile
+
+ব্যবহারকারীর পূর্বে দেওয়া device তথ্য: Redmi 9A, 4 GB RAM, 32-bit, Android
+10। এই তথ্য পরিবর্তিত হয়ে থাকলে profile নতুন করে নির্ধারণ করতে হবে।
+
+প্রস্তাবিত নীতি:
+
+  Resource                    Low-memory profile
+  --------------------------- -------------------------------
+  JS VM                       ছোট bounded pool
+  Provider probes             সীমিত concurrency
+  Torrent peers/connections   Adaptive cap
+  HTTP workers                Bounded executor
+  Disk I/O                    সীমিত worker
+  Playback cache              Size + TTL limit
+  Download workers            Server capability অনুযায়ী সীমা
+  Background work             Screen/app lifecycle-aware
+  Memory pressure             Idle runtime/cache release
+
+কোনো নির্দিষ্ট সংখ্যা benchmark ছাড়া স্থায়ীভাবে hardcode করা উচিত নয়। Device
+capability, available memory এবং network condition দেখে limit নির্ধারণ
+করতে হবে।
+
+------------------------------------------------------------------------
+
+10. Logging ও observability
+
+বর্তমান সমস্যা diagnose করতে structured event log অপরিহার্য।
+
+প্রতিটি playback session-এ একটি sessionId থাকবে। প্রতিটি provider attempt
+একই ID-তে যুক্ত থাকবে।
+
+10.1 Provider event
+
+-   provider_discovery_started
+-   provider_batch_received
+-   source_probe_started
+-   source_probe_finished
+-   source_expired
+-   source_selected
+-   player_prepare_started
+-   first_frame_rendered
+-   playback_error
+-   failover_started
+-   failover_completed
+
+10.2 P2P event
+
+-   torrent_metadata_started
+-   torrent_metadata_ready
+-   peer_connected
+-   piece_requested
+-   piece_received
+-   piece_timeout
+-   prebuffer_progress
+-   prebuffer_ready
+-   local_http_range_requested
+-   local_http_range_completed
+-   torrent_session_released
+
+10.3 Download event
+
+-   download_created
+-   download_resolving
+-   range_probe_completed
+-   chunk_started
+-   chunk_retry
+-   download_paused
+-   download_resumed
+-   download_canceled
+-   download_verification_failed
+-   download_completed
+
+10.4 Live event
+
+-   live_playlist_loaded
+-   live_segment_failed
+-   live_rebuffer_started
+-   live_rebuffer_ended
+-   live_source_failed
+-   live_failover_started
+-   live_first_frame
+
+Sensitive signed URL, cookies, authorization headers এবং ব্যক্তিগত token
+log করা যাবে না।
+
+------------------------------------------------------------------------
+
+11. Automated test plan
+
+Repository tree inspection-এ native Android src/test বা src/androidTest
+test files পাওয়া যায়নি। তাই regression suite তৈরি করা জরুরি।
+
+11.1 Provider tests
+
+-   1 provider fast, অন্য provider slow।
+-   সব provider slow।
+-   প্রথম provider 403।
+-   Expired signed URL।
+-   Invalid HTML/JSON response।
+-   Duplicate URL।
+-   একই provider-এর multiple quality।
+-   PALVIO HD unavailable।
+-   Language mismatch।
+-   Resolver cancellation।
+
+11.2 P2P tests
+
+-   Metadata দ্রুত পাওয়া।
+-   Metadata দেরিতে পাওয়া।
+-   Zero seed।
+-   Peer আছে কিন্তু piece নেই।
+-   MP4 head piece আগে, tail piece পরে।
+-   MP4 tail piece পাওয়া যায় না।
+-   Seek করার পর নতুন range।
+-   Local HTTP client disconnect।
+-   Concurrent range requests।
+-   Torrent stop চলাকালে read।
+-   Cache cleanup চলাকালে active stream।
+-   Low-memory pressure।
+
+11.3 Download tests
+
+-   Range 206 ঠিক।
+-   Range 200 unexpected।
+-   ভুল Content-Range।
+-   416।
+-   403/429/5xx।
+-   Mid-download connection loss।
+-   Pause/resume।
+-   App process death।
+-   Duplicate cancel।
+-   Cancel চলাকালে delete।
+-   Disk full।
+-   ETag changed।
+-   Final file size mismatch।
+-   HLS segment/key failure।
+-   DASH segment failure।
+-   Torrent no-seed।
+
+11.4 Live tests
+
+-   Stable HLS।
+-   Slow playlist।
+-   Segment timeout।
+-   Feed 403।
+-   Primary-to-backup failover।
+-   Audio/video mismatch।
+-   Network switch।
+-   Channel rapid switching।
+-   App background/foreground।
+
+11.5 Stability stress tests
+
+-   50 বার player open/close।
+-   30 বার channel switch।
+-   10টি provider resolution একসঙ্গে।
+-   Download pause/resume repeated।
+-   P2P start/stop repeated।
+-   Low-memory simulation।
+-   App process kill/relaunch।
+-   30–60 মিনিট playback soak test।
+
+------------------------------------------------------------------------
+
+12. Performance metrics ও acceptance criteria
+
+এগুলো proposed targets; baseline measurement-এর পর device অনুযায়ী adjust
+করতে হবে।
+
+  Metric                    কী মাপবে
+  ------------------------- -------------------------------------
+  Provider discovery time   প্রথম provider result আসতে সময়
+  Source probe time         URL probe latency
+  First-frame time          Play চাপা থেকে প্রথম decoded frame
+  P2P metadata time         Torrent metadata পাওয়া
+  P2P prebuffer time        Playback-ready হতে সময়
+  P2P stall duration        Piece না পাওয়ায় read আটকে থাকা
+  Download throughput       Sustained bytes/sec
+  Download integrity        Expected size/checksum match
+  Live recovery time        Feed failure থেকে playback recovery
+  Crash-free sessions       Crash ছাড়া session ratio
+  Memory high-water mark    Peak Java/native memory
+  Thread count              Peak active thread
+
+Release gate:
+
+-   No known data corruption in range/resume tests।
+-   Cancel/delete race reproducibly safe।
+-   P2P read timeout bounded।
+-   Player lifecycle stress test pass।
+-   Live failover preserves playback state where applicable।
+-   No uncaught exception in automated tests।
+-   Low-memory profile tested on actual low-end Android device।
+-   Debug ও release build both pass।
+
+------------------------------------------------------------------------
+
+13. Implementation roadmap
+
+Phase 1 — Stability first
+
+1.  Add structured logs and session IDs।
+2.  Bound JS runtime and worker pools।
+3.  Fix torrent/cache/player lifecycle ownership।
+4.  Fix download cancel/delete synchronization।
+5.  Add Range and Content-Range validation।
+6.  Add automated unit tests for the above।
+
+Phase 2 — Playback startup
+
+1.  Separate discovery from probing।
+2.  Avoid blocking playback on deep benchmark।
+3.  Improve provider health cache।
+4.  Add first-frame and sustained throughput scoring।
+5.  Add stale URL refresh and bounded retry।
+6.  Verify source headers and MIME metadata।
+
+Phase 3 — P2P streaming
+
+1.  Adaptive piece scheduler।
+2.  Head/current/tail priority।
+3.  Bounded local HTTP piece wait।
+4.  Correct Range response behavior।
+5.  Better peer/seed and throughput tracking।
+6.  Lifecycle-safe session/cache cleanup।
+
+Phase 4 — Download reliability
+
+1.  Strong range validation।
+2.  Safe chunk ownership and retry।
+3.  Atomic finalization।
+4.  Resume validator।
+5.  HLS/DASH regression suite।
+6.  Torrent pause/cancel recovery।
+
+Phase 5 — Live TV
+
+1.  Separate live timeout policy।
+2.  Playlist/segment health monitoring।
+3.  Bounded rebuffer recovery।
+4.  Correct failover and state preservation।
+5.  Live stream soak tests।
+
+Phase 6 — Release verification
+
+1.  Build debug APK।
+2.  Run unit tests।
+3.  Run instrumentation tests।
+4.  Run low-end device tests।
+5.  Run release build।
+6.  Verify APK signature and install।
+7.  Verify actual playback, download and live scenarios।
+8.  Only then commit/push/release with permission।
+
+------------------------------------------------------------------------
+
+14. GitHub Actions status
+
+Audit-এর সময় দেখা Actions history-তে:
+
+-   Commit d12d3e24d02725ce2b2e6c1cf301ad62f0618014-এর Native Android CI
+    successful।
+-   একই commit-এর Native Android Release & Auto-Update successful।
+-   এর আগে 5eaa7fc9... revision-এ CI এবং release workflow failure দেখা
+    গেছে।
+-   বর্তমানে audited main revision
+    fda1e16f7264156e1f478a4fde98caadfe251a3a-এর জন্য matching workflow
+    run পাওয়া যায়নি।
+
+অর্থাৎ আগের revision-এর successful build বর্তমান main revision-এর build
+verification নয়। বর্তমান revision-এর জন্য নতুন CI/release run প্রয়োজন।
+
+------------------------------------------------------------------------
+
+15. কোন কাজ এখনই করা উচিত নয়
+
+-   শুধু buffer size বাড়ানো।
+-   সব provider একসঙ্গে unlimited parallel চালানো।
+-   Torrent peer/connection limit অন্ধভাবে বাড়ানো।
+-   Probe timeout অসীম করা।
+-   Player error হলেই সঙ্গে সঙ্গে অন্য server চালানো।
+-   Download resume-এ Content-Range যাচাই বাদ দেওয়া।
+-   Active stream চলাকালে cache directory delete করা।
+-   Crash log ছাড়া crash-এর একটিমাত্র কারণ নিশ্চিত ধরে নেওয়া।
+-   Tests ছাড়া একসঙ্গে অনেক subsystem refactor করে release করা।
+
+------------------------------------------------------------------------
+
+16. Final diagnosis
+
+সবচেয়ে গুরুত্বপূর্ণ সম্ভাব্য root-cause cluster:
+
+1.  Resource pressure: JS runtime pool এবং torrent/network worker
+    configuration low-end device-এ অতিরিক্ত হতে পারে।
+2.  Startup orchestration: Provider discovery ও probe verification
+    playback startup-কে বিলম্বিত করতে পারে।
+3.  P2P readiness: Piece readiness, metadata discovery এবং local HTTP
+    wait policy playback আটকে রাখতে পারে।
+4.  Download integrity/lifecycle: Range validation এবং cancel/delete
+    synchronization data corruption বা failed downloads-এর ঝুঁকি তৈরি করতে
+    পারে।
+5.  Live timeout/failover: Aggressive buffering timeout এবং incomplete
+    stream-health signals কার্যকর feed-কে prematurely fail করতে পারে।
+6.  Insufficient regression coverage: Native automated test files না
+    থাকায় পরিবর্তনের পর এসব failure পুনরায় ঘটছে কি না নির্ভরযোগ্যভাবে ধরা
+    কঠিন।
+
+সঠিক পরবর্তী পদক্ষেপ: প্রথমে crash/resource ও data-integrity সমস্যা ঠিক করা,
+তারপর provider startup, P2P, download এবং Live TV উন্নত করা। প্রতিটি
+phase-এর automated test এবং real-device verification ছাড়া release করা
+উচিত নয়।
+
+------------------------------------------------------------------------
+
+17. Audit scope ও সতর্কতা
+
+এই নথি GitHub-এর main branch থেকে source inspection-এর ভিত্তিতে প্রস্তুত।
+এটি runtime profiler report নয়। কোনো source file এই audit-এর সময় পরিবর্তন
+করা হয়নি।
+
+নিচের বিষয়গুলো এখনও runtime evidence ছাড়া নিশ্চিত নয়:
+
+-   নির্দিষ্ট crash-এর একক root cause;
+-   বাস্তব P2P speed bottleneck;
+-   কোন provider সবচেয়ে বেশি startup delay তৈরি করছে;
+-   কোন download failure code সবচেয়ে বেশি ঘটছে;
+-   Live TV failure-এর network/CDN বনাম app-side অনুপাত;
+-   actual peak RAM/CPU/thread usage।
+
+এসব নিশ্চিত করতে Android Logcat, native tombstone, playback event log,
+network trace এবং device test প্রয়োজন।
+
+Repository: https://github.com/ariful695/CINIMA-
+Native source folder: native-android/
+Audit revision: fda1e16f7264156e1f478a4fde98caadfe251a3a

@@ -47,7 +47,7 @@ object StreamingPlaybackCacheManager {
     private const val PROGRESSIVE_HEAD_TAIL_BYTES = 1024 * 1024
     private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 2560 * 1024
     private const val CONTINUATION_PREFETCH_BYTES = 768 * 1024
-    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 6_500_000L
+    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 2_500_000L
 
     @Volatile
     private var configuredMaxCacheSizeBytes: Long = DEFAULT_CACHE_SIZE_BYTES
@@ -568,30 +568,30 @@ object StreamingPlaybackCacheManager {
         val is32BitDevice = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
         val isLowRam = is32BitDevice || (am?.isLowRamDevice == true) || memClassMb <= 192 || memInfo.lowMemory
 
-        // Safe memory cap prevents OutOfMemoryError crashes on 32-bit Android devices while allowing deep 96MB read-ahead on 64-bit
+        // Safe memory cap prevents OutOfMemoryError crashes while keeping fast startup & smooth playback
         val targetRamMb = if (isLowRam) {
-            bufferMbPref.coerceIn(24, 28)
+            bufferMbPref.coerceIn(18, 24)
         } else {
-            bufferMbPref.coerceIn(48, 96)
+            bufferMbPref.coerceIn(32, 64)
         }
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
-            isLive -> 8_000
-            isLowRam -> 28_000
-            else -> 45_000
+            isLive -> 6_000
+            isLowRam -> 18_000
+            else -> 30_000
         }
         val maxBufferMs = when {
-            isLive -> 32_000
-            else -> (bufferMbPref * 1_600).coerceIn(90_000, 160_000)
+            isLive -> 20_000
+            else -> (bufferMbPref * 1_100).coerceIn(50_000, 90_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 450 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 400 else startupMs
-        val rebufferMs = if (isLive) 1_100 else (playStartMs + 1_150).coerceIn(1_600, 3_000)
+        val startupMs = if (startupPrebufferSeconds <= 1) 350 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 300 else startupMs
+        val rebufferMs = if (isLive) 900 else (playStartMs + 950).coerceIn(1_200, 2_200)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
             .setBufferDurationsMs(minBufferMs, maxBufferMs, playStartMs, rebufferMs)
-            .setBackBuffer(if (isLive) 8_000 else 30_000, !isLive)
+            .setBackBuffer(if (isLive) 5_000 else 15_000, !isLive)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }

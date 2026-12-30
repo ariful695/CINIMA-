@@ -36,10 +36,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -156,6 +158,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     private val jobsLock = Mutex()
     private val activeRunners = ConcurrentHashMap<String, Job>()
     private val cancellingRunners = ConcurrentHashMap<String, Job>()
+    private val activeCallsByJob = ConcurrentHashMap<String, CopyOnWriteArrayList<Call>>()
     private val activeRunTokens = ConcurrentHashMap<String, Long>()
     private val activeChunkSnapshots = ConcurrentHashMap<String, () -> Pair<Long, List<DownloadChunk>>>()
     private val nextRunToken = AtomicLong(1L)
@@ -200,6 +203,37 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
     private fun isCurrentRun(jobId: String, runToken: Long): Boolean {
         return runToken == 0L || activeRunTokens[jobId] == runToken
+    }
+
+    private fun cancelActiveCallsForJob(jobId: String) {
+        val list = activeCallsByJob[jobId] ?: return
+        list.forEach { call -> runCatching { call.cancel() } }
+        list.clear()
+    }
+
+    private inline fun <T> executeTrackedCall(
+        jobId: String?,
+        runToken: Long,
+        client: OkHttpClient,
+        request: Request,
+        block: (Response) -> T
+    ): T {
+        if (jobId != null && !isCurrentRun(jobId, runToken)) {
+            throw CancellationException("Download job stopped")
+        }
+        val call = client.newCall(request)
+        val bucket = jobId?.let { id ->
+            activeCallsByJob.getOrPut(id) { CopyOnWriteArrayList() }.also { it.add(call) }
+        }
+        try {
+            if (jobId != null && !isCurrentRun(jobId, runToken)) {
+                call.cancel()
+                throw CancellationException("Download job stopped")
+            }
+            return call.execute().use(block)
+        } finally {
+            bucket?.remove(call)
+        }
     }
 
     data class ProbedSourceInfo(
@@ -519,6 +553,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     fun pauseJob(jobId: String) {
         activeRunTokens.remove(jobId)
         val liveSnapshot = activeChunkSnapshots.remove(jobId)?.invoke()
+        cancelActiveCallsForJob(jobId)
         val runner = activeRunners.remove(jobId)
         if (runner != null) {
             cancellingRunners[jobId] = runner
@@ -889,12 +924,20 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     fun deleteJob(jobId: String) {
         activeRunTokens.remove(jobId)
         activeChunkSnapshots.remove(jobId)
-        activeRunners.remove(jobId)?.cancel()
-        cancellingRunners.remove(jobId)?.cancel()
         liveStopFlags.remove(jobId)
+        cancelActiveCallsForJob(jobId)
+        val activeRunner = activeRunners.remove(jobId)?.apply { cancel() }
+        val cancellingRunner = cancellingRunners.remove(jobId)?.apply { cancel() }
         val removed = synchronized(jobsById) { jobsById.remove(jobId) }
         if (removed != null) {
             scope.launch {
+                // Wait for worker coroutines/HTTP sockets to close file handles before unlinking files
+                withTimeoutOrNull(3_000L) {
+                    runCatching { activeRunner?.join() }
+                    runCatching { cancellingRunner?.join() }
+                }
+                cancelActiveCallsForJob(jobId)
+                activeCallsByJob.remove(jobId)
                 val dir = if (removed.tempDir.isNotBlank()) File(removed.tempDir) else File(vaultRootDir, jobId)
                 runCatching { dir.deleteRecursively() }
                 if (removed.outputPath.isNotBlank()) {
@@ -904,6 +947,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             }
             emitJobs(force = true)
             persistJobs(force = true)
+        } else {
+            activeCallsByJob.remove(jobId)
         }
         scheduleQueue()
     }
@@ -1117,6 +1162,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 activeRunners.remove(jobId)
                 activeChunkSnapshots.remove(jobId)
                 liveStopFlags.remove(jobId)
+                activeCallsByJob.remove(jobId)
             }
             cancellingRunners.remove(jobId)
             scheduleQueue()
@@ -1387,20 +1433,20 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                 if (strongTag != null) reqBuilder.header("If-Range", strongTag)
                                 else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
 
-                                httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                                executeTrackedCall(job.id, runToken, httpClient, reqBuilder.build()) { res ->
                                     if (res.code in setOf(401, 404, 410, 451, 452, 453, 455, 456, 458, 462, 463)) {
                                         fatalError.compareAndSet(
                                             null,
                                             DownloadErrorCode.HTTP_4XX to "Server returned HTTP ${res.code}."
                                         )
-                                        return@use
+                                        return@executeTrackedCall
                                     }
                                     if (res.code == 403 || res.code == 454 || res.code == 457 || res.code == 461) {
                                         // Strict CDNs reject parallel Range connections with 403; fall back cleanly to single stream before failing.
                                         if (totalDone.get() < 512L * 1024L || (targetConns.get() <= 1 && attempts >= 1)) {
                                             if (host.isNotBlank()) bestConnectionsPerHost[host] = 1
                                             fallbackToSingleStream.set(true)
-                                            return@use
+                                            return@executeTrackedCall
                                         }
                                         val hits = rateLimitHits.incrementAndGet()
                                         if (targetConns.get() > 1 || hits <= 2) {
@@ -1410,13 +1456,13 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                             attempts++
                                             if (attempts > MAX_RETRIES_PER_PIECE) {
                                                 fallbackToSingleStream.set(true)
-                                                return@use
+                                                return@executeTrackedCall
                                             }
                                             delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
-                                            return@use
+                                            return@executeTrackedCall
                                         }
                                         fallbackToSingleStream.set(true)
-                                        return@use
+                                        return@executeTrackedCall
                                     }
                                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
                                         errorCounter.incrementAndGet()
@@ -1433,38 +1479,64 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                                 (if (res.code >= 500) DownloadErrorCode.HTTP_5XX else DownloadErrorCode.HTTP_4XX) to
                                                     "Chunk failed after $MAX_RETRIES_PER_PIECE attempts (HTTP ${res.code})."
                                             )
-                                            return@use
+                                            return@executeTrackedCall
                                         }
                                         delay(waitMs)
-                                        return@use
+                                        return@executeTrackedCall
                                     }
                                     if (res.code == 416) {
                                         if (currentOffset >= currentEnd || currentOffset >= totalBytes) {
                                             finished = true
-                                            return@use
+                                            return@executeTrackedCall
                                         }
                                         if (totalDone.get() < 512L * 1024L) {
                                             if (host.isNotBlank()) bestConnectionsPerHost[host] = 1
                                             fallbackToSingleStream.set(true)
-                                            return@use
+                                            return@executeTrackedCall
                                         }
                                         fatalError.compareAndSet(
                                             null,
                                             DownloadErrorCode.HTTP_4XX to "Server rejected byte range (HTTP 416)."
                                         )
-                                        return@use
+                                        return@executeTrackedCall
                                     }
                                     if (res.code == 200 && currentOffset > 0L) {
                                         // Server stopped honoring Range mid-download; fall back to clean single-stream download.
                                         fallbackToSingleStream.set(true)
-                                        return@use
+                                        return@executeTrackedCall
                                     }
                                     if (res.code != 206 && !(res.code == 200 && currentOffset == 0L)) {
                                         fatalError.compareAndSet(
                                             null,
                                             DownloadErrorCode.NETWORK to "Server did not honor byte range (HTTP ${res.code})."
                                         )
-                                        return@use
+                                        return@executeTrackedCall
+                                    }
+                                    if (res.code == 206) {
+                                        val cr = HttpRangeValidator.parseContentRange(res.header("Content-Range"))
+                                        val etagOk = HttpRangeValidator.isStrongEtagMatch(job.etag, res.header("ETag"))
+                                        val modOk = HttpRangeValidator.isLastModifiedMatch(job.lastModified, res.header("Last-Modified"))
+                                        val rangeMatches = cr != null &&
+                                            cr.start == currentOffset &&
+                                            (cr.total <= 0L || totalBytes <= 0L || cr.total == totalBytes)
+                                        if (!rangeMatches || !etagOk || !modOk) {
+                                            if (totalDone.get() < 1024L * 1024L) {
+                                                if (host.isNotBlank()) bestConnectionsPerHost[host] = 1
+                                                fallbackToSingleStream.set(true)
+                                            } else {
+                                                fatalError.compareAndSet(
+                                                    null,
+                                                    DownloadErrorCode.VERIFY_FAILED to "Remote file or byte range changed mid-download."
+                                                )
+                                            }
+                                            return@executeTrackedCall
+                                        }
+                                    } else if (res.code == 200 && currentOffset == 0L) {
+                                        val resLen = res.header("Content-Length")?.toLongOrNull() ?: -1L
+                                        if (resLen > 0L && totalBytes > 0L && resLen != totalBytes) {
+                                            fallbackToSingleStream.set(true)
+                                            return@executeTrackedCall
+                                        }
                                     }
                                     val ct = res.header("Content-Type").orEmpty().lowercase(Locale.US)
                                     if (ct.contains("text/html") || ct.contains("application/json")) {
@@ -1472,7 +1544,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                             null,
                                             DownloadErrorCode.HTTP_4XX to "Server returned an HTML/JSON page instead of media."
                                         )
-                                        return@use
+                                        return@executeTrackedCall
                                     }
                                     val stream = res.body?.byteStream() ?: throw IOException("Empty response stream")
                                     var writePos = currentOffset
@@ -1684,13 +1756,14 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             forceEmit = true
         )
 
+        var activeJob = job
         var attempts = 0
         var stripRefOrigin = false
         var forceDesktopUa = false
-        while (attempts <= maxRetries && currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
+        while (attempts <= maxRetries && currentCoroutineContext().isActive && isCurrentRun(activeJob.id, runToken)) {
             val resumeFrom = if (partFile.exists()) partFile.length() else 0L
-            val activeHeaders = LinkedHashMap<String, String>(job.headers.size + 1).apply {
-                job.headers.forEach { (k, v) ->
+            val activeHeaders = LinkedHashMap<String, String>(activeJob.headers.size + 1).apply {
+                activeJob.headers.forEach { (k, v) ->
                     if (!stripRefOrigin || (!k.equals("Referer", true) && !k.equals("Origin", true))) {
                         put(k, v)
                     }
@@ -1701,21 +1774,21 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 }
             }
             val reqBuilder = Request.Builder()
-                .url(job.resolvedUrl)
+                .url(activeJob.resolvedUrl)
                 .header("Accept-Encoding", "identity")
             applyHeaders(reqBuilder, activeHeaders)
             if (resumeFrom > 0L) {
                 reqBuilder.header("Range", "bytes=$resumeFrom-")
-                val strongTag = strongEtagOrNull(job.etag)
+                val strongTag = strongEtagOrNull(activeJob.etag)
                 if (strongTag != null) reqBuilder.header("If-Range", strongTag)
-                else if (job.lastModified.isNotBlank()) reqBuilder.header("If-Range", job.lastModified)
+                else if (activeJob.lastModified.isNotBlank()) reqBuilder.header("If-Range", activeJob.lastModified)
             }
 
             try {
-                activeClient.newCall(reqBuilder.build()).execute().use { res ->
-                    if (!isCurrentRun(job.id, runToken) || !currentCoroutineContext().isActive) return
+                executeTrackedCall(activeJob.id, runToken, activeClient, reqBuilder.build()) { res ->
+                    if (!isCurrentRun(activeJob.id, runToken) || !currentCoroutineContext().isActive) return
                     if (res.code == 416) {
-                        if (job.bytesTotal > 0L && resumeFrom >= job.bytesTotal) {
+                        if (activeJob.bytesTotal > 0L && resumeFrom >= activeJob.bytesTotal) {
                             if (finalFile.exists()) finalFile.delete()
                             val moved = partFile.renameTo(finalFile) || runCatching {
                                 partFile.copyTo(finalFile, overwrite = true)
@@ -1723,7 +1796,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                 true
                             }.getOrDefault(false)
                             if (moved && finalFile.exists()) {
-                                completeJob(job.id, finalFile, finalFile.length(), 0L, runToken)
+                                completeJob(activeJob.id, finalFile, finalFile.length(), 0L, runToken)
                                 return
                             }
                         }
@@ -1732,72 +1805,92 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                             runCatching { partFile.delete() }
                             attempts++
                             if (attempts > maxRetries) {
-                                failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server rejected byte range (HTTP 416).", runToken)
+                                failJob(activeJob.id, DownloadErrorCode.HTTP_4XX, "Server rejected byte range (HTTP 416).", runToken)
                                 return
                             }
                             delay(backoffDelayMs(attempts))
-                            return@use
+                            return@executeTrackedCall
                         }
-                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server rejected byte range (HTTP 416).", runToken)
+                        failJob(activeJob.id, DownloadErrorCode.HTTP_4XX, "Server rejected byte range (HTTP 416).", runToken)
                         return
                     }
                     if (res.code in setOf(401, 404, 410, 451, 452, 453, 455, 456, 458, 462, 463)) {
-                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
+                        failJob(activeJob.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
                         return
                     }
                     if (res.code == 403 || res.code == 406 || res.code == 454 || res.code == 457 || res.code == 461) {
                         attempts++
-                        val canStrip = !stripRefOrigin && job.headers.keys.any {
+                        val canStrip = !stripRefOrigin && activeJob.headers.keys.any {
                             it.equals("Referer", true) || it.equals("Origin", true)
                         }
                         if (canStrip) {
                             stripRefOrigin = true
                             delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
-                            return@use
+                            return@executeTrackedCall
                         }
                         if (!forceDesktopUa) {
                             forceDesktopUa = true
                             delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
-                            return@use
+                            return@executeTrackedCall
                         }
                         if (attempts <= 3) {
                             delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
-                            return@use
+                            return@executeTrackedCall
                         }
-                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
+                        failJob(activeJob.id, DownloadErrorCode.HTTP_4XX, "Server returned HTTP ${res.code}.", runToken)
                         return
                     }
                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
                         val waitMs = parseRetryAfterMs(res.header("Retry-After"), attempts)
                         attempts++
                         if (attempts > maxRetries) {
-                            failJob(job.id, DownloadErrorCode.HTTP_5XX, "Server error HTTP ${res.code}.", runToken)
+                            failJob(activeJob.id, DownloadErrorCode.HTTP_5XX, "Server error HTTP ${res.code}.", runToken)
                             return
                         }
                         delay(waitMs)
-                        return@use
+                        return@executeTrackedCall
                     }
                     if (!res.isSuccessful && res.code != 206) {
-                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "HTTP ${res.code}", runToken)
+                        failJob(activeJob.id, DownloadErrorCode.HTTP_4XX, "HTTP ${res.code}", runToken)
                         return
                     }
-                    val appendMode = res.code == 206 && resumeFrom > 0L
+                    var appendMode = res.code == 206 && resumeFrom > 0L
+                    var parsedCr: HttpRangeValidator.ParsedContentRange? = null
+                    if (res.code == 206) {
+                        parsedCr = HttpRangeValidator.parseContentRange(res.header("Content-Range"))
+                        val etagOk = HttpRangeValidator.isStrongEtagMatch(activeJob.etag, res.header("ETag"))
+                        val modOk = HttpRangeValidator.isLastModifiedMatch(activeJob.lastModified, res.header("Last-Modified"))
+                        val startMatches = parsedCr != null && parsedCr.start == resumeFrom
+                        val totalMatches = parsedCr == null || activeJob.bytesTotal <= 0L || parsedCr.total <= 0L || parsedCr.total == activeJob.bytesTotal
+                        if (appendMode && (!startMatches || !totalMatches || !etagOk || !modOk)) {
+                            // Server sent mismatched byte offset or changed remote file; discard stale .part and restart cleanly from 0.
+                            runCatching { partFile.delete() }
+                            activeJob = activeJob.copy(
+                                bytesDone = 0L,
+                                etag = res.header("ETag").orEmpty(),
+                                lastModified = res.header("Last-Modified").orEmpty()
+                            )
+                            attempts++
+                            if (attempts > maxRetries) {
+                                failJob(activeJob.id, DownloadErrorCode.VERIFY_FAILED, "Server returned mismatched resume range.", runToken)
+                                return
+                            }
+                            delay(backoffDelayMs(attempts))
+                            return@executeTrackedCall
+                        }
+                    }
                     val ct = res.header("Content-Type").orEmpty().lowercase(Locale.US)
                     if (!appendMode && (ct.contains("text/html") || ct.contains("application/json"))) {
-                        failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML/JSON page instead of media.", runToken)
+                        failJob(activeJob.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML/JSON page instead of media.", runToken)
                         return
                     }
-                    val contentRangeTotal = if (res.code == 206) {
-                        val cr = res.header("Content-Range").orEmpty()
-                        val slash = cr.substringAfter('/', "").trim()
-                        if (slash.isNotEmpty() && slash != "*") slash.toLongOrNull() ?: -1L else -1L
-                    } else -1L
+                    val contentRangeTotal = parsedCr?.total ?: -1L
                     val contentLen = res.header("Content-Length")?.toLongOrNull() ?: -1L
                     val total = when {
                         contentRangeTotal > 0L -> contentRangeTotal
                         appendMode && contentLen > 0L -> resumeFrom + contentLen
                         contentLen > 0L -> contentLen
-                        else -> job.bytesTotal
+                        else -> activeJob.bytesTotal
                     }
                     val stream = res.body?.byteStream() ?: throw IOException("Empty body")
                     var done = if (appendMode) resumeFrom else 0L
@@ -1808,7 +1901,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
                     BufferedOutputStream(FileOutputStream(partFile, appendMode), IO_BUFFER_BYTES).use { out ->
                         try {
-                            while (currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
+                            while (currentCoroutineContext().isActive && isCurrentRun(activeJob.id, runToken)) {
                                 if (total > 0L && done >= total) break
                                 val maxToRead = if (total > 0L) {
                                     min(buf.size.toLong(), (total - done).coerceAtLeast(1L)).toInt()
@@ -1818,7 +1911,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                 val r = stream.read(buf, 0, maxToRead)
                                 if (r <= 0) break
                                 if (done == 0L && isSoftErrorOrZipMagic(buf, r)) {
-                                    failJob(job.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML/JSON/ZIP payload instead of media.", runToken)
+                                    failJob(activeJob.id, DownloadErrorCode.HTTP_4XX, "Server returned an HTML/JSON/ZIP payload instead of media.", runToken)
                                     return
                                 }
                                 applySpeedLimit(r)
@@ -1833,7 +1926,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                     lastBytes = done
                                     lastNs = ns
                                     lastEmit = now
-                                    val cur = synchronized(jobsById) { jobsById[job.id] } ?: job
+                                    val cur = synchronized(jobsById) { jobsById[activeJob.id] } ?: activeJob
                                     if (cur.state == DownloadState.PAUSED) break
                                     putJob(
                                         cur.copy(
@@ -1852,9 +1945,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         }
                     }
 
-                    if (!currentCoroutineContext().isActive || !isCurrentRun(job.id, runToken)) {
+                    if (!currentCoroutineContext().isActive || !isCurrentRun(activeJob.id, runToken)) {
                         withContext(NonCancellable) {
-                            val cur = synchronized(jobsById) { jobsById[job.id] }
+                            val cur = synchronized(jobsById) { jobsById[activeJob.id] }
                             if (cur != null && cur.state == DownloadState.PAUSED) {
                                 putJob(
                                     cur.copy(bytesDone = done, bytesTotal = total, speedBps = 0L, etaSec = -1L, activeConnections = 0),
@@ -1868,11 +1961,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     if (total > 0L && done < total) {
                         attempts++
                         if (attempts > maxRetries) {
-                            failJob(job.id, DownloadErrorCode.VERIFY_FAILED, "Stream ended early (${formatByteSize(done)} / ${formatByteSize(total)}).", runToken)
+                            failJob(activeJob.id, DownloadErrorCode.VERIFY_FAILED, "Stream ended early (${formatByteSize(done)} / ${formatByteSize(total)}).", runToken)
                             return
                         }
                         delay(backoffDelayMs(attempts))
-                        return@use
+                        return@executeTrackedCall
                     }
                     if (finalFile.exists()) finalFile.delete()
                     val moved = partFile.renameTo(finalFile) || runCatching {
@@ -1881,10 +1974,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                         true
                     }.getOrDefault(false)
                     if (!moved || !finalFile.exists() || finalFile.length() <= 0L) {
-                        failJob(job.id, DownloadErrorCode.VERIFY_FAILED, "Unable to save file inside app storage.", runToken)
+                        failJob(activeJob.id, DownloadErrorCode.VERIFY_FAILED, "Unable to save file inside app storage.", runToken)
                         return
                     }
-                    completeJob(job.id, finalFile, finalFile.length(), 0L, runToken)
+                    completeJob(activeJob.id, finalFile, finalFile.length(), 0L, runToken)
                     return
                 }
             } catch (e: CancellationException) {
@@ -2724,7 +2817,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         var lastNs = System.nanoTime()
         var currentTrack = ""
 
-        httpClient.newCall(reqBuilder.build()).execute().use { res ->
+        executeTrackedCall(job.id, 0L, httpClient, reqBuilder.build()) { res ->
             if (!res.isSuccessful) {
                 failJob(job.id, DownloadErrorCode.HTTP_4XX, "ICY stream returned HTTP ${res.code}.")
                 return

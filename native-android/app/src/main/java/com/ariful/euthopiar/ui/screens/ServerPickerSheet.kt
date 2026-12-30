@@ -893,55 +893,64 @@ private suspend fun resolveBestAutoplayStreamUncached(
                     probeJobs.add(pJob)
                 }
 
-                // Fastest-link-wins: race top high-seed P2P torrent(s) concurrently alongside direct probes!
+                // Fastest-link-wins: race top high-seed P2P torrent ONLY if no direct HTTP link arrived within 450ms,
+                // avoiding libtorrent4j CPU/DHT/bandwidth contention & native crashes while fast direct movies start.
                 val unprobedFastP2p = next.sources
-                    .filter { isP2pSource(it) && (it.seeders ?: 0) >= 12 && it.url.startsWith("inbuilt-torrent://", true) }
+                    .filter { isP2pSource(it) && (it.seeders ?: 0) >= 20 && it.url.startsWith("inbuilt-torrent://", true) }
                     .sortedByDescending { it.seeders ?: 0 }
-                    .take(2)
+                    .take(1)
                     .filter { src ->
                         val key = src.url.trim()
                         !probeCache.containsKey(key) && probeInFlight.add(key)
                     }
                 if (unprobedFastP2p.isNotEmpty() && !winnerSignal.isCompleted) {
                     val p2pRaceJob = launch(Dispatchers.IO) {
+                        val directArrivedEarly = withTimeoutOrNull(450L) {
+                            firstDirectArrived.await()
+                            true
+                        } == true
+                        if (directArrivedEarly || winnerSignal.isCompleted) {
+                            unprobedFastP2p.forEach { probeInFlight.remove(it.url.trim()) }
+                            return@launch
+                        }
                         val torrentEngine = runCatching {
                             val appCtx = com.ariful.euthopiar.AvoApplication.appContextOrNull()
                             if (appCtx != null) AvoRepository.torrentEngine(appCtx) else null
-                        }.getOrNull() ?: return@launch
-                        unprobedFastP2p.forEach { src ->
-                            launch(Dispatchers.IO) {
-                                try {
-                                    val parsed = torrentEngine.parseInbuiltTorrentUrl(src.url) ?: return@launch
-                                    val t0 = System.nanoTime()
-                                    torrentEngine.startPrepare(
-                                        rawInfoHash = parsed.first,
-                                        extraTrackers = parsed.third.third,
-                                        fileIdxParam = parsed.second,
-                                        season = parsed.third.first,
-                                        episode = parsed.third.second,
-                                        prebufferMb = 3
-                                    )
-                                    val deadline = System.currentTimeMillis() + 4_500L
-                                    while (!winnerSignal.isCompleted && System.currentTimeMillis() < deadline) {
-                                        val st = torrentEngine.getStatus(parsed.first, parsed.second, parsed.third.first, parsed.third.second)
-                                        if (st.readyToPlay || (st.ready && st.headReady && st.tailReady && st.prebufferedBytes >= st.minReadyBytes)) {
-                                            val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
-                                            // Tiny tie-breaker so an instant direct hit arriving together still wins cleanly
-                                            kotlinx.coroutines.delay(80L)
-                                            val won = src.copy(isReachable = true, responseMs = elapsed, pingMs = elapsed)
-                                            probeCache[src.url.trim()] = won
-                                            winnerSignal.complete(won)
-                                            break
-                                        }
-                                        kotlinx.coroutines.delay(100L)
-                                    }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Throwable) {
-                                } finally {
-                                    probeInFlight.remove(src.url.trim())
+                        }.getOrNull() ?: run {
+                            unprobedFastP2p.forEach { probeInFlight.remove(it.url.trim()) }
+                            return@launch
+                        }
+                        val src = unprobedFastP2p.first()
+                        try {
+                            val parsed = torrentEngine.parseInbuiltTorrentUrl(src.url) ?: return@launch
+                            val t0 = System.nanoTime()
+                            torrentEngine.startPrepare(
+                                rawInfoHash = parsed.first,
+                                extraTrackers = parsed.third.third,
+                                fileIdxParam = parsed.second,
+                                season = parsed.third.first,
+                                episode = parsed.third.second,
+                                prebufferMb = 2
+                            )
+                            val deadline = System.currentTimeMillis() + 4_200L
+                            while (!winnerSignal.isCompleted && System.currentTimeMillis() < deadline) {
+                                val st = torrentEngine.getStatus(parsed.first, parsed.second, parsed.third.first, parsed.third.second)
+                                if (st.readyToPlay || (st.ready && st.headReady && st.tailReady && st.prebufferedBytes >= st.minReadyBytes)) {
+                                    val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                                    // Tiny tie-breaker so an instant direct hit arriving together still wins cleanly
+                                    kotlinx.coroutines.delay(80L)
+                                    val won = src.copy(isReachable = true, responseMs = elapsed, pingMs = elapsed)
+                                    probeCache[src.url.trim()] = won
+                                    winnerSignal.complete(won)
+                                    break
                                 }
+                                kotlinx.coroutines.delay(120L)
                             }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                        } finally {
+                            probeInFlight.remove(src.url.trim())
                         }
                     }
                     probeJobs.add(p2pRaceJob)
